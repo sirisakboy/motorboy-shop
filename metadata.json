@@ -1,0 +1,6 @@
+{
+  "name": "MotorBoy - บอย อะไหล่ยนต์",
+  "description": "ผู้ช่วย AI เฉพาะทางสำหรับช่างซ่อมรถจักรยานยนต์ วิเคราะห์อาการ ถอดโค้ด FI ค่าแรงขัน และเช็คราคาอะไหล่",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

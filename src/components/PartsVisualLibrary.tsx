@@ -1,0 +1,2740 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  X,
+  Layers,
+  Search,
+  ShoppingBag,
+  Send,
+  Wrench,
+  ArrowLeft,
+  Loader2,
+  Map as MapIcon,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Bike,
+  Sparkles,
+  ChevronLeft,
+  ChevronRight as ChevronNext,
+  ChevronDown,
+  ChevronUp,
+  MessageSquare,
+  HelpCircle,
+  CheckCircle2,
+  AlertTriangle,
+  Grid,
+  Filter,
+  Pencil,
+  Save,
+  Camera,
+  BookOpen,
+  Upload,
+  CloudUpload,
+  CloudDownload,
+  RefreshCw,
+  Plus,
+  Database,
+  Copy,
+  ExternalLink,
+  Bot,
+} from 'lucide-react';
+import { POPULAR_PARTS_CATALOG } from '../services/biggoService';
+import { aiMemoryService } from '../services/aiMemoryService';
+import { aiService } from '../services/aiService';
+import { syncManager } from '../lib/syncManager';
+import type { CustomBikeModelRecord } from '../lib/db';
+import type { BigGoPart } from '../types/chat';
+import type { Customer } from '../types';
+import type { PendingSyncItem } from '../types/job';
+import {
+  FieldSymptomManualTab,
+  FieldSymptomLoggerModal,
+  DiagramFieldSymptomBar,
+  loadFieldSymptomCases,
+  saveFieldSymptomCases,
+  compressImageDataUrl,
+  syncSymptomRecordToAIMemory,
+  type VisualSymptomRecord,
+} from './FieldSymptomManual';
+
+const PARTS_EDITS_STORAGE_KEY = 'motorboy:parts_catalog_edits_v1';
+
+interface PartsVisualLibraryProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSelectPartForInvoice: (partName: string, price: number) => void;
+  onSendToChat: (prompt: string, imageDataUrl?: string) => void;
+  customers?: Customer[];
+  activeJob?: any;
+  onSyncSymptomToCustomerHistory?: (record: VisualSymptomRecord) => void;
+  onOpenCustomerHistory?: () => void;
+}
+
+export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
+  isOpen,
+  onClose,
+  onSelectPartForInvoice,
+  onSendToChat,
+  customers = [],
+  activeJob = null,
+  onSyncSymptomToCustomerHistory,
+  onOpenCustomerHistory,
+}) => {
+  const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<'fiche' | 'field_manual' | 'gallery'>('fiche');
+  const [fieldCases, setFieldCases] = useState<VisualSymptomRecord[]>(() => loadFieldSymptomCases());
+  const [isSymptomLoggerOpen, setIsSymptomLoggerOpen] = useState(false);
+  const [loggerPreset, setLoggerPreset] = useState<Partial<VisualSymptomRecord> | null>(null);
+  const [customBikeModels, setCustomBikeModels] = useState<CustomBikeModelRecord[]>(() =>
+    syncManager.loadCustomBikeModels()
+  );
+  const [syncStatusText, setSyncStatusText] = useState<string>('');
+  const [isPushing, setIsPushing] = useState(false);
+  const [isPulling, setIsPulling] = useState(false);
+  const [cloudRevision, setCloudRevision] = useState<number>(() => syncManager.getCloudMeta().lastKnownRevision);
+  const partPhotoInputRef = useRef<HTMLInputElement>(null);
+  const [partsCatalog, setPartsCatalog] = useState<BigGoPart[]>(() => {
+    try {
+      const raw = localStorage.getItem(PARTS_EDITS_STORAGE_KEY);
+      if (raw) {
+        const savedMap = JSON.parse(raw) as Record<string, Partial<BigGoPart>>;
+        return POPULAR_PARTS_CATALOG.map((item) => {
+          const override = savedMap[item.id];
+          if (override) {
+            const merged = { ...item, ...override };
+            Object.assign(item, merged);
+            return merged;
+          }
+          return item;
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [...POPULAR_PARTS_CATALOG];
+  });
+  const [editingPart, setEditingPart] = useState<BigGoPart | null>(null);
+  const [editForm, setEditForm] = useState<{
+    name: string;
+    partNo: string;
+    price: string;
+    compatibleModels: string;
+    repairSteps: string;
+    symptoms: string;
+    realCause: string;
+    solution: string;
+    symptomImageUrl: string;
+  }>({
+    name: '',
+    partNo: '',
+    price: '',
+    compatibleModels: '',
+    repairSteps: '',
+    symptoms: '',
+    realCause: '',
+    solution: '',
+    symptomImageUrl: '',
+  });
+  const [saveSuccessId, setSaveSuccessId] = useState<string | null>(null);
+
+  // ซิงค์รุ่นรถอัตโนมัติจากหน้างานปัจจุบัน + ประวัติลูกค้า + คู่มือหน้างาน เมื่อเปิดหน้าคลังอะไหล่
+  useEffect(() => {
+    if (!isOpen) return;
+    let isMounted = true;
+    const candidateModels: string[] = [];
+    if (activeJob?.bikeModel) candidateModels.push(activeJob.bikeModel);
+    customers.forEach((c) => {
+      if (c.bikeModel) candidateModels.push(c.bikeModel);
+    });
+    fieldCases.forEach((fc) => {
+      if (fc.bikeModel) candidateModels.push(fc.bikeModel);
+    });
+
+    const regResult = syncManager.autoRegisterBikeModels(candidateModels, 'auto_detected');
+    if (isMounted) setCustomBikeModels(regResult.all);
+
+    // ดึงข้อมูลล่าสุดแบบ Pull (Monotonic LWW ไม่ทับข้อมูลที่เพิ่งแก้ในเครื่อง)
+    void syncManager.pullFromCloud({
+      partEdits: getCurrentSavedPartEdits(),
+      symptomCases: fieldCases,
+      bikeModels: customBikeModels,
+    }).then((res) => {
+      if (!isMounted || !res.hasChanges) return;
+      if (res.symptomCases) setFieldCases(res.symptomCases as any);
+      if (res.bikeModels) setCustomBikeModels(res.bikeModels);
+      if (res.partEdits) {
+        setPartsCatalog(
+          POPULAR_PARTS_CATALOG.map((item) => {
+            const override = res.partEdits?.[item.id];
+            if (override) {
+              const merged = { ...item, ...override };
+              Object.assign(item, merged);
+              return merged;
+            }
+            return item;
+          })
+        );
+      }
+      setSyncStatusText(`Pull อัปเดตล่าสุดแล้ว`);
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const getCurrentSavedPartEdits = (): Record<string, any> => {
+    try {
+      const raw = localStorage.getItem(PARTS_EDITS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const handlePushToCloud = async (
+    overridePartEdits?: Record<string, any>,
+    overrideCases?: VisualSymptomRecord[],
+    overrideModels?: CustomBikeModelRecord[]
+  ) => {
+    setIsPushing(true);
+    setSyncStatusText('กำลัง Push ขึ้น Cloud...');
+    try {
+      const res = await syncManager.pushToCloud({
+        partEdits: overridePartEdits || getCurrentSavedPartEdits(),
+        symptomCases: overrideCases || fieldCases,
+        bikeModels: overrideModels || customBikeModels,
+      });
+      setCloudRevision(res.revision);
+      setSyncStatusText(
+        res.skippedNoChange ? `ข้อมูลเป็นปัจจุบันแล้ว (v${res.revision})` : `Push สำเร็จ (v${res.revision})`
+      );
+    } catch {
+      setSyncStatusText('บันทึกออฟไลน์แล้ว (รอ Push อัตโนมัติ)');
+    } finally {
+      setIsPushing(false);
+    }
+  };
+
+  const handlePullFromCloud = async () => {
+    setIsPulling(true);
+    setSyncStatusText('กำลัง Pull จาก Cloud...');
+    try {
+      const res = await syncManager.pullFromCloud({
+        partEdits: getCurrentSavedPartEdits(),
+        symptomCases: fieldCases,
+        bikeModels: customBikeModels,
+      });
+      if (res.hasChanges) {
+        if (res.symptomCases) setFieldCases(res.symptomCases as any);
+        if (res.bikeModels) setCustomBikeModels(res.bikeModels);
+        if (res.partEdits) {
+          setPartsCatalog(
+            POPULAR_PARTS_CATALOG.map((item) => {
+              const override = res.partEdits?.[item.id];
+              if (override) {
+                const merged = { ...item, ...override };
+                Object.assign(item, merged);
+                return merged;
+              }
+              return item;
+            })
+          );
+        }
+        setSyncStatusText(`Pull อัปเดตสำเร็จ`);
+      } else {
+        setSyncStatusText(`ข้อมูลในเครื่องใหม่ล่าสุดแล้ว`);
+      }
+    } catch {
+      setSyncStatusText('ใช้ฐานข้อมูลออฟไลน์ในเครื่อง');
+    } finally {
+      setIsPulling(false);
+    }
+  };
+
+  const handleRegisterNewBikeModel = async (
+    modelName: string,
+    source: CustomBikeModelRecord['source'] = 'manual'
+  ) => {
+    const regRes = syncManager.autoRegisterBikeModels([modelName], source);
+    setCustomBikeModels(regRes.all);
+    void handlePushToCloud(undefined, undefined, regRes.all);
+  };
+
+  const handleOpenLoggerWithPreset = (preset?: Partial<VisualSymptomRecord>) => {
+    setLoggerPreset(preset || {});
+    setIsSymptomLoggerOpen(true);
+  };
+
+  const handleSaveFieldCase = (record: VisualSymptomRecord) => {
+    setFieldCases((prev) => {
+      const exists = prev.some((c) => c.id === record.id);
+      const updated = exists ? prev.map((c) => (c.id === record.id ? record : c)) : [record, ...prev];
+      saveFieldSymptomCases(updated);
+
+      // เพิ่มรุ่นรถอัตโนมัติจากเคสที่บันทึก และ Push ขึ้น Cloud ทันทีโดยไม่วนลูป
+      const regRes = syncManager.autoRegisterBikeModels([record.bikeModel], 'auto_detected');
+      setCustomBikeModels(regRes.all);
+      void handlePushToCloud(undefined, updated, regRes.all);
+
+      return updated;
+    });
+  };
+
+  const handleDeleteFieldCase = (id: string) => {
+    setFieldCases((prev) => {
+      const updated = prev.filter((c) => c.id !== id);
+      saveFieldSymptomCases(updated);
+      return updated;
+    });
+  };
+
+  const handleOpenEditCard = (item: BigGoPart) => {
+    setEditingPart(item);
+    setEditForm({
+      name: item.name || '',
+      partNo: item.partNo || '',
+      price: item.price != null ? String(item.price) : '',
+      compatibleModels: (item.compatibleModels || []).join(', '),
+      repairSteps: item.repairSteps || '',
+      symptoms: item.symptoms || '',
+      realCause: item.realCause || '',
+      solution: item.solution || '',
+      symptomImageUrl: item.symptomImageUrl || '',
+    });
+  };
+
+  const handleAutoSuggestKnowledge = () => {
+    if (!editingPart) return;
+    const partTitle = editForm.name || editingPart.name;
+    const modelsText = editForm.compatibleModels || editingPart.compatibleModels.join(', ');
+    const cat = (editingPart.category || '').toLowerCase();
+
+    if (cat.includes('เบรก') || partTitle.includes('เบรก')) {
+      setEditForm((prev) => ({
+        ...prev,
+        symptoms: prev.symptoms || 'เบรกมีเสียงดังเอี๊ยด เบรกไม่อยู่ ระยะกำเบรกลึก หรือจานเบรกร้อนจัด',
+        solution: prev.solution || 'ถอดเช็คความหนาผ้าเบรก ทำความสะอาดสลักคาลิปเปอร์และจานเบรก เปลี่ยนผ้าเบรกใหม่ตรงรุ่น',
+        repairSteps:
+          prev.repairSteps ||
+          '1. คลายสลักยึดผ้าเบรกและถอดคาลิปเปอร์ออก\n2. ดันลูกสูบเบรกกลับเข้าสุดและทำความสะอาดคราบฝุ่น\n3. ทาจาระบีสลักเบรก ประกอบผ้าเบรกใหม่และย้ำมือเบรกก่อนส่งมอบ',
+      }));
+    } else if (cat.includes('ขับเคลื่อน') || partTitle.includes('โซ่') || partTitle.includes('สเตอร์')) {
+      setEditForm((prev) => ({
+        ...prev,
+        symptoms: prev.symptoms || 'โซ่ดังกระพือ โซ่ตายเป็นข้อๆ ฟันสเตอร์แหลมหรือล้ม เร่งแล้วกระตุก',
+        solution: prev.solution || 'เปลี่ยนยกชุดโซ่-สเตอร์หน้า-หลัง เพื่อไม่ให้ชิ้นเก่ากัดชิ้นใหม่สึกเร็ว',
+        repairSteps:
+          prev.repairSteps ||
+          '1. ถอดฝาครอบสเตอร์หน้าและล้อหลัง\n2. เปลี่ยนสเตอร์หน้า-หลัง ขันน็อตยึดตามสเปก\n3. ร้อยโซ่ใหม่ ตั้งระยะตึงโซ่ประมาณ 25-35 มม. และหยอดน้ำมันหล่อลื่น',
+      }));
+    } else if (cat.includes('น้ำมันเชื้อเพลิง') || partTitle.includes('ปั๊มติ๊ก') || partTitle.includes('หัวฉีด')) {
+      setEditForm((prev) => ({
+        ...prev,
+        symptoms: prev.symptoms || 'สตาร์ทติดยาก เร่งสะดุด บิดวอดดับตอนเครื่องร้อน แรงดันปั๊มติ๊กตกต่ำกว่า 2.5 Bar',
+        solution: prev.solution || 'วัดแรงดันน้ำมันเชื้อเพลิง (มาตรฐาน ~3.0 Bar) เปลี่ยนมอเตอร์ปั๊มติ๊กและกรองเบนซินพร้อมโอริงกันรั่ว',
+        repairSteps:
+          prev.repairSteps ||
+          '1. ถอดขั้วแบตเตอรี่และปลดสายน้ำมันแรงดันสูง\n2. ถอดชุดปั๊มติ๊กออกจากถังน้ำมัน ระวังลูกลอยวัดระดับงอ\n3. ใส่ปั๊มติ๊กชุดใหม่ เปลี่ยนซีลยางปากถัง และบิดสวิตช์กุญแจไล่ลม 2-3 ครั้ง',
+      }));
+    } else {
+      setEditForm((prev) => ({
+        ...prev,
+        symptoms: prev.symptoms || `ชิ้นส่วน ${partTitle} เสื่อมสภาพตามอายุงาน มีอาการผิดปกติขณะใช้งานในรุ่น ${modelsText}`,
+        solution: prev.solution || `ตรวจสอบสภาพ ${partTitle} เปรียบเทียบค่ามาตรฐานโรงงาน และเปลี่ยนอะไหล่ตรงรุ่น (${editForm.partNo || 'OEM'})`,
+        repairSteps:
+          prev.repairSteps ||
+          `1. ถอดชิ้นส่วนเดิมออกและทำความสะอาดจุดยึด\n2. ตรวจสอบซีล/โอริงหรืออะไหล่ข้างเคียง\n3. ประกอบ ${partTitle} ชิ้นใหม่และทดสอบการทำงานจริงก่อนส่งงาน`,
+      }));
+    }
+  };
+
+  const handleSaveEditCard = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPart) return;
+
+    const parsedPrice = editForm.price.trim() !== '' ? Number(editForm.price) : null;
+    const updatedPart: BigGoPart = {
+      ...editingPart,
+      name: editForm.name.trim() || editingPart.name,
+      partNo: editForm.partNo.trim() || editingPart.partNo,
+      price: parsedPrice != null && !Number.isNaN(parsedPrice) ? parsedPrice : editingPart.price,
+      compatibleModels: editForm.compatibleModels
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean),
+      symptoms: editForm.symptoms.trim(),
+      realCause: editForm.realCause.trim(),
+      solution: editForm.solution.trim(),
+      repairSteps: editForm.repairSteps.trim(),
+      symptomImageUrl: editForm.symptomImageUrl || undefined,
+      cloudStatus: 'synced',
+    };
+
+    // Update React state and in-memory catalog
+    setPartsCatalog((prev) =>
+      prev.map((item) => {
+        if (item.id === updatedPart.id) {
+          Object.assign(item, updatedPart);
+          return updatedPart;
+        }
+        return item;
+      })
+    );
+
+    const nowIso = new Date().toISOString();
+    // Persist edits to localStorage with monotonic timestamp so Pull never reverts edits
+    let latestSavedMap: Record<string, any> = {};
+    try {
+      const raw = localStorage.getItem(PARTS_EDITS_STORAGE_KEY);
+      const savedMap: Record<string, any> = raw ? JSON.parse(raw) : {};
+      savedMap[updatedPart.id] = {
+        name: updatedPart.name,
+        partNo: updatedPart.partNo,
+        price: updatedPart.price,
+        compatibleModels: updatedPart.compatibleModels,
+        symptoms: updatedPart.symptoms,
+        realCause: updatedPart.realCause,
+        solution: updatedPart.solution,
+        repairSteps: updatedPart.repairSteps,
+        symptomImageUrl: updatedPart.symptomImageUrl,
+        cloudStatus: 'synced',
+        updatedAt: nowIso,
+      };
+      latestSavedMap = savedMap;
+      localStorage.setItem(PARTS_EDITS_STORAGE_KEY, JSON.stringify(savedMap));
+    } catch {
+      // ignore localStorage errors
+    }
+
+    // เพิ่มรุ่นรถที่ระบุในช่องรุ่นรถที่ใช้ได้เข้าคลังรุ่นรถอัตโนมัติ และ Push ขึ้น Cloud ทันทีโดยไม่วนลูปกลับค่าเดิม
+    const regRes = syncManager.autoRegisterBikeModels(updatedPart.compatibleModels, 'auto_detected');
+    setCustomBikeModels(regRes.all);
+    void handlePushToCloud(latestSavedMap, undefined, regRes.all);
+
+    // Also save to AI Memory Service so AI assistant learns this part's repair steps & pricing
+    if (updatedPart.symptoms || updatedPart.realCause || updatedPart.solution || updatedPart.repairSteps) {
+      const memoryDetails = [
+        updatedPart.partNo ? `รหัสพาร์ท: ${updatedPart.partNo}` : '',
+        updatedPart.price != null ? `ราคา: ฿${updatedPart.price}` : '',
+        updatedPart.symptoms ? `อาการที่พบ: ${updatedPart.symptoms}` : '',
+        updatedPart.realCause ? `สาเหตุแท้จริง (เป็นเพราะอะไร): ${updatedPart.realCause}` : '',
+        updatedPart.solution ? `วิธีแก้: ${updatedPart.solution}` : '',
+        updatedPart.repairSteps ? `ขั้นตอนการซ่อม/กันลืม: ${updatedPart.repairSteps}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      aiMemoryService.addMemory({
+        category: 'learned_solution',
+        title: `ข้อมูลอะไหล่และการซ่อมจริง: ${updatedPart.name}`,
+        content: memoryDetails,
+        bikeModel: updatedPart.compatibleModels.join(', '),
+        partNo: updatedPart.partNo,
+        realCause: updatedPart.realCause,
+        imageUrl: updatedPart.symptomImageUrl,
+        isFieldManual: true,
+        source: 'owner_taught',
+      });
+
+      // If a symptom photo or real cause was logged on this part card, also add/sync to Field Symptom Manual
+      if (updatedPart.symptomImageUrl || updatedPart.realCause) {
+        const now = new Date().toISOString();
+        const linkedCase: VisualSymptomRecord = {
+          id: `part-case-${updatedPart.id}`,
+          symptomTitle: updatedPart.symptoms || `อาการเสียของ ${updatedPart.name}`,
+          visualObservation: `บันทึกจากหน้าการ์ดอะไหล่ ${updatedPart.name}`,
+          realCause: updatedPart.realCause || updatedPart.symptoms || 'เสื่อมสภาพจากการใช้งานจริง',
+          practicalSolution: updatedPart.solution || '',
+          antiForgetNote: updatedPart.repairSteps || '',
+          bikeModel: updatedPart.compatibleModels.join(', ') || 'ทุกรุ่น',
+          partName: updatedPart.name,
+          partNo: updatedPart.partNo,
+          imageDataUrl:
+            updatedPart.symptomImageUrl ||
+            updatedPart.imageUrl ||
+            'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=600&q=80',
+          severity: 'medium',
+          createdAt: now,
+          updatedAt: now,
+        };
+        handleSaveFieldCase(linkedCase);
+      }
+    }
+
+    setSaveSuccessId(updatedPart.id);
+    setTimeout(() => setSaveSuccessId(null), 2500);
+    setEditingPart(null);
+  };
+
+  const filtered = partsCatalog.filter(
+    (p) =>
+      p.name.toLowerCase().includes(search.toLowerCase()) ||
+      p.partNo?.toLowerCase().includes(search.toLowerCase()) ||
+      p.compatibleModels.some((m) => m.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25">
+              <MapIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-bold text-sm sm:text-base text-white">ไดอะแกรมและคลังผังอะไหล่แท้ OEM</h3>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
+                  ระบบใหม่ • ผังระเบิดตรงรุ่น
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
+                  Cloud Sync v{cloudRevision} • รุ่นรถสะสม +{customBikeModels.length} รุ่น
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                เปิดดูผังแยกชิ้นส่วน ถ่ายภาพบันทึกอาการเสียเข้าประวัติลูกค้า และซิงค์ข้อมูลแบบ Push/Pull ไม่วนลูปกลับค่าเดิม
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {syncStatusText && (
+              <span className="hidden md:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
+                <Database className="w-3 h-3 text-emerald-400" />
+                {syncStatusText}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void handlePushToCloud()}
+              disabled={isPushing || isPulling}
+              className="px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              title="Push ข้อมูลที่แก้ไขและรุ่นรถใหม่ขึ้น Cloud ทันที"
+            >
+              {isPushing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
+              <span>Push</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePullFromCloud()}
+              disabled={isPushing || isPulling}
+              className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              title="Pull ดึงข้อมูลล่าสุดจาก Cloud โดยไม่ทับข้อมูลที่เพิ่งแก้ในเครื่อง"
+            >
+              {isPulling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudDownload className="w-3.5 h-3.5" />}
+              <span>Pull</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tab switcher */}
+        <div className="p-2.5 sm:p-3 border-b border-slate-800 bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2 flex-1">
+            <button
+              type="button"
+              onClick={() => setTab('fiche')}
+              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'fiche'
+                  ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/20'
+                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>📐 ไดอะแกรมผังแท้ OEM</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('field_manual')}
+              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'field_manual'
+                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
+                  : 'bg-slate-800/80 text-emerald-300 hover:text-white border border-emerald-500/30'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-black/30 text-[10px] font-extrabold">
+                {fieldCases.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('gallery')}
+              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'gallery'
+                  ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/20'
+                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>🖼️ แคตตาล็อกราคาตลาด BigGo</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleOpenLoggerWithPreset({})}
+            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 transition cursor-pointer shrink-0"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>+ ถ่ายภาพบันทึกอาการหน้างาน</span>
+          </button>
+        </div>
+
+        {tab === 'field_manual' ? (
+          <FieldSymptomManualTab
+            cases={fieldCases}
+            onAddOrUpdateCase={handleSaveFieldCase}
+            onDeleteCase={handleDeleteFieldCase}
+            onOpenLoggerWithPreset={handleOpenLoggerWithPreset}
+            onSendToChat={(prompt, img) => {
+              onSendToChat(prompt, img);
+              onClose();
+            }}
+            customers={customers}
+            activeJob={activeJob}
+            onOpenCustomerHistory={onOpenCustomerHistory}
+          />
+        ) : tab === 'gallery' ? (
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="p-3 border-b border-slate-800/70 bg-slate-900/50">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="ค้นหาตามชื่ออะไหล่, รหัสพาร์ทแท้, หรือรุ่นรถ..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-purple-500"
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filtered.map((item) => (
+                <div
+                  key={item.id}
+                  className={`bg-slate-950/70 border rounded-xl p-3.5 flex flex-col justify-between space-y-3 transition ${
+                    saveSuccessId === item.id
+                      ? 'border-emerald-500 shadow-lg shadow-emerald-500/15'
+                      : 'border-slate-800 hover:border-purple-500/40'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="aspect-video w-full rounded-lg overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center">
+                      {item.imageUrl ? (
+                        <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center text-slate-600 gap-1 p-2 text-center">
+                          <Wrench className="w-6 h-6 text-purple-400/50" />
+                          <span className="text-[10px] text-slate-500 font-mono">{item.partNo || 'OEM PART'}</span>
+                        </div>
+                      )}
+                    </div>
+                    <h4 className="font-bold text-xs text-white line-clamp-2 leading-relaxed">{item.name}</h4>
+                    {item.partNo && (
+                      <div className="text-[11px] font-mono text-amber-300">รหัส: {item.partNo}</div>
+                    )}
+                    <div className="text-[10px] text-slate-400">
+                      รองรับ: {item.compatibleModels.join(', ')}
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1">
+                      ราคา: {item.price != null ? `฿${item.price}` : 'เช็คราคา'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+                      <span>สถานะ:</span>
+                      {item.cloudStatus === 'synced' ? (
+                        <span className="text-emerald-400 font-bold inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> บันทึกแล้ว
+                        </span>
+                      ) : (
+                        <span className="text-amber-300/90">{item.cloudStatus || 'ยังไม่ได้บันทึก'}</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditCard(item)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-[11px] font-bold text-amber-300 hover:text-amber-200 transition cursor-pointer mt-1"
+                      title="แก้ไขข้อมูลอะไหล่และขั้นตอนการซ่อม"
+                    >
+                      <span>✏️</span>
+                      <span>{item.cloudStatus === 'synced' ? 'แก้ไขข้อมูลที่บันทึก' : 'แก้ไขข้อมูล / บันทึกวิธีซ่อม'}</span>
+                    </button>
+
+                    {(item.symptoms || item.realCause || item.solution || item.repairSteps || item.symptomImageUrl) && (
+                      <div className="mt-2 p-2 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] text-slate-300 space-y-1">
+                        {item.symptomImageUrl && (
+                          <div className="mb-1.5 rounded-md overflow-hidden border border-emerald-500/30 max-h-24 bg-black flex items-center justify-center">
+                            <img
+                              src={item.symptomImageUrl}
+                              alt={item.name}
+                              className="max-h-24 w-auto object-contain"
+                            />
+                          </div>
+                        )}
+                        {item.symptoms && (
+                          <div>
+                            <span className="text-rose-400 font-bold">อาการที่พบ: </span>
+                            <span className="line-clamp-2">{item.symptoms}</span>
+                          </div>
+                        )}
+                        {item.realCause && (
+                          <div>
+                            <span className="text-amber-300 font-bold">เป็นเพราะ (สาเหตุจริง): </span>
+                            <span className="line-clamp-2">{item.realCause}</span>
+                          </div>
+                        )}
+                        {item.solution && (
+                          <div>
+                            <span className="text-emerald-400 font-bold">แนวทางแก้: </span>
+                            <span className="line-clamp-2">{item.solution}</span>
+                          </div>
+                        )}
+                        {item.repairSteps && (
+                          <div>
+                            <span className="text-purple-300 font-bold">ขั้นตอน/กันลืม: </span>
+                            <span className="line-clamp-2 whitespace-pre-line">{item.repairSteps}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                    <div className="flex items-baseline justify-between">
+                      <div className="text-base font-extrabold text-emerald-400">
+                        {item.price != null ? `฿${item.price}` : 'เช็คราคา'}
+                      </div>
+                      {item.originalPrice && item.price != null && (
+                        <div className="text-[11px] text-slate-500 line-through">฿{item.originalPrice}</div>
+                      )}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => {
+                          onSelectPartForInvoice(item.name, item.price ?? 0);
+                          onClose();
+                        }}
+                        className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        <span>ใส่ในบิล</span>
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          onSendToChat(`ขอสเปกอะไหล่ จุดสังเกตของแท้/เทียบ ข้อควรระวัง และขั้นตอนการถอดเปลี่ยนชิ้นส่วน "${item.name}" สำหรับช่างหน่อยครับ`);
+                          onClose();
+                        }}
+                        className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition cursor-pointer"
+                        title="ถาม AI"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <FicheTab
+            fieldCases={fieldCases}
+            customBikeModels={customBikeModels}
+            onRegisterBikeModel={handleRegisterNewBikeModel}
+            onOpenLoggerWithPreset={handleOpenLoggerWithPreset}
+            onSwitchToManualTab={() => setTab('field_manual')}
+            onSelectPartForInvoice={(name, price) => {
+              onSelectPartForInvoice(name, price);
+              onClose();
+            }}
+            onSendToChat={(prompt, img) => {
+              onSendToChat(prompt, img);
+              onClose();
+            }}
+          />
+        )}
+
+        {/* Modal บันทึกอาการที่พบด้วยการถ่ายภาพ (คู่มือปฏิบัติจริง & กันลืม) */}
+        <FieldSymptomLoggerModal
+          isOpen={isSymptomLoggerOpen}
+          onClose={() => setIsSymptomLoggerOpen(false)}
+          initialData={loggerPreset}
+          onSave={handleSaveFieldCase}
+          customers={customers}
+          activeJob={activeJob}
+        />
+
+        {/* ================= การ์ดหน้าแก้ไขข้อมูลอะไหล่ & บันทึกความรู้ช่าง ================= */}
+        {editingPart && (
+          <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-fadeIn">
+            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+              {/* Card Header */}
+              <div className="p-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 shrink-0">
+                    <Pencil className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-bold text-sm sm:text-base text-white truncate">
+                      การ์ดแก้ไขข้อมูลอะไหล่ & บันทึกเทคนิคช่าง
+                    </h4>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      แก้ไขราคา รหัสพาร์ท และบันทึกขั้นตอนการซ่อมเข้าสู่ความจำร้าน
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingPart(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer shrink-0"
+                  title="ปิดหน้าแก้ไข"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Card Form Body */}
+              <form onSubmit={handleSaveEditCard} className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3.5">
+                {/* Basic Part Info */}
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                      ชื่ออะไหล่
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.name}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                      placeholder="ระบุชื่ออะไหล่..."
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-300 mb-1">
+                        รหัสพาร์ท (Part No.)
+                      </label>
+                      <input
+                        type="text"
+                        value={editForm.partNo}
+                        onChange={(e) => setEditForm((prev) => ({ ...prev, partNo: e.target.value }))}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-amber-300 focus:outline-none focus:border-amber-500"
+                        placeholder="เช่น 06455-KWB-601"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-emerald-400 mb-1">
+                        ราคาขายหน้าร้าน (บาท)
+                      </label>
+                      <input
+                        type="number"
+                        value={editForm.price}
+                        onChange={(e) => setEditForm((prev) => ({ ...prev, price: e.target.value }))}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-bold text-emerald-400 focus:outline-none focus:border-emerald-500"
+                        placeholder="ระบุราคา (บาท)"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                      รุ่นรถที่รองรับ (คั่นด้วยเครื่องหมายจุลภาค ,)
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.compatibleModels}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, compatibleModels: e.target.value }))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-amber-500"
+                      placeholder="เช่น Honda Wave 110i, Honda Click 125i"
+                    />
+                  </div>
+                </div>
+
+                {/* Mechanic Repair Knowledge Section */}
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5" />
+                      <span>ข้อมูลวิเคราะห์อาการ & ขั้นตอนการซ่อม</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAutoSuggestKnowledge}
+                      className="px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>ร่างข้อมูลช่างอัตโนมัติ</span>
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-rose-300 mb-1">
+                      อาการที่พบหน้างาน (Symptoms)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editForm.symptoms}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, symptoms: e.target.value }))}
+                      placeholder="เช่น สตาร์ทติดยาก เบรกดังเอี๊ยด เร่งสะดุด..."
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-300 mb-1">
+                      เป็นเพราะอะไร (สาเหตุแท้จริงจากหน้างาน ไม่ใช่ทฤษฎี)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editForm.realCause}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, realCause: e.target.value }))}
+                      placeholder="เช่น เป็นเพราะโอริงคอปั๊มติ๊กฉีกขาด / สลักคาลิปเปอร์ตายเพราะจาระบีแห้ง..."
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  {/* Attach Symptom Photo inside Part Edit Card */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-bold text-emerald-300">
+                        📸 ภาพถ่ายอาการเสีย / สภาพอะไหล่จริง (ถ้ามี)
+                      </label>
+                      <input
+                        ref={partPhotoInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const dataUrl = await compressImageDataUrl(file);
+                          setEditForm((prev) => ({ ...prev, symptomImageUrl: dataUrl }));
+                        }}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => partPhotoInputRef.current?.click()}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Camera className="w-3 h-3" />
+                        <span>ถ่ายภาพ / แนบรูปอาการ</span>
+                      </button>
+                    </div>
+                    {editForm.symptomImageUrl && (
+                      <div className="relative rounded-lg overflow-hidden border border-emerald-500/40 bg-black/60 max-h-36 flex items-center justify-center">
+                        <img
+                          src={editForm.symptomImageUrl}
+                          alt="Symptom preview"
+                          className="max-h-32 w-auto object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setEditForm((prev) => ({ ...prev, symptomImageUrl: '' }))}
+                          className="absolute top-1.5 right-1.5 p-1 rounded bg-black/70 hover:bg-rose-600 text-white text-[10px] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-emerald-300 mb-1">
+                      แนวทางแก้ไข / จุดตรวจเช็ค (Solution)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editForm.solution}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, solution: e.target.value }))}
+                      placeholder="เช่น เปลี่ยนอะไหล่แท้ตรงรุ่น เช็คระยะห่างและทำความสะอาดจุดยึด..."
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-300 mb-1">
+                      ขั้นตอนการถอดประกอบ / ข้อควรระวัง (Repair Steps)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={editForm.repairSteps}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, repairSteps: e.target.value }))}
+                      placeholder="1. ถอดน็อตยึด...\n2. ทำความสะอาดและใส่ชิ้นส่วนใหม่...\n3. ขันปอนด์ตามสเปก..."
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Footer Actions */}
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setEditingPart(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>บันทึกข้อมูล & ซิงค์ความจำช่าง</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* ================= ผังแท้ OEM & ไดอะแกรมระเบิดชิ้นส่วน ================= */
+
+interface FicheModel {
+  id: string;
+  name: string;
+}
+
+interface FicheVariant {
+  productId: string;
+  brandId: string;
+  modelId: string;
+  lineNo: string;
+  name: string;
+  year: string;
+}
+
+interface FichePage {
+  pageNo: number;
+  pageId: string;
+  name: string;
+  thumb: string;
+}
+
+interface FicheItem {
+  productId: string;
+  brandId: string;
+  partNo: string;
+  name: string;
+  qty: number;
+  price: number;
+  retailPrice: number;
+  status: string;
+}
+
+interface FicheMatch {
+  productId: string;
+  brandId: string;
+  modelId: string;
+  lineNo: string;
+  modelName: string;
+  year: string;
+  pageId: string;
+  pageNo: number;
+  pageName: string;
+}
+
+interface FicheDiagram {
+  title: string;
+  imageDataUrl: string;
+  parts: Array<{ marker: string; partNo: string; name: string; qty: number }>;
+  regions: Array<{ marker: string; partNo: string; x1: number; y1: number; x2: number; y2: number }>;
+}
+
+async function ficheGet<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error('fiche failed');
+  return (await res.json()) as T;
+}
+
+// รุ่นรถยอดนิยมในไทยเพื่อคลิกเปิดได้เร็ว
+const POPULAR_THAI_BIKES = [
+  'WAVE 110i',
+  'WAVE 125i',
+  'CLICK 125i',
+  'CLICK 160',
+  'PCX160',
+  'ADV150',
+  'ADV160',
+  'SCOOPY-i',
+  'LEAD125',
+  'FORZA350',
+  'MSX125',
+  'GIORNO+',
+];
+
+export interface DiagramAiTopic {
+  id: string;
+  emoji: string;
+  badge?: string;
+  title: string;
+  subtitle: string;
+  prompt: string;
+}
+
+export function getContextualAiTopics(diagramTitle: string, bikeModelName: string, selectedPartName?: string): DiagramAiTopic[] {
+  const lower = (diagramTitle + ' ' + (selectedPartName || '')).toLowerCase();
+  const topics: DiagramAiTopic[] = [];
+
+  const isValveEngine = /วาล์ว|ฝาสูบ|แคม|ลูกเบี้ยว|กระเดื่อง|เสื้อสูบ|ลูกสูบ|ก้านสูบ/.test(lower);
+  const isBrake = /เบรก|คาลิปเปอร์|จานเบรก|ปั๊มบน|ปั๊มล่าง|ผ้าเบรก/.test(lower);
+  const isCVTChain = /สายพาน|ชาม|คลัตช์|เม็ด|สเตอร์|โซ่/.test(lower);
+  const isFuel = /หัวฉีด|ลิ้นเร่ง|ปั๊มติ๊ก|คาบู|ถังน้ำมัน|กรองน้ำมัน/.test(lower);
+  const isElectrical = /จานไฟ|ขดลวด|ฟิวส์|รีเลย์|ไดสตาร์ท|แบต|สายไฟ|ไฟหน้า|สวิตช์/.test(lower);
+
+  // 1. Specific to Engine / Valve (ONLY shown when actually viewing engine/cylinder head)
+  if (isValveEngine) {
+    topics.push({
+      id: 'valve-clearance',
+      emoji: '⚙️',
+      badge: 'TDC',
+      title: 'ระยะห่างวาล์ว & มาร์คตั้ง (Valve Clearance)',
+      subtitle: 'สเปกฟิลเลอร์เกจไอดี-ไอเสีย มาร์คจานไฟ และวิธีขันล็อกไม่ให้เพี้ยน',
+      prompt: `สำหรับผัง "${diagramTitle}" ใน ${bikeModelName} ขอสเปกระยะห่างวาล์วไอดี-ไอเสีย (mm ฟิลเลอร์เกจตอนเครื่องเย็น), ตำแหน่งมาร์คจานไฟ TDC และเทคนิคขันล็อกน็อตไม่ให้ระยะคลาดเคลื่อน`,
+    });
+    topics.push({
+      id: 'torque-engine',
+      emoji: '🔩',
+      badge: 'N.m',
+      title: 'สเปกแรงขันปอนด์ฝาสูบ/เสื้อสูบ (Torque)',
+      subtitle: 'แรงขันน็อตฝาสูบ เสื้อสูบ กิ๊บสลัก และลำดับการขันกวดไขว้ทแยง',
+      prompt: `ขอสเปกแรงขันปอนด์ (Torque Specs เป็น N.m และ kgf.m) สำหรับน็อตฝาสูบ เสื้อสูบ และชิ้นส่วนในผัง "${diagramTitle}" ของ ${bikeModelName} พร้อมลำดับขันไขว้ทแยงเพื่อไม่ให้ฝาโก่ง`,
+    });
+  }
+
+  // 2. Specific to Brakes
+  if (isBrake) {
+    topics.push({
+      id: 'brake-specs',
+      emoji: '🛑',
+      badge: 'Brake',
+      title: 'เกณฑ์ความหนาผ้าเบรก & แรงขันคาลิปเปอร์',
+      subtitle: 'ความหนาขั้นต่ำ จานดิสก์ และเกรดน้ำมันเบรกที่แนะนำ',
+      prompt: `สำหรับผังเบรก "${diagramTitle}" ใน ${bikeModelName} ขอข้อมูล: 1) เกณฑ์ความหนาขั้นต่ำของผ้าเบรกและจานดิสก์ 2) แรงขันน็อตยึดคาลิปเปอร์และน็อตจานดิสก์ 3) เทคนิคไล่น้ำมันเบรกให้ตึงมือ`,
+    });
+  }
+
+  // 3. Specific to CVT / Chain
+  if (isCVTChain) {
+    topics.push({
+      id: 'cvt-chain-specs',
+      emoji: '⚡',
+      badge: 'CVT',
+      title: 'สเปกสายพาน เม็ดตุ้ม & แรงขันน็อตชาม',
+      subtitle: 'เกณฑ์ความกว้างสายพาน น้ำหนักเม็ด และแรงขันน็อตชามหน้า-หลัง',
+      prompt: `สำหรับผังชุดขับเคลื่อน "${diagramTitle}" ใน ${bikeModelName} ขอข้อมูล: 1) ความกว้างสายพานมาตรฐานและเกณฑ์เปลี่ยน 2) น้ำหนักเม็ดตุ้มถ่วงเดิมโรงงาน 3) แรงขันน็อตชามหน้าและหลัง (N.m)`,
+    });
+  }
+
+  // 4. Specific to Fuel System
+  if (isFuel) {
+    topics.push({
+      id: 'fuel-specs',
+      emoji: '⛽',
+      badge: '3.0 Bar',
+      title: 'แรงดันปั๊มติ๊ก & ล้างเรือนลิ้นเร่ง/คาบู',
+      subtitle: 'สเปกแรงดันน้ำมันเชื้อเพลิง วิธีรีเซ็ต TPS และรอบเดินเบา',
+      prompt: `สำหรับผังระบบน้ำมัน "${diagramTitle}" ใน ${bikeModelName} ขอสเปกแรงดันน้ำมันเชื้อเพลิง (Bar/kPa), ขั้นตอนตรวจเช็คการฉีด, และเทคนิคตั้งรอบเดินเบา/ล้างเรือนลิ้นเร่ง`,
+    });
+  }
+
+  // 5. Specific to Electrical
+  if (isElectrical) {
+    topics.push({
+      id: 'elec-specs',
+      emoji: '⚡',
+      badge: '12V',
+      title: 'วัดค่าโอห์มขดลวด & แรงดันชาร์จ',
+      subtitle: 'วิธีวัดความต้านทานขดลวดสเตเตอร์ และเช็คระบบไฟชาร์จ',
+      prompt: `สำหรับผังระบบไฟ "${diagramTitle}" ใน ${bikeModelName} ขอค่าความต้านทาน (Ohm) ของขดลวด/พัลเซอร์, แรงดันชาร์จปกติที่แบตเตอรี่ขณะเร่งรอบ, และแนวทางเช็คสายไฟที่มักขาดใน`,
+    });
+  }
+
+  // Common high-yield topics for all diagrams
+  topics.push({
+    id: 'assembly-steps',
+    emoji: '🛠️',
+    title: 'ลำดับการถอดประกอบ & จุดระวังพิเศษ',
+    subtitle: 'ขั้นตอนการรื้อ-ประกอบ ทิศทางการใส่ และข้อควรระวังหน้างาน',
+    prompt: `ช่างน้องซิ่งครับ จากผัง "${diagramTitle}" ช่วยวิเคราะห์:\n1) ลำดับการถอดประกอบที่ถูกต้อง\n2) จุดระวังพิเศษตอนรื้อ-ใส่\n3) โอริง/ปะเก็นที่ต้องเปลี่ยนใหม่\n4) เครื่องมือเฉพาะทางที่ต้องใช้`,
+  });
+
+  topics.push({
+    id: 'consumables-seals',
+    emoji: '🔄',
+    title: 'โอริง / ปะเก็น / ซีลที่ควรเปลี่ยนคู่กัน',
+    subtitle: 'อะไหล่สิ้นเปลืองที่ต้องเปลี่ยนใหม่ทุกครั้งเมื่อรื้อชุดนี้',
+    prompt: `จากผัง "${diagramTitle}" มีชิ้นส่วนไหนบ้างที่เป็น One-time use เช่น ปะเก็น, ซีลน้ำมัน, โอริง, กิ๊บล็อค หรือแหวนทองแดง ที่ต้องเปลี่ยนใหม่เสมอเพื่อป้องกันน้ำมันรั่วซึม?`,
+  });
+
+  topics.push({
+    id: 'failure-symptoms',
+    emoji: '⚠️',
+    title: 'วิเคราะห์อาการเสียยอดฮิตของชุดนี้',
+    subtitle: 'อาการพบบ่อย วิธีสังเกตหน้างาน และสาเหตุหลักที่ทำให้พัง',
+    prompt: `จากผัง "${diagramTitle}" ช่วยวิเคราะห์อาการเสียยอดฮิตที่มักมีสาเหตุมาจากชิ้นส่วนในผังนี้ เช่น เสียงดังผิดปกติ, น้ำมันรั่ว, หรือทำงานติดขัด พร้อมจุดสังเกตการสึกหรอหน้างาน`,
+  });
+
+  topics.push({
+    id: 'pricing-oem-vs-aftermarket',
+    emoji: '💰',
+    title: 'ประเมินราคา & เช็คอะไหล่แท้ศูนย์ vs เทียบ',
+    subtitle: 'ราคากลางเบิกของ ชิ้นไหนจำเป็นต้องใช้แท้ 100%',
+    prompt: `จากผัง "${diagramTitle}" ช่วยสรุปประเมินราคากลางอะไหล่สำคัญในผังนี้ พร้อมชี้เป้าว่าชิ้นไหนควรใช้แท้ศูนย์ และชิ้นไหนใช้อะไหล่เทียบได้เพื่อช่วยลูกค้าประหยัดงบครับ`,
+  });
+
+  return topics.slice(0, 6);
+}
+
+export const FicheTab: React.FC<{
+  fieldCases: VisualSymptomRecord[];
+  customBikeModels?: CustomBikeModelRecord[];
+  onRegisterBikeModel?: (modelName: string, source?: CustomBikeModelRecord['source']) => void;
+  onOpenLoggerWithPreset: (preset: Partial<VisualSymptomRecord>) => void;
+  onSwitchToManualTab: () => void;
+  onSelectPartForInvoice: (name: string, price: number) => void;
+  onSendToChat?: (prompt: string, imageDataUrl?: string) => void;
+}> = ({
+  fieldCases,
+  customBikeModels = [],
+  onRegisterBikeModel,
+  onOpenLoggerWithPreset,
+  onSwitchToManualTab,
+  onSelectPartForInvoice,
+  onSendToChat,
+}) => {
+  // Navigation mode: 'model' (เลือกรุ่นรถเพื่อดูไดอะแกรม) vs 'search' (ค้นตามเบอร์พาร์ท)
+  const [navMode, setNavMode] = useState<'model' | 'search'>('model');
+  const [newBikeInput, setNewBikeInput] = useState('');
+
+  // Search mode state
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [results, setResults] = useState<FicheItem[]>([]);
+  const [matches, setMatches] = useState<FicheMatch[] | null>(null);
+  const [matchesFor, setMatchesFor] = useState<FicheItem | null>(null);
+
+  // Model browser state
+  const [models, setModels] = useState<FicheModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelSearch, setModelSearch] = useState('');
+  const [selectedModel, setSelectedModel] = useState<FicheModel | null>(null);
+
+  const [variants, setVariants] = useState<FicheVariant[]>([]);
+  const [variantsLoading, setVariantsLoading] = useState(false);
+  const [selectedVariant, setSelectedVariant] = useState<FicheVariant | null>(null);
+
+  const [pages, setPages] = useState<FichePage[]>([]);
+  const [pagesLoading, setPagesLoading] = useState(false);
+  const [sectionFilter, setSectionFilter] = useState<'ALL' | 'E' | 'F'>('ALL');
+  const [pageSearch, setPageSearch] = useState('');
+
+  // Active diagram state
+  const [diagram, setDiagram] = useState<FicheDiagram | null>(null);
+  const [diagramLoading, setDiagramLoading] = useState(false);
+  const [currentPageNo, setCurrentPageNo] = useState<number | null>(null);
+  const [diagramPrice, setDiagramPrice] = useState(0);
+  const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
+  const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [partTableFilter, setPartTableFilter] = useState('');
+  const [showAiTopicMenu, setShowAiTopicMenu] = useState(false);
+  const [customAiQuestion, setCustomAiQuestion] = useState('');
+  const [markerOffsets, setMarkerOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const [draggingMarker, setDraggingMarker] = useState<string | null>(null);
+  const dragStart = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
+
+  // In-Diagram Live AI Assistant state (ถาม AI ประจำผังอะไหล่ ตอบสดทันทีในหน้าผัง)
+  const [inDiagramAiOpen, setInDiagramAiOpen] = useState(false);
+  const [inDiagramAiLoading, setInDiagramAiLoading] = useState(false);
+  const [inDiagramAiQuestion, setInDiagramAiQuestion] = useState('');
+  const [inDiagramAiResponse, setInDiagramAiResponse] = useState('');
+  const [inDiagramAiParts, setInDiagramAiParts] = useState<BigGoPart[]>([]);
+  const [copiedResponse, setCopiedResponse] = useState(false);
+
+  // Load models on mount
+  useEffect(() => {
+    let isMounted = true;
+    setModelsLoading(true);
+    ficheGet<{ models: FicheModel[] }>('/api/parts/fiche/models')
+      .then((data) => {
+        if (isMounted) setModels(data.models || []);
+      })
+      .catch(() => {
+        if (isMounted) setError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ได้');
+      })
+      .finally(() => {
+        if (isMounted) setModelsLoading(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Filtered models (รวมรุ่นรถมาตรฐาน OEM + รุ่นรถที่ระบบซิงค์เพิ่มอัตโนมัติ)
+  const combinedModels = useMemo(() => {
+    const baseList = [...models];
+    const existingNames = new Set(baseList.map((m) => m.name.toUpperCase()));
+    customBikeModels.forEach((cm) => {
+      if (!existingNames.has(cm.name.toUpperCase())) {
+        existingNames.add(cm.name.toUpperCase());
+        baseList.unshift({
+          id: `custom-${cm.id}`,
+          name: cm.name,
+        });
+      }
+    });
+    return baseList;
+  }, [models, customBikeModels]);
+
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return combinedModels;
+    return combinedModels.filter((m) => m.name.toLowerCase().includes(q));
+  }, [combinedModels, modelSearch]);
+
+  // When model is selected -> fetch variants
+  const handleSelectModel = async (model: FicheModel) => {
+    setSelectedModel(model);
+    setSelectedVariant(null);
+    setPages([]);
+    setDiagram(null);
+    setError(null);
+
+    // ถ้ารุ่นรถเป็นรุ่นที่เพิ่มอัตโนมัติ ให้ค้นหาเทียบชื่อรุ่นใกล้เคียงในคลัง OEM หรือเปิดบันทึกอาการของรุ่นนี้
+    const matchedOem = models.find(
+      (m) =>
+        m.id === model.id ||
+        m.name.toLowerCase().includes(model.name.toLowerCase()) ||
+        model.name.toLowerCase().includes(m.name.toLowerCase())
+    );
+    const targetModelId = matchedOem ? matchedOem.id : model.id;
+
+    if (String(targetModelId).startsWith('custom-')) {
+      setVariants([]);
+      setError(
+        `รุ่น "${model.name}" ถูกบันทึกเข้าคลังรุ่นรถอัตโนมัติแล้ว สามารถกด "+ ถ่ายภาพบันทึกอาการหน้างาน" สำหรับรุ่นนี้ได้ทันที`
+      );
+      return;
+    }
+
+    setVariantsLoading(true);
+    try {
+      const data = await ficheGet<{ variants: FicheVariant[] }>(
+        `/api/parts/fiche/variants?modelId=${encodeURIComponent(targetModelId)}`
+      );
+      setVariants(data.variants || []);
+      if ((data.variants || []).length === 1) {
+        // Auto select if only 1 variant
+        void handleSelectVariant(data.variants[0]);
+      }
+    } catch {
+      setError(`ไม่พบข้อมูลรุ่นย่อยของ ${model.name}`);
+    } finally {
+      setVariantsLoading(false);
+    }
+  };
+
+  // When variant is selected -> fetch pages/sections
+  const handleSelectVariant = async (variant: FicheVariant) => {
+    setSelectedVariant(variant);
+    setDiagram(null);
+    setError(null);
+    setPagesLoading(true);
+    try {
+      const data = await ficheGet<{ pages: FichePage[] }>(
+        `/api/parts/fiche/pages?productID=${encodeURIComponent(variant.productId)}&brandID=${encodeURIComponent(
+          variant.brandId
+        )}&modelID=${encodeURIComponent(variant.modelId)}&lineNo=${encodeURIComponent(variant.lineNo)}`
+      );
+      setPages(data.pages || []);
+      if ((data.pages || []).length === 0) {
+        setError('ไม่มีภาพผังอะไหล่สำหรับรุ่นนี้');
+      }
+    } catch {
+      setError('ไม่สามารถดึงหน้าผังอะไหล่ได้');
+    } finally {
+      setPagesLoading(false);
+    }
+  };
+
+  // Open specific diagram page
+  const handleOpenPageDiagram = async (pageNo: number) => {
+    if (!selectedVariant) return;
+    setDiagramLoading(true);
+    setError(null);
+    setSelectedMarker(null);
+    setShowAiTopicMenu(false);
+    setImgSize(null);
+    setZoomLevel(1);
+    setCurrentPageNo(pageNo);
+    try {
+      const data = await ficheGet<FicheDiagram>(
+        `/api/parts/fiche/diagram?productID=${encodeURIComponent(
+          selectedVariant.productId
+        )}&brandID=${encodeURIComponent(selectedVariant.brandId)}&modelID=${encodeURIComponent(
+          selectedVariant.modelId
+        )}&pageNo=${pageNo}`
+      );
+      setDiagram(data);
+    } catch {
+      setError(`เปิดผังหน้า ${pageNo} ไม่ได้`);
+    } finally {
+      setDiagramLoading(false);
+    }
+  };
+
+  // Search by part number or name
+  const doSearch = async (q?: string) => {
+    const text = (q ?? query).trim();
+    if (!text) return;
+    setLoading(true);
+    setError(null);
+    setMatches(null);
+    setDiagram(null);
+    try {
+      const data = await ficheGet<{ items: FicheItem[] }>(`/api/parts/fiche/search?q=${encodeURIComponent(text)}`);
+      setResults(data.items || []);
+      if ((data.items || []).length === 0) {
+        setError('ไม่เจอเบอร์พาร์ทนี้ในผังแท้ ลองค้นชื่อภาษาไทยหรือเบอร์อื่นจ้า');
+      }
+    } catch {
+      setError('ค้นผังแท้ไม่ได้ ตรวจเน็ตแล้วลองใหม่จ้า');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openMatches = async (item: FicheItem) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await ficheGet<{ matches: FicheMatch[] }>(
+        `/api/parts/fiche/matches?productID=${encodeURIComponent(item.productId)}&brandID=${encodeURIComponent(
+          item.brandId
+        )}&partNo=${encodeURIComponent(item.partNo)}`
+      );
+      setMatchesFor(item);
+      setMatches(data.matches || []);
+      if ((data.matches || []).length === 0) setError('พาร์ทนี้ไม่มีผังระบุรุ่น (อาจเป็นอะไหล่ทั่วไป)');
+    } catch {
+      setError('หาผังของพาร์ทนี้ไม่ได้');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openDiagramFromMatch = async (m: FicheMatch, price: number) => {
+    setDiagramLoading(true);
+    setError(null);
+    try {
+      const data = await ficheGet<FicheDiagram>(
+        `/api/parts/fiche/diagram?productID=${encodeURIComponent(m.productId)}&brandID=${encodeURIComponent(
+          m.brandId
+        )}&modelID=${encodeURIComponent(m.modelId)}&pageNo=${m.pageNo}`
+      );
+      setDiagram(data);
+      setDiagramPrice(price);
+      setSelectedMarker(null);
+      setImgSize(null);
+      setZoomLevel(1);
+      setCurrentPageNo(m.pageNo);
+    } catch {
+      setError('เปิดผังหน้านี้ไม่ได้');
+    } finally {
+      setDiagramLoading(false);
+    }
+  };
+
+  // Filter pages by category (E = Engine, F = Frame) and search keyword
+  const filteredPages = useMemo(() => {
+    return pages.filter((p) => {
+      const idUpper = p.pageId.toUpperCase();
+      if (sectionFilter === 'E' && !idUpper.startsWith('E')) return false;
+      if (sectionFilter === 'F' && !idUpper.startsWith('F')) return false;
+      if (pageSearch.trim()) {
+        const q = pageSearch.trim().toLowerCase();
+        return p.name.toLowerCase().includes(q) || p.pageId.toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }, [pages, sectionFilter, pageSearch]);
+
+  // Diagram navigation: next / prev
+  const currentIdx = useMemo(() => {
+    if (currentPageNo == null) return -1;
+    return pages.findIndex((p) => p.pageNo === currentPageNo);
+  }, [pages, currentPageNo]);
+
+  const prevPage = currentIdx > 0 ? pages[currentIdx - 1] : null;
+  const nextPage = currentIdx >= 0 && currentIdx < pages.length - 1 ? pages[currentIdx + 1] : null;
+  const selectedPart = diagram && selectedMarker ? diagram.parts.find((p) => p.marker === selectedMarker) : null;
+
+  const markerOffsetsRef = useRef(markerOffsets);
+  markerOffsetsRef.current = markerOffsets;
+
+  const computeAdjustedRegions = useMemo(() => {
+    if (!diagram || !imgSize) return [];
+    const btnW = 14 / imgSize.w;
+    const btnH = 14 / imgSize.h;
+    const items = diagram.regions.map((r) => {
+      const off = markerOffsets[r.marker] || { dx: 0, dy: 0 };
+      const x1 = (r.x1 / imgSize.w) + off.dx;
+      const y1 = (r.y1 / imgSize.h) + off.dy;
+      return { r, x1, y1, x2: x1 + btnW, y2: y1 + btnH, cx: x1 + btnW / 2, cy: y1 + btnH / 2 };
+    });
+    const placed: Array<{ cx: number; cy: number }> = [];
+    const out: Array<{ r: (typeof diagram.regions)[number]; x1: number; y1: number }> = [];
+    const sorted = [...items].sort((a, b) => a.r.marker.localeCompare(b.r.marker, undefined, { numeric: true }));
+    for (const item of sorted) {
+      let { x1, y1, cx, cy } = item;
+      for (let iter = 0; iter < 12; iter++) {
+        const hit = placed.find((p) => Math.abs(p.cx - cx) < btnW * 1.3 && Math.abs(p.cy - cy) < btnH * 1.3);
+        if (!hit) break;
+        const dx = cx - hit.cx;
+        const dy = cy - hit.cy;
+        const dist = Math.hypot(dx, dy) || 1;
+        const pushX = (dx / dist) * btnW * 1.3;
+        const pushY = (dy / dist) * btnH * 1.3;
+        cx = Math.min(Math.max(cx + pushX, btnW / 2), 1 - btnW / 2);
+        cy = Math.min(Math.max(cy + pushY, btnH / 2), 1 - btnH / 2);
+      }
+      x1 = cx - btnW / 2;
+      y1 = cy - btnH / 2;
+      placed.push({ cx, cy });
+      out.push({ r: item.r, x1, y1 });
+    }
+    return out;
+  }, [diagram, imgSize, markerOffsets]);
+
+  const handleMarkerPointerDown = (e: React.PointerEvent, marker: string) => {
+    e.stopPropagation();
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    const off = markerOffsetsRef.current[marker] || { dx: 0, dy: 0 };
+    dragStart.current = { x: e.clientX, y: e.clientY, dx: off.dx, dy: off.dy };
+    setDraggingMarker(marker);
+  };
+
+  const handleMarkerPointerMove = (e: React.PointerEvent, marker: string) => {
+    if (draggingMarker !== marker || !dragStart.current || !imgSize) return;
+    const dx = ((e.clientX - dragStart.current.x) / imgSize.w) * zoomLevel;
+    const dy = ((e.clientY - dragStart.current.y) / imgSize.h) * zoomLevel;
+    setMarkerOffsets((prev) => ({ ...prev, [marker]: { dx: dragStart.current!.dx + dx, dy: dragStart.current!.dy + dy } }));
+  };
+
+  const handleMarkerPointerUp = () => {
+    dragStart.current = null;
+    setDraggingMarker(null);
+  };
+
+  const resetMarkerOffsets = () => setMarkerOffsets({});
+
+  const buildDiagramContext = () => {
+    if (!diagram) return '';
+    const partsList = diagram.parts
+      .map((p) => `  #${p.marker} ${p.name} (${p.partNo})${p.qty > 1 ? ` x${p.qty}` : ''}`)
+      .join('\n');
+    const relatedManuals = fieldCases.filter(
+      (c) =>
+        (c.diagramTitle && diagram.title.toLowerCase().includes(c.diagramTitle.toLowerCase())) ||
+        diagram.parts.some((p) => c.partNo && c.partNo.toLowerCase() === p.partNo.toLowerCase())
+    );
+    const manualText =
+      relatedManuals.length > 0
+        ? `\n[คู่มือจากการปฏิบัติจริงของร้านสำหรับผังนี้]:\n` +
+          relatedManuals
+            .map(
+              (m) =>
+                `- อาการ: ${m.symptomTitle} | สภาพจริง: ${m.visualObservation} | สาเหตุจริง: ${m.realCause} | วิธีแก้จบ: ${m.practicalSolution}${m.antiForgetNote ? ` | กันลืม: ${m.antiForgetNote}` : ''}`
+            )
+            .join('\n')
+        : '';
+
+    return `[บริบทผังอะไหล่: "${diagram.title}"${selectedModel ? ` รุ่น ${selectedModel.name}` : ''}${selectedVariant ? ` ${selectedVariant.name}${selectedVariant.year ? ` ปี ${selectedVariant.year}` : ''}` : ''}]
+รายการชิ้นส่วนทั้งหมดในผังนี้:
+${partsList}${manualText}`;
+  };
+
+  const handleSendToChatWithImage = (prompt: string) => {
+    if (!diagram || !onSendToChat) return;
+    const context = buildDiagramContext();
+    const fullPrompt = `${context}\n\n${prompt}`;
+    onSendToChat(
+      fullPrompt,
+      diagram.imageDataUrl && diagram.imageDataUrl.startsWith('data:image')
+        ? diagram.imageDataUrl
+        : undefined
+    );
+    setShowAiTopicMenu(false);
+  };
+
+  const askInDiagramAi = async (question: string) => {
+    if (!diagram || !question.trim()) return;
+    setInDiagramAiOpen(true);
+    setInDiagramAiLoading(true);
+    setInDiagramAiQuestion(question);
+    setInDiagramAiResponse('');
+    setInDiagramAiParts([]);
+    setCopiedResponse(false);
+    setShowAiTopicMenu(false);
+
+    const context = buildDiagramContext();
+    const selectedPartInfo = selectedPart
+      ? `\n- ชิ้นส่วนที่เลือกเจาะจง: #${selectedPart.marker} ${selectedPart.name} (${selectedPart.partNo}) จำนวน ${selectedPart.qty} ชิ้น`
+      : '';
+    const fullMessage = `${context}${selectedPartInfo}\n\nคำถามจากช่าง: ${question}`;
+
+    try {
+      const res = await aiService.sendMessage({
+        message: fullMessage,
+        image: diagram.imageDataUrl && diagram.imageDataUrl.startsWith('data:image') ? diagram.imageDataUrl : undefined,
+        onChunk: (chunkText) => {
+          setInDiagramAiResponse(chunkText);
+        }
+      });
+      setInDiagramAiResponse(res.fullText);
+      setInDiagramAiParts(res.parts || []);
+    } catch (err: any) {
+      setInDiagramAiResponse(`⚠️ ขออภัยครับลูกพี่ เกิดข้อผิดพลาดในการเชื่อมต่อ AI: ${err?.message || 'โปรดลองใหม่อีกครั้ง'}`);
+    } finally {
+      setInDiagramAiLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto custom-scrollbar p-3 sm:p-4 flex flex-col space-y-3">
+      {/* Mode Bar */}
+      <div className="flex items-center justify-between gap-2 bg-slate-950/70 p-2 rounded-xl border border-slate-800">
+        <div className="flex gap-1.5 flex-1 max-w-sm">
+          <button
+            type="button"
+            onClick={() => {
+              setNavMode('model');
+              setError(null);
+            }}
+            className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+              navMode === 'model'
+                ? 'bg-amber-600 text-white shadow'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Bike className="w-3.5 h-3.5" />
+            <span>เลือกรุ่นรถเพื่อดูผัง</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNavMode('search');
+              setError(null);
+            }}
+            className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+              navMode === 'search'
+                ? 'bg-amber-600 text-white shadow'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>ค้นเบอร์พาร์ท / ชื่อ</span>
+          </button>
+        </div>
+
+        {selectedModel && navMode === 'model' && !diagram && (
+          <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-300">
+            <span className="font-bold text-amber-400">{selectedModel.name}</span>
+            {selectedVariant && (
+              <span className="text-slate-400">
+                • {selectedVariant.name} {selectedVariant.year ? `(${selectedVariant.year})` : ''}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div className="text-xs text-amber-300 bg-amber-950/60 border border-amber-500/40 rounded-xl px-3 py-2 flex items-center gap-2">
+          <span>⚠️</span>
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* ================= DIAGRAM VIEW ================= */}
+      {diagram ? (
+        <div className="space-y-3">
+          {/* Breadcrumb & Top Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+            <div className="flex items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setDiagram(null);
+                  setSelectedMarker(null);
+                  setShowAiTopicMenu(false);
+                }}
+                className="flex items-center gap-1 text-slate-300 hover:text-amber-400 font-bold transition cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>กลับไปหน้ารวมผัง</span>
+              </button>
+              {selectedModel && (
+                <>
+                  <span className="text-slate-600">/</span>
+                  <span className="text-slate-400">{selectedModel.name}</span>
+                </>
+              )}
+              <span className="text-slate-600">/</span>
+              <span className="text-amber-400 font-bold flex items-center gap-1">
+                <MapIcon className="w-3.5 h-3.5" /> {diagram.title}
+              </span>
+            </div>
+
+            {/* Prev / Next Page and Zoom Controls */}
+            <div className="flex items-center gap-1.5">
+              {prevPage && (
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPageDiagram(prevPage.pageNo)}
+                  disabled={diagramLoading}
+                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold rounded-lg flex items-center gap-0.5 cursor-pointer disabled:opacity-50"
+                  title={`หน้าก่อน: ${prevPage.name}`}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">หน้าก่อน</span>
+                </button>
+              )}
+              {nextPage && (
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPageDiagram(nextPage.pageNo)}
+                  disabled={diagramLoading}
+                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold rounded-lg flex items-center gap-0.5 cursor-pointer disabled:opacity-50"
+                  title={`หน้าถัดไป: ${nextPage.name}`}
+                >
+                  <span className="hidden sm:inline">หน้าถัดไป</span>
+                  <ChevronNext className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              <div className="h-4 w-px bg-slate-700 mx-1" />
+
+              <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel((z) => Math.max(z - 0.25, 0.75))}
+                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
+                  title="ย่อ"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-[10px] font-mono px-1 text-slate-300">{Math.round(zoomLevel * 100)}%</span>
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel((z) => Math.min(z + 0.25, 2.5))}
+                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
+                  title="ขยาย"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel(1)}
+                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
+                  title="รีเซ็ตขนาด"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                {Object.keys(markerOffsets).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetMarkerOffsets}
+                    className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
+                    title="รีเซ็ตตำแหน่งหมายเลขทั้งหมด"
+                  >
+                    <span className="text-[10px] font-bold">รีเซ็ตตำแหน่ง</span>
+                  </button>
+                )}
+              </div>
+
+              {onSendToChat && (
+                <button
+                  type="button"
+                  onClick={() => setShowAiTopicMenu((v) => !v)}
+                  className={`px-2.5 py-1 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer border ${
+                    showAiTopicMenu
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md shadow-amber-500/25 ring-2 ring-amber-400/40'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25 hover:border-amber-400/60'
+                  }`}
+                  title="ถามช่าง AI เกี่ยวกับผังนี้"
+                >
+                  <Sparkles className="w-3.5 h-3.5 fill-current text-amber-400" />
+                  <span className="hidden sm:inline">ถามช่าง AI</span>
+                  {selectedMarker && (
+                    <span className="bg-amber-400 text-slate-950 px-1 py-0.2 rounded text-[9px] font-mono font-black">
+                      #{selectedMarker}
+                    </span>
+                  )}
+                  <ChevronDown className={`w-3 h-3 transition-transform ${showAiTopicMenu ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* คู่มือปฏิบัติจริง & กันลืมประจำผังนี้ (ถ่ายภาพบันทึกอาการหน้างาน) */}
+          <DiagramFieldSymptomBar
+            bikeModelName={selectedModel?.name}
+            diagramTitle={diagram.title}
+            selectedPart={selectedPart}
+            cases={fieldCases}
+            onOpenLoggerWithPreset={onOpenLoggerWithPreset}
+            onSwitchToManualTab={onSwitchToManualTab}
+          />
+
+          {/* Interactive Schematic Image with Clickable Pins */}
+          <div className="relative rounded-2xl overflow-auto border border-slate-700 bg-white max-h-[50vh] sm:max-h-[55vh] flex items-center justify-center p-2">
+            {diagramLoading ? (
+              <div className="py-20 flex flex-col items-center justify-center gap-2 text-slate-600">
+                <Loader2 className="w-8 h-8 animate-spin text-amber-500" />
+                <span className="text-xs">กำลังโหลดภาพผังระเบิด...</span>
+              </div>
+            ) : (
+              <div
+                className="relative inline-block transition-transform duration-150"
+                style={{
+                  transform: `scale(${zoomLevel})`,
+                  transformOrigin: 'top center',
+                }}
+              >
+                <img
+                  src={diagram.imageDataUrl}
+                  alt={diagram.title}
+                  className="w-full h-auto block select-none"
+                  onLoad={(e) => {
+                    const img = e.currentTarget;
+                    setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
+                  }}
+                />
+
+                {/* Hotspot dots with collision avoidance + drag to reposition */}
+                {imgSize &&
+                  computeAdjustedRegions.map(({ r, x1, y1 }, idx) => {
+                    const left = x1 * 100;
+                    const top = y1 * 100;
+                    const width = Math.max((14 / imgSize.w) * 100, 2.2);
+                    const height = Math.max((14 / imgSize.h) * 100, 2.2);
+                    const active = selectedMarker === r.marker;
+                    const dragging = draggingMarker === r.marker;
+                    return (
+                      <button
+                        key={`${r.marker}-${idx}`}
+                        type="button"
+                        onClick={() => setSelectedMarker(active ? null : r.marker)}
+                        onPointerDown={(e) => handleMarkerPointerDown(e, r.marker)}
+                        onPointerMove={(e) => handleMarkerPointerMove(e, r.marker)}
+                        onPointerUp={handleMarkerPointerUp}
+                        onPointerCancel={handleMarkerPointerUp}
+                        className={`absolute rounded-full border-2 touch-none select-none transition-colors ${
+                          dragging
+                            ? 'cursor-grabbing z-30'
+                            : 'cursor-grab z-10'
+                        } ${
+                          active
+                            ? 'bg-emerald-500 border-white scale-150 z-20 shadow-lg shadow-emerald-500/60'
+                            : 'bg-red-500/90 border-white/90 hover:bg-red-400 hover:scale-125 shadow-md shadow-black/40'
+                        }`}
+                        style={{
+                          left: `${left}%`,
+                          top: `${top}%`,
+                          width: `${width}%`,
+                          height: `${height}%`,
+                          minWidth: 10,
+                          minHeight: 10,
+                        }}
+                        title={`ชิ้นที่ ${r.marker} • รหัส ${r.partNo} (ลากเพื่อย้ายตำแหน่งได้)`}
+                      />
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {selectedMarker && selectedPart ? (
+                <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 rounded-lg text-amber-300 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  <span>
+                    กำลังเลือกชิ้นที่ <strong className="text-white">#{selectedMarker}</strong>: {selectedPart.name} ({selectedPart.partNo})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMarker(null)}
+                    className="ml-1 text-[10px] text-slate-400 hover:text-white underline cursor-pointer"
+                  >
+                    ยกเลิกเลือก
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                  <span>แตะจุดสีบนไดอะแกรมเพื่อไฮไลต์ชิ้นส่วน ลากจุดเพื่อย้ายตำแหน่งได้ หรือคลิก &quot;+ใส่ในบิล&quot; ที่ตารางด้านล่าง</span>
+                </div>
+              )}
+            </div>
+
+            {/* Ask AI buttons in diagram header */}
+            <div className="flex items-center gap-2">
+              {selectedMarker && selectedPart && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    askInDiagramAi(
+                      `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ชิ้นที่ #${selectedPart.marker} "${selectedPart.name}" (รหัส OEM: ${selectedPart.partNo}, จำนวน ${selectedPart.qty} ชิ้น) จากผัง "${diagram.title}":\n1) ราคาโดยประมาณและเปรียบเทียบแท้ศูนย์ vs อะไหล่เทียบ\n2) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และวิธีตรวจเช็ค\n3) จุดระวังพิเศษตอนถอดประกอบ-ติดตั้ง และแรงขันที่เกี่ยวข้องครับ`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm active:scale-95"
+                  title={`ถาม AI เจาะจงชิ้นที่ #${selectedMarker} (${selectedPart.name})`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                  <span>ถาม AI ชิ้น #{selectedMarker}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowAiTopicMenu((v) => !v)}
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-2 transition cursor-pointer shadow-md active:scale-95 border ${
+                  showAiTopicMenu || inDiagramAiOpen
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-amber-500/30'
+                    : 'bg-gradient-to-r from-amber-500 via-amber-500 to-orange-500 text-slate-950 hover:from-amber-400 hover:to-orange-400 border-amber-400/50 shadow-amber-500/20'
+                }`}
+                title="ถามช่าง AI ประจำผังนี้"
+              >
+                <Sparkles className="w-4 h-4 fill-slate-950 text-slate-950" />
+                <span>ถาม AI ประจำผังนี้</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${showAiTopicMenu ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* ================= DEDICATED IN-DIAGRAM AI BAR & CONTROLS ================= */}
+          <div className="bg-slate-950/70 border border-amber-500/30 rounded-2xl p-3 sm:p-3.5 shadow-lg space-y-2.5">
+            {/* Top row: Status & Active Pin Info */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner">
+                  <Bot className="w-4 h-4 animate-pulse" />
+                </div>
+                <div>
+                  <div className="font-bold text-xs text-white flex items-center gap-1.5">
+                    <span>ถามช่างน้องซิ่ง AI: ผัง {diagram.title}</span>
+                    {selectedModel && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
+                        {selectedModel.name}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    พิมพ์ถามสดได้ทันที AI วิเคราะห์จากภาพผังระเบิด + ข้อมูลคู่มือศูนย์ตรงรุ่น
+                  </div>
+                </div>
+              </div>
+
+              {selectedMarker && selectedPart && (
+                <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-500/30 px-2 py-1 rounded-xl text-xs">
+                  <span className="font-mono font-black text-amber-400">#{selectedPart.marker}</span>
+                  <span className="text-white font-bold truncate max-w-[140px] sm:max-w-xs">{selectedPart.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      askInDiagramAi(
+                        `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ชิ้นที่ #${selectedPart.marker} "${selectedPart.name}" (รหัส OEM: ${selectedPart.partNo}, จำนวน ${selectedPart.qty} ชิ้น) ในผัง "${diagram.title}":\n1) ราคาโดยประมาณและเปรียบเทียบแท้ศูนย์ vs อะไหล่เทียบ\n2) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และวิธีตรวจเช็ค\n3) จุดระวังพิเศษตอนถอดประกอบ-ติดตั้ง และแรงขันที่เกี่ยวข้องครับ`
+                      )
+                    }
+                    className="ml-1 px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[10px] transition cursor-pointer"
+                  >
+                    ถามชิ้นนี้
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Custom Question Input Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!customAiQuestion.trim()) return;
+                const selectedPartInfo = selectedPart
+                  ? ` (เจาะจงชิ้นที่ #${selectedPart.marker} ${selectedPart.name})`
+                  : '';
+                askInDiagramAi(`${customAiQuestion.trim()}${selectedPartInfo}`);
+                setCustomAiQuestion('');
+              }}
+              className="flex items-center gap-2"
+            >
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={customAiQuestion}
+                  onChange={(e) => setCustomAiQuestion(e.target.value)}
+                  placeholder={`พิมพ์คำถามเกี่ยวกับผัง "${diagram.title}" เช่น อาการเสีย, สเปกแรงขัน, ลำดับการรื้อประกอบ...`}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-3 pr-8 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                />
+                {customAiQuestion && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomAiQuestion('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={!customAiQuestion.trim() || inDiagramAiLoading}
+                className="px-3.5 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-40 text-slate-950 font-black text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-md shadow-amber-500/20 active:scale-95"
+                title="ถามสดและแสดงคำตอบทันทีในหน้าผังนี้"
+              >
+                {inDiagramAiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 fill-current" />}
+                <span>ถาม AI</span>
+              </button>
+              {onSendToChat && (
+                <button
+                  type="button"
+                  disabled={!customAiQuestion.trim()}
+                  onClick={() => {
+                    if (!customAiQuestion.trim()) return;
+                    const context = buildDiagramContext();
+                    const selectedPartInfo = selectedPart
+                      ? ` | ชิ้นส่วนที่เลือก: #${selectedPart.marker} ${selectedPart.name} (${selectedPart.partNo})`
+                      : '';
+                    const prompt = `${context}${selectedPartInfo}\n\nคำถาม: ${customAiQuestion.trim()}`;
+                    handleSendToChatWithImage(prompt);
+                    setCustomAiQuestion('');
+                  }}
+                  className="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-amber-300 font-bold text-xs rounded-xl flex items-center gap-1 transition cursor-pointer shrink-0 border border-slate-700"
+                  title="ส่งคำถามนี้ไปยังห้องแชทหลัก"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">เข้าแชทหลัก</span>
+                </button>
+              )}
+            </form>
+
+            {/* Contextual Suggestion Chips (Intelligently matched to diagram category - No overlapping / No misplaced valve/torque cards!) */}
+            {(() => {
+              const contextualTopics = getContextualAiTopics(diagram.title, selectedModel?.name || 'รุ่นนี้', selectedPart?.name);
+              return (
+                <div className="space-y-1.5 pt-1 border-t border-slate-800/60">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span className="font-bold flex items-center gap-1 text-amber-400/90">
+                      <Sparkles className="w-3 h-3" />
+                      คำถามด่วนตรงกับหมวดผังนี้:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAiTopicMenu((v) => !v)}
+                      className="text-slate-400 hover:text-white transition flex items-center gap-1 cursor-pointer font-medium"
+                    >
+                      <span>{showAiTopicMenu ? 'ซ่อนการ์ดคำถาม' : 'ดูการ์ดคำถามทั้งหมด'}</span>
+                      <ChevronDown className={`w-3 h-3 transition-transform ${showAiTopicMenu ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+
+                  {/* Horizontal Quick Pill Row (Always Compact & Non-overlapping) */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-1">
+                    {contextualTopics.map((topic) => (
+                      <button
+                        key={topic.id}
+                        type="button"
+                        onClick={() => askInDiagramAi(topic.prompt)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/50 text-[11px] font-medium text-slate-300 hover:text-amber-300 transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 shrink-0"
+                        title={topic.subtitle}
+                      >
+                        <span>{topic.emoji}</span>
+                        <span>{topic.title}</span>
+                        {topic.badge && (
+                          <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-mono font-bold">
+                            {topic.badge}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Expanded Topic Cards Grid (Only when user explicitly expands, and cleanly structured) */}
+                  {showAiTopicMenu && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 animate-in fade-in slide-in-from-top-1 duration-150">
+                      {contextualTopics.map((topic) => (
+                        <button
+                          key={topic.id}
+                          type="button"
+                          onClick={() => {
+                            askInDiagramAi(topic.prompt);
+                            setShowAiTopicMenu(false);
+                          }}
+                          className="p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/50 text-left transition cursor-pointer group flex items-start gap-2.5"
+                        >
+                          <span className="text-base group-hover:scale-110 transition-transform shrink-0 mt-0.5">{topic.emoji}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-xs text-white group-hover:text-amber-400 transition-colors flex items-center gap-1.5">
+                              <span className="truncate">{topic.title}</span>
+                              {topic.badge && (
+                                <span className="text-[9px] px-1 rounded bg-amber-500/20 text-amber-300 font-mono shrink-0">
+                                  {topic.badge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">
+                              {topic.subtitle}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* ================= IN-DIAGRAM LIVE AI RESPONSE PANEL ================= */}
+          {inDiagramAiOpen && (
+            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
+              {/* Header */}
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner shrink-0">
+                    <Bot className="w-4 h-4 animate-pulse" />
+                  </div>
+                  <div>
+                    <div className="font-black text-xs sm:text-sm text-white flex items-center gap-2 flex-wrap">
+                      <span>คำตอบจากช่างน้องซิ่ง AI (ผัง {diagram.title})</span>
+                      {inDiagramAiLoading && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] text-amber-300 font-mono animate-pulse flex items-center gap-1">
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" /> กำลังประมวลผล...
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">
+                      คำถาม: <span className="text-amber-300 font-medium font-sans">"{inDiagramAiQuestion}"</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!inDiagramAiResponse) return;
+                      navigator.clipboard.writeText(inDiagramAiResponse);
+                      setCopiedResponse(true);
+                      setTimeout(() => setCopiedResponse(false), 2000);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold flex items-center gap-1 transition cursor-pointer border border-slate-700"
+                    title="คัดลอกคำตอบ"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedResponse ? 'คัดลอกแล้ว!' : 'คัดลอก'}</span>
+                  </button>
+
+                  {onSendToChat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const context = buildDiagramContext();
+                        const fullPrompt = `${context}\n\nคำถาม: ${inDiagramAiQuestion}\n\n(คำตอบที่วิเคราะห์ไว้เบื้องต้น:\n${inDiagramAiResponse})`;
+                        handleSendToChatWithImage(fullPrompt);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                      title="เปิดเพื่อคุยต่อในห้องแชทหลัก"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">คุยต่อในแชท</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setInDiagramAiOpen(false)}
+                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer ml-1"
+                    title="ปิดหน้าต่างคำตอบ AI"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Response Body */}
+              <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 max-h-72 overflow-y-auto custom-scrollbar text-xs leading-relaxed text-slate-200 whitespace-pre-line font-sans">
+                {inDiagramAiResponse || (
+                  <div className="py-6 flex flex-col items-center justify-center gap-2 text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-amber-500" />
+                    <span>ช่างน้องซิ่งกำลังดึงสเปกและข้อมูลคู่มือมาวิเคราะห์ให้ครับ...</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Recommended Parts with Direct Add to Invoice */}
+              {inDiagramAiParts && inDiagramAiParts.length > 0 && (
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                  <div className="text-[11px] font-bold text-amber-400 flex items-center gap-1.5">
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>อะไหล่ที่ AI แนะนำสำหรับงานนี้ (กดดึงลงบิลได้ทันที):</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {inDiagramAiParts.slice(0, 4).map((p, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs">
+                        <div className="min-w-0 pr-2">
+                          <div className="font-bold text-white truncate">{p.name}</div>
+                          <div className="text-[10px] text-emerald-400 font-mono font-bold">฿{p.price.toLocaleString()}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onSelectPartForInvoice(p.name, p.price)}
+                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] flex items-center gap-1 transition cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>ใส่ในบิล</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Parts List of Current Diagram */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-bold text-xs text-white flex items-center gap-2">
+                <span>รายการอะไหล่ในผังนี้</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                  {diagram.parts.length} รายการ
+                </span>
+                {selectedMarker && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    เลือกชิ้นหมายเลข {selectedMarker}
+                  </span>
+                )}
+              </div>
+              <div className="w-48">
+                <input
+                  type="text"
+                  placeholder="กรองชื่อ / เบอร์พาร์ท..."
+                  value={partTableFilter}
+                  onChange={(e) => setPartTableFilter(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+              {diagram.parts
+                .filter((p) => {
+                  if (selectedMarker && p.marker !== selectedMarker) return false;
+                  if (partTableFilter.trim()) {
+                    const q = partTableFilter.toLowerCase();
+                    return p.name.toLowerCase().includes(q) || p.partNo.toLowerCase().includes(q);
+                  }
+                  return true;
+                })
+                .map((p) => {
+                  const active = selectedMarker === p.marker;
+                  return (
+                    <div
+                      key={`${p.marker}-${p.partNo}`}
+                      className={`p-2 rounded-xl border text-xs flex items-center justify-between gap-2 transition ${
+                        active
+                          ? 'bg-amber-950/60 border-amber-500 shadow-md shadow-amber-500/10'
+                          : 'bg-slate-900/60 border-slate-800/80 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span
+                          className={`inline-flex items-center justify-center font-mono font-black rounded-lg px-2 py-1 text-[11px] shrink-0 ${
+                            active
+                              ? 'bg-amber-500 text-slate-950 shadow'
+                              : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                          }`}
+                        >
+                          #{p.marker}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">{p.name}</div>
+                          <div className="text-[11px] font-mono text-slate-400 flex items-center gap-2 mt-0.5">
+                            <span className="text-amber-300 font-semibold">{p.partNo}</span>
+                            {p.qty > 1 && (
+                              <span className="bg-slate-800 px-1 rounded text-slate-300">ใช้ {p.qty} ชิ้น</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenLoggerWithPreset({
+                              bikeModel: selectedModel?.name || '',
+                              diagramTitle: diagram.title,
+                              partName: p.name,
+                              partNo: p.partNo,
+                              marker: p.marker,
+                            })
+                          }
+                          className="px-2 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                          title="ถ่ายภาพบันทึกอาการเสียและสาเหตุจริงของอะไหล่ชิ้นนี้ (คู่มือปฏิบัติจริง & กันลืม)"
+                        >
+                          <Camera className="w-3 h-3" />
+                          <span className="hidden sm:inline">บันทึกอาการ</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMarker(p.marker);
+                            askInDiagramAi(
+                              `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ "${p.name}" (รหัส OEM: ${p.partNo}, หมายเลข #${p.marker} ในผัง ${diagram.title}):\n1) ราคาโดยประมาณและเปรียบเทียบแท้ศูนย์ vs เทียบตรงรุ่น\n2) ข้อควรระวังพิเศษในการถอด-ประกอบและติดตั้ง\n3) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และสาเหตุหลักที่ทำให้พังครับ`
+                            );
+                          }}
+                          className="p-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 rounded-lg transition cursor-pointer border border-amber-500/30 shadow-xs"
+                          title={`ถาม AI เจาะจงชิ้นนี้ (${p.name}) ทันทีในผัง`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5 fill-current" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const priceToUse = diagramPrice > 0 ? diagramPrice : 0;
+                            onSelectPartForInvoice(`${p.name} (${p.partNo})`, priceToUse);
+                          }}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5" />
+                          <span>+ ใส่ในบิล</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      ) : navMode === 'model' ? (
+        /* ================= MODEL BROWSER MODE ================= */
+        <div className="space-y-4">
+          {/* Step 1: Model Selection */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-white">
+                <Bike className="w-4 h-4 text-amber-400" />
+                <span>ขั้นตอนที่ 1: เลือกรุ่นรถจักรยานยนต์</span>
+              </div>
+              <div className="w-full sm:w-56">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="พิมพ์ค้นชื่อรุ่นรถ..."
+                    value={modelSearch}
+                    onChange={(e) => setModelSearch(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Popular Shortcut Chips + Auto-Synced Custom Bike Models */}
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mr-1">
+                  รุ่นยอดนิยม & รุ่นที่ซิงค์อัตโนมัติ:
+                </span>
+                {Array.from(
+                  new Set([
+                    ...POPULAR_THAI_BIKES,
+                    ...customBikeModels.map((cm) => cm.name),
+                  ])
+                ).map((bikeName) => {
+                  const matched = combinedModels.find(
+                    (m) => m.name.toLowerCase() === bikeName.toLowerCase()
+                  );
+                  const active = selectedModel && selectedModel.name.toLowerCase() === bikeName.toLowerCase();
+                  const isCustom = !POPULAR_THAI_BIKES.some(
+                    (p) => p.toLowerCase() === bikeName.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={bikeName}
+                      type="button"
+                      onClick={() => {
+                        if (matched) void handleSelectModel(matched);
+                        else setModelSearch(bikeName);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        active
+                          ? 'bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/20'
+                          : isCustom
+                            ? 'bg-cyan-950/70 border border-cyan-500/40 text-cyan-200 hover:border-cyan-400'
+                            : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-amber-500/60 hover:text-white'
+                      }`}
+                    >
+                      {isCustom ? `⚡ ${bikeName}` : bikeName}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* ช่องเพิ่มรุ่นรถอัตโนมัติ & Push ซิงค์ไม่วนลูป */}
+              <div className="flex flex-wrap items-center gap-2 bg-slate-900/80 border border-slate-800 rounded-xl p-2">
+                <Bike className="w-3.5 h-3.5 text-cyan-400 shrink-0 ml-1" />
+                <input
+                  type="text"
+                  value={newBikeInput}
+                  onChange={(e) => setNewBikeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newBikeInput.trim()) {
+                      e.preventDefault();
+                      onRegisterBikeModel?.(newBikeInput.trim(), 'manual');
+                      setNewBikeInput('');
+                    }
+                  }}
+                  placeholder="พิมพ์เพิ่มรุ่นรถใหม่ (เช่น Yamaha Grand Filano, GPX Drone, Vespa Sprint) ระบบจำและ Push ซิงค์อัตโนมัติ..."
+                  className="flex-1 min-w-[200px] bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newBikeInput.trim()) return;
+                    onRegisterBikeModel?.(newBikeInput.trim(), 'manual');
+                    setNewBikeInput('');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>เพิ่มรุ่นรถ & Push ซิงค์</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Models Dropdown / Select List */}
+            {modelsLoading ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+                <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
+                <span>กำลังโหลดรายชื่อรุ่นรถทั้งหมด...</span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 max-h-40 overflow-y-auto custom-scrollbar p-1">
+                {filteredModels.map((m) => {
+                  const active = selectedModel?.id === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => void handleSelectModel(m)}
+                      className={`p-2 rounded-xl text-left text-xs font-bold transition cursor-pointer truncate border ${
+                        active
+                          ? 'bg-amber-600 text-white border-amber-500 shadow-md'
+                          : 'bg-slate-900/60 text-slate-300 border-slate-800/80 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Step 2: Variant / Year Selection */}
+          {selectedModel && (
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-2.5 animate-fadeIn">
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-xs sm:text-sm text-white flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-black">
+                    2
+                  </span>
+                  <span>เลือกรุ่นย่อย / ปี ของ {selectedModel.name}</span>
+                </div>
+                {variantsLoading && <Loader2 className="w-4 h-4 animate-spin text-amber-500" />}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {variants.map((v) => {
+                  const active = selectedVariant?.lineNo === v.lineNo && selectedVariant?.modelId === v.modelId;
+                  return (
+                    <button
+                      key={`${v.modelId}-${v.lineNo}`}
+                      type="button"
+                      onClick={() => void handleSelectVariant(v)}
+                      className={`p-2.5 rounded-xl border text-left text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+                        active
+                          ? 'bg-amber-600 text-white border-amber-500 shadow-md'
+                          : 'bg-slate-900 border-slate-800 text-slate-200 hover:border-amber-500/50'
+                      }`}
+                    >
+                      <span>{v.name}</span>
+                      {v.year && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/30 text-amber-300 font-mono">
+                          ปี {v.year}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: Sections & Pages Grid */}
+          {selectedVariant && (
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3 animate-fadeIn">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-black">
+                    3
+                  </span>
+                  <div>
+                    <h4 className="font-bold text-xs sm:text-sm text-white">เลือกหมวดผังระเบิดชิ้นส่วน</h4>
+                    <p className="text-[11px] text-slate-400">พบทั้งหมด {pages.length} ผัง</p>
+                  </div>
+                </div>
+
+                {/* Category filters */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSectionFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      sectionFilter === 'ALL'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    ทั้งหมด ({pages.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSectionFilter('E')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      sectionFilter === 'E'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🔧 เครื่องยนต์ (E)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSectionFilter('F')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      sectionFilter === 'F'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🛵 โครงรถ & ระบบไฟ (F)
+                  </button>
+                </div>
+              </div>
+
+              {/* Search within pages */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="ค้นชื่อหน้าผัง เช่น ฝาสูบ, เพลาลูกเบี้ยว, คลัตช์, เรือนลิ้นเร่ง, โครงตัวถัง, ไฟหน้า..."
+                  value={pageSearch}
+                  onChange={(e) => setPageSearch(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              {pagesLoading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                  <Loader2 className="w-6 h-6 animate-spin text-amber-500" />
+                  <span>กำลังดึงรายการผังระเบิดทั้งหมด...</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[46vh] overflow-y-auto custom-scrollbar p-1">
+                  {filteredPages.map((page) => (
+                    <button
+                      key={`${page.pageNo}-${page.pageId}`}
+                      type="button"
+                      onClick={() => void handleOpenPageDiagram(page.pageNo)}
+                      className="bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 rounded-xl p-2.5 text-left transition cursor-pointer group flex flex-col justify-between space-y-2 hover:shadow-lg hover:shadow-amber-500/10"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="aspect-video w-full rounded-lg overflow-hidden bg-white/95 border border-slate-800 flex items-center justify-center p-1 group-hover:scale-[1.02] transition">
+                          {page.thumb ? (
+                            <img
+                              src={page.thumb}
+                              alt={page.name}
+                              className="w-full h-full object-contain"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <MapIcon className="w-6 h-6 text-slate-400" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                            {page.pageId}
+                          </span>
+                          <span className="text-[10px] text-slate-500">หน้า {page.pageNo}</span>
+                        </div>
+                        <h5 className="font-bold text-xs text-white group-hover:text-amber-400 transition line-clamp-2 leading-tight">
+                          {page.name}
+                        </h5>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-bold text-amber-400">
+                        <span>เปิดผังระเบิด</span>
+                        <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition" />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* ================= SEARCH BY PART NUMBER MODE ================= */
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void doSearch()}
+                placeholder="ค้นเบอร์พาร์ทแท้ เช่น 06455-KWB-601 หรือชื่อชิ้นส่วน..."
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void doSearch()}
+              disabled={loading}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'ค้นผังแท้'}
+            </button>
+          </div>
+
+          {/* Matches List when user clicked "ดูผังระเบิด" from part search */}
+          {matches ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMatches(null);
+                  setMatchesFor(null);
+                }}
+                className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> กลับไปผลค้นหา
+              </button>
+              <div className="text-xs text-slate-300">
+                <span className="font-bold text-white">{matchesFor?.name}</span>{' '}
+                <span className="font-mono text-amber-300">{matchesFor?.partNo}</span>
+                {matchesFor && matchesFor.price > 0 && (
+                  <span className="ml-2 font-mono font-bold text-emerald-400">฿{matchesFor.price}</span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-400">พบในผังทั้งหมด {matches.length} รุ่น/หน้า:</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto custom-scrollbar">
+                {matches.map((m, idx) => (
+                  <button
+                    key={`${m.modelId}-${m.pageNo}-${idx}`}
+                    type="button"
+                    onClick={() => void openDiagramFromMatch(m, matchesFor?.price || 0)}
+                    className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-amber-500/50 text-left transition cursor-pointer"
+                  >
+                    <div className="text-xs font-bold text-white">
+                      {m.modelName} {m.year && <span className="text-slate-400">({m.year})</span>}
+                    </div>
+                    <div className="text-[11px] text-amber-400 mt-0.5">
+                      หน้า {m.pageNo} • {m.pageName || m.pageId}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            /* Part search results list */
+            <div className="space-y-2">
+              {results.length === 0 && !loading && (
+                <div className="text-center py-10 text-slate-500 text-xs space-y-2">
+                  <Wrench className="w-8 h-8 mx-auto text-slate-600" />
+                  <p>ค้นเบอร์พาร์ทแท้ (เช่น 06455-KWB-601) เพื่อดูราคาศูนย์และเปิดดูผังระเบิดที่ใช้พาร์ทนี้</p>
+                </div>
+              )}
+              {results.map((item) => (
+                <div
+                  key={`${item.partNo}-${item.productId}`}
+                  className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white">{item.name}</div>
+                      <div className="font-mono text-[11px] text-amber-300 mt-0.5">{item.partNo}</div>
+                    </div>
+                    {item.price > 0 && (
+                      <div className="text-right shrink-0">
+                        <div className="font-mono font-extrabold text-emerald-400">฿{item.price}</div>
+                        {item.retailPrice > item.price && (
+                          <div className="text-[10px] text-slate-500 line-through font-mono">฿{item.retailPrice}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelectPartForInvoice(`${item.name} (${item.partNo})`, item.price > 0 ? item.price : 0)
+                      }
+                      className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center justify-center gap-1 transition cursor-pointer"
+                    >
+                      <ShoppingBag className="w-3 h-3" />
+                      <span>ใส่ในบิล{item.price > 0 ? ` ฿${item.price}` : ''}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openMatches(item)}
+                      className="flex-1 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold rounded-lg flex items-center justify-center gap-1 transition cursor-pointer"
+                    >
+                      <MapIcon className="w-3 h-3" />
+                      <span>เปิดดูผังระเบิด</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

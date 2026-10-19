@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper: Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper: Check if user is the owner or admin
+    function isOwner() {
+      return isAuthenticated() && request.auth.token.email == 'sirisakkhacha@gmail.com';
+    }
+
+    // Helper: Check if user has valid motorboy domain or is owner
+    function isAuthorizedUser() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'sirisakkhacha@gmail.com' ||
+        request.auth.token.email.matches('.*@boyparts\\.garage')
+      );
+    }
+
+    match /customers/{customerId} {
+      allow read: if isAuthorizedUser();
+      allow create: if isAuthorizedUser();
+      allow update: if isAuthorizedUser();
+      allow delete: if isOwner();
+    }
+    match /repair_history/{repairId} {
+      allow read: if isAuthorizedUser();
+      allow create: if isAuthorizedUser();
+      allow update: if isAuthorizedUser();
+      allow delete: if isOwner();
+    }
+    match /inventory/{itemId} {
+      allow read: if isAuthorizedUser();
+      allow create: if isAuthorizedUser();
+      allow update: if isAuthorizedUser();
+      allow delete: if isOwner();
+    }
+    // Default deny all other collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

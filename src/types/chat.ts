@@ -1,0 +1,74 @@
+import React from 'react';
+
+export interface BigGoPart {
+  id: string;
+  name: string;
+  partNo?: string;
+  compatibleModels: string[];
+  price: number | null;
+  originalPrice?: number | null;
+  merchant: string;
+  rating?: number;
+  imageUrl?: string;
+  affiliateUrl: string;
+  inStock: boolean;
+  tags?: string[];
+  category?: string;
+  repairSteps?: string;
+  symptoms?: string;
+  realCause?: string;
+  solution?: string;
+  symptomImageUrl?: string;
+  cloudStatus?: 'pending' | 'synced' | 'error';
+}
+
+export type AIProvider = 'gemini' | 'poolside' | 'public';
+export type DialectMode = 'auto' | 'isan' | 'central';
+
+export type GarageActionType =
+  | 'create_job'
+  | 'create_invoice'
+  | 'update_stock'
+  | 'add_customer'
+  | 'update_job_status'
+  | 'schedule_calendar'
+  | 'sync_store'
+  | 'open_tool'
+  | 'scan_low_stock';
+
+export interface GarageAction {
+  id: string;
+  type: GarageActionType;
+  title: string;
+  status: 'pending_confirmation' | 'executed' | 'cancelled';
+  summary?: string;
+  data: any;
+  timestamp: string;
+}
+
+export interface AIConfig {
+  provider: AIProvider;
+  poolsideApiKey: string;
+  geminiApiKey?: string;
+  dialect?: DialectMode;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string | React.ReactNode;
+  image?: string;
+  audio?: string;
+  timestamp: string;
+  parts?: BigGoPart[];
+  provider?: AIProvider;
+  action?: GarageAction;
+  learnedMemory?: {
+    id: string;
+    title: string;
+    content: string;
+    category?: string;
+    source?: string;
+  };
+}
+

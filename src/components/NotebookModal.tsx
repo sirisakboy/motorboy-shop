@@ -1,0 +1,439 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  X,
+  Mic,
+  Square,
+  Trash2,
+  Send,
+  Pencil,
+  Check,
+  Plus,
+  Play,
+  NotebookPen,
+  Loader2,
+} from 'lucide-react';
+import {
+  startVoiceNoteRecording,
+  transcribeVoiceNote,
+  containsStopPhrase,
+  stripStopPhrase,
+  suggestCategory,
+  loadNotes,
+  saveNotes,
+  NOTE_CATEGORY_LABEL,
+  type VoiceNote,
+  type NoteCategory,
+  type RecordingController,
+} from '../services/voiceNoteService';
+
+interface NotebookModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  /** เปิดมาแล้วอัดเลย (เมื่อสั่ง "จดงาน" ด้วยเสียง/ปุ่มลัด) */
+  autoRecord?: boolean;
+  /** ป้ายเคสปัจจุบัน เช่น "Wave110i • คุณสมชาย" */
+  caseLabel?: string;
+  onSendToChat: (prompt: string) => void;
+  /** ส่งชื่ออะไหล่จากโน้ตลงเคสงานซ่อม */
+  onAddPartToJob?: (name: string) => void;
+}
+
+const CATEGORIES: NoteCategory[] = ['general', 'broken-tool', 'need-tool', 'parts'];
+
+function formatElapsed(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export const NotebookModal: React.FC<NotebookModalProps> = ({
+  isOpen,
+  onClose,
+  autoRecord = false,
+  caseLabel = '',
+  onSendToChat,
+  onAddPartToJob,
+}) => {
+  const [notes, setNotes] = useState<VoiceNote[]>(() => loadNotes());
+  const [isRecording, setIsRecording] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [interim, setInterim] = useState('');
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recError, setRecError] = useState<string | null>(null);
+  const [manualText, setManualText] = useState('');
+  const [manualCategory, setManualCategory] = useState<NoteCategory>('general');
+  const [filter, setFilter] = useState<'all' | NoteCategory>('all');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [providerStatus, setProviderStatus] = useState<string>('');
+
+  const controllerRef = useRef<RecordingController | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoStartedRef = useRef(false);
+
+  useEffect(() => {
+    saveNotes(notes);
+  }, [notes]);
+
+  // เปิดสมุด -> เช็คสถานะตัวถอดเสียง (Gemini หลัก / Qwen สำรอง) จากเซิร์ฟเวอร์
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/voice-note/status')
+      .then((r) => r.json())
+      .then((s) => {
+        if (s?.geminiReady && s?.qwenBackup) setProviderStatus('ถอดเสียง: Gemini หลัก • สำรอง Qwen พร้อม');
+        else if (s?.geminiReady) setProviderStatus('ถอดเสียง: Gemini หลัก • สำรอง Qwen ยังไม่ตั้งคีย์');
+        else if (s?.qwenBackup) setProviderStatus('ถอดเสียง: Qwen สำรองพร้อม (Gemini ยังไม่มีคีย์)');
+        else setProviderStatus('ถอดเสียง: ใช้ในเครื่อง (ยังไม่ตั้งคีย์เซิร์ฟเวอร์)');
+      })
+      .catch(() => setProviderStatus(''));
+  }, [isOpen]);
+
+  // ปิดหน้าต่างกลางคัน -> ยกเลิกการอัด (ไม่บันทึกขยะ)
+  useEffect(() => {
+    if (!isOpen && controllerRef.current) {      try {
+        controllerRef.current.cancel();
+      } catch {
+        // ignore
+      }
+      controllerRef.current = null;
+      setIsRecording(false);
+      setInterim('');
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    }
+    if (isOpen && !autoRecord) autoStartedRef.current = false;
+    if (!isOpen) autoStartedRef.current = false;
+  }, [isOpen, autoRecord]);
+
+  const stopTimer = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  const addNote = (text: string, source: VoiceNote['source'], audioUrl?: string) => {
+    const clean = source === 'voice-browser' ? stripStopPhrase(text) : text;
+    if (!clean.trim()) return;
+    const note: VoiceNote = {
+      id: `note-${Date.now()}`,
+      text: clean.trim(),
+      category: suggestCategory(clean),
+      caseLabel: caseLabel || undefined,
+      createdAt: new Date().toISOString(),
+      source,
+      audioUrl,
+    };
+    setNotes((prev) => [note, ...prev]);
+  };
+
+  const finishRecording = async () => {
+    const controller = controllerRef.current;
+    controllerRef.current = null;
+    stopTimer();
+    setIsRecording(false);
+    if (!controller) {
+      setInterim('');
+      return;
+    }
+    const interimSnapshot = interim;
+    setInterim('');
+    setIsTranscribing(true);
+    setRecError(null);
+    try {
+      const { blob, mimeType } = await controller.stop();
+      const audioUrl = URL.createObjectURL(blob);
+      try {
+        const { text } = await transcribeVoiceNote(blob, mimeType, 'auto');
+        addNote(text, 'voice-server', audioUrl);
+      } catch (err: any) {
+        // เซิร์ฟเวอร์ล้ม -> ใช้ข้อความ interim จากเบราว์เซอร์แทน (ฟรี)
+        const fallback = stripStopPhrase(interimSnapshot);
+        if (fallback) {
+          addNote(fallback, 'voice-browser', audioUrl);
+          setRecError('เซิร์ฟเวอร์ถอดเสียงไม่ได้ — ใช้ข้อความจากเครื่องแทน (อาจไม่เป๊ะ)');
+        } else {
+          URL.revokeObjectURL(audioUrl);
+          setRecError(err?.message || 'ถอดเสียงไม่ได้ ลองพูดใหม่นะจ๊ะ');
+        }
+      }
+    } catch {
+      setRecError('อัดเสียงไม่สำเร็จ ลองใหม่นะจ๊ะ');
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const startRecording = async () => {
+    if (isRecording || isTranscribing) return;
+    setRecError(null);
+    setInterim('');
+    setElapsed(0);
+    try {
+      const controller = await startVoiceNoteRecording({
+        onInterimText: (text) => setInterim(text),
+        onStopPhrase: () => {
+          // พูด "หุบปากค่ะ" -> หยุด+ถอดเสียงอัตโนมัติ
+          void finishRecording();
+        },
+        onError: (msg) => setRecError(msg),
+      });
+      controllerRef.current = controller;
+      setIsRecording(true);
+      timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000);
+    } catch (err: any) {
+      setRecError(err?.message || 'เปิดไมค์ไม่ได้ ตรวจสิทธิ์ไมโครโฟนจ้า');
+    }
+  };
+
+  // สั่ง "จดงาน" มา -> เปิดปุ๊บอัดปั๊บ (รอบเดียวต่อการเปิด)
+  useEffect(() => {
+    if (isOpen && autoRecord && !autoStartedRef.current && !isRecording && !isTranscribing) {
+      autoStartedRef.current = true;
+      void startRecording();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, autoRecord]);
+
+  const handleAddManual = () => {
+    if (!manualText.trim()) return;
+    const note: VoiceNote = {
+      id: `note-${Date.now()}`,
+      text: manualText.trim(),
+      category: manualCategory,
+      caseLabel: caseLabel || undefined,
+      createdAt: new Date().toISOString(),
+      source: 'typed',
+    };
+    setNotes((prev) => [note, ...prev]);
+    setManualText('');
+  };
+
+  const handleSaveEdit = (id: string) => {
+    if (!editingText.trim()) return;
+    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, text: editingText.trim() } : n)));
+    setEditingId(null);
+    setEditingText('');
+  };
+
+  const filtered = filter === 'all' ? notes : notes.filter((n) => n.category === filter);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="p-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              <NotebookPen className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm text-white">สมุดโน๊ตช่าง {caseLabel ? <span className="text-amber-300">• {caseLabel}</span> : null}</h3>
+              <p className="text-[11px] text-slate-400">จดด้วยเสียง ไม่ต้องวางเครื่องมือ{providerStatus ? ` • ${providerStatus}` : ''}</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Record bar — ปุ่มเดียว toggle ไม่ต้องกดค้าง */}
+        <div className="p-3.5 border-b border-slate-800 bg-slate-950/60 space-y-2">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={isRecording ? () => void finishRecording() : () => void startRecording()}
+              disabled={isTranscribing}
+              className={`w-16 h-16 rounded-full border-4 flex items-center justify-center transition shadow-xl cursor-pointer shrink-0 disabled:opacity-50 ${
+                isRecording
+                  ? 'bg-red-500/20 border-red-400 text-red-300 animate-pulse ring-8 ring-red-500/10'
+                  : 'bg-slate-800 border-slate-700 text-slate-200 hover:border-red-500/60 hover:text-white'
+              }`}
+              title={isRecording ? 'สิ้นสุดการบันทึก' : 'เริ่มจดงานด้วยเสียง'}
+            >
+              {isRecording ? <Square className="w-7 h-7" /> : <Mic className="w-7 h-7" />}
+            </button>
+            <div className="flex-1 min-w-0">
+              {isRecording ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
+                    <span className="text-sm font-bold text-white font-mono">{formatElapsed(elapsed)}</span>
+                    <span className="text-[11px] text-slate-400">กำลังจด... พูดว่า <b className="text-amber-300">"หุบปากค่ะ"</b> เพื่อหยุด</span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1 truncate">{interim || '...'}</p>
+                </>
+              ) : isTranscribing ? (
+                <div className="flex items-center gap-2 text-xs text-sky-300">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>กำลังถอดเสียงเป็นข้อความ...</span>
+                </div>
+              ) : (
+                <>
+                  <div className="text-sm font-bold text-white">แตะไมค์เพื่อจดงาน (ไม่ต้องกดค้าง)</div>
+                  <p className="text-[11px] text-slate-400">แตะอีกทีเพื่อสิ้นสุดการบันทึก • หรือพูด "หุบปากค่ะ"</p>
+                </>
+              )}
+            </div>
+          </div>
+          {recError && <div className="text-[11px] text-amber-300 bg-amber-950/50 border border-amber-500/30 rounded-lg px-2.5 py-1.5">{recError}</div>}
+
+          {/* พิมพ์เอง */}
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={manualText}
+              onChange={(e) => setManualText(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAddManual()}
+              placeholder="หรือพิมพ์จดเอง..."
+              className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+            />
+            <select
+              value={manualCategory}
+              onChange={(e) => setManualCategory(e.target.value as NoteCategory)}
+              className="bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 focus:outline-none"
+            >
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>{NOTE_CATEGORY_LABEL[c]}</option>
+              ))}
+            </select>
+            <button type="button" onClick={handleAddManual} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition cursor-pointer">
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Filter */}
+        <div className="px-3.5 pt-2.5 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+          {(['all', ...CATEGORIES] as const).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setFilter(c)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                filter === c ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              {c === 'all' ? `ทั้งหมด (${notes.length})` : NOTE_CATEGORY_LABEL[c]}
+            </button>
+          ))}
+        </div>
+
+        {/* Notes list */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar p-3.5 space-y-2">
+          {filtered.length === 0 ? (
+            <div className="text-center py-8 text-slate-500 text-xs">
+              {notes.length === 0 ? 'ยังไม่มีโน้ต — แตะไมค์แล้วพูดได้เลยจ้า 🎙️' : 'ไม่มีโน้ตในหมวดนี้'}
+            </div>
+          ) : (
+            filtered.map((note) => (
+              <div key={note.id} className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, category: CATEGORIES[(CATEGORIES.indexOf(n.category) + 1) % CATEGORIES.length] } : n)))}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-amber-300 border border-slate-700 hover:border-amber-500/50 transition cursor-pointer shrink-0"
+                      title="แตะเพื่อเปลี่ยนหมวด"
+                    >
+                      {NOTE_CATEGORY_LABEL[note.category]}
+                    </button>
+                    {note.caseLabel && <span className="text-[10px] text-slate-500 truncate">{note.caseLabel}</span>}
+                  </div>
+                  <span className="text-[10px] text-slate-500 font-mono shrink-0">
+                    {new Date(note.createdAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+
+                {editingId === note.id ? (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={editingText}
+                      onChange={(e) => setEditingText(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit(note.id)}
+                      className="flex-1 bg-slate-900 border border-amber-500 rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
+                      autoFocus
+                    />
+                    <button type="button" onClick={() => handleSaveEdit(note.id)} className="p-1.5 bg-emerald-600 rounded-lg text-white cursor-pointer">
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-200 leading-relaxed">{note.text}</p>
+                )}
+
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  {note.audioUrl && (
+                    <button
+                      type="button"
+                      onClick={() => new Audio(note.audioUrl).play().catch(() => undefined)}
+                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 transition cursor-pointer"
+                      title="ฟังเสียงต้นฉบับ"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setEditingId(note.id); setEditingText(note.text); }}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
+                    title="แก้ไขข้อความ"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const promptText =
+                        note.category === 'parts'
+                          ? `ช่างจดบันทึกรายการอะไหล่ไว้ว่า "${note.text}"${caseLabel ? ` (${caseLabel})` : ''} ช่วยเช็คเบอร์อะไหล่แท้/เทียบ ราคาประเมินในตลาด และข้อควรระวังในการเปลี่ยนให้ทีครับ`
+                          : note.category === 'broken-tool'
+                          ? `ช่างจดบันทึกเครื่องมือชำรุดไว้ว่า "${note.text}" ช่วยแนะนำวิธีซ่อมแซม/บำรุงรักษา หรือแนะนำรุ่นทดแทนที่ทนทานสำหรับงานอู่มอเตอร์ไซค์ให้ทีครับ`
+                          : note.category === 'need-tool'
+                          ? `ช่างจดบันทึกเครื่องมือที่ต้องการเพิ่มว่า "${note.text}" ช่วยแนะนำสเปกมาตรฐาน ขนาดเบอร์ที่ใช้บ่อย และรุ่นที่คุ้มค่าสำหรับอู่ซ่อมให้ทีครับ`
+                          : `ช่างจดบันทึกงานไว้ว่า "${note.text}"${caseLabel ? ` (${caseLabel})` : ''} ช่วยวิเคราะห์ข้อมูลและให้คำแนะนำขั้นตอนการซ่อมที่เหมาะสมให้ทีครับ`;
+                      onSendToChat(promptText);
+                      onClose();
+                    }}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 transition cursor-pointer"
+                    title="ส่งเข้าแชทให้ AI วิเคราะห์อย่างละเอียด"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                  {note.category === 'parts' && onAddPartToJob && (
+                    <button
+                      type="button"
+                      onClick={() => onAddPartToJob(note.text)}
+                      className="px-2 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 text-[11px] font-bold transition cursor-pointer"
+                      title="ส่งชื่อนี้ลงรายการอะไหล่ในเคส"
+                    >
+                      + ลงเคส
+                    </button>
+                  )}
+                  <span className="flex-1" />
+                  <span className="text-[9px] text-slate-600 font-mono">
+                    {note.source === 'voice-server' ? '🎙️ AI' : note.source === 'voice-browser' ? '🎙️ เครื่อง' : '⌨️'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNotes((prev) => prev.filter((n) => n.id !== note.id))}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-950/60 text-slate-500 hover:text-red-400 transition cursor-pointer"
+                    title="ลบโน้ต"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

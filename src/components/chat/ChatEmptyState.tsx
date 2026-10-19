@@ -1,0 +1,72 @@
+import React from 'react';
+import { ShieldAlert, Activity, Wrench, Zap, Cpu, Sparkles } from 'lucide-react';
+
+interface ChatEmptyStateProps {
+  onQuickAsk: (prompt: string) => void;
+}
+
+export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({ onQuickAsk }) => {
+  const suggestions = [
+    {
+      title: 'ไฟกระพริบ PGM-FI 7 ครั้ง',
+      desc: 'Honda Wave 110i สตาร์ทติดยากตอนเครื่องเย็น',
+      prompt: 'Honda Wave 110i ไฟเตือนเครื่องยนต์ PGM-FI กระพริบ 7 ครั้ง เกิดจากเซนเซอร์ EOT/ECT หรือไม่? ช่วยแนะนำ: 1) วิธีวัดค่าโอห์มเซนเซอร์ 2) จุดที่สายไฟมักขาดใน 3) วิธีรีเซ็ตกล่อง ECM หลังแก้ไขเสร็จครับ',
+      icon: <ShieldAlert className="w-4 h-4 text-rose-400" />
+    },
+    {
+      title: 'ไล่วงจรไฟสตาร์ท & รหัสสีสายไฟ',
+      desc: 'PCX / Click กดสตาร์ทมือแล้วเงียบกริบ',
+      prompt: 'ขอวิธีไล่วงจรไฟสตาร์ทมือและไฟชาร์จ Honda PCX 160 เมื่อกดสวิตช์แล้วเงียบกริบ: วิธีเช็ครีเลย์สตาร์ท, สวิตช์ขาตั้งข้าง, สวิตช์สต็อปเบรก และวิธีต่อตรงเช็คมอเตอร์ไดสตาร์ทแบบรวดเร็วครับ',
+      icon: <Zap className="w-4 h-4 text-amber-400" />
+    },
+    {
+      title: 'วิธีตั้งระยะห่างวาล์ว Grand Filano',
+      desc: 'เบอร์ฟิลเลอร์เกจ ไอดี/ไอเสีย และตำแหน่งมาร์ค',
+      prompt: 'ขอสเปกระยะห่างวาล์วไอดี-ไอเสีย Yamaha Grand Filano Hybrid 125: 1) ค่าระยะฟิลเลอร์เกจมาตรฐาน 2) ตำแหน่งมาร์คจานไฟ TDC 3) อาการวาล์วยันสตาร์ทยากตอนเช้า และเทคนิคตั้งไม่ให้คลาดเคลื่อน',
+      icon: <Wrench className="w-4 h-4 text-sky-400" />
+    },
+    {
+      title: 'คำนวณราคาซ่อม & ค่าแรง',
+      desc: 'เปลี่ยนชุดโซ่สเตอร์ + ผ้าเบรก แนะนำราคาลูกค้า',
+      prompt: 'ลูกค้าเอารถ Wave 110i มาเปลี่ยนชุดโซ่สเตอร์พระอาทิตย์ 428 และผ้าเบรกหน้า-หลัง ช่วยประเมิน: 1) ต้นทุนอะไหล่มาตรฐาน 2) ราคาขายอะไหล่หน้าร้าน 3) ค่าแรงช่างที่เหมาะสมตามเกณฑ์อู่ และ 4) ข้อความสรุปแจ้งลูกค้าแบบมืออาชีพ',
+      icon: <Cpu className="w-4 h-4 text-emerald-400" />
+    },
+  ];
+
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-lg mx-auto">
+      <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500/20 to-amber-600/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-4 shadow-lg shadow-amber-500/10">
+        <Sparkles className="w-8 h-8" />
+      </div>
+
+      <h3 className="text-lg font-bold text-white mb-1">
+        ถามช่างน้องซิ่งได้ทุกเรื่อง!
+      </h3>
+      <p className="text-xs text-slate-400 mb-6 leading-relaxed">
+        พิมพ์สอบถามอาการเสีย วิเคราะห์ไดอะแกรมผังอะไหล่ รหัสโค้ด FI ระบบไฟ หรือส่งรูปภาพอะไหล่เพื่อให้ AI ช่วยวินิจฉัยได้ทันที
+      </p>
+
+      <div className="w-full space-y-2 text-left">
+        {suggestions.map((item, index) => (
+          <button
+            key={index}
+            onClick={() => onQuickAsk(item.prompt)}
+            className="w-full p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/40 hover:bg-slate-850 transition flex items-start gap-3 cursor-pointer group"
+          >
+            <div className="p-2 rounded-lg bg-slate-800 group-hover:bg-slate-750 transition shrink-0">
+              {item.icon}
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-200 group-hover:text-amber-300 transition">
+                {item.title}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                {item.desc}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

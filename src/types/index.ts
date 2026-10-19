@@ -1,0 +1,87 @@
+export * from './chat';
+export * from './job';
+export * from './agent';
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  partNo: string;
+  category: string;
+  stock: number;
+  minThreshold: number;
+  costPrice: number;
+  sellPrice: number;
+  location?: string;
+  supplier?: string;
+  updatedAt?: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  licensePlate: string;
+  bikeModel: string;
+  totalSpent: number;
+  repairCount: number;
+  lastVisit: string;
+  notes?: string;
+}
+
+export interface RepairRecord {
+  id: string;
+  customerId?: string;
+  customerName: string;
+  phone?: string;
+  bikeModel: string;
+  licensePlate?: string;
+  mileage?: number;
+  symptoms: string;
+  diagnosis?: string;
+  partsUsed: Array<{ name: string; quantity: number; price: number; cost?: number }>;
+  laborFee: number;
+  totalAmount: number;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+  createdAt: string;
+  completedAt?: string;
+  technicianNote?: string;
+}
+
+export interface TorqueSpec {
+  id: string;
+  model: string;
+  brand: string;
+  partName: string;
+  torqueNm: string;
+  torqueKgf: string;
+  boltSize: string;
+  category: string;
+  note: string;
+}
+
+export interface ValveSpec {
+  model: string;
+  brand: string;
+  inlet: string;
+  exhaust: string;
+  sparkPlugGap: string;
+  note: string;
+}
+
+export interface FICode {
+  brand: string;
+  code: number;
+  sensor: string;
+  symptom: string;
+  checkPoints: string[];
+  solution: string;
+}
+
+export interface SparkPlugSpec {
+  model: string;
+  brand: string;
+  ngkStandard: string;
+  ngkIridium: string;
+  densoStandard: string;
+  gap: string;
+}

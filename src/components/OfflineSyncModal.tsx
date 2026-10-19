@@ -1,0 +1,792 @@
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  RotateCw,
+  CheckCircle2,
+  AlertTriangle,
+  Cloud,
+  CloudOff,
+  Database,
+  ShieldCheck,
+  Server,
+  Download,
+  Upload,
+  Trash2,
+  PlusCircle,
+  Activity,
+  Layers,
+  ArrowRight,
+  HardDrive,
+  Check,
+  Radio,
+  FileSpreadsheet,
+  Clock,
+  Sparkles,
+  Wifi,
+  WifiOff,
+  UserCheck
+} from 'lucide-react';
+import { Customer, InventoryItem } from '../types';
+import { PendingSyncItem } from '../types/job';
+import { syncManager, SyncDiagnosticReport, SyncStrategy } from '../lib/syncManager';
+
+interface OfflineSyncModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  isOnline: boolean;
+  onToggleOnline?: () => void;
+  pendingItems: PendingSyncItem[];
+  customers?: Customer[];
+  inventoryItems?: InventoryItem[];
+  onSyncAll: () => Promise<void> | void;
+  onAddPendingItem?: (item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'>) => void;
+  onClearItem: (id: string) => void;
+  onUpdateItem?: (id: string, updates: Partial<PendingSyncItem>) => void;
+  onClearSynced: () => void;
+  onRestoreBackup?: (items: PendingSyncItem[]) => void;
+  onSendToChat?: (prompt: string) => void;
+}
+
+type TabType = 'diagnostics' | 'queue' | 'tools';
+
+export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
+  isOpen,
+  onClose,
+  isOnline,
+  onToggleOnline,
+  pendingItems,
+  customers = [],
+  inventoryItems = [],
+  onSyncAll,
+  onAddPendingItem,
+  onClearItem,
+  onClearSynced,
+  onRestoreBackup,
+  onSendToChat,
+}) => {
+  const [activeTab, setActiveTab] = useState<TabType>('diagnostics');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<SyncDiagnosticReport | null>(null);
+  const [isCheckingDiagnostics, setIsCheckingDiagnostics] = useState(false);
+  const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
+  const [strategy, setStrategy] = useState<SyncStrategy>(syncManager.getStrategy());
+  const [filterType, setFilterType] = useState<'all' | 'pending' | 'synced'>('all');
+
+  const pendingCount = pendingItems.filter((i) => i.status === 'sync_pending').length;
+  const syncedCount = pendingItems.filter((i) => i.status === 'synced').length;
+
+  // Run diagnostics on modal open
+  useEffect(() => {
+    if (isOpen) {
+      handleRunDiagnostics();
+    }
+  }, [isOpen, pendingItems.length, isOnline]);
+
+  const handleRunDiagnostics = async () => {
+    setIsCheckingDiagnostics(true);
+    try {
+      const report = await syncManager.runDiagnostics(
+        pendingItems,
+        customers.length,
+        inventoryItems.length
+      );
+      setDiagnostics(report);
+    } catch (e) {
+      console.warn('Diagnostics error', e);
+    } finally {
+      setIsCheckingDiagnostics(false);
+    }
+  };
+
+  const handleExecuteFullSync = async () => {
+    setIsSyncing(true);
+    setSyncStatusMsg(null);
+    try {
+      await onSyncAll();
+      // Also persist collections into Dexie
+      await syncManager.syncCollectionsToDexie(customers, inventoryItems);
+      const nowIso = new Date().toISOString();
+      syncManager.setLastSyncedAt(nowIso);
+
+      // Re-run diagnostics to reflect updated counts
+      await handleRunDiagnostics();
+      setSyncStatusMsg('✅ ซิงค์ข้อมูลทั้งหมดและปรับปรุงฐานข้อมูลในเครื่องสำเร็จแล้ว');
+    } catch (err: any) {
+      setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาดในการซิงค์: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleSyncWithOwner = async () => {
+    setIsSyncing(true);
+    setSyncStatusMsg(null);
+    try {
+      syncManager.setSyncedByAccount({
+        email: 'sirisakkhacha@gmail.com',
+        name: 'ช่างบอย (บอย อะไหล่ยนต์)',
+        role: 'owner',
+        isOwner: true,
+      });
+      await onSyncAll();
+      await syncManager.syncCollectionsToDexie(customers, inventoryItems);
+      syncManager.setLastSyncedAt(new Date().toISOString());
+      await handleRunDiagnostics();
+      setSyncStatusMsg('✅ ซิงค์ข้อมูลด้วยบัญชีเจ้าของร้าน (sirisakkhacha@gmail.com) เรียบร้อยแล้วจ้า');
+    } catch (err: any) {
+      setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาด: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleChangeStrategy = (newStrategy: SyncStrategy) => {
+    setStrategy(newStrategy);
+    syncManager.setStrategy(newStrategy);
+    if (diagnostics) {
+      setDiagnostics({ ...diagnostics, strategy: newStrategy });
+    }
+  };
+
+  const handleAddSampleOfflineCase = () => {
+    if (!onAddPendingItem) return;
+    const testModels = ['Honda Wave 110i', 'Yamaha Grand Filano', 'Honda PCX 160', 'Yamaha NMAX 155'];
+    const randomModel = testModels[Math.floor(Math.random() * testModels.length)];
+    const timeStr = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+
+    onAddPendingItem({
+      type: 'repair_note',
+      title: `ทดสอบบันทึกออฟไลน์ (${randomModel})`,
+      customerName: 'ลูกค้าทดสอบ (โหมดออฟไลน์)',
+      bikeModel: randomModel,
+      details: `เช็คระยะ เปลี่ยนน้ำมันเครื่อง และตรวจเช็คระบบเบรก บันทึกเวลา ${timeStr}`,
+    });
+
+    setActiveTab('queue');
+  };
+
+  const handleExportBackup = () => {
+    try {
+      const backupData = {
+        exportedAt: new Date().toISOString(),
+        version: '1.0',
+        garage: 'บอย อะไหล่ยนต์ หนองตาไก้',
+        customersCount: customers.length,
+        inventoryCount: inventoryItems.length,
+        pendingItemsCount: pendingItems.length,
+        customers,
+        inventory: inventoryItems,
+        pendingItems,
+      };
+
+      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupData, null, 2));
+      const downloadAnchor = document.createElement('a');
+      downloadAnchor.setAttribute('href', dataStr);
+      downloadAnchor.setAttribute('download', `motorboy_sync_backup_${new Date().toISOString().split('T')[0]}.json`);
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+      setSyncStatusMsg('💾 ส่งออกไฟล์สำรองข้อมูล JSON สำเร็จเรียบร้อย');
+    } catch (e) {
+      setSyncStatusMsg('เกิดข้อผิดพลาดในการส่งออกไฟล์สำรองข้อมูล');
+    }
+  };
+
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileReader = new FileReader();
+    if (!e.target.files || e.target.files.length === 0) return;
+
+    fileReader.readAsText(e.target.files[0], 'UTF-8');
+    fileReader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target?.result as string);
+        if (parsed.pendingItems && Array.isArray(parsed.pendingItems)) {
+          onRestoreBackup?.(parsed.pendingItems);
+          setSyncStatusMsg(`📥 กู้คืนข้อมูลคิวซิงค์จำนวน ${parsed.pendingItems.length} รายการสำเร็จแล้ว`);
+          handleRunDiagnostics();
+        } else {
+          setSyncStatusMsg('⚠️ รูปแบบไฟล์สำรองข้อมูลไม่ถูกต้อง');
+        }
+      } catch (err) {
+        setSyncStatusMsg('⚠️ ไม่สามารถอ่านไฟล์ JSON ที่นำเข้าได้');
+      }
+    };
+  };
+
+  if (!isOpen) return null;
+
+  const filteredItems = pendingItems.filter((item) => {
+    if (filterType === 'pending') return item.status === 'sync_pending';
+    if (filterType === 'synced') return item.status === 'synced';
+    return true;
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        {/* Header */}
+        <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/30 shadow-inner">
+              <RotateCw className={`w-5 h-5 ${isSyncing || isCheckingDiagnostics ? 'animate-spin' : ''}`} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-base sm:text-lg text-white">ตรวจเช็คการซิงค์ข้อมูล & ฐานข้อมูลออฟไลน์</h3>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
+                  Dexie + IndexedDB
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                ตรวจสอบความสมบูรณ์ของข้อมูลในเครื่อง คิวงานซ่อม และการซิงค์ข้อมูลสองทาง
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            title="ปิดหน้าต่าง"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Global Connection & Quick Action Strip */}
+        <div className="px-4 sm:px-5 py-3 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-3">
+            {/* Connection Status */}
+            <div className="flex items-center gap-2">
+              {isOnline ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold">
+                  <Wifi className="w-3.5 h-3.5" />
+                  <span>เชื่อมต่อออนไลน์</span>
+                  {diagnostics?.pingLatencyMs !== undefined && (
+                    <span className="text-[10px] text-emerald-300/80 font-mono">({diagnostics.pingLatencyMs}ms)</span>
+                  )}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30 font-bold">
+                  <WifiOff className="w-3.5 h-3.5" />
+                  <span>ทำงานออฟไลน์ (Local Only)</span>
+                </span>
+              )}
+            </div>
+
+            {/* Simulated Toggle for testing offline */}
+            {onToggleOnline && (
+              <button
+                onClick={onToggleOnline}
+                className="text-[11px] text-slate-400 hover:text-amber-400 underline underline-offset-2 transition cursor-pointer"
+                title="คลิกเพื่อจำลองการตัด/ต่อเน็ตเพื่อทดสอบ"
+              >
+                [จำลองสลับโหมด {isOnline ? 'ออฟไลน์' : 'ออนไลน์'}]
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {onSendToChat && (
+              <button
+                onClick={() => {
+                  onSendToChat(
+                    `ช่างน้องซิ่ง ช่วยสรุปและวิเคราะห์รายงานสถานะออฟไลน์ของร้าน:\n- สถานะเครือข่าย: ${isOnline ? 'เชื่อมต่อออนไลน์ปกติ' : 'ทำงานออฟไลน์ (Local Dexie)'}\n- ข้อมูลค้างซิงค์: ${pendingCount} รายการ (ซิงค์แล้ว ${syncedCount} รายการ)\n- ลูกค้าในระบบ: ${customers.length} คน\n- อะไหล่ในสต็อก: ${inventoryItems.length} รายการ\nช่วยประเมินความพร้อมและสรุปวิธีป้องกันข้อมูลสูญหายสำหรับอู่ให้ทีครับ`
+                  );
+                  onClose();
+                }}
+                className="px-3 py-1.5 rounded-xl text-amber-300 hover:text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 transition text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                title="ให้ AI ช่วยสรุปสถานะออฟไลน์"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">ให้ AI สรุปสถานะ</span>
+              </button>
+            )}
+
+            <button
+              onClick={handleRunDiagnostics}
+              disabled={isCheckingDiagnostics}
+              className="px-3 py-1.5 rounded-xl text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              title="ตรวจสุขภาพระบบใหม่"
+            >
+              <Activity className={`w-3.5 h-3.5 text-sky-400 ${isCheckingDiagnostics ? 'animate-pulse' : ''}`} />
+              <span>ตรวจเช็คใหม่</span>
+            </button>
+
+            <button
+              onClick={handleExecuteFullSync}
+              disabled={isSyncing}
+              className={`px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-md ${
+                pendingCount > 0
+                  ? 'bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              }`}
+            >
+              <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{isSyncing ? 'กำลังซิงค์...' : pendingCount > 0 ? `ซิงค์ทันที (${pendingCount})` : 'ซิงค์ข้อมูลทั้งหมด'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Status notification if any */}
+        {syncStatusMsg && (
+          <div className="mx-4 sm:mx-5 mt-3 p-3 bg-slate-800/80 border border-slate-700 text-xs rounded-xl flex items-center justify-between text-slate-200">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{syncStatusMsg}</span>
+            </div>
+            <button
+              onClick={() => setSyncStatusMsg(null)}
+              className="text-slate-400 hover:text-white text-xs px-1"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Navigation Tabs */}
+        <div className="px-4 sm:px-5 pt-3 flex border-b border-slate-800 gap-2">
+          <button
+            onClick={() => setActiveTab('diagnostics')}
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              activeTab === 'diagnostics'
+                ? 'border-amber-400 text-amber-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Activity className="w-4 h-4" />
+            <span>ตรวจเช็คสถานะระบบ ({diagnostics?.overallHealth === 'excellent' ? 'สมบูรณ์ 100%' : 'พร้อมซิงค์'})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('queue')}
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              activeTab === 'queue'
+                ? 'border-amber-400 text-amber-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>คิวรอซิงค์</span>
+            {pendingCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/40">
+                {pendingCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('tools')}
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              activeTab === 'tools'
+                ? 'border-amber-400 text-amber-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Server className="w-4 h-4" />
+            <span>เครื่องมือ & สำรองข้อมูล</span>
+          </button>
+        </div>
+
+        {/* Content Area */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-4">
+          {/* TAB 1: DIAGNOSTICS */}
+          {activeTab === 'diagnostics' && (
+            <div className="space-y-4">
+              {/* Shop Owner Account Sync Card */}
+              <div className="p-4 rounded-xl bg-gradient-to-r from-amber-950/40 via-slate-900 to-slate-900 border border-amber-500/30 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="relative shrink-0">
+                    <img
+                      src="https://ui-avatars.com/api/?name=Boy+Garage&background=f59e0b&color=0f172a&bold=true"
+                      alt="Owner Avatar"
+                      className="w-11 h-11 rounded-full border-2 border-amber-400/80 object-cover shadow-sm"
+                    />
+                    <span className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-slate-950 border border-amber-500/40 text-amber-400">
+                      <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="font-bold text-sm text-white">
+                        {diagnostics?.syncedByAccount?.name || 'ช่างบอย (บอย อะไหล่ยนต์)'}
+                      </h4>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30 flex items-center gap-1">
+                        <span>👑 บัญชีเจ้าของร้าน (Owner)</span>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5 flex-wrap">
+                      <span className="font-mono text-sky-400 font-semibold">
+                        {diagnostics?.syncedByAccount?.email || 'sirisakkhacha@gmail.com'}
+                      </span>
+                      <span className="text-slate-500">•</span>
+                      <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
+                        <CheckCircle2 className="w-3 h-3" />
+                        สิทธิ์สูงสุด (Full Access & Two-way Sync)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    onClick={handleSyncWithOwner}
+                    disabled={isSyncing}
+                    className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
+                    title="ซิงค์ข้อมูลทั้งหมดภายใต้บัญชีเจ้าของร้าน sirisakkhacha@gmail.com"
+                  >
+                    <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>ซิงค์ด้วยบัญชีเจ้าของร้าน</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Summary Health Card */}
+              <div className="p-4 rounded-xl bg-gradient-to-br from-slate-800/80 to-slate-900/90 border border-slate-700/70 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className={`p-3 rounded-2xl ${diagnostics?.overallHealth === 'offline' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : diagnostics?.pendingCount ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'}`}>
+                    <Database className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h4 className="font-bold text-sm sm:text-base text-white">
+                        {diagnostics?.overallHealth === 'offline'
+                          ? 'ระบบทำงานในโหมดออฟไลน์ (Local Safe)'
+                          : diagnostics?.pendingCount
+                          ? `มีรายการรอซิงค์ ${diagnostics.pendingCount} รายการ`
+                          : 'ฐานข้อมูลและระบบซิงค์สมบูรณ์ 100%'}
+                      </h4>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
+                        {diagnostics?.indexedDbReady ? 'IndexedDB: ออนไลน์' : 'LocalStorage Mode'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      ซิงค์ล่าสุด: {diagnostics?.lastSyncedAt ? new Date(diagnostics.lastSyncedAt).toLocaleString('th-TH') : 'ยังไม่เคยซิงค์ในรอบนี้'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
+                  <button
+                    onClick={handleExecuteFullSync}
+                    disabled={isSyncing}
+                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-2 transition cursor-pointer shadow-sm w-full sm:w-auto justify-center"
+                  >
+                    <RotateCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>กดซิงค์ทั้งหมดเดี๋ยวนี้</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Table Diagnostic Grid */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Database className="w-3.5 h-3.5 text-amber-400" />
+                    <span>ตารางฐานข้อมูลที่เชื่อมต่อ (Local Storage & IndexedDB)</span>
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    พื้นที่ใช้งาน: ~{diagnostics?.storageEstimateMb || '0.85'} MB
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {diagnostics?.tables.map((table, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3 bg-slate-950/70 border border-slate-800 hover:border-slate-700 rounded-xl flex items-center justify-between gap-3 transition"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-xs text-white">{table.name}</span>
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 font-mono">
+                            {table.storageType}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">{table.description}</p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="font-bold text-sm sm:text-base text-amber-400 font-mono">
+                          {table.count}
+                        </span>
+                        <div className="text-[10px] text-slate-500">รายการ</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Conflict Resolution Strategy */}
+              <div className="p-4 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span className="text-xs font-bold text-white">นโยบายป้องกันข้อมูลขัดแย้ง (Conflict Resolution)</span>
+                  </div>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30">
+                    Active: {strategy}
+                  </span>
+                </div>
+
+                <p className="text-slate-400 text-[11px] leading-relaxed">
+                  เมื่อมีการแก้ไขข้อมูลเดียวกันจากทั้งโหมดออฟไลน์และออนไลน์พร้อมกัน ระบบจะใช้กลยุทธ์นี้ในการตัดสิน:
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <button
+                    onClick={() => handleChangeStrategy('LAST_WRITE_WINS')}
+                    className={`p-2.5 rounded-xl border text-left text-xs transition cursor-pointer flex items-start gap-2 ${
+                      strategy === 'LAST_WRITE_WINS'
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="mt-0.5">
+                      {strategy === 'LAST_WRITE_WINS' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
+                      ) : (
+                        <Radio className="w-3.5 h-3.5 text-slate-600" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="font-bold text-white text-[11px]">Last-Write-Wins (แนะนำ)</div>
+                      <div className="text-[10px] text-slate-400">ยึดข้อมูลเวลาล่าสุดเป็นหลัก ป้องกันข้อมูลเก่าทับข้อมูลใหม่</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => handleChangeStrategy('FIELD_MERGE')}
+                    className={`p-2.5 rounded-xl border text-left text-xs transition cursor-pointer flex items-start gap-2 ${
+                      strategy === 'FIELD_MERGE'
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="mt-0.5">
+                      {strategy === 'FIELD_MERGE' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
+                      ) : (
+                        <Radio className="w-3.5 h-3.5 text-slate-600" />
+                      )}
+                    </div>
+                    <div>
+                      <div className="font-bold text-white text-[11px]">Smart Field-Merge</div>
+                      <div className="text-[10px] text-slate-400">ผสานเฉพาะช่องที่มีการเปลี่ยนแปลงโดยไม่ลบข้อมูลเดิม</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: QUEUE */}
+          {activeTab === 'queue' && (
+            <div className="space-y-3">
+              {/* Queue Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setFilterType('all')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      filterType === 'all'
+                        ? 'bg-slate-700 text-white'
+                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    ทั้งหมด ({pendingItems.length})
+                  </button>
+                  <button
+                    onClick={() => setFilterType('pending')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      filterType === 'pending'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    รอซิงค์ ({pendingCount})
+                  </button>
+                  <button
+                    onClick={() => setFilterType('synced')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      filterType === 'synced'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    ซิงค์แล้ว ({syncedCount})
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleAddSampleOfflineCase}
+                    className="px-2.5 py-1 text-xs text-amber-300 hover:text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    <span>+ เพิ่มเคสทดสอบ</span>
+                  </button>
+
+                  {syncedCount > 0 && (
+                    <button
+                      onClick={onClearSynced}
+                      className="px-2.5 py-1 text-xs text-slate-400 hover:text-slate-200 bg-slate-800 rounded-lg transition cursor-pointer"
+                    >
+                      ล้างที่ซิงค์แล้ว
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Items List */}
+              {filteredItems.length === 0 ? (
+                <div className="text-center py-12 border border-dashed border-slate-800 rounded-2xl p-6">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-400/50 mx-auto mb-2" />
+                  <div className="text-sm font-bold text-slate-300">ไม่มีรายการในคิวตามตัวกรองนี้</div>
+                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                    ข้อมูลทั้งหมดได้รับการบันทึกและซิงค์เรียบร้อยแล้ว หรือท่านสามารถกดปุ่ม "+ เพิ่มเคสทดสอบ" ด้านบนเพื่อทดลองได้
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`p-3.5 rounded-xl border flex items-start justify-between gap-3 transition ${
+                        item.status === 'sync_pending'
+                          ? 'bg-slate-900/90 border-amber-500/30 shadow-xs'
+                          : 'bg-slate-950/60 border-slate-800 opacity-80'
+                      }`}
+                    >
+                      <div className="space-y-1.5 flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-white">{item.title}</span>
+                          {item.status === 'synced' ? (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30 flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>ซิงค์สำเร็จแล้ว</span>
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 font-bold border border-amber-500/30 flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              <span>รอการซิงค์</span>
+                            </span>
+                          )}
+                          {item.bikeModel && (
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono">
+                              {item.bikeModel}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-400 line-clamp-2">{item.details}</p>
+
+                        <div className="flex items-center gap-3 text-[10px] text-slate-500">
+                          <span>บันทึกเมื่อ: {new Date(item.createdAt).toLocaleString('th-TH')}</span>
+                          {item.syncedAt && (
+                            <span className="text-emerald-400/80">
+                              ซิงค์เมื่อ: {new Date(item.syncedAt).toLocaleTimeString('th-TH')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => onClearItem(item.id)}
+                          className="p-1.5 text-slate-500 hover:text-rose-400 transition cursor-pointer rounded-lg hover:bg-slate-800"
+                          title="ลบรายการ"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: TOOLS & BACKUP */}
+          {activeTab === 'tools' && (
+            <div className="space-y-4">
+              {/* Local Storage & Export */}
+              <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-3">
+                <div className="flex items-center gap-2 text-white font-bold text-xs sm:text-sm">
+                  <Download className="w-4 h-4 text-amber-400" />
+                  <span>ส่งออกและสำรองข้อมูลฉุกเฉิน (Full Local Backup)</span>
+                </div>
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  ดาวน์โหลดไฟล์สำรองข้อมูล JSON รวมทั้งรายการคลังอะไหล่ ({inventoryItems.length} รายการ), 
+                  ทะเบียนลูกค้า ({customers.length} คน) และคิวงานซ่อมออฟไลน์ เพื่อเก็บไว้บนแฟลชไดรฟ์หรือ Google Drive
+                </p>
+                <button
+                  onClick={handleExportBackup}
+                  className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-xl flex items-center justify-center gap-2 border border-amber-500/30 transition cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>ดาวน์โหลดไฟล์สำรองข้อมูล (.json)</span>
+                </button>
+              </div>
+
+              {/* Import / Restore */}
+              <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-3">
+                <div className="flex items-center gap-2 text-white font-bold text-xs sm:text-sm">
+                  <Upload className="w-4 h-4 text-sky-400" />
+                  <span>กู้คืนข้อมูลจากไฟล์สำรอง (Restore Backup)</span>
+                </div>
+                <p className="text-slate-400 text-xs leading-relaxed">
+                  เลือกไฟล์ JSON ที่เคยสำรองไว้เพื่อนำข้อมูลคิวงานซ่อมกลับเข้ามาสู่ระบบ
+                </p>
+                <label className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold text-xs rounded-xl flex items-center justify-center gap-2 border border-sky-500/30 transition cursor-pointer">
+                  <Upload className="w-4 h-4" />
+                  <span>เลือกไฟล์ JSON เพื่อกู้คืน</span>
+                  <input
+                    type="file"
+                    accept=".json"
+                    onChange={handleImportBackup}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Test Simulator */}
+              <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl space-y-2">
+                <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
+                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  <span>วิธีทดสอบระบบออฟไลน์และการซิงค์ข้อมูล:</span>
+                </div>
+                <ol className="list-decimal list-inside text-[11px] text-slate-300 space-y-1 leading-relaxed">
+                  <li>กดปุ่ม <strong>[จำลองสลับโหมด ออฟไลน์]</strong> ด้านบนเพื่อจำลองว่าเน็ตหลุด</li>
+                  <li>กดปุ่ม <strong>+ เพิ่มเคสทดสอบ</strong> หรือสร้างบิล/เปิดเคสรับรถในโปรแกรม</li>
+                  <li>สังเกตว่าโปรแกรมยังทำงานได้ปกติ 100% ข้อมูลจะถูกเก็บใน IndexedDB ทันที</li>
+                  <li>เมื่อสลับกลับเป็น <strong>ออนไลน์</strong> ให้กดปุ่ม <strong>"ซิงค์ทันที"</strong> เพื่อตรวจสอบการอัปเดต</li>
+                </ol>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="p-3 sm:p-4 border-t border-slate-800 bg-slate-900/90 flex items-center justify-between">
+          <div className="text-xs text-slate-400">
+            {pendingCount > 0 ? (
+              <span className="text-amber-400 font-bold">⚠️ มี {pendingCount} รายการรอการซิงค์</span>
+            ) : (
+              <span className="text-emerald-400 flex items-center gap-1.5 font-bold">
+                <CheckCircle2 className="w-3.5 h-3.5" /> ข้อมูลทั้งหมดซิงค์แล้ว
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition cursor-pointer"
+            >
+              ปิดหน้าต่าง
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

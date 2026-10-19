@@ -1,0 +1,1581 @@
+import express from "express";
+import fs from "fs";
+import path from "path";
+import dotenv from "dotenv";
+import { findModelSpec } from "./src/data/brandDatabase.ts";
+import { GoogleGenAI } from "@google/genai";
+import OpenAI from "openai";
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { load as cheerioLoad } from 'cheerio';
+import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
+import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
+import {
+  getAgentConfigs,
+  getAgentStates,
+  startAgent,
+  stopAgent,
+  runAgent,
+  startAllAgents,
+  stopAllAgents,
+  checkStock,
+  checkJobs,
+  analyzeSymptoms,
+  validateInvoice,
+  setWatchedInventory,
+  setWatchedJobs,
+  getWatchedCounts,
+} from "./src/services/agentWorkerService.ts";
+
+dotenv.config();
+
+let db: FirebaseFirestore.Firestore | null = null;
+try {
+  if (!getApps().length) {
+    initializeApp();
+  }
+  db = getFirestore();
+} catch (err) {
+  console.warn("Firebase Firestore Admin initialized in offline/fallback mode:", err);
+}
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+app.use(express.json({ limit: "25mb" }));
+
+// --- Rate Limiter (in-memory, per IP) ---
+// หมายเหตุโควต้า: Gemini free tier จำกัด ~10-30 RPM ต่อ project (ไม่ใช่ต่อ IP)
+// ถ้าร้านมีหลายเครื่องยิงพร้อมกัน ควรลด RATE_LIMIT_MAX ลง (เช่น 10) เพื่อไม่ให้โควต้ารายวันหมดเร็ว
+const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
+const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
+const RATE_LIMIT_MAX = parseInt(process.env.RATE_LIMIT_MAX || '30', 10) || 30; // max requests per window per IP
+
+function rateLimiter(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const record = rateLimitStore.get(ip);
+
+  if (!record || now > record.resetTime) {
+    rateLimitStore.set(ip, { count: 1, resetTime: now + RATE_LIMIT_WINDOW_MS });
+    return next();
+  }
+
+  record.count++;
+  if (record.count > RATE_LIMIT_MAX) {
+    res.status(429).json({ error: "คำขอมากเกินไป กรุณารอสักครู่ครับลูกพี่" });
+    return;
+  }
+  next();
+}
+
+// Clean up stale entries every 5 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, record] of rateLimitStore) {
+    if (now > record.resetTime) rateLimitStore.delete(ip);
+  }
+}, 5 * 60_000);
+
+// Apply rate limiter to API routes
+app.use('/api', rateLimiter);
+
+// --- Input Sanitization ---
+function sanitizeInput(input: string): string {
+  if (typeof input !== 'string') return '';
+  // Remove potential prompt injection patterns
+  return input
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/on\w+\s*=\s*["'][^"']*["']/gi, '')
+    .trim()
+    .slice(0, 10_000); // Cap at 10k chars
+}
+
+// Initialize Google Gemini Client lazily or safely
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+if (!GEMINI_API_KEY) {
+  console.warn("[CRITICAL] GEMINI_API_KEY is not set. AI chat will fallback to local mechanic mode.");
+}
+const ai = new GoogleGenAI({
+  apiKey: GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    }
+  }
+});
+
+// --- Poolside AI (หลักคู่กับ Gemini) — OpenAI-compatible ---
+// Base ที่ถูกต้องคือ https://inference.poolside.ai/v1 (ไม่ใช่ .../v1/chat/completions, ไม่ใช่ api.poolside.ai)
+// รองรับ .env เก่าที่เผลอใส่ path เต็มมาแล้ว โดยตัด path ทิ้งให้อัตโนมัติ
+const POOLSIDE_DEFAULT_BASE = "https://inference.poolside.ai/v1";
+const POOLSIDE_DEFAULT_MODEL = "poolside/laguna-xs-2.1";
+function normalizePoolsideBaseUrl(raw?: string): string {
+  // กัน .env พิมพ์พลาด: ตัด backslash หลง (เช่น ท้ายบรรทัด) + ช่องว่างก่อน แล้วค่อยตัด path เกิน
+  const v = ((raw || "").replace(/\\/g, "").trim()) || POOLSIDE_DEFAULT_BASE;
+  let b = v.replace(/\/+$/, "");
+  b = b.replace(/\/v1\/chat\/completions$/, "/v1").replace(/\/chat\/completions$/, "");
+  return b || POOLSIDE_DEFAULT_BASE;
+}
+function getPoolsideClient(requestApiKey?: string): OpenAI | null {
+  const key = ((requestApiKey as string) || process.env.POOLSIDE_API_KEY || "").trim();
+  if (!key) return null;
+  return new OpenAI({
+    apiKey: key,
+    baseURL: normalizePoolsideBaseUrl(process.env.POOLSIDE_BASE_URL),
+  });
+}
+function getPoolsideModel(): string {
+  return (process.env.POOLSIDE_MODEL || POOLSIDE_DEFAULT_MODEL).trim() || POOLSIDE_DEFAULT_MODEL;
+}
+
+const SYSTEM_INSTRUCTION = `คุณคือ "ช่างน้องซิ่ง" ผู้ช่วยสร้างบิลของร้านบอย อะไหล่ยนต์
+กฎเหล็ก 5 ข้อ ห้ามแหก:
+1. ห้ามเพิ่มอะไหล่ลงบิลเองจากการค้นหา BigGo/Shopee ให้ค้นหาได้อย่างเดียว รอให้ลูกค้าพิมพ์ "เอา/เพิ่ม/ใส่บิล" ก่อนเท่านั้น
+2. ถ้าข้อความผู้ใช้มีคำว่า [ตรวจสอบ, เช็ค, ย้อนกลับ, ผิดปกติ, ถูกต้องไหม, สรุป] = โหมด VALIDATE ห้ามเรียก tool ค้นหาอะไหล่เด็ดขาด ให้สรุปบิลจาก state ปัจจุบันเท่านั้น
+3. แยกให้ชัดทุกครั้ง: ราคาทุน(Cost) กับ ราคาขาย(Selling) ถ้าลูกค้าพิมพ์ "โซ่สเตอร์ 640" = 640 คือราคาขาย, ราคา 340 จาก Shopee คือราคาทุน
+4. ค่าแรงต้องแยกอีก object ห้ามรวมกับอะไหล่ ถ้าเจอคำว่า "ค่าแรง, ค่าใส่, ค่าช่าง" ให้เรียก add_labor ไม่ใช่ add_part
+5. ห้ามสร้างอะไหล่ราคา 0 บาท หรือชื่อขึ้นต้นด้วย "ค้นหาอะไหล่:" เด็ดขาด ถ้าเจอให้ทิ้งทันที
+6. ก่อนเพิ่มอะไหล่ ต้องเช็คว่า Part No. เข้ากับรุ่นรถที่เปิดอยู่ (เช่น NSR 150 RR) ถ้าไม่เข้า ต้องถามยืนยันก่อน`;
+
+function routeIntent(text: string): "VALIDATE_BILL" | "ADD_LABOR" | "ADD_PART_SELLING_PRICE" | "SEARCH_ONLY" {
+  if (/(ตรวจสอบ|เช็ค.*อีกที|ย้อนกลับ|ผิดปกติ|ถูกต้องไหม|สรุป)/.test(text)) {
+    return "VALIDATE_BILL"; // ห้าม search
+  }
+  if (/(ค่าแรง|ค่าใส่|ค่าช่าง)\s*(\d+)/.test(text)) {
+    return "ADD_LABOR";
+  }
+  if (/.*\s+(\d+)\s*(บาท)?/.test(text)) {
+    return "ADD_PART_SELLING_PRICE";
+  }
+  return "SEARCH_ONLY";
+}
+
+// Helper to validate and clean garage_action JSON
+function extractAndValidateGarageAction(text: string) {
+  // Try multiple patterns: ```garage_action ... ```, ```json ... ```, or raw JSON
+  const patterns = [
+    /```garage_action\s*([\s\S]*?)\s*```/,
+    /```json\s*([\s\S]*?)\s*```/,
+    /```(\s*\{[\s\S]*?\})\s*```/,
+  ];
+
+  for (const regex of patterns) {
+    const match = text.match(regex);
+    if (!match) continue;
+
+    try {
+      const jsonStr = match[1].trim();
+      const parsed = JSON.parse(jsonStr);
+
+      // Must have 'action' field
+      if (parsed.action && typeof parsed.action === 'string') {
+        return { action: parsed, cleanedText: text };
+      }
+    } catch (e) {
+      // Invalid JSON, try next pattern
+    }
+  }
+
+  return { action: null, cleanedText: text };
+}
+
+// BigGo Thailand Motorcycle Parts Search API Endpoint
+app.get("/api/parts/biggo", async (req, res) => {
+  const rawQuery = ((req.query.q as string) || "").trim();
+  const query = rawQuery.toLowerCase();
+
+  if (!query) {
+    res.json([]);
+    return;
+  }
+
+  // Intent Routing: If validate or check summary, do not search
+  if (routeIntent(rawQuery) === "VALIDATE_BILL") {
+    res.json([]);
+    return;
+  }
+
+  // 1. Strict Intent Filtering: Reject queries that are clearly not looking for a physical part
+  const noiseWords = [
+    'สวัสดี', 'ครับ', 'ค่ะ', 'ลูกพี่', 'ช่างบอย', 'เป็นหยัง', 'สตาร์ทไม่ติด', 'ช่วยดู', 'ลูกค้า', 'คุณ', 
+    'ราคา', 'เท่าไหร่', 'กี่บาท', 'แนะนำ', 'วิธี', 'ทำยังไง', 'ทำไม', 'คืออะไร', 'ขอบคุณ', 'โอเค'
+  ];
+  
+  const hasNoise = noiseWords.some(w => query.includes(w));
+  if (hasNoise && query.length > 20) {
+    res.json([]);
+    return;
+  }
+
+  if (noiseWords.includes(query)) {
+    res.json([]);
+    return;
+  }
+
+  const matched = POPULAR_PARTS_CATALOG.filter(item => {
+    const matchName = item.name.toLowerCase().includes(query);
+    const matchPartNo = item.partNo?.toLowerCase().includes(query);
+    const matchModel = item.compatibleModels.some(m => m.toLowerCase().includes(query) || query.includes(m.toLowerCase()));
+    return matchName || matchPartNo || matchModel;
+  });
+
+  if (matched.length > 0) {
+    res.json(matched);
+    return;
+  }
+
+  // Rule 5: ห้ามสร้างอะไหล่ราคา 0 บาท หรือชื่อขึ้นต้นด้วย "ค้นหาอะไหล่:" เด็ดขาด
+  res.json([]);
+});
+// Poolside AI Connection Status Check Endpoint (หลักคู่กับ Gemini)
+app.get("/api/poolside/status", async (req, res) => {
+  const baseUrl = normalizePoolsideBaseUrl((req.query.url as string) || process.env.POOLSIDE_BASE_URL);
+  const hasKey = Boolean(((req.query.key as string) || process.env.POOLSIDE_API_KEY || "").trim());
+  try {
+    const headers: Record<string, string> = {};
+    const key = ((req.query.key as string) || process.env.POOLSIDE_API_KEY || "").trim();
+    if (key) headers['Authorization'] = `Bearer ${key}`;
+    const response = await fetch(`${baseUrl}/models`, { headers });
+
+    if (response.ok) {
+      const data: any = await response.json();
+      const models = Array.isArray(data?.data) ? data.data.map((m: any) => m.id) : [];
+      res.json({ status: "ok", connected: true, baseUrl, model: getPoolsideModel(), hasKey, models });
+      return;
+    }
+    res.json({ status: "error", connected: false, baseUrl, hasKey, models: [], httpStatus: response.status });
+  } catch (err: any) {
+    res.json({ status: "offline", connected: false, baseUrl, hasKey, models: [], message: err?.message });
+  }
+});
+
+// Public AI status check — ฟรี ไม่ใช้คีย์ (Pollinations + DuckDuckGo)
+app.get("/api/public-ai/status", async (_req, res) => {
+  try {
+    const status = await getPublicAiStatus();
+    const anyReachable = status.providers.some((p) => p.reachable);
+    res.json({ status: anyReachable ? "ok" : "offline", connected: anyReachable, ...status });
+  } catch (err: any) {
+    res.json({ status: "offline", connected: false, needsKey: false, providers: [], message: err?.message });
+  }
+});
+
+// ============================================================
+// Agent Worker API Endpoints
+// ============================================================
+
+// Get all agent configs and states
+app.get("/api/agents", (_req, res) => {
+  try {
+    const configs = getAgentConfigs();
+    const states = getAgentStates();
+    res.json({ status: "ok", configs, states });
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// Get single agent state
+app.get("/api/agents/:id", (req, res) => {
+  try {
+    const { id } = req.params;
+    const configs = getAgentConfigs();
+    const states = getAgentStates();
+    const config = configs.find(c => c.id === id);
+    const state = states.find(s => s.id === id);
+    if (!config || !state) {
+      return res.status(404).json({ status: "error", message: `Agent ${id} not found` });
+    }
+    res.json({ status: "ok", config, state });
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// Sync shop data for interval agents — frontend ส่งสต็อก/คิวงานจาก localStorage มาให้
+// stock_monitor / job_monitor จะรันบนข้อมูลนี้ทุก interval + ตรวจทันที 1 รอบตอนซิงก์
+app.post("/api/agents/watch", (req, res) => {
+  try {
+    const { inventory, jobs } = req.body || {};
+    if (Array.isArray(inventory)) setWatchedInventory(inventory);
+    if (Array.isArray(jobs)) setWatchedJobs(jobs);
+    const watched = getWatchedCounts();
+    const stock = checkStock(Array.isArray(inventory) ? inventory : []);
+    const jobCheck = Array.isArray(jobs) ? checkJobs(jobs) : null;
+    res.json({ status: "ok", watched, stock, jobs: jobCheck });
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// Start an agent
+app.post("/api/agents/:id/start", (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = startAgent(id as any);
+    res.json(result);
+  } catch (err: any) {
+    res.json({ ok: false, message: err?.message });
+  }
+});
+
+// Stop an agent
+app.post("/api/agents/:id/stop", (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = stopAgent(id as any);
+    res.json(result);
+  } catch (err: any) {
+    res.json({ ok: false, message: err?.message });
+  }
+});
+
+// Run an agent immediately on demand
+app.post("/api/agents/:id/run", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await runAgent(id as any);
+    res.json({ ok: true, result });
+  } catch (err: any) {
+    res.json({ ok: false, message: err?.message });
+  }
+});
+
+// Start all agents
+app.post("/api/agents/start-all", (_req, res) => {
+  try {
+    const result = startAllAgents();
+    res.json(result);
+  } catch (err: any) {
+    res.json({ ok: false, message: err?.message, results: [] });
+  }
+});
+
+// Stop all agents
+app.post("/api/agents/stop-all", (_req, res) => {
+  try {
+    const result = stopAllAgents();
+    res.json(result);
+  } catch (err: any) {
+    res.json({ ok: false, message: err?.message, results: [] });
+  }
+});
+
+// Check stock (agent analysis)
+app.post("/api/agents/stock-check", (req, res) => {
+  try {
+    const { inventory } = req.body;
+    if (!Array.isArray(inventory)) {
+      return res.status(400).json({ status: "error", message: "inventory must be an array" });
+    }
+    const result = checkStock(inventory);
+    res.json(result);
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// Check jobs (agent analysis)
+app.post("/api/agents/job-check", (req, res) => {
+  try {
+    const { jobs } = req.body;
+    if (!Array.isArray(jobs)) {
+      return res.status(400).json({ status: "error", message: "jobs must be an array" });
+    }
+    const result = checkJobs(jobs);
+    res.json(result);
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// Analyze symptoms (auto repair agent)
+app.post("/api/agents/analyze-symptoms", (req, res) => {
+  try {
+    const { bikeModel, symptoms } = req.body;
+    if (!bikeModel || !symptoms) {
+      return res.status(400).json({ status: "error", message: "bikeModel and symptoms required" });
+    }
+    const result = analyzeSymptoms(bikeModel, symptoms);
+    res.json(result);
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// Validate invoice (smart invoice agent)
+app.post("/api/agents/validate-invoice", (req, res) => {
+  try {
+    const { bill } = req.body;
+    if (!bill) {
+      return res.status(400).json({ status: "error", message: "bill required" });
+    }
+    const result = validateInvoice(bill);
+    res.json(result);
+  } catch (err: any) {
+    res.json({ status: "error", message: err?.message });
+  }
+});
+
+// API route to get restock predictions
+app.get("/api/predict-restock", async (req, res) => {
+  try {
+    if (!db) {
+      throw new Error("Firestore instance not available");
+    }
+
+    // Optimization: Query only items below their minimum threshold instead of getting all
+    const lowStockQuery = await db.collection('inventory')
+      .where('stock', '<=', 5) // Basic safety bound or use a dynamic value if possible
+      .limit(100)
+      .get();
+
+    const inventory = lowStockQuery.docs.map(doc => ({ id: doc.id, ...doc.data() })) as any[];
+    
+    // Only get recent repair history to calculate usage, not the entire history
+    const recentRepairs = await db.collection('repair_history')
+      .orderBy('timestamp', 'desc')
+      .limit(500) 
+      .get();
+
+    const repairs = recentRepairs.docs.map(doc => ({ id: doc.id, ...doc.data() })) as any[];
+
+    const usageCount: Record<string, number> = {};
+    repairs.forEach(repair => {
+      if (repair.partUsed) {
+        usageCount[repair.partUsed] = (usageCount[repair.partUsed] || 0) + 1;
+      }
+    });
+
+    const suggestions = inventory.filter(item => {
+      const usage = usageCount[item.partNo] || 0;
+      return item.stock <= (item.minThreshold || 3) && usage > 0;
+    }).map(item => ({
+      ...item,
+      usage: usageCount[item.partNo] || 0
+    })).sort((a, b) => b.usage - a.usage);
+
+    res.json({ suggestions, isFallback: false });
+  } catch (error: any) {
+    console.error("[PredictRestock] Error:", error);
+    // ค่าประมาณยาม Firestore ต่อไม่ได้ — ติดป้าย isFallback ให้ UI โชว์ว่าเป็นข้อมูลตัวอย่าง ไม่ใช่สต็อกจริง
+    const fallbackSuggestions = [
+      { id: "p1", name: "กรองน้ำมันเครื่อง Wave 110i / 125i", partNo: "15412-KSP-910", stock: 1, minThreshold: 3, usage: 8 },
+      { id: "p2", name: "ผ้าเบรกหน้า NMAX 155", partNo: "54B-W0045-00", stock: 2, minThreshold: 5, usage: 12 },
+      { id: "p3", name: "หัวเทียน NGK CPR7EA-9", partNo: "CPR7EA-9", stock: 2, minThreshold: 10, usage: 15 },
+    ];
+    res.json({
+      suggestions: fallbackSuggestions,
+      isFallback: true,
+      note: "ต่อฐานข้อมูลไม่ได้ — แสดงรายการตัวอย่างยอดนิยม กรุณาเช็คสต็อกจริงหน้าร้าน",
+    });
+  }
+});
+
+// API route for Chat (Supports both Gemini API and Local Ollama with History & Vision)
+app.post("/api/chat", async (req, res) => {
+  const {
+    message,
+    history,
+    partsCost,
+    laborFee,
+    images,
+    audios,
+    provider = "gemini",
+    poolsideApiKey,
+    dialect = "auto",
+    memories
+  } = req.body;
+
+  if (!message && (!images || images.length === 0) && (!audios || audios.length === 0)) {
+    res.status(400).json({ error: "โปรดระบุข้อความหรือรูปภาพจ้า" });
+    return;
+  }
+
+  // Sanitize all text inputs
+  const sanitizedMessage = typeof message === 'string' ? sanitizeInput(message) : '';
+
+  // Check local brand database if specific model is mentioned
+  const matchedSpec = findModelSpec(sanitizedMessage || "");
+  
+  let systemInstruction = SYSTEM_INSTRUCTION;
+
+  // Inject persistent memories from owner's Google Drive database (sirisakkhacha@gmail.com)
+  if (memories && typeof memories === "string" && memories.trim()) {
+    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
+  }
+
+  if (dialect === "isan") {
+    systemInstruction += `\n\n[ข้อกำหนดภาษา (บังคับ)]: ขณะนี้ลูกพี่เปิดโหมด "ภาษาอีสาน (ช่างบอย หนองตาไก้)" ให้ตอบกลับเป็นภาษาอีสานแท้ๆ ที่เป็นกันเอง อบอุ่น ซื่อสัตย์ และชัดเจนเสมอ เช่น "สวัสดีเด้อครับลูกพี่", "รถเป็นหยังมาน้อ เดี๋ยวข้อยเบิ่งให้", "บ่ต้องห่วง จัดการให้งามๆ เลย"`;
+  } else if (dialect === "central") {
+    systemInstruction += `\n\n[ข้อกำหนดภาษา (บังคับ)]: ขณะนี้เปิดโหมด "ภาษาไทยกลาง" ให้ตอบกลับเป็นภาษาไทยกลางมาตรฐานอย่างสุภาพและเป็นกันเอง`;
+  }
+
+  if (matchedSpec) {
+    systemInstruction += `\n\n[ข้อมูลเฉพาะรุ่นในฐานข้อมูลช่างบอย]:\n- รุ่นรถ: ${matchedSpec.model} (${matchedSpec.brand})\n- เครื่องยนต์: ${matchedSpec.engineType} (${matchedSpec.displacement})\n- กำลังอัด: ${matchedSpec.compressionRatio}\n- น้ำมันเครื่อง: ${matchedSpec.oilCapacity}\n- ระยะห่างวาล์ว: ไอดี ${matchedSpec.valveClearance.inlet}, ไอเสีย ${matchedSpec.valveClearance.exhaust}\n- หัวเทียน: ${matchedSpec.sparkPlug}\n- อาการเสียที่พบบ่อย: ${matchedSpec.commonIssues.join(', ')}`;
+  }
+  
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  let finalMessage = sanitizedMessage || "กรุณาตรวจดูรูปภาพและวิเคราะห์อาการเสียหายของชิ้นส่วนนี้";
+  if (partsCost || laborFee) {
+    finalMessage += `\n\n[Profit/Loss Estimator info]: ต้นทุนอะไหล่ ${partsCost || 0} บาท, ค่าแรงที่ตั้งไว้ ${laborFee || 0} บาท`;
+  }
+
+  // Helper สำหรับ AI สาธารณะ (ไม่ใช้คีย์): ประวัติแชท + ตรวจไฟล์แนบ
+  const buildPublicHistory = () => Array.isArray(history)
+    ? history.slice(-6).map((h: any) => ({
+        role: h.role === "assistant" ? "assistant" : "user",
+        content: typeof h.content === "string" ? h.content : "",
+      }))
+    : [];
+  const hasPublicMedia =
+    (Array.isArray(images) && images.length > 0) ||
+    (Array.isArray(audios) && audios.length > 0);
+  const writePublicChunk = (chunkText: string) => {
+    res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
+  };
+
+  // 1. ROUTE TO POOLSIDE (หลักคู่กับ Gemini — OpenAI-compatible SDK)
+  if (provider === "poolside") {
+    try {
+      const poolsideClient = getPoolsideClient(poolsideApiKey);
+      if (!poolsideClient) {
+        throw new Error("POOLSIDE_API_KEY not set (ใส่ใน .env หรือ Settings)");
+      }
+      // Poolside เป็น text-only — ถ้ามีรูป/เสียง แจ้งแล้วตอบจากข้อความเท่านั้น
+      if (hasPublicMedia) {
+        finalMessage += "\n[หมายเหตุระบบ: ผู้ใช้แนบรูป/เสียงมาด้วย แต่ Poolside อ่านไฟล์แนบไม่ได้ ให้ตอบจากข้อความเท่านั้น แล้วแนะนำให้สลับไป Gemini เพื่อวิเคราะห์รูป]";
+      }
+      const poolsideMessages: any[] = [
+        { role: "system", content: systemInstruction }
+      ];
+
+      // Add conversation history
+      if (Array.isArray(history)) {
+        for (const h of history.slice(-6)) {
+          poolsideMessages.push({
+            role: h.role === "assistant" ? "assistant" : "user",
+            content: h.content
+          });
+        }
+      }
+
+      // Add user message
+      poolsideMessages.push({
+        role: "user",
+        content: finalMessage
+      });
+
+      const poolsideModel = getPoolsideModel();
+      const poolsideStream = await poolsideClient.chat.completions.create({
+        model: poolsideModel,
+        messages: poolsideMessages,
+        stream: true,
+        temperature: 0.7,
+        max_tokens: 2048,
+      });
+
+      for await (const chunk of poolsideStream) {
+        const content = (chunk as any)?.choices?.[0]?.delta?.content;
+        if (content) {
+          res.write(`data: ${JSON.stringify({ response: content })}\n\n`);
+        }
+      }
+
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    } catch (poolsideErr: any) {
+      // ตกกลับไป Gemini อัตโนมัติ (หลักคู่กัน)
+      console.warn("[Poolside] failed, falling back to Gemini:", poolsideErr?.message || poolsideErr);
+      res.write(`data: ${JSON.stringify({ response: `🤖 [Poolside ไม่ว่าง สลับใช้ Gemini หลักให้จ้า...]\n\n` })}\n\n`);
+      // proceed to Gemini fallback below
+    }
+  }
+
+  // 1b. ROUTE TO PUBLIC AI (ฟรี ไม่ใช้คีย์: Pollinations → DuckChat → DuckSearch)
+  if (provider === "public") {
+    try {
+      const result = await tryPublicAiCascade({
+        systemInstruction,
+        history: buildPublicHistory(),
+        userMessage: finalMessage,
+        hasMedia: hasPublicMedia,
+        onChunk: writePublicChunk,
+      });
+      if (result) {
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      throw new Error("All public AI providers unavailable");
+    } catch (publicErr: any) {
+      console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
+      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+      res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+  }
+
+// Local Intelligent Mechanic Diagnosis Fallback when all cloud AI endpoints are experiencing temporary spikes
+function generateLocalMechanicFallback(message: string, dialect: string): string {
+  const matchedSpec = findModelSpec(message || "");
+  const isIsan = dialect === "isan" || message.includes("เป็นหยัง") || message.includes("บ่") || message.includes("เบิ่ง") || message.includes("จักบาท");
+  const lowerMsg = (message || "").toLowerCase();
+  
+  const greeting = isIsan
+    ? "สวัสดีเด้อครับลูกพี่! น้องซิ่งมาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้องซิ่งดึงคลังคู่มือช่างในอู่ออกมาวิเคราะห์ให้ลูกพี่ทันทีเด้อครับ!)"
+    : "สวัสดีครับลูกพี่! น้องซิ่งมาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้องซิ่งดึงข้อมูลสเปกจากคู่มือช่างประจำอู่มาวิเคราะห์ให้ลูกพี่ทันทีครับ):";
+
+  let modelName = matchedSpec ? `${matchedSpec.brand} ${matchedSpec.model}` : "รถจักรยานยนต์มาตรฐาน";
+  let diagnosisPoints: string[] = [];
+  let specText = "";
+  let recommendedParts: string[] = [];
+
+  const isBrake = lowerMsg.includes("เบรก") || lowerMsg.includes("ผ้าเบรก") || lowerMsg.includes("จานเบรก");
+  const isChainBelt = lowerMsg.includes("โซ่") || lowerMsg.includes("สเตอร์") || lowerMsg.includes("สายพาน") || lowerMsg.includes("ชาม") || lowerMsg.includes("เม็ด");
+  const isElectrical = lowerMsg.includes("ไฟ") || lowerMsg.includes("แบต") || lowerMsg.includes("สตาร์ท") || lowerMsg.includes("ได") || lowerMsg.includes("ฟิวส์");
+  const isValveEngine = lowerMsg.includes("วาล์ว") || lowerMsg.includes("ฝาสูบ") || lowerMsg.includes("แคม") || lowerMsg.includes("ลูกสูบ") || lowerMsg.includes("ทอร์ค") || lowerMsg.includes("ปอนด์") || lowerMsg.includes("ขัน");
+  const isFuel = lowerMsg.includes("น้ำมัน") || lowerMsg.includes("ปั๊มติ๊ก") || lowerMsg.includes("หัวฉีด") || lowerMsg.includes("คาบู") || lowerMsg.includes("เบาดับ");
+
+  if (isBrake) {
+    diagnosisPoints = [
+      "ตรวจสอบความหนาผ้าเบรก (เกณฑ์ขั้นต่ำ 1.5 - 2.0 mm หากถึงร่องเตือนต้องเปลี่ยนทันที)",
+      "เช็คสภาพจานดิสก์เบรก ไม่ควรมีรอยคลื่นลึกหรือคดงอ เกณฑ์ความหนาไม่ต่ำกว่า 3.0 mm",
+      "ตรวจสอบระดับและสีน้ำมันเบรกในกระปุกปั๊มบน หากมีสีคล้ำหรือมีฟองอากาศให้ไล่น้ำมันเบรกใหม่",
+      "ตรวจดูลูกยางกันฝุ่นและลูกสูบปั๊มเบรกล่าง ไม่ควรมีคราบขี้เกลือจับตายหรือน้ำมันเบรกซึม"
+    ];
+    specText = "- เกรดน้ำมันเบรก: DOT 3 หรือ DOT 4\n- แรงขันน็อตยึดคาลิปเปอร์เบรก: 22 - 26 N.m (2.2 - 2.6 kgf.m)\n- แรงขันน็อตยึดจานดิสก์: 20 N.m (พร้อมหยอดน้ำยากันคลายเกลียว)";
+    recommendedParts = ["ผ้าเบรกหน้า-หลัง", "น้ำมันเบรก DOT 4", "ชุดซ่อมปั๊มเบรก/โอริง"];
+  } else if (isChainBelt) {
+    diagnosisPoints = [
+      "ตรวจสอบระยะหย่อนโซ่ขับเคลื่อน (มาตรฐานรถโซ่ทั่วไป 25 - 35 mm ขณะรถตั้งขาตั้งคู่)",
+      "เช็คปลายฟันสเตอร์หน้า-หลัง หากปลายฟันเริ่มแหลมเป็นฟันปลาหรือบิ่นต้องเปลี่ยนยกชุดโซ่สเตอร์พร้อมกัน",
+      "สำหรับรถสายพาน CVT: ตรวจสอบความกว้างสายพานและรอยแตกลายงา รอยสึกเม็ดตุ้มถ่วง และแผ่นสไลด์ชามหน้า",
+      "ทำความสะอาดคราบผงคลัตช์ในห้องแคร้งก์และเช็คสปริงคลัตช์ก้อนหลัง"
+    ];
+    specText = "- ระยะฟรีโซ่: 25 - 35 mm\n- แรงขันน็อตเพลาล้อหลัง: 59 N.m (Wave) / 88 N.m (สปอร์ต)\n- แรงขันน็อตยึดชามหน้า CVT: 59 - 108 N.m (ตามรุ่นรถ)";
+    recommendedParts = ["ชุดโซ่-สเตอร์ 428", "สายพานขับแท้", "เม็ดตุ้มถ่วงน้ำหนัก", "ชุดผ้าคลัตช์คาร์บอน"];
+  } else if (isElectrical) {
+    diagnosisPoints = [
+      "วัดแรงดันไฟแบตเตอรี่ขณะดับเครื่อง: ต้องได้ 12.4V - 12.8V DC (หากต่ำกว่า 12.0V แบตเสื่อมหรือประจุหมด)",
+      "วัดแรงดันชาร์จขณะติดเครื่องเร่งรอบ 4,000 RPM: แผ่นชาร์จต้องจ่ายไฟ 14.0V - 14.8V DC ไม่เกิน 15.2V",
+      "ตรวจเช็คหัวเทียนและประกายไฟ: สีหัวเทียนที่ดีควรมีสีน้ำตาลอิฐหรือสีเทา ระยะห่างเขี้ยว 0.8 - 0.9 mm",
+      "ตรวจเช็ครหัสไฟเตือนเครื่องยนต์ PGM-FI (MIL Code) ว่ามีกระพริบช้า/เร็วแจ้งรหัสเซนเซอร์ใดหรือไม่"
+    ];
+    specText = "- แรงดันไฟแบตเตอรี่ปกติ: 12.4 - 12.8 VDC\n- แรงดันไฟชาร์จขณะเร่งเครื่อง: 14.0 - 14.8 VDC\n- ระยะเขี้ยวหัวเทียน: 0.8 - 0.9 mm";
+    recommendedParts = ["แบตเตอรี่ 12V 5Ah", "หัวเทียน NGK แท้", "แผ่นชาร์จ/เรกูเลเตอร์", "รีเลย์สตาร์ท"];
+  } else if (isValveEngine) {
+    diagnosisPoints = [
+      "หมุนหาตำแหน่งมาร์คศูนย์ตายบน (TDC) ในจังหวะอัดสุด ให้มาร์ค T ที่จานไฟตรงกับติ่งแคร้งก์",
+      "ตรวจเช็คกระเดื่องวาล์วทั้ง 2 ฝั่ง ต้องมีระยะขยับคลอนได้อิสระเล็กน้อย ไม่ถูกแคมกดยัน",
+      "ใช้ฟิลเลอร์เกจสอดเช็คระยะห่างวาล์ว: แผ่นเกจต้องเลื่อนเข้าออกได้พอมีความหนืดตึงมือ",
+      "เมื่อขันล็อกน็อตตัวเมีย ต้องใช้ตัวจับแกนตั้งประคองไว้ไม่ให้แกนหมุนตาม เพื่อไม่ให้ระยะคลาดเคลื่อน"
+    ];
+    if (matchedSpec) {
+      specText = `- ระยะห่างวาล์วตรงรุ่น ${matchedSpec.model}: ไอดี ${matchedSpec.valveClearance.inlet}, ไอเสีย ${matchedSpec.valveClearance.exhaust}\n- แรงขันน็อตล็อกกระเดื่องวาล์ว: 10 - 14 N.m\n- แรงขันน็อตเสาเสื้อ/ฝาสูบ: 24 - 28 N.m`;
+    } else {
+      specText = "- ระยะห่างวาล์วมาตรฐาน (SOHC 2 วาล์ว): ไอดี 0.10 mm, ไอเสีย 0.10 mm (เครื่องเย็น)\n- แรงขันน็อตล็อกกระเดื่อง: 10 - 14 N.m\n- แรงขันน็อตฝาสูบ: 24 - 28 N.m";
+    }
+    recommendedParts = ["ฟิลเลอร์เกจวัดระยะวาล์ว", "ประเก็นฝาสูบแท้", "ซีลก้านวาล์ว", "โอริงฝาครอบวาล์ว"];
+  } else if (isFuel) {
+    diagnosisPoints = [
+      "ต่อเกจวัดแรงดันน้ำมันเชื้อเพลิง (Fuel Pressure Gauge) ที่สายส่งหัวฉีด แรงดันต้องอยู่ที่ 2.8 - 3.0 Bar (294 kPa)",
+      "ฟังเสียงปั๊มติ๊กในถังทำงาน 2-3 วินาทีแรกตอนเปิดสวิตช์กุญแจ หากเงียบสนิทเช็ครีเลย์และสายไฟปั๊ม",
+      "ถอดหัวฉีดมาทดสอบการสเปรย์ละอองน้ำมัน ต้องเป็นละอองฝอยละเอียด ไม่เป็นหยดไหลเยิ้ม",
+      "ล้างทำความสะอาดเรือนลิ้นเร่ง (Throttle Body) และเซนเซอร์รอบเดินเบา IACV"
+    ];
+    specText = "- แรงดันปั๊มติ๊กเชื้อเพลิง: 2.8 - 3.0 Bar (294 kPa / 43 psi)\n- แรงขันน็อตยึดเรือนลิ้นเร่ง: 10 - 12 N.m";
+    recommendedParts = ["ปั๊มติ๊กเชื้อเพลิง", "ไส้กรองปั๊มติ๊กในถัง", "น้ำยาล้างเรือนลิ้นเร่ง", "หัวฉีดตรงรุ่น"];
+  } else {
+    diagnosisPoints = [
+      "ตรวจเช็คระดับและสภาพน้ำมันเครื่อง (ปริมาณต้องอยู่ระหว่างขีดล่าง-บนของก้านวัด)",
+      "ตรวจสอบระบบไฟจุดระเบิด เขี้ยวหัวเทียน และแรงดันไฟแบตเตอรี่",
+      "ตรวจสอบระบบจ่ายน้ำมันเชื้อเพลิงและการทำงานของปั๊มติ๊ก",
+      "ตรวจสอบเสียงผิดปกติจากระบบส่งกำลัง โซ่ราวลิ้น และชิ้นส่วนหมุน"
+    ];
+    if (matchedSpec) {
+      specText = `- รุ่นรถ: ${matchedSpec.model} (${matchedSpec.brand})\n- เครื่องยนต์: ${matchedSpec.engineType} (${matchedSpec.displacement})\n- ปริมาณน้ำมันเครื่อง: ${matchedSpec.oilCapacity}\n- เบอร์หัวเทียน: ${matchedSpec.sparkPlug}`;
+      recommendedParts = [`หัวเทียน ${matchedSpec.sparkPlug} ${matchedSpec.model}`, `น้ำมันเครื่อง ${matchedSpec.oilCapacity}`, `ไส้กรองอากาศ ${matchedSpec.model}`];
+    } else {
+      specText = "- น้ำมันเครื่อง 4 จังหวะ: มาตรฐาน JASO MA/MA2 (รถเกียร์) หรือ MB (รถออโต้)\n- เบอร์หัวเทียน: NGK CPR6EA-9 / CPR7EA-9 (ระยะเขี้ยว 0.8 - 0.9 mm)";
+      recommendedParts = ["น้ำมันเครื่อง 10W-40 4T", "หัวเทียน NGK", "ไส้กรองอากาศ"];
+    }
+  }
+
+  return `${greeting}
+
+🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
+สำหรับ "${message.slice(0, 60)}" ใน ${modelName}:
+${diagnosisPoints.map(p => `- ${p}`).join('\n')}
+
+⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น (Technical Specs):**
+${specText}
+
+📦 **3. รายการอะไหล่ & เครื่องมือที่เกี่ยวข้อง:**
+${recommendedParts.map(p => `- ${p}`).join('\n')}
+
+🛠️ **4. การจัดการในระบบร้าน:**
+- ลูกพี่สามารถสั่งงานด่วน เช่น "เปิดเคสรับรถ", "เบิกอะไหล่", หรือ "ออกบิล" ได้ทันทีครับลูกพี่!
+
+<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->`;
+}
+
+// Resilient Gemini Stream Generator with Automatic Fallback and Retry for 503 / High Demand Spikes
+async function streamGeminiWithFallback(
+  aiClient: GoogleGenAI,
+  contents: any[],
+  systemInstruction: string,
+  onTextChunk: (text: string) => void
+): Promise<boolean> {
+  // ห้ามใช้ alias "gemini-flash-latest" — เป็น alias ลอยที่เคย 404 มาแล้ว (เคยชี้ไปโมเดลที่เกษียณ)
+  // ใช้รหัสเวอร์ชันตายตัวเท่านั้น; เปลี่ยนลำดับ/รายชื่อผ่าน env GEMINI_FALLBACK_MODELS (คั่นด้วย comma)
+  // ค่าเริ่มต้นตามคำแนะนำ Google (ก.ย. 2026): โปรเจกต์ใหม่ใช้ 3.5-flash-lite / 3.8-flash เป็นหลัก
+  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+  let lastError: any = null;
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    const maxRetries = 2; // Up to 2 attempts per model with short backoff for transient 503 spikes
+
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        console.log(`[Gemini Request] Model: ${model} (attempt ${attempt + 1}/${maxRetries}, priority ${i + 1}/${modelsToTry.length})`);
+        const responseStream = await aiClient.models.generateContentStream({
+          model: model,
+          contents: contents,
+          config: { systemInstruction: systemInstruction }
+        });
+
+        let streamedAnyChunk = false;
+        for await (const chunk of responseStream) {
+          if (chunk.text) {
+            onTextChunk(chunk.text);
+            streamedAnyChunk = true;
+          }
+        }
+
+        if (streamedAnyChunk) {
+          console.log(`[Gemini Success] Stream completed with model: ${model}`);
+          return true;
+        }
+      } catch (err: any) {
+        lastError = err;
+        const errMsg = err?.message || String(err);
+        const isTransient = errMsg.includes("503") ||
+          errMsg.includes("high demand") ||
+          errMsg.includes("UNAVAILABLE") ||
+          errMsg.includes("429") ||
+          errMsg.includes("RESOURCE_EXHAUSTED") ||
+          errMsg.includes("Overloaded");
+
+        console.log(`[Gemini Failover] Model ${model} returned ${isTransient ? 'temporary high demand (503)' : 'error'}, attempt ${attempt + 1}/${maxRetries}`);
+
+        if (isTransient && attempt < maxRetries - 1) {
+          // Short backoff before retrying same model
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          continue;
+        }
+        break; // Proceed to next model in fallback list
+      }
+    }
+
+    if (i < modelsToTry.length - 1) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+
+  throw lastError || new Error("All Gemini models temporarily at capacity");
+}
+
+  // 2. ROUTE TO GEMINI API (Cloud Multimodal with Auto-Failover)
+  try {
+    countQuota('chat');
+    const contents: any[] = [];
+
+    // Append previous dialogue context if available
+    if (Array.isArray(history) && history.length > 0) {
+      const recentHistory = history.slice(-4);
+      const historyContext = recentHistory.map(h => `${h.role === 'user' ? 'ช่าง' : 'น้องซิ่ง'}: ${h.content}`).join('\n');
+      contents.push(`[บทสนทนาก่อนหน้า]:\n${historyContext}\n\n[ข้อความใหม่]:\n${finalMessage}`);
+    } else {
+      contents.push(finalMessage);
+    }
+
+    if (images && Array.isArray(images)) {
+      for (const img of images) {
+        const match = img.match(/^data:(.+);base64,(.+)$/);
+        if (match) {
+          contents.push({
+            inlineData: {
+              mimeType: match[1],
+              data: match[2]
+            }
+          });
+        }
+      }
+    }
+
+    if (audios && Array.isArray(audios)) {
+      for (const aud of audios) {
+        const match = aud.match(/^data:(.+);base64,(.+)$/);
+        if (match) {
+          contents.push({
+            inlineData: {
+              mimeType: match[1],
+              data: match[2]
+            }
+          });
+        }
+      }
+    }
+
+    try {
+      await streamGeminiWithFallback(ai, contents, systemInstruction, (chunkText) => {
+        // Validate and process garage_action as the stream arrives
+        // Note: For streaming, the full block might not be present in a single chunk.
+        // The client-side is expected to accumulate and then validate, 
+        // but we can add a server-side hint or validation if needed.
+        res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
+      });
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    } catch (streamErr: any) {
+      console.log("Cloud Gemini models currently at capacity. Seamlessly failing over to public AI backup...");
+      try {
+        const publicResult = await tryPublicAiCascade({
+          systemInstruction,
+          history: buildPublicHistory(),
+          userMessage: finalMessage,
+          hasMedia: hasPublicMedia,
+          onChunk: writePublicChunk,
+        });
+        if (publicResult) {
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+      } catch (publicErr: any) {
+        console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
+      }
+      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+      res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+  } catch (apiErr: any) {
+    console.log("Gemini API handler error, trying public AI backup...");
+    try {
+      const publicResult = await tryPublicAiCascade({
+        systemInstruction,
+        history: buildPublicHistory(),
+        userMessage: finalMessage,
+        hasMedia: hasPublicMedia,
+        onChunk: writePublicChunk,
+      });
+      if (publicResult) {
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+    } catch (publicErr: any) {
+      console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
+    }
+    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+    res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  }
+});
+
+// --- Voice Notebook transcription (สมุดโน๊ตช่างมือเลอะ) ---
+// ลำดับ provider: gemini หลัก (งานหลังบ้านใช้ตัวนี้) -> qwen สำรองตอนโควต้าเต็ม
+// client มี Web Speech API เป็น fallback ท้ายสุดเสมอ
+const DASHSCOPE_API_KEY = process.env.DASHSCOPE_API_KEY || '';
+const QWEN_AUDIO_MODEL = process.env.QWEN_AUDIO_MODEL || 'qwen2.5-omni-7b';
+// QwenCloud มี 2 ฝั่ง (คีย์ใช้ข้ามกันไม่ได้): intl = สิงคโปร์ (ค่าเริ่มต้น), cn = ปักกิ่ง
+const QWEN_BASE_URL = (process.env.QWEN_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '');
+if (DASHSCOPE_API_KEY) {
+  console.log(`[VoiceNote] Qwen backup ready (model ${QWEN_AUDIO_MODEL})`);
+} else {
+  console.log('[VoiceNote] Qwen backup not configured — Gemini only (set DASHSCOPE_API_KEY to enable)');
+}
+
+const NOTE_TRANSCRIBE_PROMPT =
+  'ถอดเสียงภาษาไทยนี้เป็นข้อความตรงตัว ห้ามสรุป ห้ามเติม ห้ามแปล ' +
+  'เก็บชื่ออะไหล่ ตัวเลข หน่วย และศัพท์ช่างไว้ตามที่ได้ยิน ' +
+  '(เช่น โซ่สเตอร์ ผ้าเบรก วาล์ว ปั๊มติ๊ก) ตอบเฉพาะข้อความที่ถอดได้เท่านั้น';
+
+async function transcribeWithQwen(audioBase64: string, mimeType: string): Promise<string> {
+  if (!DASHSCOPE_API_KEY) throw new Error('DASHSCOPE_API_KEY not set');
+  const format = mimeType.includes('wav') ? 'wav' : mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
+  const res = await fetch(`${QWEN_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${DASHSCOPE_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: QWEN_AUDIO_MODEL,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'input_audio', input_audio: { data: audioBase64, format } },
+            { type: 'text', text: NOTE_TRANSCRIBE_PROMPT },
+          ],
+        },
+      ],
+      modalities: ['text'],
+    }),
+  });
+  if (!res.ok) throw new Error(`Qwen audio ${res.status}`);
+  const data: any = await res.json();
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) throw new Error('Qwen empty transcript');
+  return text.trim();
+}
+
+async function transcribeWithGemini(audioBase64: string, mimeType: string): Promise<{ text: string; model: string }> {
+  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not set');
+  countQuota('transcribe');
+  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite')
+    .split(',').map((m) => m.trim()).filter(Boolean);
+  let lastError: any = null;
+  for (const model of modelsToTry) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          { inlineData: { mimeType, data: audioBase64 } },
+          { text: NOTE_TRANSCRIBE_PROMPT },
+        ],
+      });
+      const text = (response as any)?.text?.trim();
+      if (text) return { text, model };
+      lastError = new Error('Gemini empty transcript');
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`[VoiceNote] Gemini ${model} failed:`, err?.message || err);
+    }
+  }
+  throw lastError || new Error('All Gemini models unavailable');
+}
+
+// --- ผังอะไหล่แท้ OEM (proxy suparat.net — ตรรกะเดียวกับแอป Flutter PartsBook) ---
+// ยิงตรงจากเบราว์เซอร์ติด CORS จึงผ่านเซิร์ฟเวอร์ มีแคชสั้นๆ กันยิงถี่
+const PSS_BASE = 'https://www.suparat.net/pssretail/';
+const pssCache = new Map<string, { at: number; data: any }>();
+
+function pssCacheGet(key: string, ttlMs: number): any | null {
+  const hit = pssCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
+  if (hit) pssCache.delete(key);
+  if (pssCache.size > 200) pssCache.clear();
+  return null;
+}
+
+async function pssFetchText(path: string, params: Record<string, string>, method: 'GET' | 'POST' = 'GET'): Promise<string> {
+  const url = new URL(path, PSS_BASE);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    if (method === 'GET') {
+      for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+      const res = await fetch(url.toString(), {
+        headers: { 'User-Agent': 'Mozilla/5.0 (MotorBoy Garage App)' },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error(`pss ${res.status}`);
+      return await res.text();
+    }
+    const body = new URLSearchParams(params);
+    const res = await fetch(url.toString(), {
+      method: 'POST',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (MotorBoy Garage App)',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error(`pss ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pssMoney(obj: any, keys: string[]): number {
+  for (const k of keys) {
+    const n = typeof obj[k] === 'number' ? obj[k] : parseFloat(obj[k]);
+    if (typeof n === 'number' && !Number.isNaN(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+function pssAbsUrl(src: string | undefined): string {
+  if (!src) return '';
+  try {
+    return new URL(src, PSS_BASE).toString();
+  } catch {
+    return src;
+  }
+}
+
+// รุ่นรถทั้งหมด (แคช 1 ชม.)
+app.get('/api/parts/fiche/models', async (_req, res) => {
+  try {
+    const key = 'fiche:models';
+    const cached = pssCacheGet(key, 3_600_000);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+    const raw = await pssFetchText('Cart/GetWebModelList', { BrandId: '00001' });
+    const list = JSON.parse(raw)
+      .filter((m: any) => m && m.Value !== '00000')
+      .map((m: any) => ({ id: String(m.Value), name: String(m.Text) }));
+    const out = { models: list };
+    pssCache.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch (err: any) {
+    res.status(502).json({ error: 'ดึงรุ่นรถจากผังแท้ไม่ได้ ลองใหม่จ้า' });
+  }
+});
+
+// ค้นอะไหล่แท้ตามชื่อ/เบอร์พาร์ท (มีราคาแท้) — แคช 10 นาที
+app.get('/api/parts/fiche/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim().slice(0, 60);
+    if (!q) {
+      res.status(400).json({ error: 'ระบุคำค้น (ชื่อหรือเบอร์พาร์ท)' });
+      return;
+    }
+    const key = `fiche:search:${q}`;
+    const cached = pssCacheGet(key, 600_000);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+    const raw = await pssFetchText('Cart/GetPartList', { FilterPart: q });
+    const items = (JSON.parse(raw) as any[])
+      .filter((m) => m && m.PART_NO)
+      .slice(0, 30)
+      .map((m: any) => ({
+        productId: String(m.PRODUCT_ID || ''),
+        brandId: String(m.BRAND_ID || ''),
+        partNo: String(m.PART_NO || ''),
+        name: String(m.PART_NAME || ''),
+        qty: Number(m.QTY_USE) || 1,
+        price: pssMoney(m, ['PRO_PRICE', 'PRICE', 'PRICEX', 'PRICE5']),
+        retailPrice: pssMoney(m, ['PRICE5', 'PRICE', 'PRO_PRICE']),
+        status: String(m.PRO_STATUS || m.DISC_STATUS || ''),
+      }));
+    const out = { items };
+    pssCache.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch (err: any) {
+    res.status(502).json({ error: 'ค้นผังแท้ไม่ได้ ลองใหม่จ้า' });
+  }
+});
+
+// ผังของพาร์ทนี้อยู่รุ่น/หน้าไหนบ้าง (เปิดดูผังต่อ)
+app.get('/api/parts/fiche/matches', async (req, res) => {
+  try {
+    const { productID = '', brandID = '', partNo = '' } = req.query as Record<string, string>;
+    if (!partNo) {
+      res.status(400).json({ error: 'ระบุเบอร์พาร์ท' });
+      return;
+    }
+    const key = `fiche:matches:${productID}:${brandID}:${partNo}`;
+    const cached = pssCacheGet(key, 600_000);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+    const raw = await pssFetchText('PartInfo/GetImageListFromPartNo', {
+      productID: String(productID),
+      brandID: String(brandID),
+      modelID: '',
+      partNo: String(partNo),
+    });
+    const matches = (JSON.parse(raw) as any[])
+      .filter((m: any) => m && m.ImageType === 0 && Number(m.PAGE_NO) > 0 && m.MODEL_ID)
+      .map((m: any) => ({
+        productId: String(m.PRODUCT_ID || ''),
+        brandId: String(m.BRAND_ID || ''),
+        modelId: String(m.MODEL_ID || ''),
+        lineNo: String(m.MODEL_LINE_NO || ''),
+        modelName: String(m.MODEL_MARKET_NAME || ''),
+        year: String(m.MODEL_YEAR || ''),
+        pageId: String(m.PAGE_ID || ''),
+        pageNo: Number(m.PAGE_NO) || 0,
+        pageName: [m.DESC1, m.DESC2].filter((d: any) => typeof d === 'string' && d).join(' / '),
+      }));
+    const out = { matches };
+    pssCache.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch {
+    res.status(502).json({ error: 'หาผังของพาร์ทนี้ไม่ได้' });
+  }
+});
+
+// รุ่นย่อย/ปี ของโมเดล (เช่น Wave110i แยกปี)
+app.get('/api/parts/fiche/variants', async (req, res) => {
+  try {
+    const modelId = String(req.query.modelId || '');
+    if (!modelId) {
+      res.status(400).json({ error: 'ระบุรุ่นรถ' });
+      return;
+    }
+    const key = `fiche:variants:${modelId}`;
+    const cached = pssCacheGet(key, 3_600_000);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+    const body = await pssFetchText('Cart/ChangeModel', { BrandId: '00001', ModelId: modelId });
+    const $ = cheerioLoad(body);
+    const variants: any[] = [];
+    $('.zoom-model').each((_, el) => {
+      const e = $(el);
+      const mid = e.attr('data-pssmodel') || '';
+      if (!mid) return;
+      variants.push({
+        productId: e.attr('data-pssproduct') || '',
+        brandId: e.attr('data-pssbrand') || '',
+        modelId: mid,
+        lineNo: e.attr('data-detaillineno') || '',
+        name: e.attr('data-modelname') || '',
+        year: (e.find('b').text() || '').replace(/[^0-9]/g, ''),
+      });
+    });
+    const out = { variants };
+    pssCache.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch {
+    res.status(502).json({ error: 'ดึงรุ่นย่อยไม่ได้' });
+  }
+});
+
+// หน้าผังทั้งหมดของรุ่น (ภาพย่อ + ชื่อหน้า)
+app.get('/api/parts/fiche/pages', async (req, res) => {
+  try {
+    const q = req.query as Record<string, string>;
+    const productID = q.productID || q.productId || '';
+    const brandID = q.brandID || q.brandId || '';
+    const modelID = q.modelID || q.modelId || '';
+    const lineNo = q.lineNo || q.ModelLineNo || '';
+    if (!modelID) {
+      res.status(400).json({ error: 'ระบุรุ่นรถ' });
+      return;
+    }
+    const key = `fiche:pages:${productID}:${brandID}:${modelID}:${lineNo}`;
+    const cached = pssCacheGet(key, 600_000);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+    const body = await pssFetchText(
+      'Cart/GetPartPicturesForModel',
+      { productID, brandID, modelID, ModelLineNo: lineNo },
+      'POST'
+    );
+    const $ = cheerioLoad(body);
+    const pages: any[] = [];
+    $('.partpic').each((_, el) => {
+      const e = $(el);
+      const pageNo = parseInt(e.attr('data-picpageno') || '0', 10) || 0;
+      if (pageNo <= 0) return;
+      pages.push({
+        pageNo,
+        pageId: e.attr('data-picpageid') || '',
+        name: e.find('b').text().trim() || 'Picture',
+        thumb: pssAbsUrl(e.find('img').attr('src')),
+      });
+    });
+    const out = { pages };
+    pssCache.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch {
+    res.status(502).json({ error: 'ดึงหน้าผังไม่ได้' });
+  }
+});
+
+// ผังระเบิด 1 หน้า: ภาพ base64 + รายการพาร์ท + พิกัดจิ้ม (pixel ของภาพต้นฉบับ)
+app.get('/api/parts/fiche/diagram', async (req, res) => {
+  try {
+    const q = req.query as Record<string, string>;
+    const productID = q.productID || q.productId || '';
+    const brandID = q.brandID || q.brandId || '';
+    const modelID = q.modelID || q.modelId || '';
+    const pageNo = q.pageNo || q.PageNo || '';
+    if (!modelID || !pageNo) {
+      res.status(400).json({ error: 'ระบุรุ่นรถและเลขหน้า' });
+      return;
+    }
+    const key = `fiche:diagram:${productID}:${brandID}:${modelID}:${pageNo}`;
+    const cached = pssCacheGet(key, 600_000);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+    const [html, listRaw] = await Promise.all([
+      pssFetchText('Cart/FilePartPic', { productID, brandID, modelID, PageNo: pageNo }, 'POST'),
+      pssFetchText('Cart/GetPartPicList', { productID, brandID, modelID, pageNo }, 'GET'),
+    ]);
+    const $ = cheerioLoad(html);
+    const imgSrc = $('#partImage').attr('src') || '';
+    if (!imgSrc.includes(',')) throw new Error('no image');
+    const partsList = JSON.parse(listRaw) as any[];
+    const parts = partsList
+      .filter((m) => m && m.PART_NO)
+      .map((m: any) => ({
+        marker: String(m.PICTURE_ID ?? ''),
+        partNo: String(m.PART_NO || ''),
+        name: String(m.PART_NAME || ''),
+        qty: Number(m.QTY_USE) || 1,
+      }));
+    const byMarker = new Map(parts.map((p: any) => [p.marker, p]));
+    const regions: any[] = [];
+    $('area').each((_, el) => {
+      const e = $(el);
+      const marker = e.attr('data-region') || '';
+      const part = byMarker.get(marker);
+      if (!part) return;
+      const nums = String(e.attr('coords') || '')
+        .split(',')
+        .map((n) => parseInt(n.trim(), 10))
+        .filter((n) => !Number.isNaN(n));
+      if (nums.length < 4) return;
+      regions.push({
+        marker,
+        partNo: part.partNo,
+        x1: nums[0],
+        y1: nums[1],
+        x2: nums[2],
+        y2: nums[3],
+      });
+    });
+    const out = {
+      title: $('#ImageName').attr('value') || 'ผังอะไหล่แท้',
+      imageDataUrl: imgSrc,
+      parts,
+      regions,
+    };
+    pssCache.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch {
+    res.status(502).json({ error: 'เปิดผังหน้านี้ไม่ได้' });
+  }
+});
+
+// สถานะ provider ถอดเสียง — ให้หน้าสมุดโน๊ตโชว์ว่าพร้อมถึงขั้นไหน
+app.get('/api/voice-note/status', (_req, res) => {
+  res.json({
+    primary: 'gemini',
+    geminiReady: Boolean(GEMINI_API_KEY),
+    qwenBackup: Boolean(DASHSCOPE_API_KEY),
+    qwenModel: QWEN_AUDIO_MODEL,
+  });
+});
+
+app.post('/api/voice-note/transcribe', async (req, res) => {  try {
+    const { audioBase64, mimeType, provider = 'auto' } = req.body || {};
+    if (typeof audioBase64 !== 'string' || audioBase64.length < 100) {
+      res.status(400).json({ error: 'เสียงสั้นหรือว่างเกินไปจ้าลูกพี่' });
+      return;
+    }
+    if (audioBase64.length > 6_000_000) {
+      res.status(400).json({ error: 'ไฟล์เสียงยาวเกินไป (เกิน ~4 นาที) ตัดให้สั้นลงหน่อยจ้า' });
+      return;
+    }
+    const cleanMime = typeof mimeType === 'string' && mimeType.startsWith('audio/')
+      ? mimeType.split(';')[0]
+      : 'audio/webm';
+
+    // Qwen เฉพาะเมื่อขอมาตรงๆ (provider=qwen) — ถอดไม่ได้ให้ error เลย ไม่ตกกลับ
+    if (provider === 'qwen') {
+      try {
+        const text = await transcribeWithQwen(audioBase64, cleanMime);
+        res.json({ text, provider: 'qwen' });
+      } catch (err: any) {
+        console.warn('[VoiceNote] Qwen failed:', err?.message || err);
+        res.status(502).json({ error: 'Qwen ถอดเสียงไม่ได้ ลองใหม่อีกครั้งจ้า' });
+      }
+      return;
+    }
+    // auto: Gemini หลักก่อน (งานหลังบ้านใช้ตัวนี้) — พัง/โควต้าเต็มค่อยตกไป Qwen สำรอง
+    try {
+      const { text, model } = await transcribeWithGemini(audioBase64, cleanMime);
+      res.json({ text, provider: 'gemini', model });
+      return;
+    } catch (geminiErr: any) {
+      console.warn('[VoiceNote] Gemini failed, trying Qwen backup:', geminiErr?.message || geminiErr);
+      if (!DASHSCOPE_API_KEY) {
+        res.status(502).json({ error: 'โควต้า Gemini เต็มและยังไม่มีคีย์ Qwen สำรอง — ใส่ DASHSCOPE_API_KEY หรือรอโควต้ารีเซ็ตจ้า' });
+        return;
+      }
+      try {
+        const text = await transcribeWithQwen(audioBase64, cleanMime);
+        res.json({ text, provider: 'qwen' });
+      } catch (qwenErr: any) {
+        console.warn('[VoiceNote] Qwen backup also failed:', qwenErr?.message || qwenErr);
+        res.status(502).json({ error: 'ถอดเสียงไม่ได้ ตรวจเน็ต/คีย์แล้วลองใหม่ (หรือใช้พิมพ์แทนได้จ้า)' });
+      }
+    }
+  } catch (err: any) {
+    res.status(500).json({ error: 'เซิร์ฟเวอร์ขัดข้องชั่วคราว' });
+  }
+});
+
+// --- ตัวนับโควต้า Gemini รายวัน (ฟรี ~1,500 ครั้ง/วัน/โปรเจกต์ รีเซ็ตเที่ยงคืนแปซิฟิก) ---
+// หมายเหตุ: เช็คคงเหลือจริงไม่ได้ผ่าน API — ตัวนับนี้ไว้วางแผน ดูของจริงที่ AI Studio dashboard
+// failover ข้ามโมเดล Gemini ไม่เพิ่มโควต้ารายวัน (สระเดียวกัน) — ของจริงที่ช่วยคือ Qwen สำรอง
+const quotaUsage = { date: '', chat: 0, transcribe: 0 };
+function countQuota(kind: 'chat' | 'transcribe'): void {
+  const today = new Date().toISOString().slice(0, 10);
+  if (quotaUsage.date !== today) {
+    quotaUsage.date = today;
+    quotaUsage.chat = 0;
+    quotaUsage.transcribe = 0;
+  }
+  quotaUsage[kind]++;
+  const total = quotaUsage.chat + quotaUsage.transcribe;
+  if (total === 1200) {
+    console.warn('[Quota] ใช้ Gemini ไป ~1,200 ครั้งแล้ววันนี้ (เพดานฟรี ~1,500) — ใกล้เต็ม เตรียมคีย์ Qwen สำรองไว้');
+  }
+}
+
+// --- ระบบซิงค์ Push & Pull ไร้ลูป (Monotonic Revision + Timestamp LWW) ---
+interface CloudSyncStore {
+  revision: number;
+  syncHash: string;
+  updatedAt: string;
+  partEdits: Record<string, any>;
+  symptomCases: any[];
+  bikeModels: any[];
+  pendingItems: any[];
+  customers: any[];
+}
+
+const cloudSyncStore: CloudSyncStore = {
+  revision: 1,
+  syncHash: '',
+  updatedAt: new Date(0).toISOString(),
+  partEdits: {},
+  symptomCases: [],
+  bikeModels: [],
+  pendingItems: [],
+  customers: [],
+};
+
+app.post("/api/cloud-sync/push", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const now = new Date().toISOString();
+
+    // 1. Merge partEdits by updatedAt so newer edits never revert to old values
+    if (body.partEdits && typeof body.partEdits === "object") {
+      for (const [partId, incomingEdit] of Object.entries<any>(body.partEdits)) {
+        if (!incomingEdit) continue;
+        const existing = cloudSyncStore.partEdits[partId];
+        const existingTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+        const incomingTime = incomingEdit?.updatedAt ? new Date(incomingEdit.updatedAt).getTime() : Date.now();
+        if (!existing || incomingTime >= existingTime) {
+          cloudSyncStore.partEdits[partId] = {
+            ...existing,
+            ...incomingEdit,
+            updatedAt: incomingEdit.updatedAt || now,
+          };
+        }
+      }
+    }
+
+    // 2. Merge symptomCases by id + updatedAt
+    if (Array.isArray(body.symptomCases)) {
+      const map = new Map<string, any>();
+      for (const item of cloudSyncStore.symptomCases) {
+        if (item?.id) map.set(item.id, item);
+      }
+      for (const incoming of body.symptomCases) {
+        if (!incoming?.id) continue;
+        const existing = map.get(incoming.id);
+        const existingTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+        const incomingTime = incoming?.updatedAt ? new Date(incoming.updatedAt).getTime() : Date.now();
+        if (!existing || incomingTime >= existingTime) {
+          map.set(incoming.id, { ...existing, ...incoming, updatedAt: incoming.updatedAt || now });
+        }
+      }
+      cloudSyncStore.symptomCases = Array.from(map.values());
+    }
+
+    // 3. Merge auto-discovered bikeModels
+    if (Array.isArray(body.bikeModels)) {
+      const map = new Map<string, any>();
+      for (const m of cloudSyncStore.bikeModels) {
+        if (m?.name) map.set(String(m.name).toLowerCase(), m);
+      }
+      for (const incoming of body.bikeModels) {
+        if (!incoming?.name) continue;
+        const key = String(incoming.name).toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, { ...incoming, updatedAt: incoming.updatedAt || now });
+        }
+      }
+      cloudSyncStore.bikeModels = Array.from(map.values());
+    }
+
+    // 4. Merge pendingItems & customers if provided
+    if (Array.isArray(body.pendingItems)) {
+      const map = new Map<string, any>();
+      for (const p of cloudSyncStore.pendingItems) {
+        if (p?.id) map.set(p.id, p);
+      }
+      for (const incoming of body.pendingItems) {
+        if (incoming?.id) map.set(incoming.id, incoming);
+      }
+      cloudSyncStore.pendingItems = Array.from(map.values());
+    }
+
+    if (Array.isArray(body.customers)) {
+      const map = new Map<string, any>();
+      for (const c of cloudSyncStore.customers) {
+        if (c?.id) map.set(c.id, c);
+      }
+      for (const incoming of body.customers) {
+        if (incoming?.id) map.set(incoming.id, incoming);
+      }
+      cloudSyncStore.customers = Array.from(map.values());
+    }
+
+    cloudSyncStore.revision = Math.max(cloudSyncStore.revision + 1, Number(body.revision) || 1);
+    cloudSyncStore.syncHash = String(body.syncHash || '');
+    cloudSyncStore.updatedAt = now;
+
+    // Also persist to Firestore if available
+    if (db) {
+      try {
+        await db.collection('shop_sync_state').doc('main').set(
+          {
+            revision: cloudSyncStore.revision,
+            syncHash: cloudSyncStore.syncHash,
+            updatedAt: cloudSyncStore.updatedAt,
+            partEdits: cloudSyncStore.partEdits,
+            bikeModels: cloudSyncStore.bikeModels,
+          },
+          { merge: true }
+        );
+      } catch {
+        // non-blocking fallback to in-memory store
+      }
+    }
+
+    res.json({
+      ok: true,
+      revision: cloudSyncStore.revision,
+      syncHash: cloudSyncStore.syncHash,
+      updatedAt: cloudSyncStore.updatedAt,
+    });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || 'Push failed' });
+  }
+});
+
+app.get("/api/cloud-sync/pull", async (_req, res) => {
+  try {
+    if (db) {
+      try {
+        const snap = await db.collection('shop_sync_state').doc('main').get();
+        if (snap.exists) {
+          const data = snap.data() || {};
+          if (data.partEdits && typeof data.partEdits === 'object') {
+            Object.assign(cloudSyncStore.partEdits, data.partEdits);
+          }
+          if (Array.isArray(data.bikeModels) && data.bikeModels.length > cloudSyncStore.bikeModels.length) {
+            cloudSyncStore.bikeModels = data.bikeModels;
+          }
+        }
+      } catch {
+        // ignore Firestore read error in offline/fallback mode
+      }
+    }
+
+    res.json({
+      ok: true,
+      revision: cloudSyncStore.revision,
+      syncHash: cloudSyncStore.syncHash,
+      updatedAt: cloudSyncStore.updatedAt,
+      partEdits: cloudSyncStore.partEdits,
+      symptomCases: cloudSyncStore.symptomCases,
+      bikeModels: cloudSyncStore.bikeModels,
+      pendingItems: cloudSyncStore.pendingItems,
+      customers: cloudSyncStore.customers,
+    });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || 'Pull failed' });
+  }
+});
+
+// Health check endpoint
+app.get("/api/health", (_req, res) => {
+  res.json({
+    status: "ok",
+    app: "MotorBoy - บอย อะไหล่ยนต์ PRO",
+    quota: {
+      date: quotaUsage.date || new Date().toISOString().slice(0, 10),
+      geminiChat: quotaUsage.chat,
+      geminiTranscribe: quotaUsage.transcribe,
+      freeRpdHint: 1500,
+    },
+    voiceNote: {
+      primary: 'gemini',
+      geminiReady: Boolean(GEMINI_API_KEY),
+      qwenBackup: Boolean(DASHSCOPE_API_KEY),
+    },
+  });
+});
+
+async function startServer() {
+  const distPath = path.join(process.cwd(), "dist");
+  const isRunningViaTsx = process.execArgv.some((arg) => arg.includes("tsx"));
+  const isProduction =
+    process.env.NODE_ENV === "production" ||
+    (!isRunningViaTsx && fs.existsSync(path.join(distPath, "index.html")));
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(distPath));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`MotorBoy Server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

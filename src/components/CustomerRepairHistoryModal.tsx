@@ -1,0 +1,850 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  X,
+  History,
+  FileText,
+  CheckCircle2,
+  Clock,
+  Send,
+  Search,
+  Bike,
+  User,
+  Wrench,
+  Trash2,
+  Filter,
+  Sparkles,
+  CheckSquare,
+  Square,
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import { PendingSyncItem } from '../types';
+import { getSuggestedTools, summarizeBatchTools } from '../services/toolSuggestionEngine';
+
+export interface CustomerRepairSummary {
+  customerKey: string;
+  displayName: string;
+  totalCases: number;
+  totalInvoices: number;
+  totalSpent: number;
+  lastVisit: string | null;
+  lastBikeModel?: string;
+  lastLicensePlate?: string;
+  frequentSymptoms: string[];
+  commonBikeModels: string[];
+  recentItems: PendingSyncItem[];
+  billingHint: string;
+  referenceText: string;
+}
+
+const HISTORY_KEYWORDS = [
+  'สตาร์ทไม่ติด', 'เบาดับ', 'สตาร์ทติดยาก', 'ควันขาว', 'ควันดำ', 'กินน้ำมัน',
+  'เบรก', 'ผ้าเบรก', 'จานเบรก', 'โซ่', 'สเตอร์', 'สายพาน', 'เม็ดชาม', 'คลัตช์',
+  'หัวเทียน', 'หัวฉีด', 'ปั๊มติ๊ก', 'แบตเตอรี่', 'แผ่นชาร์จ', 'ไฟไม่ชาร์จ',
+  'น้ำมันเครื่อง', 'กรองอากาศ', 'กรองน้ำมัน', 'วาล์ว', 'วาล์วยัน', 'ลูกสูบ',
+  'โช้ค', 'ซีลโช้ค', 'ยาง', 'ไฟหน้า', 'แตร', 'สวิตช์', 'คาบู', 'ล้างคาบู',
+  'ตั้งวาล์ว', 'ผ่าเครื่อง', 'คว้าน', 'ฟิตเครื่อง', 'ระบบไฟ', 'รีเลย์',
+];
+
+function normalizeKey(v?: string): string {
+  return (v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function matchCustomer(item: PendingSyncItem, nameKey: string, plateKey: string): boolean {
+  if (!nameKey && !plateKey) return false;
+  const itemName = normalizeKey(item.customerName);
+  const itemPlate = normalizeKey(item.licensePlate).replace(/\s+/g, '');
+  const qPlate = plateKey.replace(/\s+/g, '');
+  if (nameKey && itemName && (itemName === nameKey || itemName.includes(nameKey) || nameKey.includes(itemName))) {
+    return true;
+  }
+  if (qPlate && itemPlate && (itemPlate === qPlate || itemPlate.includes(qPlate) || qPlate.includes(itemPlate))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * ดึงรายการซ่อมล่าสุดของลูกค้านั้นๆ มาสรุปเป็นประวัติย่อ (Summary)
+ * ใช้เป็นฐานข้อมูลอ้างอิงในการออกบิลครั้งถัดไปให้แม่นยำขึ้น
+ */
+export function getCustomerRepairSummary(
+  pendingItems: PendingSyncItem[],
+  customerName?: string | null,
+  licensePlate?: string | null,
+  limit = 5,
+): CustomerRepairSummary | null {
+  const nameKey = normalizeKey(customerName || '');
+  const plateKey = normalizeKey(licensePlate || '');
+  if (!nameKey && !plateKey) return null;
+
+  const matched = pendingItems
+    .filter((i) => matchCustomer(i, nameKey, plateKey))
+    .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+  if (matched.length === 0) return null;
+
+  const recentItems = matched.slice(0, Math.max(1, Math.min(limit, 10)));
+  const invoices = matched.filter((i) => i.type === 'invoice');
+  const cases = matched.filter((i) => i.type !== 'invoice');
+  const totalSpent = invoices.reduce((s, i) => s + (typeof i.amount === 'number' && !Number.isNaN(i.amount) ? i.amount : 0), 0);
+
+  const symptomCount = new Map<string, number>();
+  for (const item of matched) {
+    const text = `${item.symptoms || ''} ${item.details || ''} ${item.title || ''}`;
+    for (const kw of HISTORY_KEYWORDS) {
+      if (text.includes(kw)) symptomCount.set(kw, (symptomCount.get(kw) || 0) + 1);
+    }
+  }
+  const frequentSymptoms = [...symptomCount.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([kw]) => kw);
+
+  const bikeCount = new Map<string, number>();
+  for (const item of matched) {
+    const bike = (item.bikeModel || '').trim();
+    if (bike) bikeCount.set(bike, (bikeCount.get(bike) || 0) + 1);
+  }
+  const commonBikeModels = [...bikeCount.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([bike]) => bike);
+
+  const latest = matched[0];
+  const displayName = latest.customerName || customerName || 'ลูกค้าหน้าร้าน';
+  const lastVisit = latest.createdAt || null;
+
+  const hintParts: string[] = [];
+  if (frequentSymptoms.length > 0) hintParts.push(`อาการประจำ: ${frequentSymptoms.slice(0, 3).join(', ')}`);
+  if (invoices.length > 0) {
+    const avg = Math.round(totalSpent / Math.max(1, invoices.length));
+    hintParts.push(`เคยออกบิล ${invoices.length} ครั้ง ยอดรวม ฿${totalSpent.toLocaleString()} (เฉลี่ยครั้งละ ฿${avg.toLocaleString()})`);
+  } else if (cases.length > 0) {
+    hintParts.push(`เคยเปิดเคสซ่อม ${cases.length} ครั้ง ยังไม่เคยออกบิลในระบบ`);
+  }
+  if (commonBikeModels.length > 0) hintParts.push(`รถที่ใช้ประจำ: ${commonBikeModels.join(', ')}`);
+  const billingHint = hintParts.length > 0 ? hintParts.join(' • ') : 'ยังไม่มีประวัติย้อนหลังสำหรับอ้างอิง';
+
+  const recentLines = recentItems.map((i, idx) => {
+    const date = i.createdAt ? new Date(i.createdAt).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }) : '-';
+    const amt = typeof i.amount === 'number' && i.amount > 0 ? ` ยอด ฿${i.amount.toLocaleString()}` : '';
+    const detail = (i.details || i.symptoms || i.title || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    return `${idx + 1}. [${date}] ${i.type === 'invoice' ? 'บิล' : 'เคส'} ${i.bikeModel || ''}${amt}${detail ? ` — ${detail}` : ''}`;
+  });
+
+  const referenceText =
+    `ประวัติย่อ ${displayName}${latest.licensePlate ? ` (ทะเบียน ${latest.licensePlate})` : ''}:\n` +
+    `- เข้าร้านทั้งหมด ${matched.length} ครั้ง (เคสซ่อม ${cases.length} / บิล ${invoices.length}) ยอดสะสม ฿${totalSpent.toLocaleString()}\n` +
+    (frequentSymptoms.length ? `- อาการที่เจอบ่อย: ${frequentSymptoms.join(', ')}\n` : '') +
+    (commonBikeModels.length ? `- รถ: ${commonBikeModels.join(', ')}\n` : '') +
+    `รายการล่าสุด:\n${recentLines.join('\n')}`;
+
+  return {
+    customerKey: plateKey || nameKey,
+    displayName,
+    totalCases: cases.length,
+    totalInvoices: invoices.length,
+    totalSpent,
+    lastVisit,
+    lastBikeModel: latest.bikeModel,
+    lastLicensePlate: latest.licensePlate,
+    frequentSymptoms,
+    commonBikeModels,
+    recentItems,
+    billingHint,
+    referenceText,
+  };
+}
+
+interface CustomerRepairHistoryModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  pendingItems: PendingSyncItem[];
+  onUpdatePendingItem?: (id: string, updates: Partial<PendingSyncItem>) => void;
+  onDeletePendingItem?: (id: string) => void;
+  onSendToChat: (prompt: string) => void;
+  onSelectCaseToContinue?: (item: PendingSyncItem) => void;
+  onSelectCaseToInvoice?: (item: PendingSyncItem) => void;
+  onOpenCustomerProfile?: (customerName: string) => void;
+  initialFilter?: string | null;
+}
+
+export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProps> = ({
+  isOpen,
+  onClose,
+  pendingItems,
+  onDeletePendingItem,
+  onSendToChat,
+  onSelectCaseToContinue,
+  onSelectCaseToInvoice,
+  initialFilter,
+}) => {
+  const [filterType, setFilterType] = useState<'all' | 'repair_note' | 'invoice' | 'pending' | 'synced'>('all');
+  const [search, setSearch] = useState('');
+  const [showBatchToolSummary, setShowBatchToolSummary] = useState(false);
+  const [preparedTools, setPreparedTools] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('motorboy:prepared_tools');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [expandedToolCards, setExpandedToolCards] = useState<Record<string, boolean>>({});
+
+  const toggleToolPrepared = (key: string) => {
+    setPreparedTools((prev) => {
+      const updated = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('motorboy:prepared_tools', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  };
+
+  const toggleCardToolsExpanded = (id: string) => {
+    setExpandedToolCards((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  useEffect(() => {
+    if (isOpen && initialFilter) {
+      setSearch(initialFilter);
+    }
+  }, [isOpen, initialFilter]);
+
+  // ประวัติย่อของลูกค้าที่กำลังค้นหา — ใช้เป็นฐานอ้างอิงออกบิลครั้งถัดไป
+  const customerSummary = useMemo(() => {
+    const q = search.trim();
+    if (q.length < 2) return null;
+    return getCustomerRepairSummary(pendingItems, q, q, 5);
+  }, [pendingItems, search]);
+
+  if (!isOpen) return null;
+
+  const filtered = pendingItems.filter((i) => {
+    // Type/Status filter
+    if (filterType === 'repair_note' && i.type !== 'repair_note') return false;
+    if (filterType === 'invoice' && i.type !== 'invoice') return false;
+    if (filterType === 'pending' && i.status !== 'sync_pending') return false;
+    if (filterType === 'synced' && i.status !== 'synced') return false;
+
+    // Text search
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      const matchTitle = i.title.toLowerCase().includes(q);
+      const matchCust = i.customerName ? i.customerName.toLowerCase().includes(q) : false;
+      const matchBike = i.bikeModel ? i.bikeModel.toLowerCase().includes(q) : false;
+      const matchPlate = i.licensePlate ? i.licensePlate.toLowerCase().includes(q) : false;
+      const matchDetails = i.details ? i.details.toLowerCase().includes(q) : false;
+      return matchTitle || matchCust || matchBike || matchPlate || matchDetails;
+    }
+
+    return true;
+  });
+
+  const batchTools = summarizeBatchTools(filtered);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        
+        {/* Header */}
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <History className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-base text-white">บันทึกประวัติงานซ่อม & บิลย้อนหลัง</h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                  {pendingItems.length} รายการ
+                </span>
+                <button
+                  onClick={() => {
+                    onSendToChat(
+                      `น้องซิ่งจ๋า ในฐานะผู้จัดการร้าน ช่วยสแกนและวิเคราะห์ประวัติงานซ่อมทั้งหมด ${pendingItems.length} รายการนี้ให้ที สรุปอาการเสียที่พบบ่อย แนะนำอะไหล่ที่ต้องสั่งสต็อกเพิ่ม และจัดลำดับงานที่ต้องจัดการให้ช่างบอยหน่อยครับลูกพี่`
+                    );
+                    onClose();
+                  }}
+                  className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30 cursor-pointer flex items-center gap-1 transition shadow-xs"
+                  title="สั่ง AI วิเคราะห์ประวัติและจัดสรรงานร้านทันที"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                  <span>ให้ AI จัดการร้านจากประวัติ</span>
+                </button>
+              </div>
+              <p className="text-xs text-slate-400">
+                รายการงานซ่อม ใบเสนอราคา และเคสตรวจเช็คทั้งหมด สามารถเปิดเคสต่อหรือออกบิลต่อได้ทันที
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Search & Filter Bar */}
+        <div className="p-3 border-b border-slate-800 bg-slate-950/40 space-y-2.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="ค้นหาตามชื่อลูกค้า, ป้ายทะเบียน, รุ่นรถ, หรืออาการเสีย..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              onClick={() => setFilterType('all')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                filterType === 'all'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              ทั้งหมด ({pendingItems.length})
+            </button>
+            <button
+              onClick={() => setFilterType('repair_note')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1 ${
+                filterType === 'repair_note'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Wrench className="w-3 h-3" />
+              <span>เคสงานซ่อม ({pendingItems.filter((i) => i.type === 'repair_note').length})</span>
+            </button>
+            <button
+              onClick={() => setFilterType('invoice')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1 ${
+                filterType === 'invoice'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <FileText className="w-3 h-3" />
+              <span>บิล & ใบเสร็จ ({pendingItems.filter((i) => i.type === 'invoice').length})</span>
+            </button>
+            <button
+              onClick={() => setFilterType('pending')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1 ${
+                filterType === 'pending'
+                  ? 'bg-amber-700 text-white'
+                  : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Clock className="w-3 h-3" />
+              <span>รอดำเนินการซิงค์</span>
+            </button>
+            <button
+              onClick={() => setFilterType('synced')}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1 ${
+                filterType === 'synced'
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              <span>ซิงค์แล้ว</span>
+            </button>
+
+            {/* Batch Tool Preparation Button */}
+            <button
+              onClick={() => setShowBatchToolSummary(!showBatchToolSummary)}
+              className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ml-auto ${
+                showBatchToolSummary
+                  ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30'
+              }`}
+              title="ดูรายการเครื่องมือที่ต้องจัดเตรียมล่วงหน้าสำหรับทุกเคสในหน้านี้"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>เครื่องมือที่ต้องเตรียม ({batchTools.totalTools})</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Customer Summary Card — ฐานอ้างอิงออกบิลครั้งถัดไป */}
+        {customerSummary && (
+          <div className="p-3.5 bg-emerald-950/40 border-b border-emerald-500/30 space-y-2.5 animate-in slide-in-from-top-2 duration-150">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 shrink-0">
+                  <User className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-emerald-200 truncate">
+                    ประวัติย่อ {customerSummary.displayName}
+                    {customerSummary.lastLicensePlate ? ` • ${customerSummary.lastLicensePlate}` : ''}
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    เข้าร้าน {customerSummary.totalCases + customerSummary.totalInvoices} ครั้ง
+                    (เคส {customerSummary.totalCases} / บิล {customerSummary.totalInvoices})
+                    • ยอดสะสม ฿{customerSummary.totalSpent.toLocaleString()}
+                  </p>
+                </div>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+                ฐานอ้างอิงบิล
+              </span>
+            </div>
+
+            <p className="text-[11px] text-emerald-100/90 leading-relaxed bg-slate-950/60 border border-emerald-500/20 rounded-lg p-2">
+              💡 {customerSummary.billingHint}
+            </p>
+
+            {customerSummary.frequentSymptoms.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {customerSummary.frequentSymptoms.map((s) => (
+                  <span key={s} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    {s}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => {
+                  const target = customerSummary.recentItems[0];
+                  if (target && onSelectCaseToInvoice) {
+                    onSelectCaseToInvoice(target);
+                    onClose();
+                  }
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition cursor-pointer shadow-md shadow-emerald-950/40"
+                title="เปิดบิลโดยดึงข้อมูลลูกค้า + ประวัติล่าสุดไปกรอกให้อัตโนมัติ"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>ออกบิลจากประวัติล่าสุด</span>
+              </button>
+              <button
+                onClick={() => {
+                  onSendToChat(
+                    `น้องซิ่ง ช่วยออกบิลครั้งถัดไปให้แม่นๆ โดยใช้ประวัตินี้เป็นฐานอ้างอิง:\n${customerSummary.referenceText}\nช่วยสรุปอาการประจำ ยอดที่เคยจ่าย และรายการที่ควรเช็คซ้ำก่อนเปิดบิลให้ที`
+                  );
+                  onClose();
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-bold transition cursor-pointer border border-amber-500/30"
+                title="ส่งประวัติย่อให้ AI วิเคราะห์ก่อนออกบิล"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>ส่งสรุปให้ AI ช่วยออกบิล</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Batch Tool Preparation Drawer */}
+        {showBatchToolSummary && (
+          <div className="p-3.5 bg-slate-950 border-b border-amber-500/30 space-y-3 animate-in slide-in-from-top-2 duration-150">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+                  <Wrench className="w-4 h-4" />
+                </span>
+                <div>
+                  <h4 className="text-xs font-bold text-amber-300">
+                    รายการจัดเตรียมเครื่องมือล่วงหน้าสำหรับงานซ่อม ({batchTools.totalTools} รายการ)
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    เตรียมเครื่องมือใส่ถาดหรือรถเข็นก่อนเริ่มงาน ช่วยประหยัดเวลาซ่อมและลดความเสียหายของชิ้นส่วน
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowBatchToolSummary(false)}
+                className="text-[11px] text-slate-400 hover:text-white px-2 py-1 rounded bg-slate-800 cursor-pointer"
+              >
+                ปิดสรุป
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+              {batchTools.essentialTools.length > 0 && (
+                <div className="bg-slate-900/90 rounded-xl p-2.5 border border-rose-500/30 space-y-1.5">
+                  <div className="text-[11px] font-bold text-rose-400 flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" />
+                    <span>เครื่องมือจำเป็นต้องใช้ ({batchTools.essentialTools.length})</span>
+                  </div>
+                  <div className="space-y-1 max-h-48 overflow-y-auto custom-scrollbar">
+                    {batchTools.essentialTools.map((t, idx) => {
+                      const toolKey = `batch-ess-${t.name}-${t.spec}`;
+                      const isDone = !!preparedTools[toolKey];
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => toggleToolPrepared(toolKey)}
+                          className={`p-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between transition border ${
+                            isDone
+                              ? 'bg-emerald-950/40 border-emerald-500/40 text-slate-400 line-through'
+                              : 'bg-slate-950/60 border-slate-800 text-slate-200 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="font-semibold block truncate">{t.name}</span>
+                            {t.spec && <span className="text-[10px] text-amber-400 font-mono block">{t.spec}</span>}
+                          </div>
+                          {isDone ? (
+                            <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-500 shrink-0" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {batchTools.specialTools.length > 0 && (
+                <div className="bg-slate-900/90 rounded-xl p-2.5 border border-amber-500/30 space-y-1.5">
+                  <div className="text-[11px] font-bold text-amber-400 flex items-center gap-1">
+                    <Wrench className="w-3 h-3" />
+                    <span>เครื่องมือพิเศษเฉพาะทาง ({batchTools.specialTools.length})</span>
+                  </div>
+                  <div className="space-y-1 max-h-48 overflow-y-auto custom-scrollbar">
+                    {batchTools.specialTools.map((t, idx) => {
+                      const toolKey = `batch-spec-${t.name}-${t.spec}`;
+                      const isDone = !!preparedTools[toolKey];
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => toggleToolPrepared(toolKey)}
+                          className={`p-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between transition border ${
+                            isDone
+                              ? 'bg-emerald-950/40 border-emerald-500/40 text-slate-400 line-through'
+                              : 'bg-slate-950/60 border-slate-800 text-slate-200 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="font-semibold block truncate">{t.name}</span>
+                            {t.spec && <span className="text-[10px] text-amber-400 font-mono block">{t.spec}</span>}
+                          </div>
+                          {isDone ? (
+                            <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-500 shrink-0" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {batchTools.measuringTools.length > 0 && (
+                <div className="bg-slate-900/90 rounded-xl p-2.5 border border-emerald-500/30 space-y-1.5">
+                  <div className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>เครื่องมือวัดละเอียด ({batchTools.measuringTools.length})</span>
+                  </div>
+                  <div className="space-y-1 max-h-48 overflow-y-auto custom-scrollbar">
+                    {batchTools.measuringTools.map((t, idx) => {
+                      const toolKey = `batch-meas-${t.name}-${t.spec}`;
+                      const isDone = !!preparedTools[toolKey];
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => toggleToolPrepared(toolKey)}
+                          className={`p-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between transition border ${
+                            isDone
+                              ? 'bg-emerald-950/40 border-emerald-500/40 text-slate-400 line-through'
+                              : 'bg-slate-950/60 border-slate-800 text-slate-200 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="font-semibold block truncate">{t.name}</span>
+                            {t.spec && <span className="text-[10px] text-emerald-400 font-mono block">{t.spec}</span>}
+                          </div>
+                          {isDone ? (
+                            <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-500 shrink-0" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* History List */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3">
+          {filtered.length === 0 ? (
+            <div className="text-center py-12 text-slate-500 text-xs space-y-2">
+              <History className="w-8 h-8 mx-auto text-slate-600" />
+              <p>ไม่มีรายการงานซ่อมหรือบิลที่ตรงตามเงื่อนไข</p>
+            </div>
+          ) : (
+            filtered.map((item) => {
+              const suggestedTools = getSuggestedTools(
+                item.bikeModel || '',
+                `${item.symptoms || ''} ${item.details || ''}`
+              );
+              const isToolsExpanded = expandedToolCards[item.id] !== false;
+
+              return (
+                <div
+                  key={item.id}
+                  className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/40 transition space-y-2.5 shadow-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                            item.type === 'invoice'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          }`}
+                        >
+                          {item.type === 'invoice' ? 'ใบเสร็จ/บิล' : 'เคสตรวจเช็ค'}
+                        </span>
+                        <h4 className="font-bold text-sm text-white">{item.title}</h4>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400 mt-1.5">
+                        {item.customerName && (
+                          <span className="flex items-center gap-1 text-purple-300">
+                            <User className="w-3 h-3 text-purple-400" />
+                            {item.customerName}
+                          </span>
+                        )}
+                        {item.bikeModel && (
+                          <span className="flex items-center gap-1 text-amber-300 font-medium">
+                            <Bike className="w-3 h-3 text-amber-400" />
+                            {item.bikeModel}
+                          </span>
+                        )}
+                        {item.licensePlate && (
+                          <span className="px-1.5 py-0.2 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
+                            {item.licensePlate}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {item.amount !== undefined && item.amount > 0 && (
+                        <div className="text-right">
+                          <span className="text-xs font-extrabold text-emerald-400">
+                            ฿{item.amount.toLocaleString()}
+                          </span>
+                        </div>
+                      )}
+
+                      {item.status === 'synced' ? (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          <CheckCircle2 className="w-3 h-3" /> ซิงค์แล้ว
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                          <Clock className="w-3 h-3" /> รอซิงค์
+                        </span>
+                      )}
+
+                      {onDeletePendingItem && (
+                        <button
+                          onClick={() => onDeletePendingItem(item.id)}
+                          className="p-1 text-slate-500 hover:text-rose-400 transition cursor-pointer"
+                          title="ลบรายการนี้"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-slate-300 bg-slate-900/90 p-2.5 rounded-lg border border-slate-800/80 leading-relaxed whitespace-pre-line">
+                    {item.details}
+                  </div>
+
+                  {/* AI Repair Insights: Specific Tool Preparation Section */}
+                  {suggestedTools.length > 0 && (
+                    <div className="bg-slate-900/95 rounded-xl p-3 border border-amber-500/30 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1 rounded-md bg-amber-500/20 text-amber-400">
+                            <Wrench className="w-3.5 h-3.5" />
+                          </div>
+                          <span className="text-xs font-bold text-amber-200">
+                            เครื่องมือที่ต้องเตรียม (AI Tool Preparation):
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-amber-300 border border-amber-500/30">
+                            {suggestedTools.length} รายการ
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => {
+                              onSendToChat(
+                                `น้องซิ่ง ช่วยแนะนำเครื่องมือที่จำเป็น ทริคถอดประกอบ เทคนิคเซฟเกลียว/เซฟน็อต และลำดับขั้นตอนตรวจซ่อมเคสนี้ให้รวดเร็วและปลอดภัยหน่อยครับ:\n- รุ่นรถ: ${item.bikeModel || '-'}\n- อาการ: ${item.details}`
+                              );
+                              onClose();
+                            }}
+                            className="text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
+                            title="ขอคำแนะนำเทคนิคถอดประกอบและเครื่องมือจาก AI"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>ขอเทคนิคซ่อมจาก AI</span>
+                          </button>
+                          <button
+                            onClick={() => toggleCardToolsExpanded(item.id)}
+                            className="p-1 text-slate-400 hover:text-white transition cursor-pointer"
+                            title={isToolsExpanded ? 'ย่อรายการเครื่องมือ' : 'ขยายรายการเครื่องมือ'}
+                          >
+                            {isToolsExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isToolsExpanded && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                          {suggestedTools.map((tool, tIdx) => {
+                            const itemToolKey = `${item.id}-${tool.name}-${tool.spec || ''}`;
+                            const isDone = !!preparedTools[itemToolKey];
+
+                            return (
+                              <div
+                                key={tIdx}
+                                onClick={() => toggleToolPrepared(itemToolKey)}
+                                className={`p-2 rounded-lg border text-xs transition cursor-pointer flex items-start justify-between gap-2 ${
+                                  isDone
+                                    ? 'bg-emerald-950/30 border-emerald-500/30 text-slate-400 line-through'
+                                    : 'bg-slate-950/80 border-slate-800/90 text-slate-200 hover:border-slate-700'
+                                }`}
+                              >
+                                <div className="space-y-0.5 min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-semibold text-slate-100">{tool.name}</span>
+                                    {tool.importance === 'essential' && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                        จำเป็น
+                                      </span>
+                                    )}
+                                    {tool.category === 'special' && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                        เครื่องมือพิเศษ
+                                      </span>
+                                    )}
+                                    {tool.category === 'measuring' && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                        เครื่องมือวัด
+                                      </span>
+                                    )}
+                                  </div>
+                                  {tool.spec && (
+                                    <div className="text-[11px] font-mono text-amber-300">
+                                      ขนาด/สเปก: {tool.spec}
+                                    </div>
+                                  )}
+                                  {tool.tip && (
+                                    <p className="text-[10px] text-slate-400 italic leading-tight">
+                                      💡 {tool.tip}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="pt-0.5 shrink-0">
+                                  {isDone ? (
+                                    <CheckSquare className="w-4 h-4 text-emerald-400" />
+                                  ) : (
+                                    <Square className="w-4 h-4 text-slate-500" />
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Workflow Linked Action Buttons */}
+                <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-400 pt-1 gap-2">
+                  <span>บันทึกเมื่อ: {new Date(item.createdAt).toLocaleString('th-TH')}</span>
+
+                  <div className="flex items-center gap-2">
+                    {onSelectCaseToContinue && (
+                      <button
+                        onClick={() => {
+                          onSelectCaseToContinue(item);
+                          onClose();
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold transition cursor-pointer"
+                        title="ตั้งเป็นเคสที่กำลังตรวจเช็ค และสลับเข้าหน้าแชทเพื่อทำงานต่อ"
+                      >
+                        <Wrench className="w-3 h-3 text-amber-400" />
+                        <span>เปิดเคสนี้ต่อ</span>
+                      </button>
+                    )}
+
+                    {onSelectCaseToInvoice && item.type !== 'invoice' && (
+                      <button
+                        onClick={() => {
+                          onSelectCaseToInvoice(item);
+                          onClose();
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold transition cursor-pointer"
+                        title="สร้างบิลหรือใบเสนอราคาจากเคสซ่อมนี้"
+                      >
+                        <FileText className="w-3 h-3 text-emerald-400" />
+                        <span>สร้างบิลจากเคสนี้</span>
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => {
+                        onSendToChat(
+                          `น้องซิ่ง ช่วยจัดการเคสนี้ให้ที:\n- เคส: ${item.title}\n- ลูกค้า: ${item.customerName || 'หน้าร้าน'}\n- รุ่นรถ: ${item.bikeModel || '-'}\n- รายละเอียด: ${item.details}\nช่วยเปิดเคส ออกบิลสรุปรายการ และตัดสต็อกอะไหล่ที่ต้องใช้ให้เรียบร้อยเลยนะลูกพี่`
+                        );
+                        onClose();
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold transition cursor-pointer border border-amber-500/30"
+                      title="สั่งให้ AI จัดการงานนี้แทนทันที"
+                    >
+                      <Sparkles className="w-3 h-3 text-amber-400" />
+                      <span>ให้ AI จัดการงานนี้</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        onSendToChat(
+                          `ขอคำแนะนำเชิงลึกในการตรวจซ่อมเคสนี้ต่อครับ: "${item.title}" (${item.details})\n- รุ่นรถ: ${item.bikeModel || '-'}\nช่วยวิเคราะห์จุดที่ต้องระวังเป็นพิเศษ และวิธีทดสอบหลังซ่อมเสร็จเพื่อส่งมอบรถอย่างมั่นใจทีครับ`
+                        );
+                        onClose();
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-bold transition cursor-pointer"
+                      title="ส่งข้อมูลเคสให้ AI ช่างน้องซิ่งวิเคราะห์ต่อ"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>ถาม AI ต่อยอด</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,495 @@
+import { DialectMode } from '../types';
+
+/**
+ * Speech Recognition and Audio Synthesis Service for Workshop Hands-Free
+ * Optimized for low-latency streaming audio response & Thai/Isan dialect
+ */
+
+type SpeechResultCallback = (text: string, isFinal: boolean) => void;
+type SpeechStateCallback = (isListening: boolean) => void;
+type DialectCallback = (dialect: DialectMode) => void;
+
+export class SpeechService {
+  private recognition: any = null;
+  private isListening: boolean = false;
+  private onResultCallback: SpeechResultCallback | null = null;
+  private onStateChangeCallback: SpeechStateCallback | null = null;
+
+  // Dialect state (Isan vs Central Thai vs Auto)
+  private currentDialect: DialectMode = 'auto';
+  private dialectListeners: Set<DialectCallback> = new Set();
+
+  // Speech synthesis queue & state
+  private isCurrentlySpeaking: boolean = false;
+  private currentSpeakingMessageId: string | null = null;
+  private speakingListeners: Set<(isSpeaking: boolean, messageId: string | null) => void> = new Set();
+  private cachedThaiVoice: SpeechSynthesisVoice | null = null;
+  private audioQueue: string[] = [];
+  private isProcessingQueue: boolean = false;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private resumeInterval: any = null;
+
+  // Streaming Speech buffer state for ultra-low latency response
+  private streamMessageId: string | null = null;
+  private streamSpokenCharIndex: number = 0;
+  private isStreamActive: boolean = false;
+  private lastCleanedText: string = '';
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      // Load saved dialect
+      const savedDialect = localStorage.getItem('motorboy:dialect') as DialectMode;
+      if (savedDialect && ['auto', 'isan', 'central'].includes(savedDialect)) {
+        this.currentDialect = savedDialect;
+      }
+
+      // Initialize Speech Recognition
+      const SpeechRecognition =
+        (window as any).SpeechRecognition ||
+        (window as any).webkitSpeechRecognition ||
+        (window as any).mozSpeechRecognition;
+
+      if (SpeechRecognition) {
+        try {
+          this.recognition = new SpeechRecognition();
+          this.recognition.continuous = true;
+          this.recognition.interimResults = true;
+          this.recognition.lang = 'th-TH'; // Standard Thai and Isan accent recognized
+
+          this.recognition.onstart = () => {
+            this.isListening = true;
+            this.onStateChangeCallback?.(true);
+          };
+
+          this.recognition.onend = () => {
+            this.isListening = false;
+            this.onStateChangeCallback?.(false);
+          };
+
+          this.recognition.onerror = (event: any) => {
+            console.warn('Speech recognition error:', event.error);
+            this.isListening = false;
+            this.onStateChangeCallback?.(false);
+          };
+
+          this.recognition.onresult = (event: any) => {
+            let interimTranscript = '';
+            let finalTranscript = '';
+
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+              if (event.results[i].isFinal) {
+                finalTranscript += event.results[i][0].transcript;
+              } else {
+                interimTranscript += event.results[i][0].transcript;
+              }
+            }
+
+            const currentText = (finalTranscript || interimTranscript).trim();
+            if (currentText && this.onResultCallback) {
+              this.onResultCallback(currentText, Boolean(finalTranscript));
+            }
+          };
+        } catch (err) {
+          console.warn('Could not initialize SpeechRecognition:', err);
+        }
+      }
+
+      // Pre-warm SpeechSynthesis voices
+      this.initVoices();
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = () => this.initVoices();
+      }
+    }
+  }
+
+  private initVoices() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      const voices = window.speechSynthesis.getVoices();
+      // Find best Thai voice (e.g. Google ภาษาไทย, Siri, Premwadee, Niwat, or any th voice)
+      const thai = voices.find(v => v.lang.toLowerCase().startsWith('th') && (v.name.includes('Google') || v.name.includes('Premwadee') || v.name.includes('Siri') || v.name.includes('Natural')));
+      this.cachedThaiVoice = thai || voices.find(v => v.lang.toLowerCase().startsWith('th')) || null;
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  // --- DIALECT MANAGEMENT ---
+  public getDialect(): DialectMode {
+    return this.currentDialect;
+  }
+
+  public setDialect(dialect: DialectMode) {
+    this.currentDialect = dialect;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('motorboy:dialect', dialect);
+    }
+    this.dialectListeners.forEach(cb => {
+      try {
+        cb(dialect);
+      } catch (err) {
+        console.warn('Dialect listener error:', err);
+      }
+    });
+  }
+
+  public subscribeDialect(callback: DialectCallback): () => void {
+    this.dialectListeners.add(callback);
+    callback(this.currentDialect);
+    return () => {
+      this.dialectListeners.delete(callback);
+    };
+  }
+
+  // --- SPEECH RECOGNITION (STT) ---
+  public isSupported(): boolean {
+    return Boolean(this.recognition);
+  }
+
+  public startListening(onResult: SpeechResultCallback, onStateChange?: SpeechStateCallback) {
+    this.onResultCallback = onResult;
+    if (onStateChange) this.onStateChangeCallback = onStateChange;
+
+    if (!this.recognition) {
+      console.warn('Web Speech API is not supported in this browser.');
+      return false;
+    }
+
+    try {
+      // Cancel any ongoing speaking so it doesn't hear itself
+      this.stopSpeaking();
+      this.recognition.start();
+      return true;
+    } catch (e) {
+      console.warn('SpeechRecognition start error:', e);
+      return false;
+    }
+  }
+
+  public stopListening() {
+    if (this.recognition && this.isListening) {
+      try {
+        this.recognition.stop();
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  // --- SPEECH SYNTHESIS (TTS) ---
+  public isSpeaking(): boolean {
+    return this.isCurrentlySpeaking && typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking;
+  }
+
+  public getSpeakingMessageId(): string | null {
+    return this.currentSpeakingMessageId;
+  }
+
+  public subscribeSpeaking(callback: (isSpeaking: boolean, messageId: string | null) => void): () => void {
+    this.speakingListeners.add(callback);
+    callback(this.isCurrentlySpeaking, this.currentSpeakingMessageId);
+    return () => {
+      this.speakingListeners.delete(callback);
+    };
+  }
+
+  private notifySpeaking(isSpeaking: boolean, messageId: string | null = null) {
+    this.isCurrentlySpeaking = isSpeaking;
+    this.currentSpeakingMessageId = isSpeaking ? messageId : null;
+    this.speakingListeners.forEach(cb => {
+      try {
+        cb(isSpeaking, this.currentSpeakingMessageId);
+      } catch (err) {
+        console.warn('Speaking listener error:', err);
+      }
+    });
+  }
+
+  /**
+   * Sanitizes text for clean, natural-sounding Thai and Isan voice output.
+   * Strips all JSON, garage_action blocks, code fences, markdown syntax, URLs, and noisy symbols.
+   */
+  public cleanTextForSpeech(text: string): string {
+    if (!text) return '';
+
+    return text
+      // Remove garage_action blocks completely
+      .replace(/```garage_action[\s\S]*?```/g, '')
+      .replace(/```json[\s\S]*?```/g, '')
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/`[^`]*`/g, '')
+      // Remove markdown headings, bold, italics, links, images
+      .replace(/https?:\/\/[^\s]+/g, '')
+      .replace(/!\[.*?\]\(.*?\)/g, '')
+      .replace(/\[(.*?)\]\(.*?\)/g, '$1')
+      .replace(/[*_#~|>[\]]/g, '')
+      // Remove bullet dashes / numbers at start of lines
+      .replace(/^[\s]*[-•*]\s+/gm, '')
+      .replace(/^[\s]*\d+\.\s+/gm, '')
+      // Replace technical abbreviations with natural Thai spoken phrases
+      .replace(/110i/gi, 'ร้อยสิบไอ')
+      .replace(/125i/gi, 'ร้อยยี่สิบห้าไอ')
+      .replace(/160/g, 'ร้อยหกสิบ')
+      .replace(/150/g, 'ร้อยห้าสิบ')
+      .replace(/Nm\b/gi, 'นิวตันเมตร')
+      .replace(/kgf\.m/gi, 'กิโลกรัมแรงเมตร')
+      .replace(/PSI\b/gi, 'พีเอสไอ')
+      .replace(/Bar\b/gi, 'บาร์')
+      .replace(/mm\b/gi, 'มิลลิเมตร')
+      .replace(/PGM-FI/gi, 'พีจีเอ็มเอฟไอ')
+      .replace(/CVT\b/gi, 'ซีวีที')
+      .replace(/OBD\b/gi, 'โอ บี ดี')
+      // Strip emojis
+      .replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
+      // Collapse whitespace
+      .replace(/\n+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Starts or streams speech for a message in real-time as text arrives from AI.
+   * This solves the delay completely by playing the first sentence immediately!
+   */
+  public initStreamSession(messageId: string) {
+    this.stopSpeaking();
+    this.streamMessageId = messageId;
+    this.streamSpokenCharIndex = 0;
+    this.isStreamActive = true;
+    this.lastCleanedText = '';
+    this.audioQueue = [];
+  }
+
+  /**
+   * Feeds partial streamed text as it arrives from the AI.
+   * As soon as a complete sentence or clause is ready, it queues and starts speaking instantly.
+   */
+  public feedStreamChunk(fullTextSoFar: string, messageId: string) {
+    if (!this.isStreamActive || this.streamMessageId !== messageId) {
+      this.initStreamSession(messageId);
+    }
+
+    // Clean text up to this point
+    const cleaned = this.cleanTextForSpeech(fullTextSoFar);
+    this.lastCleanedText = cleaned;
+    if (!cleaned || cleaned.length <= this.streamSpokenCharIndex) return;
+
+    const remaining = cleaned.slice(this.streamSpokenCharIndex);
+
+    // Look for natural sentence breaks in Thai/Isan:
+    // Punctuation, newlines, or sentence closing particles (ครับ, ค่ะ, จ้า, เด้อ, นะจ๊ะ, ลูกพี่, เรียบร้อย, บ่ลูกพี่)
+    // Or if remaining is long enough (> 50 chars) and has whitespace
+    const delimiters = /(?:\.|\?|!|\n|เด้อครับ|เด้อจ้า|ครับลูกพี่|จ้าลูกพี่|นะจ๊ะ|เด้อ|ครับ|จ้า|ค่ะ)\s*/;
+    const match = remaining.match(delimiters);
+
+    if (match && typeof match.index === 'number') {
+      const boundary = match.index + match[0].length;
+      const sentence = remaining.slice(0, boundary).trim();
+
+      if (sentence.length >= 8) {
+        this.streamSpokenCharIndex += boundary;
+        this.enqueueUtterance(sentence, messageId);
+      }
+    } else if (remaining.length > 70) {
+      // Chunk exceeded 70 chars without punctuation - split at space or natural break
+      const spaceIdx = remaining.lastIndexOf(' ', 70);
+      const splitPoint = spaceIdx > 25 ? spaceIdx : 70;
+      const chunk = remaining.slice(0, splitPoint).trim();
+      if (chunk.length >= 8) {
+        this.streamSpokenCharIndex += splitPoint;
+        this.enqueueUtterance(chunk, messageId);
+      }
+    }
+  }
+
+  /**
+   * Called when AI streaming finishes to speak any trailing words left in the buffer.
+   */
+  public finishStream(messageId: string) {
+    if (this.streamMessageId === messageId && this.isStreamActive) {
+      if (this.lastCleanedText && this.lastCleanedText.length > this.streamSpokenCharIndex) {
+        const tail = this.lastCleanedText.slice(this.streamSpokenCharIndex).trim();
+        if (tail.length >= 2) {
+          this.streamSpokenCharIndex = this.lastCleanedText.length;
+          this.enqueueUtterance(tail, messageId);
+        }
+      }
+      this.isStreamActive = false;
+    }
+  }
+
+  /**
+   * Enqueues a sanitized sentence for seamless speech queue playback.
+   */
+  private enqueueUtterance(text: string, messageId: string) {
+    if (!text || text.length < 2) return;
+    this.audioQueue.push(text);
+
+    if (!this.isProcessingQueue) {
+      this.processQueue(messageId);
+    }
+  }
+
+  /**
+   * Processes the audio queue sequentially with zero gaps.
+   */
+  private processQueue(messageId: string) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    if (this.audioQueue.length === 0) {
+      this.isProcessingQueue = false;
+      this.notifySpeaking(false, null);
+      if (this.resumeInterval) {
+        clearInterval(this.resumeInterval);
+        this.resumeInterval = null;
+      }
+      return;
+    }
+
+    this.isProcessingQueue = true;
+    const nextText = this.audioQueue.shift()!;
+
+    // Make sure voice synthesis is awake & active (fixes browser pause bug)
+    try {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    // Keep synthesis awake on long utterances
+    if (!this.resumeInterval) {
+      this.resumeInterval = setInterval(() => {
+        if (window.speechSynthesis.speaking && window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      }, 3000);
+    }
+
+    const utterance = new SpeechSynthesisUtterance(nextText);
+    utterance.lang = 'th-TH';
+    // Snappy, clear rate for garage mechanic communication
+    utterance.rate = 1.08;
+    utterance.pitch = 1.05;
+
+    if (this.cachedThaiVoice) {
+      utterance.voice = this.cachedThaiVoice;
+    } else {
+      const voices = window.speechSynthesis.getVoices();
+      const thai = voices.find(v => v.lang.toLowerCase().startsWith('th'));
+      if (thai) {
+        this.cachedThaiVoice = thai;
+        utterance.voice = thai;
+      }
+    }
+
+    this.activeUtterance = utterance;
+
+    utterance.onstart = () => {
+      this.notifySpeaking(true, messageId);
+    };
+
+    utterance.onend = () => {
+      this.activeUtterance = null;
+      // Immediately proceed to next item in queue without gap
+      this.processQueue(messageId);
+    };
+
+    utterance.onerror = (e) => {
+      console.warn('Utterance speech error:', e);
+      this.activeUtterance = null;
+      this.processQueue(messageId);
+    };
+
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.warn('speechSynthesis.speak failed:', err);
+      this.activeUtterance = null;
+      this.processQueue(messageId);
+    }
+  }
+
+  /**
+   * Speak a complete text directly (e.g. from clicking the audio icon or toggle).
+   */
+  public speak(text: string, messageId?: string, onEnd?: () => void) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+    const targetMsgId = messageId || 'default';
+
+    // If already speaking this message, toggle to stop
+    if (this.isCurrentlySpeaking && this.currentSpeakingMessageId === targetMsgId) {
+      this.stopSpeaking();
+      return;
+    }
+
+    this.stopSpeaking();
+
+    const clean = this.cleanTextForSpeech(text);
+    if (!clean) {
+      this.notifySpeaking(false, null);
+      return;
+    }
+
+    // Break into manageable chunks of ~120 chars to avoid browser timeout bugs
+    const chunks: string[] = [];
+    let cur = clean;
+    while (cur.length > 0) {
+      if (cur.length <= 120) {
+        chunks.push(cur);
+        break;
+      }
+      let splitAt = cur.lastIndexOf(' ', 120);
+      if (splitAt < 40) splitAt = 120;
+      chunks.push(cur.slice(0, splitAt).trim());
+      cur = cur.slice(splitAt).trim();
+    }
+
+    this.audioQueue = chunks.slice(0, 10); // Speak up to 10 focused chunks (~1000 chars max for short concise responses)
+    this.currentSpeakingMessageId = targetMsgId;
+
+    if (onEnd) {
+      const originalListeners = this.speakingListeners;
+      const endCheck = (speaking: boolean) => {
+        if (!speaking) {
+          this.speakingListeners.delete(endCheck);
+          onEnd();
+        }
+      };
+      this.speakingListeners.add(endCheck);
+    }
+
+    this.processQueue(targetMsgId);
+  }
+
+  /**
+   * Stops all currently playing speech and flushes audio queues instantly.
+   */
+  public stopSpeaking() {
+    this.audioQueue = [];
+    this.isProcessingQueue = false;
+    this.isStreamActive = false;
+    this.streamMessageId = null;
+    this.streamSpokenCharIndex = 0;
+    this.activeUtterance = null;
+
+    if (this.resumeInterval) {
+      clearInterval(this.resumeInterval);
+      this.resumeInterval = null;
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    this.notifySpeaking(false, null);
+  }
+}
+
+export const speechService = new SpeechService();

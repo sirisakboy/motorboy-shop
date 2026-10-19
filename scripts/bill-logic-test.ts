@@ -1,0 +1,392 @@
+/* MotorBoy bill-logic regression suite (tsx) */
+import { findServicePackage, createAutoBill, detectBikeFamily, toInvoiceLineItems, applyMemoryPricing, checkLaborCatalogCoverage, normText, SERVICE_PACKAGES } from '../src/services/autoBillService.ts';
+import { LABOR_CATALOG, ownPartsLaborPrice, ownPartsRateForSystem, applyBillModeToItems } from '../src/services/laborCatalog.ts';
+import { detectDirectCommand } from '../src/services/garageActionEngine.ts';
+import { generateRepairSummary } from '../src/services/repairSummaryService.ts';
+
+let pass = 0, fail = 0;
+function eq(name: string, actual: unknown, expected: unknown) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { pass++; /* console.log(`PASS ${name}`); */ }
+  else { fail++; console.log(`FAIL ${name}\n  actual:   ${a}\n  expected: ${e}`); }
+}
+
+// --- 0. Catalog hygiene ---
+{
+  const ids = SERVICE_PACKAGES.map((p) => p.id);
+  eq('package ids unique', new Set(ids).size, ids.length);
+  const bad = SERVICE_PACKAGES.filter(
+    (p) => p.breakdown.reduce((s, b) => s + b.unitPrice, 0) !== p.defaultPrice,
+  ).map((p) => p.id);
+  eq('all breakdowns sum to defaultPrice', bad, []);
+}
+
+// --- 1. Package matching (model + symptom required) ---
+eq('JR120 ควันขาว สตาร์ทยาก -> jr pkg', findServicePackage('JR120 ควันขาว สตาร์ทยาก')?.id, 'pkg-2t-jr');
+eq('เวฟ100 ควันขาว กินน้ำมันเครื่อง -> w100 pkg', findServicePackage('รับรถ เวฟ100 ควันขาว กินน้ำมันเครื่อง')?.id, 'pkg-fit-wave100');
+eq('เวฟ110i 2014 ควันขาว กินน้ำมัน -> w110i pkg', findServicePackage('เวฟ110i 2014 ควันขาว กินน้ำมันเครื่อง สตาร์ทยากตอนเช้า')?.id, 'pkg-fit-wave110i');
+eq('ล้างคาบู Click (no model+big symptom) -> null', findServicePackage('ล้างคาบู Click สตาร์ทไม่ติด'), null);
+eq('เวฟ110คาบู ควันขาว -> w100 (longer model wins)', findServicePackage('เวฟ110คาบู ควันขาว')?.id, 'pkg-fit-wave100');
+eq('เวฟ125i LED 2020 ควันขาว -> led pkg', findServicePackage('เวฟ125i LED 2020 ควันขาว')?.id, 'pkg-fit-led');
+eq('ส่งคว้านเสื้อ (lathe errand) -> lathe svc', findServicePackage('ส่งคว้านเสื้อ Wave110i')?.id, 'svc-lathe-bore');
+eq('โซนิค ควันขาว ลูกติด -> sonic pkg', findServicePackage('โซนิค ควันขาว ลูกติด')?.id, 'pkg-2t-sonic');
+eq('ฟินน์ ควันขาว -> finn pkg', findServicePackage('ฟินน์ ควันขาว กินน้ำมันเครื่อง')?.id, 'pkg-fit-finn');
+eq('เวฟ110i ผ่าเครื่อง (tie -> cheaper 2800)', findServicePackage('เวฟ110i ผ่าเครื่อง')?.id, 'pkg-fit-wave110i');
+eq('เวฟ110i ผ่าเครื่อง ข้อเหวี่ยงดัง -> big 4200', findServicePackage('เวฟ110i ผ่าเครื่อง ข้อเหวี่ยงดัง')?.id, 'pkg-overhaul-big');
+
+// --- 2. Family detection ---
+eq('family แดช125 -> sonic', detectBikeFamily('แดช125 ควันขาว'), 'sonic_ls125');
+eq('family เวฟ125i LED -> wave_led', detectBikeFamily('เวฟ125i LED 2020'), 'wave_led');
+eq('family ดรีม110i -> dream_cub', detectBikeFamily('ดรีม110i ควันขาว'), 'dream_cub');
+eq('family ดรีมลอยๆ -> wave100_carb', detectBikeFamily('ดรีม ควันขาว'), 'wave100_carb');
+eq('family เวฟ125i -> whale (not carb)', detectBikeFamily('เวฟ125i ควันขาว'), 'wave125i_whale_old');
+
+// --- 3. Bill totals == package price, OVH prefix ---
+for (const [text, total] of [
+  ['เวฟ100 ควันขาว กินน้ำมันเครื่อง', 2200],
+  ['เวฟ110i 2014 ควันขาว กินน้ำมันเครื่อง', 2800],
+  ['เวฟ125 ควันขาว ดังก้าน', 3000],
+  ['ปลาวาฬ 2015 ควันขาว', 3200],
+  ['ฟินน์ ควันขาว', 2600],
+  ['JR120 ควันขาว สตาร์ทยาก', 2800],
+  ['โนวา ควันขาว ลูกติด', 2400],
+  ['โซนิค ควันขาว ลูกติด', 3000],
+] as Array<[string, number]>) {
+  const d = createAutoBill(text, 'motorcycle', 'คุณสมชาย');
+  eq(`bill total "${text}" = ${total}`, d.grandTotal, total);
+  eq(`bill no OVH "${text}"`, d.billNo.startsWith('OVH-'), true);
+}
+
+// --- 4. Small bill still works ---
+{
+  const small = createAutoBill('ออกบิล น้ำมันเครื่อง 1 กระป๋อง หัวเทียน 2 หัว ค่าแรง 100', 'motorcycle', 'คุณสมชาย');
+  eq('small bill has items', small.items.length >= 3, true);
+  eq('small bill prefix AUTO', small.billNo.startsWith('AUTO-'), true);
+}
+
+// --- 5. garageActionEngine sends lineItems OBJECTS ---
+{
+  const act = detectDirectCommand('ออกบิล คุณสมชาย เวฟ110i ควันขาว กินน้ำมันเครื่อง');
+  const lines = (act?.data as { lineItems?: unknown[] })?.lineItems;
+  eq('action detected', act?.type, 'create_invoice');
+  eq('lineItems is array', Array.isArray(lines), true);
+  eq('lineItems[0] is object with name+price', typeof (lines?.[0] as { name?: unknown })?.name === 'string' && typeof (lines?.[0] as { price?: unknown })?.price === 'number', true);
+  eq('no string items', (lines as unknown[])?.every((x) => typeof x === 'object'), true);
+  eq('action carries warranty', typeof (act?.data as { warranty?: unknown })?.warranty === 'string', true);
+  eq('action carries tools', Array.isArray((act?.data as { toolsToPrepare?: unknown })?.toolsToPrepare), true);
+}
+
+// --- 6. repairSummary merges lineItems -> grandTotal auto ---
+{
+  const act = detectDirectCommand('ออกบิล คุณสมชาย เวฟ110i ควันขาว กินน้ำมันเครื่อง');
+  const lines = (act?.data as { lineItems?: unknown })?.lineItems;
+  const summary = generateRepairSummary(
+    { bikeModel: 'Honda Wave110i', status: 'repairing', customerName: 'คุณสมชาย', partsUsed: [], laborItems: [] },
+    [],
+    lines,
+    { packageName: 'PKG', warranty: 'W', toolsToPrepare: ['T1'] },
+  );
+  eq('summary grandTotal = package total 2800', summary.grandTotal, 2800);
+  eq('summary warranty passthrough', summary.warranty, 'W');
+}
+eq('toInvoiceLineItems empty draft', toInvoiceLineItems({
+  billNo: 'x', symptoms: '', vehicleType: 'm', items: [], partsTotal: 0, laborTotal: 0,
+  grandTotal: 0, billMode: 'shop', diagnosis: '', aiSuggestionLog: { symptoms: '', matched: [], at: '' }, status: 'draft',
+}).length, 0);
+
+// --- 7. Lathe regression ---
+{
+  const d = createAutoBill('เวฟ110i ส่งคว้านเสื้อ', 'motorcycle', 'คุณสมชาย');
+  eq('lathe bill total 200', d.grandTotal, 200);
+}
+
+// --- 8. Memory kind separation (mem-3 / mem-1) ---
+{
+  const out = applyMemoryPricing([
+    { name: 'ค่าแรงเปลี่ยนโซ่สเตอร์', unitPrice: 80, kind: 'labor', qty: 1, source: 'rule' },
+    { name: 'ชุดโซ่สเตอร์ พระอาทิตย์ Wave 110i', unitPrice: 340, kind: 'part', qty: 1, source: 'rule' },
+    { name: 'น้ำมันเครื่อง Honda 4T', unitPrice: 140, kind: 'part', qty: 1, source: 'rule' },
+    { name: 'ค่าแรงเปลี่ยนถ่ายน้ำมันเครื่อง', unitPrice: 30, kind: 'labor', qty: 1, source: 'rule' },
+  ]);
+  const byName = Object.fromEntries(out.map((i) => [i.name, i.unitPrice]));
+  eq('labor โซ่สเตอร์คง 30 (ราคาจริงร้าน)', byName['ค่าแรงเปลี่ยนโซ่สเตอร์'], 30);
+  eq('part โซ่สเตอร์ไม่โดนทับ (คง 340)', byName['ชุดโซ่สเตอร์ พระอาทิตย์ Wave 110i'], 340);
+  eq('part น้ำมันไม่โดนฟรีค่าแรง (คง 140)', byName['น้ำมันเครื่อง Honda 4T'], 140);
+  eq('labor ถ่ายน้ำมันฟรีตามกฎร้าน (0)', byName['ค่าแรงเปลี่ยนถ่ายน้ำมันเครื่อง'], 0);
+}
+
+// --- 9. Tools dedupe ---
+{
+  const d = createAutoBill('เวฟ110i ควันขาว กินน้ำมันเครื่อง', 'motorcycle', 'คุณสมชาย');
+  const keys = (d.toolsToPrepare || []).map((t) =>
+    ['ประแจปอนด์', 'ดูดจานไฟ', 'กิ๊บ', 'ปลอกรัด', 'ฟิลเลอร์เกจ', 'บล็อกหัวเทียน'].find((k) => t.includes(k)) || t,
+  );
+  eq('tools ไม่ซ้ำ', new Set(keys).size, keys.length);
+}
+
+// --- 10. Script mixing ---
+eq("normText('Wave110i')", normText('Wave110i'), 'เวฟ110i');
+eq("normText('wave 110i')", normText('wave 110i'), 'เวฟ110i');
+eq('Wave110i latin -> w110i pkg', findServicePackage('Wave110i ควันขาว กินน้ำมันเครื่อง')?.id, 'pkg-fit-wave110i');
+eq('wave 110i spaced -> w110i pkg', findServicePackage('wave 110i ควันขาว')?.id, 'pkg-fit-wave110i');
+eq('Nova latin -> nova pkg', findServicePackage('Nova ควันขาว ลูกติด')?.id, 'pkg-2t-nova');
+
+// --- 11. 4T piece path (ราคามาตรฐานร้านชนะ: ชุดลูกสูบ+แหวน 600) ---
+{
+  const d = createAutoBill('เปลี่ยนลูกสูบเวฟ110i', 'motorcycle', 'คุณสมชาย');
+  const piston = d.items.find((i) => i.kind === 'part' && i.name.includes('ลูกสูบ'));
+  eq('piece piston shop @600', piston?.unitPrice, 600);
+}
+{
+  const d = createAutoBill('โซ่ราวลิ้นดัง', 'motorcycle', 'คุณสมชาย');
+  const labor = d.items.find((i) => i.kind === 'labor' && i.name.includes('โซ่ราวลิ้น'));
+  eq('timing chain labor 150', labor?.unitPrice, 150);
+}
+
+// --- 12. Chat command routes (quick-button templates must reach engine) ---
+{
+  const cases: Array<[string, string | null]> = [
+    ['รับรถ Wave 110i ลูกค้า คุณสมชาย ทะเบียน 1กข 1234 อาการ สตาร์ทไม่ติด', 'create_job'],
+    ['ออกบิล คุณวิชัย ค่าน้ำมันเครื่อง 140 ค่าแรง 60', 'create_invoice'],
+    ['ตัดสต็อก หัวเทียน 2 ชิ้น', 'update_stock'],
+    ['เช็คของใกล้หมดและสร้างรายการสั่งซื้อ', 'scan_low_stock'],
+    ['บันทึกลูกค้า คุณเกรียงไกร เบอร์ 0891234567 ทะเบียน 1กม 555 เวฟ 110i', 'add_customer'],
+    ['ซิงค์ข้อมูลร้านทั้งหมด', 'sync_store'],
+    ['บิล', null], ['ลูกค้า', null], ['คลัง', null], ['ประวัติ', null], ['โทร', null],
+  ];
+  for (const [text, want] of cases) {
+    eq(`route "${text.slice(0, 30)}"`, detectDirectCommand(text)?.type ?? null, want);
+  }
+}
+
+// --- 13. ตารางค่าแรงกลางครอบคลุมทุกกฎ ---
+eq('all rule laborIds in catalog', checkLaborCatalogCoverage(), []);
+eq('catalog has 30+ entries', LABOR_CATALOG.length >= 30, true);
+
+// --- 14. กฎใหม่อาการ -> ค่าแรง + อะไหล่ ---
+{
+  const belt = createAutoBill('Click สายพานขาด เม็ดสึก', 'motorcycle', 'คุณสมชาย');
+  eq('belt labor 120', belt.items.find((i) => i.kind === 'labor' && i.name.includes('สายพาน'))?.unitPrice, 120);
+  eq('belt part found', belt.items.some((i) => i.kind === 'part' && /สายพาน/.test(i.name)), true);
+}
+{
+  const patch = createAutoBill('ยางรั่วตะปูตำขอปะยาง', 'motorcycle', 'คุณสมชาย');
+  eq('patch package 60', patch.items.find((i) => i.kind === 'labor' && /ปะยาง/.test(i.name))?.unitPrice, 60);
+}
+{
+  const carb = createAutoBill('Wave100 คาบูตัน', 'motorcycle', 'คุณสมชาย');
+  eq('carb labor 150', carb.items.find((i) => i.kind === 'labor' && /คาร์บู|ล้าง/.test(i.name))?.unitPrice, 150);
+  eq('carb kit part', carb.items.some((i) => i.kind === 'part' && /ชุดซ่อมคาบู/.test(i.name)), true);
+}
+{
+  const disc = createAutoBill('จานเบรกคด', 'motorcycle', 'คุณสมชาย');
+  eq('disc labor 200', disc.items.find((i) => i.kind === 'labor' && /ดิสก์/.test(i.name))?.unitPrice, 200);
+  eq('disc part 350', disc.items.find((i) => i.kind === 'part' && /ดิสก์เบรก/.test(i.name))?.unitPrice, 350);
+}
+{
+  const neck = createAutoBill('คอหลวมแฮนด์ส่าย', 'motorcycle', 'คุณสมชาย');
+  eq('neck labor 150', neck.items.find((i) => i.kind === 'labor' && i.name.includes('ลูกปืนคอ'))?.unitPrice, 150);
+}
+{
+  // ซีลโช้ครั่ว -> มาตรฐานร้านเหมาจ่ายน้ำมันโช๊ค 150 บรรทัดเดียว
+  const fork = createAutoBill('ซีลโช้ครั่ว', 'motorcycle', 'คุณสมชาย');
+  eq('fork shock package single line', fork.items.length, 1);
+  eq('fork shock package 150', fork.grandTotal, 150);
+}
+{
+  const clutch = createAutoBill('Click คลัตช์ลื่นออกตัวอืด', 'motorcycle', 'คุณสมชาย');
+  eq('clutch labor 100', clutch.items.find((i) => i.kind === 'labor' && i.name.includes('คลัตช์'))?.unitPrice, 100);
+}
+
+// --- 15. ถอดประกอบ: ไม่เบิ้ลกับงานเปลี่ยน (ราคามาตรฐานร้าน) ---
+{
+  const d = createAutoBill('ถอดล้อหลังเปลี่ยนยาง', 'motorcycle', 'คุณสมชาย');
+  const labors = d.items.filter((i) => i.kind === 'labor');
+  eq('เปลี่ยนยาง+ถอดล้อ ไม่เบิ้ล (ค่าแรงเดียว)', labors.length, 1);
+  eq('ได้ค่าแรงเปลี่ยนยาง 30 (ราคาจริงร้าน)', labors[0]?.unitPrice, 30);
+}
+{
+  const d2 = createAutoBill('ถอดชุดสีเช็คสายไฟ', 'motorcycle', 'คุณสมชาย');
+  eq('ถอดชุดสีเพียวๆ ได้ 100', d2.items.find((i) => i.kind === 'labor')?.unitPrice, 100);
+}
+
+// --- 16. โหมดลูกค้านำอะไหล่มาเอง ---
+eq('own +20%: 80->100', ownPartsLaborPrice(80), 100);
+eq('own +20%: 150->180', ownPartsLaborPrice(150), 180);
+eq('own +20%: 40->50', ownPartsLaborPrice(40), 50);
+eq('noParts keeps price', ownPartsLaborPrice(80, true), 80);
+{
+  const own = createAutoBill('Wave110i เบรกไม่อยู่', 'motorcycle', 'x', '', 'own-parts');
+  eq('own billMode', own.billMode, 'own-parts');
+  eq('own partsTotal 0', own.partsTotal, 0);
+  eq('own brake labor 30->40', own.items.find((i) => i.kind === 'labor')?.unitPrice, 40);
+  eq('own grandTotal == laborTotal', own.grandTotal, own.laborTotal);
+  eq('own warranty default', typeof own.warranty === 'string' && own.warranty.length > 0, true);
+}
+{
+  const viaChat = detectDirectCommand('ออกบิล คุณสมชาย เปลี่ยนโซ่สเตอร์ ลูกค้านำอะไหล่มาเอง');
+  eq('chat own-parts detected', viaChat?.type, 'create_invoice');
+  eq('chat own-parts billMode', (viaChat?.data as { billMode?: string })?.billMode, 'own-parts');
+  const lines = (viaChat?.data as { lineItems?: Array<{ name: string; price: number; type: string }> })?.lineItems || [];
+  eq('chat own-parts labor โซ่เรทนำมาเอง 60', lines.find((l) => l.type === 'labor')?.price, 60);
+}
+{
+  // โหมดนำมาเอง: งานยางเหมา 60 รวมค่าเครื่องมือ (ไม่ใช่ +20% = 40)
+  const tireOwn = createAutoBill('Wave เปลี่ยนยางนอก', 'motorcycle', 'x', '', 'own-parts');
+  eq('own ยางนอก labor 60', tireOwn.items.find((i) => i.kind === 'labor')?.unitPrice, 60);
+  eq('own ยางนอก parts 0', tireOwn.partsTotal, 0);
+}
+{
+  // โหมดนำมาเอง: แพ็กเกจนอก-ใน 420 ต้องเหลือแค่ค่าแรงยาง 60 (ไม่ใช่ 505)
+  const comboOwn = createAutoBill('Wave110i เปลี่ยนยางนอกใน', 'motorcycle', 'x', '', 'own-parts');
+  eq('own นอก-ใน 60', comboOwn.grandTotal, 60);
+  eq('own นอก-ในบรรทัดเดียว', comboOwn.items.length, 1);
+}
+{
+  // โหมดนำมาเอง: งานโซ่สเตอร์สูตร ×2 (30×2=60)
+  const chainOwn = createAutoBill('Wave เปลี่ยนชุดโซ่สเตอร์', 'motorcycle', 'x', '', 'own-parts');
+  eq('own โซ่สเตอร์ labor 60', chainOwn.items.find((i) => i.kind === 'labor')?.unitPrice, 60);
+}
+{
+  // สูตรกันตกยุค: อิงค่าแรงฐาน ไม่ใช่ราคาปัจจุบัน (แพ็กเกจ 420 ก็ได้ 60 เท่ากัน)
+  eq('rate tire-wheel 60', ownPartsRateForSystem('tire-wheel'), 60);
+  eq('rate chain-drive 60', ownPartsRateForSystem('chain-drive'), 60);
+  eq('rate brake 0 (ใช้ +20%)', ownPartsRateForSystem('brake'), 0);
+}
+{
+  // applyBillModeToItems ไม่แก้ array เดิม
+  const src = [{ name: 'x', unitPrice: 100, kind: 'part' as const, qty: 1, source: 'rule' as const }];
+  const out = applyBillModeToItems(src, 'own-parts');
+  eq('mode convert parts to 0', out[0]?.unitPrice, 0);
+  eq('mode keeps src intact', src[0]?.unitPrice, 100);
+}
+
+// --- 17. กล่องคอนโทรลเลอร์ EV (ราคามาตรฐานร้าน: 450 + แรง 150) ---
+{
+  const ev = createAutoBill('รถไฟฟ้ากล่องคอนโทรลเลอร์เสีย', 'motorcycle', 'x');
+  eq('controller part 450', ev.items.find((i) => i.kind === 'part' && /คอนโทรลเลอร์/.test(i.name))?.unitPrice, 450);
+  eq('controller labor 150', ev.items.find((i) => i.kind === 'labor' && /คอนโทรลเลอร์/.test(i.name))?.unitPrice, 150);
+  const evOwn = createAutoBill('รถไฟฟ้ากล่องคอนโทรลเลอร์เสีย', 'motorcycle', 'x', '', 'own-parts');
+  eq('controller own-parts labor 150->180', evOwn.items.find((i) => i.kind === 'labor')?.unitPrice, 180);
+  eq('controller own-parts parts 0', evOwn.partsTotal, 0);
+}
+
+// --- 18. จักรยาน โซ่/เบรก/เกียร์ + การ์ดกันกฎมอไซค์ (ราคามาตรฐานร้าน) ---
+{
+  const ch = createAutoBill('จักรยานโซ่ขาด', 'motorcycle', 'x');
+  eq('bike chain part 120', ch.items.find((i) => i.kind === 'part')?.unitPrice, 120);
+  eq('bike chain labor 40', ch.items.find((i) => i.kind === 'labor')?.unitPrice, 40);
+}
+{
+  const br = createAutoBill('จักรยานเบรกไม่อยู่', 'motorcycle', 'x');
+  eq('bike brake part 60', br.items.find((i) => i.kind === 'part')?.unitPrice, 60);
+  eq('bike brake labor 40', br.items.find((i) => i.kind === 'labor')?.unitPrice, 40);
+}
+{
+  const gr = createAutoBill('จักรยานเกียร์ไม่ขึ้น', 'motorcycle', 'x');
+  eq('bike gear part ตีนผี 250', gr.items.find((i) => i.kind === 'part')?.unitPrice, 250);
+  eq('bike gear labor 80', gr.items.find((i) => i.kind === 'labor')?.unitPrice, 80);
+}
+{
+  const mix = createAutoBill('จักรยานโซ่หย่อน', 'motorcycle', 'x');
+  eq('bicycle guard: no motorcycle chain', mix.items.every((i) => !/DID|สเตอร์พระอาทิตย์|จำปา/.test(i.name)), true);
+  eq('bicycle guard: labor is bike chain 40', mix.items.find((i) => i.kind === 'labor')?.unitPrice, 40);
+}
+{
+  const bare = createAutoBill('ตีนผีเสีย', 'motorcycle', 'x');
+  eq('ตีนผีลอยๆ ได้ค่าแรงเกียร์ 80', bare.items.find((i) => i.kind === 'labor')?.unitPrice, 80);
+}
+
+// --- 19. ตารางราคาร้าน: เหมาจ่าย vs แยกชิ้น + จับกลุ่มรถ ---
+{
+  // เบรกหมด -> เหมาจ่าย 150 บรรทัดเดียว (ไม่บวกแยกชิ้นซ้ำ)
+  const pkg = createAutoBill('เบรกหมด', 'motorcycle', 'x');
+  eq('เบรกหมด เหมาจ่ายบรรทัดเดียว', pkg.items.length, 1);
+  eq('เบรกหมด เหมาจ่าย 120 (ราคาจริงร้าน)', pkg.grandTotal, 120);
+}
+{
+  // เบรกไม่อยู่ -> แยกชิ้น (part ยาวกว่าชนะ): ผ้าเบรก 80 + แรง 40
+  const itemized = createAutoBill('Wave110i เบรกไม่อยู่', 'motorcycle', 'x');
+  eq('เบรกไม่อยู่ แยกชิ้น 75 (45+30)', itemized.grandTotal, 75);
+}
+{
+  // ถ่ายน้ำมันเครื่อง -> แยกชิ้น 120+30 (ไม่โดนเหมาเช็คระยะ 350)
+  const oil = createAutoBill('Wave110i ถ่ายน้ำมันเครื่อง', 'motorcycle', 'x');
+  eq('ถ่ายน้ำมัน 145 (115+30)', oil.grandTotal, 145);
+}
+{
+  // เช็คระยะ -> เหมาจ่าย 250
+  const svc = createAutoBill('Wave110i เช็คระยะ', 'motorcycle', 'x');
+  eq('เช็คระยะ 250', svc.grandTotal, 250);
+  eq('เช็คระยะบรรทัดเดียว', svc.items.length, 1);
+}
+{
+  // เปลี่ยนยางนอกขอบ 17 -> ยางนอก 350 + แรง 30
+  const tire = createAutoBill('เปลี่ยนยางนอก Wave110i', 'motorcycle', 'x');
+  eq('เปลี่ยนยางนอก 380 (350+30)', tire.grandTotal, 380);
+}
+{
+  // เปลี่ยนยางในขอบ 17 -> ยางใน 120 + แรง 30 (ต้องไม่โดนยางนอกแย่ง)
+  const inner = createAutoBill('Wave110i เปลี่ยนยางใน', 'motorcycle', 'x');
+  eq('เปลี่ยนยางใน 150 (120+30)', inner.grandTotal, 150);
+}
+{
+  // เปลี่ยนนอก-ในขอบ 17 -> เหมาจ่าย 420 บรรทัดเดียว
+  const combo = createAutoBill('Wave110i เปลี่ยนยางนอกใน', 'motorcycle', 'x');
+  eq('เปลี่ยนนอก-ใน 420 เหมาจ่าย', combo.grandTotal, 420);
+  eq('เปลี่ยนนอก-ในบรรทัดเดียว', combo.items.length, 1);
+}
+{
+  // ควันขาวลอยๆ (ไม่มีรุ่น) -> ลูกสูบ 600 + แรง 500 ตามตารางร้าน
+  const smoke = createAutoBill('ควันขาว', 'motorcycle', 'x');
+  eq('ควันขาวลอยๆ 1100', smoke.grandTotal, 1100);
+}
+{
+  // อีไบค์: แบตเสื่อม -> เจอตัวเลือกแบต 2 แบบ + ค่าเช็ค
+  const batt = createAutoBill('อีไบค์แบตเสื่อม', 'motorcycle', 'x');
+  eq('ebike vehicle detected', batt.vehicleType, 'ebike');
+  eq('ebike battery options', batt.items.filter((i) => i.kind === 'part').length, 2);
+}
+{
+  // อีไบค์: มอเตอร์เสีย -> แรง 300
+  const motor = createAutoBill('อีไบค์มอเตอร์เสีย', 'motorcycle', 'x');
+  eq('ebike motor labor 300', motor.items.find((i) => i.kind === 'labor' && /มอเตอร์/.test(i.name) && !/หน้า/.test(i.name))?.unitPrice, 300);
+}
+{
+  // จักรยาน: ปะยาง -> เหมาจ่าย 40
+  const bp = createAutoBill('จักรยานยางรั่ว', 'motorcycle', 'x');
+  eq('bike patch 40', bp.grandTotal, 40);
+}
+
+// --- 20. ราคาจริงจากไฟล์ร้าน (ต้นทุน/ปลีก/พร้อมติดตั้ง) ---
+{
+  // โซ่อย่างดีแยกเกรด — ไม่เบิ้ลกับชุดธรรมดา
+  const premium = createAutoBill('เปลี่ยนโซ่อย่างดี', 'motorcycle', 'x');
+  eq('โซ่อย่างดีเส้นเดียว 220', premium.items.find((i) => i.kind === 'part')?.unitPrice, 220);
+  eq('โซ่อย่างดีไม่เบิ้ลชุด', premium.items.filter((i) => i.kind === 'part').length, 1);
+}
+{
+  // สเตอร์หน้าแยกชิ้น — ตรงรุ่น + แรงรวม = พร้อมติดตั้งจริง (150+30=180)
+  const sprocket = createAutoBill('เปลี่ยนสเตอร์หน้า Wave110i', 'motorcycle', 'x');
+  eq('สเตอร์หน้าธรรมดา 50', sprocket.items.find((i) => i.kind === 'part' && /สเตอร์หน้า/.test(i.name))?.unitPrice, 50);
+}
+{
+  // ลูกปืนล้อ — อะไหล่ 50 + แรง 100 = พร้อมติดตั้ง 150 ตรงไฟล์
+  const bearing = createAutoBill('ลูกปืนล้อแตก', 'motorcycle', 'x');
+  eq('ลูกปืน 50', bearing.items.find((i) => i.kind === 'part')?.unitPrice, 50);
+  eq('แรงลูกปืน 100', bearing.items.find((i) => i.kind === 'labor')?.unitPrice, 100);
+}
+{
+  // น้ำมันเครื่องระบุยี่ห้อ — เจาะจงยี่ห้อชนะตัวทั่วไป
+  const honda = createAutoBill('ถ่ายน้ำมันเครื่องฮอนด้า', 'motorcycle', 'x');
+  eq('น้ำมันฮอนด้า 115', honda.items.find((i) => i.kind === 'part')?.unitPrice, 115);
+  eq('น้ำมันฮอนด้าบรรทัดเดียว (ไม่เบิ้ลตัวทั่วไป)', honda.items.filter((i) => i.kind === 'part').length, 1);
+}
+{
+  // ผ้าเบรกดั้มใหญ่ — เกรดเฉพาะชนะตัวทั่วไป
+  const drum = createAutoBill('เปลี่ยนผ้าเบรกดั้มใหญ่', 'motorcycle', 'x');
+  eq('ดั้มใหญ่ 90', drum.items.find((i) => i.kind === 'part')?.unitPrice, 90);
+}
+
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
+process.exit(fail > 0 ? 1 : 0);

@@ -1,0 +1,57 @@
+{
+  "entities": {
+    "RepairRecord": {
+      "title": "Repair Record",
+      "description": "Historical repair data",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "bikeModel": { "type": "string" },
+        "partUsed": { "type": "string" }
+      },
+      "required": ["id", "title", "createdAt"]
+    },
+    "InventoryItem": {
+      "title": "Inventory Item",
+      "description": "Inventory data",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "partNo": { "type": "string" },
+        "stock": { "type": "number" },
+        "minThreshold": { "type": "number" }
+      },
+      "required": ["id", "name", "partNo", "stock"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer database records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["name", "phone"]
+    }
+  },
+  "firestore": {
+    "/repair_history/{repairId}": {
+      "schema": { "$ref": "RepairRecord" },
+      "description": "Historical repair data"
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "InventoryItem" },
+      "description": "Inventory items"
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "Customer" },
+      "description": "Customer database records"
+    }
+  }
+}

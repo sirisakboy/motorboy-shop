@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --color-bg: #0b0f19;
+    --color-surface: #131b2e;
+    --color-surface-2: #1c2742;
+    --color-surface-3: #273659;
+    --color-border: #2a3b63;
+    --color-accent: #f59e0b;
+    --color-accent-hover: #d97706;
+    --color-text-primary: #f8fafc;
+    --color-text-secondary: #94a3b8;
+    --color-text-muted: #64748b;
+    --color-success: #10b981;
+    --color-warning: #f59e0b;
+    --color-danger: #ef4444;
+    --color-info: #0ea5e9;
+  }
+
+  body {
+    font-family: 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--color-bg);
+    color: var(--color-text-primary);
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', monospace;
+  }
+}
+
+/* Custom smooth scrollbars */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Hide scrollbar for tabs */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle pulse & rotation animation for brand logos */
+@keyframes subtle-pulse-rotate {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+    filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.25));
+  }
+  50% {
+    transform: scale(1.04) rotate(1.5deg);
+    filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.6));
+  }
+}
+
+.animate-brand-logo {
+  animation: subtle-pulse-rotate 3.5s ease-in-out infinite;
+  transition: transform 0.3s ease, filter 0.3s ease;
+  will-change: transform, filter;
+}
+
+.animate-brand-logo:hover {
+  transform: scale(1.08) rotate(3deg);
+  filter: drop-shadow(0 0 12px rgba(245, 158, 11, 0.85));
+}
+
+/* Audio wave animation for synchronized TTS buttons */
+@keyframes audio-wave-pulse {
+  0%, 100% {
+    transform: scaleY(0.4);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.audio-bar-1 {
+  animation: audio-wave-pulse 0.7s ease-in-out infinite;
+}
+
+.audio-bar-2 {
+  animation: audio-wave-pulse 0.5s ease-in-out infinite 0.15s;
+}
+
+.audio-bar-3 {
+  animation: audio-wave-pulse 0.8s ease-in-out infinite 0.3s;
+}
+
+/* Synchronized active audio button glow */
+.tts-synced-active {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.28));
+  border-color: rgba(245, 158, 11, 0.65) !important;
+  color: #fef3c7 !important;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.35), inset 0 0 8px rgba(245, 158, 11, 0.2);
+}
+
+.tts-synced-idle-on {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.35) !important;
+  color: #fcd34d !important;
+}
+
+.tts-synced-off {
+  background: var(--color-surface-2);
+  border-color: var(--color-border) !important;
+  color: var(--color-text-muted) !important;
+}
+
+

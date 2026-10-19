@@ -1,0 +1,539 @@
+import React, { useState, useEffect } from 'react';
+import { X, Wrench, Search, Bike, User, Phone, FileText, CheckCircle2, Sparkles, Tag, ArrowRight } from 'lucide-react';
+import { Customer, ActiveJob, PendingSyncItem } from '../types';
+import { aiService } from '../services/aiService';
+import { getSuggestedTools } from '../services/toolSuggestionEngine';
+
+interface NewCaseModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  customers: Customer[];
+  activeCase: string;
+  repairHistory: PendingSyncItem[]; // Added this
+  onStartJobWithAI: (job: ActiveJob, promptText?: string) => void;
+  onStartJobWithInvoice: (job: ActiveJob) => void;
+  onAddPendingItem: (item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'>) => void;
+  onRecordCustomer: (name: string, amount: number, plate?: string, model?: string, phone?: string, notes?: string) => void;
+  prefillCustomer?: Customer | null;
+}
+
+const COMMON_BIKE_MODELS = [
+  'Honda Wave 110i',
+  'Honda Wave 125i',
+  'Honda Wave 100',
+  'Honda Dream 110i',
+  'Honda PCX 160',
+  'Honda Click 160',
+  'Honda Scoopy-i',
+  'Yamaha NMAX 155',
+  'Yamaha Grand Filano',
+  'Yamaha Aerox 155',
+  'Yamaha Finn 115',
+  'รถมอเตอร์ไซค์ไฟฟ้า (E-Bike)',
+  'จักรยาน',
+];
+
+const QUICK_SYMPTOMS = [
+  { label: '⚡ สตาร์ทไม่ติด / ไฟไม่ออก', text: 'เครื่องสตาร์ทไม่ติด ไม่มีไฟออกหัวเทียน เช็คระบบไฟและคอยล์' },
+  { label: '🔴 ไฟหัวฉีด PGM-FI กระพริบ', text: 'ไฟเตือนเครื่องยนต์กระพริบ ต้องการถอดรหัสโค้ดเซนเซอร์และวิธีแก้ไข' },
+  { label: '🛢️ เปลี่ยนถ่ายของเหลว', text: 'เปลี่ยนถ่ายน้ำมันเครื่อง น้ำมันเฟืองท้าย ตรวจเช็คไส้กรองอากาศ' },
+  { label: '⚙️ ระบบสายพาน/ชามคลัตช์', text: 'ออกตัวสั่น สายพานมีเสียงดัง เช็คชามหน้า เม็ดแรงเหวี่ยง และผ้าคลัตช์' },
+  { label: '🛑 ผ้าเบรก / จานเบรก', text: 'เบรกหน้าจม เบรกหลังติด มีเสียงดังเวลาเบรก เปลี่ยนผ้าเบรกและไล่น้ำมันเบรก' },
+  { label: '💨 ควันขาว / กินน้ำมันเครื่อง', text: 'ท่อไอเสียมีควันขาวผิดปกติ กำลังอัดตก วาล์วยัน หรือแหวนลูกสูบหลวม' },
+  { label: '🔋 แบตเตอรี่ / ระบบชาร์จ', text: 'สตาร์ทมือไม่ติด แบตเตอรี่เสื่อม ตรวจเช็คแผ่นชาร์จและฟิวส์เมน' },
+];
+
+export const NewCaseModal: React.FC<NewCaseModalProps> = ({
+  isOpen,
+  onClose,
+  customers,
+  activeCase,
+  repairHistory,
+  onStartJobWithAI,
+  onStartJobWithInvoice,
+  onAddPendingItem,
+  onRecordCustomer,
+  prefillCustomer,
+}) => {
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [insights, setInsights] = useState<string | null>(null);
+  const [loadingInsights, setLoadingInsights] = useState(false);
+
+  useEffect(() => {
+    if (selectedCustomerId) {
+      const history = repairHistory.filter(i => i.customerName === customerName);
+      if (history.length > 0) {
+        setLoadingInsights(true);
+        aiService.getRepairInsights(history).then(res => {
+          setInsights(res);
+          setLoadingInsights(false);
+        });
+      }
+    } else {
+      setInsights(null);
+    }
+  }, [selectedCustomerId, customerName, repairHistory]);
+
+  const [phone, setPhone] = useState('');
+  const [licensePlate, setLicensePlate] = useState('');
+  const [bikeModel, setBikeModel] = useState(activeCase || 'Honda Wave 110i');
+  const [mileage, setMileage] = useState('');
+  const [symptoms, setSymptoms] = useState('');
+  const [status, setStatus] = useState<ActiveJob['status']>('pending');
+
+  // Handle prefill if opened from Customer Database
+  useEffect(() => {
+    if (isOpen) {
+      // รีเซ็ตสถานะงานใหม่ทุกรอบ — กันสถานะเคสก่อนหน้าหลุดมาติดเคสใหม่
+      setStatus('pending');
+      if (prefillCustomer) {
+        setSelectedCustomerId(prefillCustomer.id);
+        setCustomerName(prefillCustomer.name);
+        setPhone(prefillCustomer.phone || '');
+        setLicensePlate(prefillCustomer.licensePlate || '');
+        setBikeModel(prefillCustomer.bikeModel || activeCase || 'Honda Wave 110i');
+      } else {
+        // เปิดเคสใหม่เปล่า — ล้างข้อมูลลูกค้า/อาการเคสก่อนหน้าทั้งหมด กันแปะผิดคน
+        setSelectedCustomerId(null);
+        setCustomerSearch('');
+        setCustomerName('');
+        setPhone('');
+        setLicensePlate('');
+        setMileage('');
+        setSymptoms('');
+        setInsights(null);
+        // Reset or default to active model
+        setBikeModel(activeCase || 'Honda Wave 110i');
+      }
+    }
+  }, [isOpen, prefillCustomer, activeCase]);
+
+  if (!isOpen) return null;
+
+  // Filtered customer suggestions
+  const customerMatches = customerSearch.trim()
+    ? customers.filter(
+        (c) =>
+          c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
+          c.phone.includes(customerSearch) ||
+          c.licensePlate.toLowerCase().includes(customerSearch.toLowerCase())
+      ).slice(0, 4)
+    : [];
+
+  const handleSelectCustomer = (c: Customer) => {
+    setSelectedCustomerId(c.id);
+    setCustomerName(c.name);
+    setPhone(c.phone || '');
+    setLicensePlate(c.licensePlate || '');
+    if (c.bikeModel) {
+      setBikeModel(c.bikeModel);
+    }
+    setCustomerSearch('');
+  };
+
+  const handleAddSymptomTag = (text: string) => {
+    if (!symptoms) {
+      setSymptoms(text);
+    } else if (!symptoms.includes(text)) {
+      setSymptoms((prev) => `${prev}, ${text}`);
+    }
+  };
+
+  const suggestedTools = getSuggestedTools(bikeModel, symptoms);
+
+  const buildActiveJob = (): ActiveJob => {
+    return {
+      id: `job-${Date.now()}`,
+      customerName: customerName.trim() || 'ลูกค้าหน้าร้าน',
+      phone: phone.trim(),
+      licensePlate: licensePlate.trim(),
+      bikeModel: bikeModel.trim() || activeCase || 'Honda Wave 110i',
+      mileage: mileage.trim(),
+      symptoms: symptoms.trim() || 'ตรวจเช็คตามระยะและบำรุงรักษาทั่วไป',
+      startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      status,
+      requiredTools: suggestedTools,
+    };
+  };
+
+  const saveJobIntake = (job: ActiveJob) => {
+    // 1. Record job intake in repair history
+    onAddPendingItem({
+      type: 'repair_note',
+      title: `รับรถซ่อม: ${job.bikeModel} - ${job.customerName}`,
+      customerName: job.customerName,
+      phone: job.phone,
+      licensePlate: job.licensePlate,
+      bikeModel: job.bikeModel,
+      symptoms: job.symptoms,
+      details: `อาการ/สิ่งที่ต้องทำ: ${job.symptoms}${job.mileage ? ` (เลขไมล์: ${job.mileage} กม.)` : ''}\nเวลารับรถ: ${job.startedAt}`,
+      amount: 0,
+      requiredTools: suggestedTools,
+    });
+
+    // 2. Ensure customer is in database or updated
+    if (job.customerName && job.customerName !== 'ลูกค้าหน้าร้าน') {
+      onRecordCustomer(
+        job.customerName,
+        0,
+        job.licensePlate,
+        job.bikeModel,
+        job.phone,
+        `รับรถตรวจเช็ค: ${job.symptoms}`
+      );
+    }
+  };
+
+  const handleStartWithAI = () => {
+    const job = buildActiveJob();
+    saveJobIntake(job);
+
+    const toolSummaryText =
+      suggestedTools.length > 0
+        ? `\n- เครื่องมือแนะนำสำหรับเคสนี้: ${suggestedTools
+            .map((t) => `${t.name}${t.spec ? ` (${t.spec})` : ''}`)
+            .join(', ')}`
+        : '';
+
+    const prompt = `ช่างน้องซิ่งจ๋า เปิดเคสรับรถเข้ามาตรวจซ่อมใหม่ครับ:
+- รุ่นรถ: ${job.bikeModel}
+- ลูกค้า: ${job.customerName || 'ลูกค้าหน้าร้าน'} ${job.licensePlate ? `(ทะเบียน: ${job.licensePlate})` : ''}
+${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม.\n` : ''}- อาการที่แจ้ง: ${job.symptoms}${toolSummaryText}
+
+ช่วยวิเคราะห์หาสาเหตุหลัก ลำดับจุดตรวจเช็คก่อน-หลัง รายการอะไหล่ที่คาดว่าจะต้องเปลี่ยน และเทคนิคการซ่อมที่รวดเร็วปลอดภัยให้หน่อยครับ! 🛠️`;
+
+    onStartJobWithAI(job, prompt);
+    onClose();
+  };
+
+  const handleStartWithInvoice = () => {
+    const job = buildActiveJob();
+    saveJobIntake(job);
+    onStartJobWithInvoice(job);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        
+        {/* Modal Header */}
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              <Wrench className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-base text-white">เปิดเคสรับรถเข้าซ่อมใหม่</h3>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  New Job Intake
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">บันทึกข้อมูลรถและอาการ เชื่อมต่อฐานข้อมูลลูกค้า และส่งต่อ AI วิเคราะห์</p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Form Body */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-4">
+          
+          {/* Quick Customer Search Section */}
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-purple-400" />
+                <span>ค้นหาลูกค้าเดิมในระบบ (หรือกรอกใหม่ด้านล่าง)</span>
+              </label>
+              {selectedCustomerId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCustomerId(null);
+                    setCustomerName('');
+                    setPhone('');
+                    setLicensePlate('');
+                  }}
+                  className="text-[11px] text-purple-400 hover:underline cursor-pointer"
+                >
+                  ล้างข้อมูลลูกค้า
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="พิมพ์ชื่อลูกค้า, เบอร์โทร, หรือทะเบียนเพื่อดึงประวัติด่วน..."
+                value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 transition"
+              />
+            </div>
+
+            {/* AI Insights display */}
+            {selectedCustomerId && (
+              <div className="mt-4 p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-900/50 text-indigo-200 text-xs animate-fadeIn space-y-2">
+                <div className="flex items-center justify-between font-bold text-indigo-300">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-400" />
+                    <span>AI Repair Insights & Tool Preparation:</span>
+                  </div>
+                  {loadingInsights && (
+                    <span className="text-[10px] text-amber-400 animate-pulse">กำลังวิเคราะห์...</span>
+                  )}
+                </div>
+                {loadingInsights ? (
+                  <p className="text-slate-400 italic">กำลังสแกนประวัติการซ่อมและเครื่องมือที่ต้องใช้...</p>
+                ) : insights ? (
+                  <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-line bg-slate-900/80 p-3 rounded-lg border border-indigo-900/30">
+                    {insights}
+                  </div>
+                ) : (
+                  <p className="text-slate-400">ยังไม่มีประวัติการซ่อมเดิมของลูกค้ารายนี้</p>
+                )}
+              </div>
+            )}
+
+            {/* Quick Match Chips */}
+            {customerMatches.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[10px] text-slate-400">เลือกลูกค้าที่ตรงกัน:</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {customerMatches.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => handleSelectCustomer(c)}
+                      className="p-2 rounded-lg bg-slate-900 hover:bg-purple-950/40 border border-slate-800 hover:border-purple-500/50 text-left transition cursor-pointer flex items-center justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-xs text-white truncate">{c.name}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {c.phone} {c.licensePlate ? `• ${c.licensePlate}` : ''}
+                        </div>
+                      </div>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold shrink-0 ml-1">
+                        เลือก
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Customer Inputs */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+              <div>
+                <label className="text-[11px] font-medium text-slate-400 block mb-1">ชื่อลูกค้า / ผู้ติดต่อ</label>
+                <input
+                  type="text"
+                  placeholder="เช่น คุณสมชาย ใจดี"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-medium text-slate-400 block mb-1">เบอร์โทรศัพท์</label>
+                <input
+                  type="text"
+                  placeholder="เช่น 081-234-5678"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-medium text-slate-400 block mb-1">ป้ายทะเบียนรถ</label>
+                <input
+                  type="text"
+                  placeholder="เช่น 1กข 4567 กทม."
+                  value={licensePlate}
+                  onChange={(e) => setLicensePlate(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Vehicle Model & Specs Section */}
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                <Bike className="w-3.5 h-3.5 text-amber-400" />
+                <span>เลือกรุ่นรถที่กำลังตรวจเช็ค</span>
+              </label>
+              <span className="text-[10px] text-amber-400 font-bold bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
+                ปัจจุบัน: {bikeModel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
+                <input
+                  type="text"
+                  value={bikeModel}
+                  onChange={(e) => setBikeModel(e.target.value)}
+                  placeholder="ระบุรุ่นรถ เช่น Honda Wave 110i, PCX 160..."
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <input
+                  type="text"
+                  value={mileage}
+                  onChange={(e) => setMileage(e.target.value)}
+                  placeholder="เลขไมล์ (เช่น 25,400 กม.)"
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+
+            {/* Quick model pills */}
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {COMMON_BIKE_MODELS.map((model) => (
+                <button
+                  key={model}
+                  type="button"
+                  onClick={() => setBikeModel(model)}
+                  className={`text-[11px] px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                    bikeModel === model
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-300 font-bold'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {model}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Symptoms & Issues Section */}
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-rose-400" />
+                <span>ระบุอาการเบื้องต้น / สาเหตุที่นำรถมา</span>
+              </label>
+              <span className="text-[10px] text-slate-400">แตะเพื่อเพิ่มอาการด่วน</span>
+            </div>
+
+            <textarea
+              rows={2}
+              placeholder="เช่น สตาร์ทไม่ติด ไฟหน้าปัดกระพริบ 7 ครั้ง, ออกตัวกระตุก, ขอถ่ายน้ำมันเครื่องและเปลี่ยนผ้าเบรกหลัง..."
+              value={symptoms}
+              onChange={(e) => setSymptoms(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 leading-relaxed"
+            />
+
+            {/* Quick symptoms tag buttons */}
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_SYMPTOMS.map((qs) => (
+                <button
+                  key={qs.label}
+                  type="button"
+                  onClick={() => handleAddSymptomTag(qs.text)}
+                  className="text-[10px] px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 transition cursor-pointer"
+                >
+                  {qs.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Live Suggested Tools Preview */}
+            {suggestedTools.length > 0 && (
+              <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+                  <Wrench className="w-3 h-3 text-amber-400" />
+                  <span>เครื่องมือแนะนำสำหรับเคสนี้ ({suggestedTools.length} รายการ):</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestedTools.map((t, idx) => (
+                    <span
+                      key={idx}
+                      className="text-[10px] px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-200 flex items-center gap-1"
+                      title={t.tip}
+                    >
+                      <span className="font-medium text-slate-100">{t.name}</span>
+                      {t.spec && <span className="text-amber-400 font-mono">({t.spec})</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Status Selection */}
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+            <label className="text-xs font-bold text-slate-300">สถานะงานปัจจุบัน</label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { id: 'pending', label: 'ว่าง' },
+                { id: 'repairing', label: 'กำลังซ่อม' },
+                { id: 'waiting_for_parts', label: 'รออะไหล่' },
+                { id: 'completed', label: 'ซ่อมเสร็จ' },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setStatus(s.id as ActiveJob['status'])}
+                  className={`text-xs px-2 py-1.5 rounded-lg border font-semibold transition cursor-pointer ${
+                    status === s.id
+                      ? 'bg-blue-600/20 border-blue-500 text-blue-300'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+        </div>
+
+        {/* Action Footer */}
+        <div className="p-4 bg-slate-950 border-t border-slate-800 flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+          <div className="text-xs text-slate-400 flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>ระบบจะเชื่อมโยงเข้าฐานข้อมูลลูกค้า & ประวัติงานซ่อมทันที</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleStartWithInvoice}
+              className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-emerald-500/30 text-emerald-300 font-bold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+              title="เปิดเคสแล้วไปที่การประเมินราคาบิลทันที"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>สร้างบิลทันที</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleStartWithAI}
+              className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition cursor-pointer"
+            >
+              <span>เริ่มตรวจเช็ค & ถาม AI น้องซิ่ง</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+};
