@@ -1,12 +1,40 @@
-import React, { useState } from 'react';
-import { X, Mic, MicOff, PhoneCall, Volume2, Sparkles, HelpCircle, ShieldCheck, NotebookPen } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  X,
+  Mic,
+  MicOff,
+  PhoneCall,
+  Volume2,
+  Sparkles,
+  NotebookPen,
+  Wrench,
+  Layers,
+  Zap,
+  Receipt,
+  Package,
+  Languages,
+  CheckCircle2,
+  RefreshCw,
+  AlertCircle,
+  Activity,
+  Bot
+} from 'lucide-react';
 import { speechService } from '../services/speechService';
+import { aiService } from '../services/aiService';
+import { parseActionFromText } from '../services/garageActionEngine';
+import { MOTORBOY_LOGO } from '../assets/logo';
+import { ActiveJob, GarageAction, DialectMode } from '../types';
 
 interface HandsFreeDashboardModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenVoiceCall: () => void;
   onOpenNotebook: () => void;
+  activeJob?: ActiveJob | null;
+  onExecuteAction?: (action: GarageAction) => void;
+  onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
+  onOpenTool?: (toolName: string) => void;
+  storeContext?: any;
 }
 
 export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = ({
@@ -14,78 +42,527 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   onClose,
   onOpenVoiceCall,
   onOpenNotebook,
+  activeJob,
+  onExecuteAction,
+  onLogExchange,
+  onOpenTool,
+  storeContext,
 }) => {
   const [isListening, setIsListening] = useState(false);
+  const [transcript, setTranscript] = useState('');
+  const [isAiProcessing, setIsAiProcessing] = useState(false);
+  const [isAiSpeaking, setIsAiSpeaking] = useState(false);
+  const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
+  const [micError, setMicError] = useState<string | null>(null);
+  const [lastSpokenCommand, setLastSpokenCommand] = useState<string>('');
+  const [aiAnswer, setAiAnswer] = useState<string>('');
+  const [pendingAction, setPendingAction] = useState<GarageAction | null>(null);
+
+  const processingLockRef = useRef(false);
+  const listeningActiveRef = useRef(false);
+
+  // Execute Action Helper
+  const handleExecuteAction = useCallback((actionToRun: GarageAction) => {
+    if (!onExecuteAction) return;
+
+    onExecuteAction(actionToRun);
+    setPendingAction(null);
+
+    const feedback = dialect === 'isan'
+      ? 'จัดการให้เรียบร้อยแล้วเด้อครับลูกพี่ มีหยังให้เบิ่งต่อบ่ครับ'
+      : 'ดำเนินการให้เรียบร้อยแล้วจ้าลูกพี่ มีอะไรให้หนูช่วยต่อไหมคะ';
+    speechService.speak(feedback);
+  }, [dialect, onExecuteAction]);
+
+  // Handle local keyword dispatch or AI question
+  const handleProcessCommand = useCallback(async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text || processingLockRef.current) return;
+
+    const lower = text.toLowerCase();
+    setLastSpokenCommand(text);
+    setTranscript('');
+
+    // 1. Check Voice Confirmation for Pending Action
+    const isAffirmative =
+      lower.includes('ตกลง') ||
+      lower.includes('โอเค') ||
+      lower.includes('ยืนยัน') ||
+      lower.includes('เอาเลย') ||
+      lower.includes('เปิดเลย') ||
+      lower.includes('จัดไป') ||
+      lower.includes('แม่นแล้ว') ||
+      lower.includes('ตามนั้น');
+
+    if (pendingAction && isAffirmative && pendingAction.status !== 'executed') {
+      handleExecuteAction(pendingAction);
+      return;
+    }
+
+    // If user explicitly asks to close hands-free mode
+    if (lower.includes('ปิดโหมดมือเลอะ') || lower.includes('ปิดหน้านี้') || lower.includes('พอแล้ว') || lower === 'ออก') {
+      speechService.speak('ปิดโหมดมือเลอะแล้วจ้า');
+      onClose();
+      return;
+    }
+
+    // 2. Pure AI Autonomous Mechanics Analysis (No rigid keyword locks)
+    processingLockRef.current = true;
+    setIsAiProcessing(true);
+    speechService.stopListening();
+
+    try {
+      const bikeContext = activeJob?.bikeModel
+        ? `[ช่างกำลังซ่อมหน้าร้าน: รถ ${activeJob.bikeModel}${activeJob.licensePlate ? ` ทะเบียน ${activeJob.licensePlate}` : ''}${activeJob.symptoms ? ` อาการ ${activeJob.symptoms}` : ''}] `
+        : '';
+      const promptToSend = `${bikeContext}${text}`;
+
+      const res = await aiService.sendMessage({
+        message: promptToSend,
+        dialect: dialect,
+        storeContext: {
+          ...storeContext,
+          activeJob: activeJob || null,
+        },
+      });
+
+      const rawAnswer = res.fullText || (dialect === 'isan' ? 'รับทราบเด้อครับลูกพี่' : 'รับทราบจ้าลูกพี่');
+      const { cleanText, action: parsedAction } = parseActionFromText(rawAnswer);
+      const spokenText = speechService.cleanTextForSpeech(cleanText || rawAnswer);
+
+      setAiAnswer(cleanText || rawAnswer);
+
+      if (parsedAction) {
+        if (parsedAction.type === 'open_tool') {
+          // If user asked to open and AI decided to open it, execute immediately
+          handleExecuteAction(parsedAction);
+        } else {
+          setPendingAction(parsedAction);
+        }
+      }
+
+      // Log to chat session
+      if (onLogExchange) {
+        onLogExchange(text, spokenText, parsedAction || undefined);
+      }
+
+      // Voice output
+      let voiceSpeech = spokenText;
+      if (parsedAction) {
+        if (parsedAction.type === 'open_tool') {
+          voiceSpeech += dialect === 'isan'
+            ? ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วเด้อครับ`
+            : ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วจ้า`;
+        } else if (parsedAction.type === 'create_invoice') {
+          voiceSpeech += dialect === 'isan'
+            ? ' น้องซิ่งเตรียมบิลให้แล้วเด้อครับ แตะยืนยันหรือเว้าว่า ตกลง ได้เลยครับ'
+            : ' น้องซิ่งเตรียมบิลให้แล้วจ้าลูกพี่ แตะยืนยันหรือพูดว่า ตกลง ได้เลยนะคะ';
+        }
+      }
+
+      speechService.speak(voiceSpeech);
+    } catch (err) {
+      console.warn('Hands-free AI query error:', err);
+      const fallback = dialect === 'isan'
+        ? 'ขออภัยเด้อครับ สัญญาณมีปัญหา ลองเว้าใหม่อีกเทื่อเด้อ'
+        : 'ขออภัยค่ะ สัญญาณขัดข้อง ลองพูดใหม่อีกครั้งนะคะ';
+      setAiAnswer(fallback);
+      speechService.speak(fallback);
+    } finally {
+      setIsAiProcessing(false);
+      processingLockRef.current = false;
+    }
+  }, [dialect, activeJob, storeContext, pendingAction, handleExecuteAction, onOpenNotebook, onOpenVoiceCall, onOpenTool, onClose, onLogExchange]);
+
+  // Continuous listening trigger
+  const resumeListening = useCallback(() => {
+    if (!isOpen || !listeningActiveRef.current || processingLockRef.current || isAiSpeaking) return;
+
+    if (!speechService.isSupported()) {
+      setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
+      setIsListening(false);
+      return;
+    }
+
+    const started = speechService.startListening(
+      (text, isFinal) => {
+        setTranscript(text);
+        setMicError(null);
+
+        if (isFinal && text.trim().length > 1 && !processingLockRef.current) {
+          handleProcessCommand(text.trim());
+        }
+      },
+      (active) => {
+        setIsListening(active);
+      }
+    );
+
+    if (!started) {
+      setMicError('ไม่สามารถเปิดไมโครโฟนได้');
+      setIsListening(false);
+    }
+  }, [isOpen, isAiSpeaking, handleProcessCommand]);
+
+  // Toggle listening button
+  const toggleListening = () => {
+    if (isListening) {
+      listeningActiveRef.current = false;
+      speechService.stopListening();
+      setIsListening(false);
+    } else {
+      listeningActiveRef.current = true;
+      setMicError(null);
+      resumeListening();
+      const promptText = dialect === 'isan'
+        ? 'โหมดช่างมือเลอะเปิดแล้วเด้อ สั่งงานด้วยเสียงได้เลยครับ'
+        : 'โหมดมือเลอะเปิดแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
+      speechService.speak(promptText);
+    }
+  };
+
+  // Dialect toggle
+  const handleToggleDialect = () => {
+    const nextDialect: DialectMode = dialect === 'isan' ? 'central' : 'isan';
+    speechService.setDialect(nextDialect);
+    setDialect(nextDialect);
+    const msg = nextDialect === 'isan'
+      ? 'เปลี่ยนเป็นภาษาอีสานแล้วเด้อครับ'
+      : 'เปลี่ยนเป็นภาษาไทยกลางแล้วจ้า';
+    speechService.speak(msg);
+  };
+
+  // Subscribe to speech service events
+  useEffect(() => {
+    const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
+    const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
+      setIsAiSpeaking(speaking);
+      // Automatically resume continuous listening when AI finishes speaking
+      if (!speaking && listeningActiveRef.current && isOpen) {
+        resumeListening();
+      }
+    });
+
+    return () => {
+      unsubDialect();
+      unsubSpeaking();
+    };
+  }, [isOpen, resumeListening]);
+
+  // Setup on modal open
+  useEffect(() => {
+    if (isOpen) {
+      listeningActiveRef.current = true;
+      resumeListening();
+      const initialGreeting = dialect === 'isan'
+        ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ เว้าสั่งงานได้เลยครับ'
+        : 'โหมดช่างมือเลอะพร้อมแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
+      speechService.speak(initialGreeting);
+    } else {
+      listeningActiveRef.current = false;
+      speechService.stopListening();
+      speechService.stopSpeaking();
+      setIsListening(false);
+      setTranscript('');
+      setAiAnswer('');
+      setLastSpokenCommand('');
+      setPendingAction(null);
+    }
+    return () => {
+      speechService.stopListening();
+    };
+  }, [isOpen, dialect, resumeListening]);
 
   if (!isOpen) return null;
 
-  const handleStartListening = () => {
-    setIsListening(true);
-    speechService.speak('ระบบสั่งงานด้วยเสียงสำหรับช่างพร้อมแล้วจ้า ลองพูดชื่อรุ่นรถหรือรหัสโค้ดได้เลยนะจ๊ะ');
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden p-6 space-y-5 text-center">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sky-400 font-bold text-sm">
-            <Mic className="w-5 h-5" />
-            <span>โหมดช่างมือเลอะ (Hands-Free Voice Mode)</span>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/90 backdrop-blur-lg select-none">
+      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border-2 border-slate-700 rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
+        {/* Top Header Bar */}
+        <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-500/40">
+              <Mic className="w-6 h-6 animate-pulse" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-black text-white tracking-wide">
+                  โหมดช่างมือเลอะ (Hands-Free Voice)
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold">
+                  เสียงนำทาง 100%
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                สั่งงานด้วยเสียง ชัดถ้อยชัดคำ ไม่ต้องแตะหน้าจอ ตัวหนังสือขนาดใหญ่
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Dialect Switch */}
+            <button
+              onClick={handleToggleDialect}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-amber-300 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Languages className="w-4 h-4" />
+              <span>{dialect === 'isan' ? '🌾 ภาษาอีสาน' : '🇹🇭 ภาษาไทยกลาง'}</span>
+            </button>
+
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              title="ปิดโหมดมือเลอะ"
+            >
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+
+        {/* Active Vehicle Badge */}
+        {activeJob && (
+          <div className="px-5 py-2.5 bg-amber-950/40 border-b border-amber-500/30 flex items-center justify-between text-xs font-bold text-amber-300">
+            <div className="flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-amber-400" />
+              <span>
+                กำลังดูเคส: <strong className="text-white">{activeJob.bikeModel}</strong> {activeJob.licensePlate ? `(${activeJob.licensePlate})` : ''}
+              </span>
+            </div>
+            {activeJob.symptoms && (
+              <span className="text-amber-200/80 font-normal truncate max-w-xs">
+                อาการ: {activeJob.symptoms}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Main Content Area */}
+        <div className="p-5 sm:p-6 flex-1 overflow-y-auto space-y-5 flex flex-col items-center text-center">
+          {/* Giant Mic Center Orb */}
+          <div className="relative my-2">
+            <button
+              onClick={toggleListening}
+              className={`w-32 h-32 sm:w-36 sm:h-36 rounded-full border-4 flex flex-col items-center justify-center transition-all duration-300 cursor-pointer shadow-2xl relative ${
+                isAiSpeaking
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 ring-12 ring-amber-500/20 scale-105'
+                  : isAiProcessing
+                  ? 'bg-sky-500/20 border-sky-400 text-sky-300 ring-12 ring-sky-500/20 animate-pulse'
+                  : isListening
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 ring-12 ring-emerald-500/20 scale-105 animate-pulse'
+                  : 'bg-slate-800 border-slate-700 text-slate-400 hover:border-slate-500'
+              }`}
+            >
+              {isAiSpeaking ? (
+                <>
+                  <Volume2 className="w-14 h-14 animate-bounce" />
+                  <span className="text-[11px] font-bold mt-1 text-amber-300">กำลังพูด...</span>
+                </>
+              ) : isAiProcessing ? (
+                <>
+                  <RefreshCw className="w-14 h-14 animate-spin" />
+                  <span className="text-[11px] font-bold mt-1 text-sky-300">กำลังคิด...</span>
+                </>
+              ) : isListening ? (
+                <>
+                  <Mic className="w-14 h-14 animate-pulse" />
+                  <span className="text-[11px] font-bold mt-1 text-emerald-300">กำลังฟัง...</span>
+                </>
+              ) : (
+                <>
+                  <MicOff className="w-14 h-14" />
+                  <span className="text-[11px] font-bold mt-1 text-slate-400">ไมค์ปิดอยู่</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Sound Waves Animation */}
+          <div className="flex items-center gap-1.5 h-6">
+            {[4, 8, 12, 16, 20, 16, 12, 8, 4].map((h, i) => (
+              <span
+                key={i}
+                style={{ height: isListening || isAiSpeaking ? `${h * 1.5}px` : '4px' }}
+                className={`w-1.5 rounded-full transition-all duration-200 ${
+                  isAiSpeaking
+                    ? 'bg-amber-400'
+                    : isListening
+                    ? 'bg-emerald-400'
+                    : 'bg-slate-700'
+                }`}
+              />
+            ))}
+          </div>
+
+          {/* Real-time utterance / Transcript (Huge 22px Text Readable from 2 Meters) */}
+          <div className="w-full">
+            {transcript ? (
+              <div className="p-4 rounded-2xl bg-amber-950/60 border-2 border-amber-500/50 shadow-inner">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 block mb-1">
+                  กำลังรับเสียงพูด...
+                </span>
+                <p className="text-xl sm:text-2xl font-black text-amber-200 tracking-wide">
+                  "{transcript}"
+                </p>
+              </div>
+            ) : lastSpokenCommand ? (
+              <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800">
+                <span className="text-[10px] text-slate-400 block mb-0.5">คำสั่งเสียงล่าสุด:</span>
+                <p className="text-base font-bold text-slate-200">"{lastSpokenCommand}"</p>
+              </div>
+            ) : (
+              <div className="p-3 text-slate-400 text-sm">
+                💡 <span className="text-slate-300 font-bold">พูดสั่งหรือถามได้อย่างอิสระ:</span> เช่น "เปิดผังให้หน่อย", "ขอสเปกวาล์ว Wave 110i", "เปิดสมุดจดงานให้ที" AI จะวิเคราะห์และสั่งเปิดให้อัตโนมัติ
+              </div>
+            )}
+
+            {micError && (
+              <div className="mt-2 p-3 rounded-2xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-300">
+                ⚠️ {micError} (หากไมค์ไม่ติด ให้แตะปุ่มด้านล่างด้วยข้อนิ้วได้เลยครับ)
+              </div>
+            )}
+          </div>
+
+          {/* AI Response Box (Large, High Contrast Display) */}
+          {aiAnswer && (
+            <div className="w-full p-5 rounded-2xl bg-slate-950 border-2 border-slate-800 text-left space-y-3 shadow-xl">
+              <div className="flex items-center justify-between text-xs font-bold text-amber-400">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-amber-400" />
+                  <span>คำตอบจากช่างน้องซิ่ง:</span>
+                </div>
+                {isAiSpeaking && (
+                  <span className="flex items-center gap-1.5 text-emerald-400 animate-pulse text-[11px]">
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>กำลังอ่านออกเสียง</span>
+                  </span>
+                )}
+              </div>
+              <div className="text-base sm:text-lg font-medium text-slate-100 whitespace-pre-wrap leading-relaxed">
+                {aiAnswer}
+              </div>
+
+              {/* Pending Action Card */}
+              {pendingAction && (
+                <div className="mt-3 p-4 rounded-2xl bg-amber-950/50 border-2 border-amber-500 text-left space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-amber-300 text-sm flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-400" />
+                      {pendingAction.title || 'คำสั่งอัตโนมัติ'}
+                    </span>
+                    <span className="text-xs px-2.5 py-1 rounded-full bg-amber-500/30 text-amber-200 border border-amber-500/50 font-bold">
+                      รอคำสั่งยืนยัน
+                    </span>
+                  </div>
+                  {pendingAction.summary && (
+                    <p className="text-xs text-slate-200 font-medium">
+                      {pendingAction.summary}
+                    </p>
+                  )}
+                  <div className="pt-1">
+                    <button
+                      onClick={() => handleExecuteAction(pendingAction)}
+                      className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg transition"
+                    >
+                      <CheckCircle2 className="w-5 h-5" />
+                      <span>⚡ ยืนยันทำทันที (หรือพูดคำว่า "ตกลง")</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Knuckle-Friendly Large Tiles Grid (Big hitboxes for greasy fingers / knuckles) */}
+          <div className="w-full pt-2">
+            <div className="text-[11px] font-bold text-slate-400 text-left mb-2 flex items-center justify-between">
+              <span>ปุ่มแตะด้วยข้อนิ้ว (Knuckle-Friendly Shortcuts):</span>
+              <span className="text-[10px] text-amber-400">เปื้อนน้ำมันกดง่าย ไม่พลาด</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                onClick={() => onOpenTool?.('valve_specs')}
+                className="p-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-slate-700 hover:border-amber-500/50 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <Wrench className="w-6 h-6 text-amber-400" />
+                <span className="text-xs font-bold text-white">⚙️ สเปกวาล์ว</span>
+              </button>
+
+              <button
+                onClick={() => onOpenTool?.('parts_diagram')}
+                className="p-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-slate-700 hover:border-sky-500/50 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <Layers className="w-6 h-6 text-sky-400" />
+                <span className="text-xs font-bold text-white">📐 ผังระเบิด</span>
+              </button>
+
+              <button
+                onClick={() => onOpenTool?.('wiring')}
+                className="p-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-slate-700 hover:border-yellow-500/50 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <Zap className="w-6 h-6 text-yellow-400" />
+                <span className="text-xs font-bold text-white">⚡ วงจรไฟ</span>
+              </button>
+
+              <button
+                onClick={() => onOpenTool?.('invoice')}
+                className="p-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-slate-700 hover:border-emerald-500/50 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <Receipt className="w-6 h-6 text-emerald-400" />
+                <span className="text-xs font-bold text-white">🧾 ออกบิลด่วน</span>
+              </button>
+
+              <button
+                onClick={onOpenNotebook}
+                className="p-3.5 rounded-2xl bg-emerald-950/60 hover:bg-emerald-900/60 active:scale-95 border-2 border-emerald-500/40 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <NotebookPen className="w-6 h-6 text-emerald-400" />
+                <span className="text-xs font-bold text-emerald-200">📓 จดงานเสียง</span>
+              </button>
+
+              <button
+                onClick={onOpenVoiceCall}
+                className="p-3.5 rounded-2xl bg-amber-950/60 hover:bg-amber-900/60 active:scale-95 border-2 border-amber-500/40 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <PhoneCall className="w-6 h-6 text-amber-400" />
+                <span className="text-xs font-bold text-amber-200">📞 สลับโทรสด</span>
+              </button>
+
+              <button
+                onClick={() => onOpenTool?.('inventory')}
+                className="p-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 border-2 border-slate-700 hover:border-purple-500/50 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px]"
+              >
+                <Package className="w-6 h-6 text-purple-400" />
+                <span className="text-xs font-bold text-white">📦 เช็คสต็อก</span>
+              </button>
+
+              <button
+                onClick={toggleListening}
+                className={`p-3.5 rounded-2xl active:scale-95 border-2 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px] ${
+                  isListening
+                    ? 'bg-rose-950/60 border-rose-500/50 text-rose-300'
+                    : 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+                }`}
+              >
+                {isListening ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                <span className="text-xs font-bold">
+                  {isListening ? '🛑 หยุดฟัง' : '🎙️ เริ่มฟังใหม่'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Bar Info */}
+        <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+          <div className="flex items-center gap-2">
+            <span className={`w-2.5 h-2.5 rounded-full ${isListening ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
+            <span>สถานะไมโครโฟน: {isListening ? 'เปิดรับเสียงตลอดเวลา' : 'หยุดชั่วคราว'}</span>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition cursor-pointer"
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="py-6 flex flex-col items-center space-y-4">
-          <button
-            onClick={isListening ? () => setIsListening(false) : handleStartListening}
-            className={`w-28 h-28 rounded-full border-4 flex items-center justify-center transition shadow-2xl cursor-pointer ${
-              isListening
-                ? 'bg-sky-500/20 border-sky-400 text-sky-300 animate-pulse ring-8 ring-sky-500/10'
-                : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-sky-500/50 hover:text-white'
-            }`}
-          >
-            <Mic className="w-12 h-12" />
-          </button>
-
-          <div>
-            <div className="text-base font-bold text-white">
-              {isListening ? 'กำลังรับฟังคำสั่งเสียงช่าง...' : 'แตะไมโครโฟนเพื่อเปิดระบบสั่งงานด้วยเสียง'}
-            </div>
-            <p className="text-xs text-slate-400 mt-1 max-w-sm">
-              เหมาะสำหรับช่างที่มือเปื้อนน้ำมันเครื่อง ไม่สะดวกพิมพ์ ตอบกลับด้วยเสียงอ่านไทยทันที
-            </p>
-          </div>
-        </div>
-
-        <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-2xl text-left space-y-2 text-xs">
-          <div className="font-bold text-amber-400">💡 ตัวอย่างคำสั่งเสียงที่รองรับ:</div>
-          <ul className="space-y-1 text-slate-300">
-            <li>• "น้องซิ่ง เปิดผังอะไหล่ Wave 110i ให้ที"</li>
-            <li>• "ไฟโค้ด 7 กระพริบ เกิดจากอะไร"</li>
-            <li>• "ระยะห่างวาล์ว Grand Filano เบอร์อะไร"</li>
-            <li>• "จดงาน" → เปิดสมุดโน๊ตแล้วอัดเสียงทันที (พูด "หุบปากค่ะ" เพื่อหยุด)</li>
-          </ul>
-        </div>
-
-        <div className="flex gap-2">
-          <button
-            onClick={onOpenNotebook}
-            className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
-          >
-            <NotebookPen className="w-4 h-4" />
-            <span>📓 สมุดโน๊ตจดงาน</span>
-          </button>
-          <button
-            onClick={onOpenVoiceCall}
-            className="flex-1 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
-          >
-            <PhoneCall className="w-4 h-4" />
-            <span>สลับเป็นโหมดโทรสายด่วน AI สด</span>
+            ปิดหน้าต่าง
           </button>
         </div>
       </div>

@@ -26,6 +26,7 @@ export const VALID_GARAGE_ACTIONS = new Set<string>([
   'schedule_calendar',
   'sync_store',
   'scan_low_stock',
+  'open_tool',
 ]);
 
 /**
@@ -109,6 +110,8 @@ function getActionDefaultTitle(actionType: string): string {
       return 'สั่งซิงค์ข้อมูลร้านทั้งหมด';
     case 'scan_low_stock':
       return 'สแกนอะไหล่ใกล้หมด & รายการสั่งซื้อ';
+    case 'open_tool':
+      return 'เปิดเครื่องมือในระบบ';
     default:
       return 'จัดการระบบร้าน';
   }

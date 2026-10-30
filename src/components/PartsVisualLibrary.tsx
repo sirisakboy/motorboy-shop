@@ -734,7 +734,11 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 
                       <button
                         onClick={() => {
-                          onSendToChat(`ขอสเปกอะไหล่ จุดสังเกตของแท้/เทียบ ข้อควรระวัง และขั้นตอนการถอดเปลี่ยนชิ้นส่วน "${item.name}" สำหรับช่างหน่อยครับ`);
+                          const modelsText = item.compatibleModels?.length ? ` (รุ่นรถ: ${item.compatibleModels.join(', ')})` : '';
+                          const partNoText = item.partNo ? ` [รหัสพาร์ท: ${item.partNo}]` : '';
+                          onSendToChat(
+                            `ขอข้อมูลเทคนิคและขั้นตอนบริการสำหรับอะไหล่: "${item.name}"${partNoText}${modelsText}\n- ราคาตลาดอ้างอิง: ${item.price != null ? `฿${item.price.toLocaleString()}` : 'ไม่ระบุ'}\n\nกรุณาช่วยวิเคราะห์:\n1) สเปกมาตรฐาน ขนาด/เบอร์ และจุดสังเกตอะไหล่แท้ศูนย์ vs อะไหล่เทียบเกรด A\n2) ขั้นตอนการถอดเปลี่ยน ลำดับการประกอบ และสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n3) ข้อควรระวังและทริคป้องกันความเสียหายต่อชิ้นส่วนข้างเคียง\n4) แนบ action card \`\`\`garage_action สำหรับ update_stock หรือ create_invoice ให้ด้วยครับ`
+                          );
                           onClose();
                         }}
                         className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition cursor-pointer"
@@ -1107,7 +1111,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
       badge: 'TDC',
       title: 'ระยะห่างวาล์ว & มาร์คตั้ง (Valve Clearance)',
       subtitle: 'สเปกฟิลเลอร์เกจไอดี-ไอเสีย มาร์คจานไฟ และวิธีขันล็อกไม่ให้เพี้ยน',
-      prompt: `สำหรับผัง "${diagramTitle}" ใน ${bikeModelName} ขอสเปกระยะห่างวาล์วไอดี-ไอเสีย (mm ฟิลเลอร์เกจตอนเครื่องเย็น), ตำแหน่งมาร์คจานไฟ TDC และเทคนิคขันล็อกน็อตไม่ให้ระยะคลาดเคลื่อน`,
+      prompt: `สำหรับผังเครื่องยนต์ "${diagramTitle}" ของ ${bikeModelName}:\n1) ขอสเปกระยะห่างวาล์วไอดีและไอเสียมาตรฐาน (มม. ฟิลเลอร์เกจตอนเครื่องเย็น)\n2) ตำแหน่งมาร์คจานไฟ TDC และมาร์คเฟืองโซ่ราวลิ้น\n3) เทคนิคขันล็อกน็อตตั้งวาล์วไม่ให้ระยะเคลื่อน และอาการหากตั้งวาล์วยัน/ห่าง\n4) แนบ action card \`\`\`garage_action (open_tool: "valve_specs") ให้ช่างกดเปิดดูได้ทันทีครับ`,
     });
     topics.push({
       id: 'torque-engine',
@@ -1115,7 +1119,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
       badge: 'N.m',
       title: 'สเปกแรงขันปอนด์ฝาสูบ/เสื้อสูบ (Torque)',
       subtitle: 'แรงขันน็อตฝาสูบ เสื้อสูบ กิ๊บสลัก และลำดับการขันกวดไขว้ทแยง',
-      prompt: `ขอสเปกแรงขันปอนด์ (Torque Specs เป็น N.m และ kgf.m) สำหรับน็อตฝาสูบ เสื้อสูบ และชิ้นส่วนในผัง "${diagramTitle}" ของ ${bikeModelName} พร้อมลำดับขันไขว้ทแยงเพื่อไม่ให้ฝาโก่ง`,
+      prompt: `ขอสเปกแรงขันปอนด์ (Torque Specs เป็น N.m และ kgf.m) สำหรับน็อตฝาสูบ เสื้อสูบ และชิ้นส่วนในผัง "${diagramTitle}" ของ ${bikeModelName}:\n1) แรงขันน็อตเสาเสื้อสูบ/ฝาสูบ (ทั้งรอบแรกและรอบสุดท้าย)\n2) ลำดับการขันไขว้ทแยงเพื่อป้องกันฝาโก่งหรือปะเก็นรั่ว\n3) สเปกแรงขันน็อตเฟืองโซ่ราวลิ้นและฝาครอบวาล์ว`,
     });
   }
 
@@ -1127,7 +1131,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
       badge: 'Brake',
       title: 'เกณฑ์ความหนาผ้าเบรก & แรงขันคาลิปเปอร์',
       subtitle: 'ความหนาขั้นต่ำ จานดิสก์ และเกรดน้ำมันเบรกที่แนะนำ',
-      prompt: `สำหรับผังเบรก "${diagramTitle}" ใน ${bikeModelName} ขอข้อมูล: 1) เกณฑ์ความหนาขั้นต่ำของผ้าเบรกและจานดิสก์ 2) แรงขันน็อตยึดคาลิปเปอร์และน็อตจานดิสก์ 3) เทคนิคไล่น้ำมันเบรกให้ตึงมือ`,
+      prompt: `สำหรับผังระบบเบรก "${diagramTitle}" ของ ${bikeModelName}:\n1) เกณฑ์ความหนาขั้นต่ำของผ้าเบรกและจานดิสก์ (Service Limit เป็น mm)\n2) แรงขันน็อตยึดคาลิปเปอร์ น็อตแกนล้อ และน็อตยึดจานดิสก์ (N.m)\n3) ทริคการไล่น้ำมันเบรกให้ตึงมือและการบำรุงรักษาสลักคาลิปเปอร์ไม่ให้เบรกติดตาย\n4) แนบ action card \`\`\`garage_action สำหรับ create_invoice หรือ update_stock ผ้าเบรกให้ด้วยครับ`,
     });
   }
 
@@ -1139,7 +1143,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
       badge: 'CVT',
       title: 'สเปกสายพาน เม็ดตุ้ม & แรงขันน็อตชาม',
       subtitle: 'เกณฑ์ความกว้างสายพาน น้ำหนักเม็ด และแรงขันน็อตชามหน้า-หลัง',
-      prompt: `สำหรับผังชุดขับเคลื่อน "${diagramTitle}" ใน ${bikeModelName} ขอข้อมูล: 1) ความกว้างสายพานมาตรฐานและเกณฑ์เปลี่ยน 2) น้ำหนักเม็ดตุ้มถ่วงเดิมโรงงาน 3) แรงขันน็อตชามหน้าและหลัง (N.m)`,
+      prompt: `สำหรับผังชุดส่งกำลัง "${diagramTitle}" ของ ${bikeModelName}:\n1) ความกว้างสายพานมาตรฐานและเกณฑ์เปลี่ยน (Service Limit mm)\n2) น้ำหนักเม็ดตุ้มถ่วงเดิมโรงงาน (กรัม) และเบอร์ลูกปืนชามคลัตช์\n3) แรงขันน็อตชามขับหน้าและชามคลัตช์หลัง (N.m)\n4) แนบ action card \`\`\`garage_action (open_tool: "parts_diagram" หรือ create_invoice) ให้ด้วยครับ`,
     });
   }
 
@@ -1151,7 +1155,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
       badge: '3.0 Bar',
       title: 'แรงดันปั๊มติ๊ก & ล้างเรือนลิ้นเร่ง/คาบู',
       subtitle: 'สเปกแรงดันน้ำมันเชื้อเพลิง วิธีรีเซ็ต TPS และรอบเดินเบา',
-      prompt: `สำหรับผังระบบน้ำมัน "${diagramTitle}" ใน ${bikeModelName} ขอสเปกแรงดันน้ำมันเชื้อเพลิง (Bar/kPa), ขั้นตอนตรวจเช็คการฉีด, และเทคนิคตั้งรอบเดินเบา/ล้างเรือนลิ้นเร่ง`,
+      prompt: `สำหรับผังระบบจ่ายน้ำมัน "${diagramTitle}" ของ ${bikeModelName}:\n1) ค่าแรงดันปั๊มติ๊กมาตรฐาน (Bar / kPa) และอาการเมื่อแรงดันตก\n2) ขั้นตอนการล้างเรือนลิ้นเร่ง/หัวฉีดอย่างปลอดภัย และการตั้งรอบเดินเบา\n3) ขั้นตอนการรีเซ็ตกล่อง ECM และเซนเซอร์ TPS (เรือนลิ้นเร่ง) หลังทำความสะอาด`,
     });
   }
 
@@ -1163,7 +1167,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
       badge: '12V',
       title: 'วัดค่าโอห์มขดลวด & แรงดันชาร์จ',
       subtitle: 'วิธีวัดความต้านทานขดลวดสเตเตอร์ และเช็คระบบไฟชาร์จ',
-      prompt: `สำหรับผังระบบไฟ "${diagramTitle}" ใน ${bikeModelName} ขอค่าความต้านทาน (Ohm) ของขดลวด/พัลเซอร์, แรงดันชาร์จปกติที่แบตเตอรี่ขณะเร่งรอบ, และแนวทางเช็คสายไฟที่มักขาดใน`,
+      prompt: `สำหรับผังระบบไฟ "${diagramTitle}" ของ ${bikeModelName}:\n1) ค่าความต้านทาน (Ohm) ของขดลวดสเตเตอร์ และคอยล์จุดระเบิด\n2) แรงดันไฟชาร์จที่ขั้วแบตเตอรี่ขณะรอบเดินเบาและเร่งเครื่อง (มาตรฐาน V)\n3) จุดต่อสายไฟและสวิตช์ที่มักพบปัญหาขี้เกลือหรือสายไฟขาดใน\n4) แนบ action card \`\`\`garage_action (open_tool: "wiring") ให้เปิดดูผังสายไฟได้ทันทีครับ`,
     });
   }
 
@@ -1173,7 +1177,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
     emoji: '🛠️',
     title: 'ลำดับการถอดประกอบ & จุดระวังพิเศษ',
     subtitle: 'ขั้นตอนการรื้อ-ประกอบ ทิศทางการใส่ และข้อควรระวังหน้างาน',
-    prompt: `ช่างน้องซิ่งครับ จากผัง "${diagramTitle}" ช่วยวิเคราะห์:\n1) ลำดับการถอดประกอบที่ถูกต้อง\n2) จุดระวังพิเศษตอนรื้อ-ใส่\n3) โอริง/ปะเก็นที่ต้องเปลี่ยนใหม่\n4) เครื่องมือเฉพาะทางที่ต้องใช้`,
+    prompt: `จากผัง "${diagramTitle}" ของ ${bikeModelName} ขอคำแนะนำสำหรับช่าง:\n1) ลำดับการถอดและประกอบชิ้นส่วนที่ถูกต้อง 1-2-3\n2) จุดระวังพิเศษตอนรื้อ-ประกอบ (เช่น มาร์ค, ทิศทางแหวน, หรือแนวร่อง)\n3) ปะเก็น ซีลยาง และโอริงที่ควรเปลี่ยนใหม่พร้อมกัน\n4) เครื่องมือเฉพาะทางที่ต้องจัดเตรียม`,
   });
 
   topics.push({
@@ -1181,7 +1185,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
     emoji: '🔄',
     title: 'โอริง / ปะเก็น / ซีลที่ควรเปลี่ยนคู่กัน',
     subtitle: 'อะไหล่สิ้นเปลืองที่ต้องเปลี่ยนใหม่ทุกครั้งเมื่อรื้อชุดนี้',
-    prompt: `จากผัง "${diagramTitle}" มีชิ้นส่วนไหนบ้างที่เป็น One-time use เช่น ปะเก็น, ซีลน้ำมัน, โอริง, กิ๊บล็อค หรือแหวนทองแดง ที่ต้องเปลี่ยนใหม่เสมอเพื่อป้องกันน้ำมันรั่วซึม?`,
+    prompt: `จากผัง "${diagramTitle}" ของ ${bikeModelName} มีชิ้นส่วน One-time use ใดบ้าง (เช่น ปะเก็น, ซีลน้ำมัน, โอริง, กิ๊บล็อค, แหวนทองแดง) ที่จำเป็นต้องเปลี่ยนใหม่ทุกครั้งเมื่อรื้อ และหากไม่เปลี่ยนจะส่งผลเสียอย่างไร?`,
   });
 
   topics.push({
@@ -1189,7 +1193,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
     emoji: '⚠️',
     title: 'วิเคราะห์อาการเสียยอดฮิตของชุดนี้',
     subtitle: 'อาการพบบ่อย วิธีสังเกตหน้างาน และสาเหตุหลักที่ทำให้พัง',
-    prompt: `จากผัง "${diagramTitle}" ช่วยวิเคราะห์อาการเสียยอดฮิตที่มักมีสาเหตุมาจากชิ้นส่วนในผังนี้ เช่น เสียงดังผิดปกติ, น้ำมันรั่ว, หรือทำงานติดขัด พร้อมจุดสังเกตการสึกหรอหน้างาน`,
+    prompt: `จากผัง "${diagramTitle}" ของ ${bikeModelName} ช่วยสรุปอาการเสียยอดฮิตที่เกิดจากชิ้นส่วนในผังนี้ พร้อมวิธีทดสอบตรวจเช็คหน้างานว่าชิ้นไหนเสื่อมสภาพ และอะไหล่ที่ต้องเตรียมเปลี่ยน`,
   });
 
   topics.push({
@@ -1197,7 +1201,7 @@ export function getContextualAiTopics(diagramTitle: string, bikeModelName: strin
     emoji: '💰',
     title: 'ประเมินราคา & เช็คอะไหล่แท้ศูนย์ vs เทียบ',
     subtitle: 'ราคากลางเบิกของ ชิ้นไหนจำเป็นต้องใช้แท้ 100%',
-    prompt: `จากผัง "${diagramTitle}" ช่วยสรุปประเมินราคากลางอะไหล่สำคัญในผังนี้ พร้อมชี้เป้าว่าชิ้นไหนควรใช้แท้ศูนย์ และชิ้นไหนใช้อะไหล่เทียบได้เพื่อช่วยลูกค้าประหยัดงบครับ`,
+    prompt: `จากผัง "${diagramTitle}" ของ ${bikeModelName} ช่วยประเมินราคากลางอะไหล่สำคัญในผังนี้ พร้อมแนะนำว่าชิ้นส่วนไหนควรใช้ของแท้ศูนย์ 100% เพื่อความทนทาน และชิ้นไหนสามารถใช้อะไหล่เทียบเกรด A ได้เพื่อประหยัดงบลูกค้า`,
   });
 
   return topics.slice(0, 6);
@@ -1905,7 +1909,7 @@ ${partsList}${manualText}`;
                   type="button"
                   onClick={() =>
                     askInDiagramAi(
-                      `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ชิ้นที่ #${selectedPart.marker} "${selectedPart.name}" (รหัส OEM: ${selectedPart.partNo}, จำนวน ${selectedPart.qty} ชิ้น) จากผัง "${diagram.title}":\n1) ราคาโดยประมาณและเปรียบเทียบแท้ศูนย์ vs อะไหล่เทียบ\n2) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และวิธีตรวจเช็ค\n3) จุดระวังพิเศษตอนถอดประกอบ-ติดตั้ง และแรงขันที่เกี่ยวข้องครับ`
+                      `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ชิ้นที่ #${selectedPart.marker} "${selectedPart.name}" (รหัส OEM: ${selectedPart.partNo}, จำนวน ${selectedPart.qty} ชิ้น) จากผัง "${diagram.title}":\n1) ราคาประเมินมาตรฐานในไทยและเปรียบเทียบแท้ศูนย์ vs อะไหล่เทียบเกรด A\n2) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และวิธีตรวจเช็คหน้างาน\n3) จุดระวังพิเศษตอนถอดประกอบ-ติดตั้ง และสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n4) อะไหล่ที่ต้องเปลี่ยนคู่กัน (โอริง/ซีล/ปะเก็น) และแนบ action card \`\`\`garage_action สำหรับ update_stock หรือ create_invoice ให้ด้วยครับ`
                     )
                   }
                   className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm active:scale-95"
@@ -1964,7 +1968,7 @@ ${partsList}${manualText}`;
                     type="button"
                     onClick={() =>
                       askInDiagramAi(
-                        `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ชิ้นที่ #${selectedPart.marker} "${selectedPart.name}" (รหัส OEM: ${selectedPart.partNo}, จำนวน ${selectedPart.qty} ชิ้น) ในผัง "${diagram.title}":\n1) ราคาโดยประมาณและเปรียบเทียบแท้ศูนย์ vs อะไหล่เทียบ\n2) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และวิธีตรวจเช็ค\n3) จุดระวังพิเศษตอนถอดประกอบ-ติดตั้ง และแรงขันที่เกี่ยวข้องครับ`
+                        `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ชิ้นที่ #${selectedPart.marker} "${selectedPart.name}" (รหัส OEM: ${selectedPart.partNo}, จำนวน ${selectedPart.qty} ชิ้น) ในผัง "${diagram.title}":\n1) ราคาประเมินมาตรฐานในไทยและเปรียบเทียบแท้ศูนย์ vs อะไหล่เทียบเกรด A\n2) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และวิธีตรวจเช็คหน้างาน\n3) จุดระวังพิเศษตอนถอดประกอบ-ติดตั้ง และสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n4) อะไหล่ที่ต้องเปลี่ยนคู่กัน (โอริง/ซีล/ปะเก็น) และแนบ action card \`\`\`garage_action สำหรับ update_stock หรือ create_invoice ให้ด้วยครับ`
                       )
                     }
                     className="ml-1 px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[10px] transition cursor-pointer"
@@ -2160,7 +2164,7 @@ ${partsList}${manualText}`;
                       type="button"
                       onClick={() => {
                         const context = buildDiagramContext();
-                        const fullPrompt = `${context}\n\nคำถาม: ${inDiagramAiQuestion}\n\n(คำตอบที่วิเคราะห์ไว้เบื้องต้น:\n${inDiagramAiResponse})`;
+                        const fullPrompt = `${context}\n\nคำถามจากหน้าผังอะไหล่: ${inDiagramAiQuestion}\n\nข้อวินิจฉัยเบื้องต้นจากผัง:\n${inDiagramAiResponse}\n\nช่วยนำข้อมูลนี้ไปดำเนินการต่อในระบบอู่:\n1) แนะนำขั้นตอนบริการจริงหน้างานอย่างปลอดภัย\n2) สรุปราคาอะไหล่และค่าแรงที่เกี่ยวข้อง\n3) แนบ action card \`\`\`garage_action สำหรับ create_invoice หรือ create_job เพื่อให้ช่างกดยืนยันดำเนินการต่อได้ทันทีครับ`;
                         handleSendToChatWithImage(fullPrompt);
                       }}
                       className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center gap-1 transition cursor-pointer"

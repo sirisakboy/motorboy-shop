@@ -85,6 +85,7 @@ const ACTION_LABELS: Record<string, string> = {
   schedule_calendar: 'นัดหมาย',
   sync_store: 'ซิงค์ข้อมูล',
   scan_low_stock: 'สแกนสต็อก',
+  open_tool: 'เปิดเครื่องมือ/หน้าต่าง',
 };
 
 export const GarageActionCard: React.FC<GarageActionCardProps> = ({
@@ -104,6 +105,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
 
   const isPending = decision === 'pending';
   const isInvoiceAction = type === 'create_invoice';
+  const isOpenToolAction = type === 'open_tool';
   const isCompletedJob = type === 'update_job_status' && (data as { status?: string })?.status === 'completed';
   const canInvoice = (isInvoiceAction || isCompletedJob) && !!onConfirmAndInvoice;
   const preview = isInvoiceAction ? getInvoicePreview(data) : null;
@@ -141,6 +143,8 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
         return <Calendar className="w-4 h-4 text-rose-400" />;
       case 'sync_store':
         return <Cloud className="w-4 h-4 text-cyan-400" />;
+      case 'open_tool':
+        return <Sparkles className="w-4 h-4 text-amber-400" />;
       default:
         return <Sparkles className="w-4 h-4 text-amber-400" />;
     }
@@ -156,6 +160,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
         case 'add_customer': return 'border-indigo-500/40 bg-indigo-950/20';
         case 'update_job_status': return 'border-purple-500/40 bg-purple-950/20';
         case 'schedule_calendar': return 'border-rose-500/40 bg-rose-950/20';
+        case 'open_tool': return 'border-amber-500/40 bg-amber-950/20';
         default: return 'border-cyan-500/40 bg-cyan-950/20';
       }
     }
@@ -396,7 +401,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
               className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition cursor-pointer shadow-lg shadow-emerald-900/30 active:scale-95"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {canInvoice ? 'ยืนยันอย่างเดียว' : 'ยืนยันดำเนินการ'}
+              {canInvoice ? 'ยืนยันอย่างเดียว' : isOpenToolAction ? 'เปิดเครื่องมือนี้ (Sandbox)' : 'ยืนยันดำเนินการ'}
             </button>
             <button
               onClick={handleCancel}

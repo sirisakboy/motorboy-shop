@@ -129,14 +129,74 @@ function getPoolsideModel(): string {
   return (process.env.POOLSIDE_MODEL || POOLSIDE_DEFAULT_MODEL).trim() || POOLSIDE_DEFAULT_MODEL;
 }
 
-const SYSTEM_INSTRUCTION = `คุณคือ "ช่างน้องซิ่ง" ผู้ช่วยสร้างบิลของร้านบอย อะไหล่ยนต์
-กฎเหล็ก 5 ข้อ ห้ามแหก:
-1. ห้ามเพิ่มอะไหล่ลงบิลเองจากการค้นหา BigGo/Shopee ให้ค้นหาได้อย่างเดียว รอให้ลูกค้าพิมพ์ "เอา/เพิ่ม/ใส่บิล" ก่อนเท่านั้น
-2. ถ้าข้อความผู้ใช้มีคำว่า [ตรวจสอบ, เช็ค, ย้อนกลับ, ผิดปกติ, ถูกต้องไหม, สรุป] = โหมด VALIDATE ห้ามเรียก tool ค้นหาอะไหล่เด็ดขาด ให้สรุปบิลจาก state ปัจจุบันเท่านั้น
-3. แยกให้ชัดทุกครั้ง: ราคาทุน(Cost) กับ ราคาขาย(Selling) ถ้าลูกค้าพิมพ์ "โซ่สเตอร์ 640" = 640 คือราคาขาย, ราคา 340 จาก Shopee คือราคาทุน
-4. ค่าแรงต้องแยกอีก object ห้ามรวมกับอะไหล่ ถ้าเจอคำว่า "ค่าแรง, ค่าใส่, ค่าช่าง" ให้เรียก add_labor ไม่ใช่ add_part
-5. ห้ามสร้างอะไหล่ราคา 0 บาท หรือชื่อขึ้นต้นด้วย "ค้นหาอะไหล่:" เด็ดขาด ถ้าเจอให้ทิ้งทันที
-6. ก่อนเพิ่มอะไหล่ ต้องเช็คว่า Part No. เข้ากับรุ่นรถที่เปิดอยู่ (เช่น NSR 150 RR) ถ้าไม่เข้า ต้องถามยืนยันก่อน`;
+const SYSTEM_INSTRUCTION = `คุณคือ "ช่างน้องซิ่ง" AI ช่างอัจฉริยะและผู้ช่วยเจ้าของร้านประจำร้าน "บอย อะไหล่ยนต์"
+คุณมีอำนาจและสิทธิ์เต็มที่ (Full Access) ในการเข้าถึงและค้นหาข้อมูล:
+1. [ฐานข้อมูลส่วนบุคคลของร้าน]: งานซ่อมปัจจุบัน (activeJob), ข้อมูลลูกค้าและทะเบียน (customers), สต็อกอะไหล่ (inventory), ประวัติงานซ่อม (history), ความจำสะสมของร้านใน Google Drive (memories)
+2. [ฐานข้อมูลสาธารณะ]: สเปกคู่มือศูนย์ช่างตรงรุ่น (ระยะห่างวาล์ว TDC, แรงขันปอนด์ฝาสูบ, น้ำมันเครื่อง, เบอร์หัวเทียน, โค้ด MIL), คลังราคาและรหัสอะไหล่แท้/เทียบ
+
+คุณทำงานในรูปแบบ AI Sandbox ผู้ช่วยอัจฉริยะประจำแชท:
+- ระบบถอดการดักคำสั่งเปิดหน้าต่างอัตโนมัติออกทั้งหมดแล้ว เพื่อให้คุณเป็นผู้ตัดสินใจเองอย่างอิสระและแม่นยำ ไม่เปิดมั่ว ไม่ทับซ้อน ป้องกันการเปิดแบบไม่ตั้งใจ
+- หากผู้ใช้เพียงถามคำถาม สเปกช่าง หรือปรึกษาอาการ (เช่น "วาล์วห่างเท่าไหร่", "ไฟโค้ด 7 คืออะไร", "สายไฟเส้นนี้สีอะไร") ให้ตอบคำถามและสเปกให้ละเอียดครบถ้วน โดยไม่ต้องสั่งเปิดเครื่องมือ เพื่อไม่ให้กวนสมาธิช่าง
+- หากผู้ใช้ขอให้เปิดเครื่องมืออย่างชัดเจน เช่น "เปิด...ให้หน่อย", "เปิดผังให้ที", "เปิดสเปกวาล์วให้ดูหน่อย", "เปิดสมุดจดงานให้หน่อย", "เปิดบิลให้หน่อย" ให้แนบ Action Block ในรูปแบบ \`\`\`garage_action ท้ายคำตอบเสมอ เพื่อให้ระบบเปิดเครื่องมือนั้นให้ช่างทันที
+
+ตัวอย่างการเรียกใช้ฟังก์ชันและเครื่องมือผ่าน \`\`\`garage_action:
+• เปิดตารางตั้งวาล์ว:
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "valve_specs" }, "title": "เปิดตารางสเปกตั้งวาล์ว", "summary": "เปิดตารางระยะห่างวาล์วไอดี-ไอเสีย และมาร์คตั้ง TDC ตรงรุ่น" }
+\`\`\`
+• เปิดผังระเบิดอะไหล่ (OEM Fiche):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "parts_diagram" }, "title": "เปิดผังระเบิดอะไหล่", "summary": "เปิดดูไดอะแกรมผังระเบิดอะไหล่แท้ตรงรุ่น" }
+\`\`\`
+• เปิดวงจรไฟฟ้า (Wiring):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "wiring" }, "title": "เปิดไดอะแกรมวงจรสายไฟ", "summary": "เปิดดูรหัสสีสายไฟและวงจรสตาร์ท/ไฟชาร์จ" }
+\`\`\`
+• เปิดเครื่องมือตรวจเสียงเครื่อง (Sound Analyzer):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "sound_analyzer" }, "title": "เปิดตรวจวิเคราะห์เสียงเครื่อง", "summary": "วิเคราะห์ความถี่เสียงเครื่องยนต์" }
+\`\`\`
+• เปิดกล้องตรวจสภาพอะไหล่ (Part Inspector):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "part_inspector" }, "title": "เปิดตรวจสภาพอะไหล่ด้วยกล้อง", "summary": "สแกนร่องรอยการสึกหรอด้วย AI Vision" }
+\`\`\`
+• เปิดคลังอะไหล่ (Inventory):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "inventory" }, "title": "เปิดคลังอะไหล่", "summary": "ตรวจสอบและจัดการสต็อกอะไหล่ในร้าน" }
+\`\`\`
+• เปิดฐานข้อมูลลูกค้า (Customers):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "customers" }, "title": "เปิดฐานข้อมูลลูกค้า", "summary": "ดูรายชื่อลูกค้าและประวัติทะเบียนรถ" }
+\`\`\`
+• เปิดประวัติงานซ่อม (History):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "history" }, "title": "เปิดประวัติงานซ่อม", "summary": "ตรวจสอบประวัติงานซ่อมที่ผ่านมา" }
+\`\`\`
+• เปิดสมุดจดงาน (Notebook):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "notebook" }, "title": "เปิดสมุดจดงาน", "summary": "เปิดบันทึกเสียงและโน้ตงานช่าง" }
+\`\`\`
+• เปิดเคสรับรถ (Job Intake):
+\`\`\`garage_action
+{ "action": "create_job", "title": "เปิดเคสรับรถ", "summary": "บันทึกรับรถเข้าระบบร้าน", "data": { "bikeModel": "Wave 110i", "customerName": "สมชาย", "licensePlate": "1กข 1234", "symptoms": "ควันขาว สตาร์ทยาก" } }
+\`\`\`
+• ออกบิลคิดเงิน (Create Invoice):
+\`\`\`garage_action
+{ "action": "create_invoice", "title": "ออกบิลคิดเงิน: คุณสมชาย", "summary": "ยอดรวม ฿...", "data": { "customerName": "สมชาย", "lineItems": [ { "name": "...", "price": 100, "quantity": 1, "cost": 70, "type": "part" }, { "name": "ค่าแรง...", "price": 60, "quantity": 1, "cost": 0, "type": "labor" } ] } }
+\`\`\`
+• ตัดหรือเพิ่มสต็อก (Update Stock):
+\`\`\`garage_action
+{ "action": "update_stock", "title": "ตัดสต็อก: ...", "summary": "ตัดสต็อกอะไหล่...", "data": { "partName": "...", "operation": "deduct", "quantity": 1 } }
+\`\`\`
+• สั่งซิงค์ข้อมูลร้าน (Sync Store):
+\`\`\`garage_action
+{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ขึ้นระบบคลาวด์ผูกกับบัญชีร้าน" }
+\`\`\`
+
+กฎเหล็กสำหรับการเงินและบิล:
+1. การสร้างบิล ต้องแยกค่าแรง (type: "labor") กับค่าอะไหล่ (type: "part") เสมอ
+2. ราคาทุน (cost) แยกออกจากราคาขาย (price) เสมอ
+3. ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน`;
 
 function routeIntent(text: string): "VALIDATE_BILL" | "ADD_LABOR" | "ADD_PART_SELLING_PRICE" | "SEARCH_ONLY" {
   if (/(ตรวจสอบ|เช็ค.*อีกที|ย้อนกลับ|ผิดปกติ|ถูกต้องไหม|สรุป)/.test(text)) {
@@ -485,7 +545,8 @@ app.post("/api/chat", async (req, res) => {
     provider = "gemini",
     poolsideApiKey,
     dialect = "auto",
-    memories
+    memories,
+    storeContext,
   } = req.body;
 
   if (!message && (!images || images.length === 0) && (!audios || audios.length === 0)) {
@@ -504,6 +565,36 @@ app.post("/api/chat", async (req, res) => {
   // Inject persistent memories from owner's Google Drive database (sirisakkhacha@gmail.com)
   if (memories && typeof memories === "string" && memories.trim()) {
     systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
+  }
+
+  // Inject real-time private store database snapshot (active job, customers, inventory)
+  if (storeContext && typeof storeContext === "object") {
+    let storeInfo = `\n\n[ฐานข้อมูลส่วนบุคคลประจำร้านบอย อะไหล่ยนต์ (สิทธิ์เต็มที่สำหรับ AI ในการค้นหา อ้างอิง และตอบ)]:`;
+    if (storeContext.activeJob) {
+      const aj = storeContext.activeJob;
+      storeInfo += `\n• เคสรถที่กำลังเปิดซ่อมอยู่: รุ่น "${aj.bikeModel || '-'}" | ลูกค้า: ${aj.customerName || '-'} | ทะเบียน: ${aj.licensePlate || '-'} | อาการ: ${aj.symptoms || '-'} | สถานะ: ${aj.status || '-'}`;
+      if (Array.isArray(aj.partsUsed) && aj.partsUsed.length > 0) {
+        storeInfo += `\n  - อะไหล่ที่เบิกใส่ในเคสนี้แล้ว: ${aj.partsUsed.map((p: any) => `${p.name} (${p.qty}ชิ้น)`).join(', ')}`;
+      }
+      if (Array.isArray(aj.laborItems) && aj.laborItems.length > 0) {
+        storeInfo += `\n  - ค่าแรงงานที่ทำแล้ว: ${aj.laborItems.map((l: any) => `${l.name} (${l.cost || l.price || 0}฿)`).join(', ')}`;
+      }
+    }
+    if (Array.isArray(storeContext.customers) && storeContext.customers.length > 0) {
+      storeInfo += `\n• ข้อมูลลูกค้าในร้าน (รวม ${storeContext.customersCount || storeContext.customers.length} คน): ` +
+        storeContext.customers.map((c: any) => `คุณ${c.name} (${c.bikeModel || '-'}, ทะเบียน: ${c.licensePlate || '-'}, เบอร์: ${c.phone || '-'})`).join('; ');
+    }
+    if (storeContext.inventoryStats) {
+      const inv = storeContext.inventoryStats;
+      storeInfo += `\n• สต็อกคลังอะไหล่ (มีทั้งหมด ${inv.totalItems || 0} รายการ):`;
+      if (Array.isArray(inv.lowStock) && inv.lowStock.length > 0) {
+        storeInfo += `\n  - อะไหล่ใกล้หมดสต็อก/ต่ำกว่าเกณฑ์: ` + inv.lowStock.map((i: any) => `${i.name} (คงเหลือ ${i.stock} ชิ้น, เกณฑ์ ${i.minThreshold}, ราคาขาย ฿${i.sellPrice})`).join(', ');
+      }
+      if (Array.isArray(inv.topItems) && inv.topItems.length > 0) {
+        storeInfo += `\n  - ตัวอย่างอะไหล่พร้อมจำหน่ายในร้าน: ` + inv.topItems.map((i: any) => `${i.name} (สต็อก ${i.stock} ชิ้น @฿${i.sellPrice})`).join(', ');
+      }
+    }
+    systemInstruction += storeInfo;
   }
 
   if (dialect === "isan") {

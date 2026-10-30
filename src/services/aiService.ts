@@ -12,19 +12,20 @@ export interface SendMessageOptions {
   laborFee?: string;
   config?: AIConfig;
   dialect?: DialectMode;
+  storeContext?: any;
   onChunk?: (chunk: string) => void;
 }
 
 export const aiService = {
   /**
-   * Send message to backend /api/chat with streaming response and Google Drive AI Memory
+   * Send message to backend /api/chat with streaming response, Google Drive AI Memory, and Store Context
    */
   async sendMessage(options: SendMessageOptions): Promise<{
     fullText: string;
     parts: BigGoPart[];
     learnedMemory: AIMemoryItem | null;
   }> {
-    const { message, image, audio, history, partsCost, laborFee, config, dialect, onChunk } = options;
+    const { message, image, audio, history, partsCost, laborFee, config, dialect, storeContext, onChunk } = options;
 
     let fullText = '';
     const recommendedParts: BigGoPart[] = [];
@@ -48,6 +49,7 @@ export const aiService = {
           poolsideApiKey: config?.poolsideApiKey,
           dialect: activeDialect,
           memories: promptMemories,
+          storeContext,
         })
       });
 

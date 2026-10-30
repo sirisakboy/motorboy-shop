@@ -1482,7 +1482,7 @@ export const FieldSymptomManualTab: React.FC<{
                     <button
                       type="button"
                       onClick={() => {
-                        const prompt = `ช่างน้องซิ่งครับ ช่วยวิเคราะห์ต่อยอดจากบันทึกอาการซ่อมด้วยภาพถ่ายเคสนี้หน่อย:\n- ลูกค้า: ${item.customerName || 'หน้าร้าน'}\n- รุ่นรถ: ${item.bikeModel}\n- อาการที่พบ: ${item.symptomTitle}\n- สภาพจุดที่ชำรุด: ${item.visualObservation}\n- สาเหตุจริง: ${item.realCause}\n- วิธีแก้ที่บันทึกไว้: ${item.practicalSolution}\n${item.antiForgetNote ? `- จุดกันลืม: ${item.antiForgetNote}\n` : ''}หากเจอรถอาการคล้ายกันแต่เปลี่ยนชิ้นนี้แล้วยังมีอาการหลงเหลือ ควรเช็คจุดไหนในผัง OEM ต่อเป็นอันดับถัดไปครับ?`;
+                        const prompt = `วิเคราะห์ต่อยอดจากบันทึกอาการซ่อมจริงหน้างาน:\n- ข้อมูลรถ: ${item.bikeModel} ${item.customerName ? `(ลูกค้า: คุณ${item.customerName})` : ''}\n- อาการที่ตรวจพบ: ${item.symptomTitle}\n- สภาพชิ้นส่วนที่ชำรุด: ${item.visualObservation}\n- สาเหตุแท้จริงหน้างาน: ${item.realCause}\n- แนวทางแก้ไขที่บันทึกไว้: ${item.practicalSolution}\n${item.antiForgetNote ? `- โน้ตกันลืม: ${item.antiForgetNote}\n` : ''}\nกรุณาช่วยวิเคราะห์เชิงลึก:\n1) หากเปลี่ยนชิ้นส่วนนี้แล้วอาการยังไม่หายขาด มีชิ้นส่วนเกี่ยวเนื่องใดในระบบที่ต้องตรวจสอบต่อ\n2) สเปกสำคัญและขั้นตอนทดสอบยืนยันผลการซ่อม (Diagnostic Test)\n3) แนบ action card \`\`\`garage_action (เช่น open_tool: 'parts_diagram' หรือ 'valve_specs' หรือ create_job) ให้ช่างดำเนินการต่อได้ทันทีครับ`;
                         onSendToChat(
                           prompt,
                           item.imageDataUrl.startsWith('data:image') ? item.imageDataUrl : undefined

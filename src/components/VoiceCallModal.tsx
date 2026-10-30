@@ -1,14 +1,18 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, PhoneCall, PhoneOff, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw } from 'lucide-react';
+import { X, PhoneCall, PhoneOff, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, AlertCircle, Wrench } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { aiService } from '../services/aiService';
+import { parseActionFromText } from '../services/garageActionEngine';
 import { MOTORBOY_LOGO } from '../assets/logo';
-import { DialectMode } from '../types';
+import { DialectMode, ActiveJob, GarageAction } from '../types';
 
 interface VoiceCallModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSendMessageToChat: (text: string) => void;
+  activeJob?: ActiveJob | null;
+  onExecuteAction?: (action: GarageAction) => void;
+  onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
+  storeContext?: any;
 }
 
 interface CallExchange {
@@ -16,12 +20,16 @@ interface CallExchange {
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  action?: GarageAction;
 }
 
 export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   isOpen,
   onClose,
-  onSendMessageToChat,
+  activeJob,
+  onExecuteAction,
+  onLogExchange,
+  storeContext,
 }) => {
   const [isCalling, setIsCalling] = useState(true);
   const [callDuration, setCallDuration] = useState(0);
@@ -34,14 +42,60 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const [callHistory, setCallHistory] = useState<CallExchange[]>([]);
   const [manualInput, setManualInput] = useState('');
+  const [pendingAction, setPendingAction] = useState<GarageAction | null>(null);
 
   const historyEndRef = useRef<HTMLDivElement | null>(null);
   const processingLockRef = useRef(false);
+
+  // Execute Action helper
+  const handleExecuteAction = useCallback((actionToRun: GarageAction) => {
+    if (!onExecuteAction) return;
+
+    onExecuteAction(actionToRun);
+    setPendingAction(null);
+
+    // Update action status in history
+    setCallHistory((prev) =>
+      prev.map((item) =>
+        item.action?.id === actionToRun.id
+          ? { ...item, action: { ...item.action, status: 'executed' } }
+          : item
+      )
+    );
+
+    const feedback = dialect === 'isan'
+      ? 'จัดการให้เรียบร้อยแล้วเด้อครับลูกพี่ มีหยังให้เบิ่งต่อบ่ครับ'
+      : 'ดำเนินการให้เรียบร้อยแล้วจ้าลูกพี่ มีอะไรให้หนูช่วยต่อไหมคะ';
+    speechService.speak(feedback);
+  }, [dialect, onExecuteAction]);
 
   // Process User Speech or Question to AI
   const handleProcessUserQuery = useCallback(async (queryText: string) => {
     const cleanQuery = queryText.trim();
     if (!cleanQuery || processingLockRef.current) return;
+
+    // Check voice confirmation if there's a pending action
+    const lowerQ = cleanQuery.toLowerCase();
+    const isAffirmative =
+      lowerQ.includes('ตกลง') ||
+      lowerQ.includes('โอเค') ||
+      lowerQ.includes('ยืนยัน') ||
+      lowerQ.includes('เอาเลย') ||
+      lowerQ.includes('เปิดเลย') ||
+      lowerQ.includes('จัดไป') ||
+      lowerQ.includes('แม่นแล้ว') ||
+      lowerQ.includes('ตามนั้น');
+
+    if (pendingAction && isAffirmative && pendingAction.status !== 'executed') {
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setCallHistory((prev) => [
+        ...prev,
+        { id: `usr-${Date.now()}`, role: 'user', text: cleanQuery, timestamp: nowTime },
+      ]);
+      handleExecuteAction(pendingAction);
+      setTranscript('');
+      return;
+    }
 
     processingLockRef.current = true;
     setIsAiProcessing(true);
@@ -58,26 +112,76 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     ]);
 
     try {
-      // Send to AI engine
+      // Prepend current active vehicle and job context so short questions don't get lost
+      const bikeContext = activeJob?.bikeModel
+        ? `[รถที่กำลังซ่อมหน้าร้าน: ${activeJob.bikeModel}${activeJob.licensePlate ? ` ทะเบียน ${activeJob.licensePlate}` : ''}${activeJob.customerName ? ` ลูกค้า ${activeJob.customerName}` : ''}${activeJob.symptoms ? ` อาการ ${activeJob.symptoms}` : ''}] `
+        : '';
+      const promptToSend = `${bikeContext}${cleanQuery}`;
+
+      // Build recent conversation history from call
+      const recentHistory = callHistory.slice(-8).map((h) => ({
+        role: h.role,
+        content: h.text,
+      }));
+
+      // Send to AI engine (single call, no duplicate streaming requests!)
       const res = await aiService.sendMessage({
-        message: cleanQuery,
+        message: promptToSend,
+        history: recentHistory,
         dialect: dialect,
+        storeContext: {
+          ...storeContext,
+          activeJob: activeJob || null,
+        },
       });
 
       const rawAnswer = res.fullText || (dialect === 'isan' ? 'รับทราบเด้อครับลูกพี่ เดี๋ยวผมเบิ่งให้' : 'รับทราบจ้าลูกพี่');
-      const spokenText = speechService.cleanTextForSpeech(rawAnswer);
+      
+      // Parse any action block returned by AI
+      const { cleanText, action: parsedAction } = parseActionFromText(rawAnswer);
+      const spokenText = speechService.cleanTextForSpeech(cleanText || rawAnswer);
 
-      // Add to call history
+      if (parsedAction) {
+        if (parsedAction.type === 'open_tool') {
+          handleExecuteAction(parsedAction);
+        } else {
+          setPendingAction(parsedAction);
+        }
+      }
+
+      // Add assistant response to call history
       setCallHistory((prev) => [
         ...prev,
-        { id: `ai-${Date.now()}`, role: 'assistant', text: spokenText, timestamp: nowTime },
+        {
+          id: `ai-${Date.now()}`,
+          role: 'assistant',
+          text: spokenText,
+          timestamp: nowTime,
+          action: parsedAction || undefined,
+        },
       ]);
 
-      // Also forward question to main chat background so session log has it
-      onSendMessageToChat(cleanQuery);
+      // Direct log exchange to main chat session without firing a 2nd LLM request
+      if (onLogExchange) {
+        onLogExchange(cleanQuery, spokenText, parsedAction || undefined);
+      }
+
+      // Determine what to speak aloud
+      let voiceSpeech = spokenText;
+      if (parsedAction) {
+        if (parsedAction.type === 'open_tool') {
+          voiceSpeech += dialect === 'isan'
+            ? ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วเด้อครับ`
+            : ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วจ้า`;
+        } else if (parsedAction.type === 'create_invoice') {
+          voiceSpeech += dialect === 'isan'
+            ? ' หนูเตรียมบิลให้แล้วเด้อครับ แตะยืนยันหรือเว้าว่า ตกลง ได้เลยครับ'
+            : ' หนูเตรียมบิลให้แล้วจ้าลูกพี่ แตะยืนยันหรือพูดว่า ตกลง ได้เลยนะคะ';
+        }
+      }
 
       // Speak aloud in voice call
-      speechService.speak(spokenText);
+      speechService.speak(voiceSpeech);
     } catch (err: any) {
       console.warn('AI Voice call error:', err);
       const fallbackText = dialect === 'isan'
@@ -93,7 +197,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setIsAiProcessing(false);
       processingLockRef.current = false;
     }
-  }, [dialect, onSendMessageToChat]);
+  }, [dialect, activeJob, callHistory, storeContext, pendingAction, handleExecuteAction, onLogExchange]);
 
   // Resume listening helper
   const resumeListening = useCallback(() => {
@@ -153,9 +257,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     let timer: any;
     if (isOpen && isCalling) {
       try {
+        const vehicleNote = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่เด้อ` : '';
+        const vehicleNoteCentral = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่นะคะ` : '';
         const greeting = dialect === 'isan'
-          ? 'สวัสดีเด้อครับลูกพี่! น้องซิ่งผู้ช่วยช่างบอยหนองตาไก้รับสายแล้วเด้อ รถเป็นหยังมา เว้าสู่ฟังได้เลยครับ'
-          : 'สวัสดีจ้าลูกพี่ น้องซิ่งผู้ช่วยส่วนตัวช่างบอยรับสายแล้วจ้า มีปัญหาเรื่องรถอะไรปรึกษาหนูได้เลยนะจ๊ะ';
+          ? `สวัสดีเด้อครับลูกพี่! น้องซิ่งผู้ช่วยช่างบอยหนองตาไก้รับสายแล้วเด้อ${vehicleNote} เว้าสู่ฟังได้เลยครับ`
+          : `สวัสดีจ้าลูกพี่ น้องซิ่งผู้ช่วยส่วนตัวช่างบอยรับสายแล้วจ้า${vehicleNoteCentral} มีปัญหาเรื่องรถอะไรปรึกษาหนูได้เลยนะจ๊ะ`;
         
         setCallHistory([{
           id: `greet-${Date.now()}`,
@@ -179,9 +285,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setCallHistory([]);
       setIsAiProcessing(false);
       setIsAiSpeaking(false);
+      setPendingAction(null);
     }
     return () => clearInterval(timer);
-  }, [isOpen, isCalling, dialect]);
+  }, [isOpen, isCalling, dialect, activeJob]);
 
   // Start listening when call opens and user is not muted and AI is not speaking
   useEffect(() => {
@@ -232,17 +339,21 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   };
 
   const quickQuestionsIsan = [
-    'Wave 110i ไฟกระพริบ 7 เทือ เซนเซอร์ตัวใดเสีย ตรวจเช็คจังได๋',
+    activeJob?.bikeModel
+      ? `${activeJob.bikeModel} สเปกระยะห่างวาล์วกับแรงขันน็อตฝาสูบเท่าใด`
+      : 'Wave 110i ไฟกระพริบ 7 เทือ เซนเซอร์ตัวใดเสีย ตรวจเช็คจังได๋',
     'PCX 160 ออกตัวสั่นกระตุก แคร้งสายพานมีเสียงหอน แก้จังได๋ลูกพี่',
     'วิธีตั้งระยะห่างวาล์ว Grand Filano หมุนมาร์คจานไฟหม่องใด',
-    'เครื่องสตาร์ทบ่ติด ไฟหัวเทียนบ่ออก ไล่ระบบไฟจังได๋ครับ'
+    'ออกบิลคิดเงินเคสนี้ให้แน',
   ];
 
   const quickQuestionsCentral = [
-    'Honda Wave 110i ไฟกระพริบ 7 ครั้ง เช็คเซนเซอร์อุณหภูมิและสายไฟ',
+    activeJob?.bikeModel
+      ? `${activeJob.bikeModel} ขอสเปกระยะวาล์วและแรงขันน็อตมาตรฐาน`
+      : 'Honda Wave 110i ไฟกระพริบ 7 ครั้ง เช็คเซนเซอร์อุณหภูมิและสายไฟ',
     'Honda PCX 160 ออกตัวสั่นกระตุก ชุดคลัตช์หลังหรือสายพานเสื่อมสภาพ',
     'วิธีตั้งระยะห่างวาล์ว Yamaha Grand Filano พร้อมตำแหน่งมาร์ค',
-    'รถสตาร์ทไม่ติด ไม่มีไฟที่หัวเทียน ไล่ระบบไฟจุดระเบิดอย่างไร'
+    'ออกบิลประเมินราคาและค่าแรงเคสปัจจุบัน',
   ];
 
   const questions = dialect === 'isan' ? quickQuestionsIsan : quickQuestionsCentral;
@@ -275,8 +386,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           </div>
 
           <div className="space-y-0.5">
-            <h3 className="font-bold text-base text-white">ช่างน้องซิ่ง (AI Voice Assistant)</h3>
+            <h3 className="font-bold text-base text-white">ช่างน้องซิ่ง (AI Live Voice)</h3>
             <p className="text-[11px] text-amber-400 font-medium">บอย อะไหล่ยนต์ หนองตาไก้</p>
+            {activeJob && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-amber-500/30 text-[10px] text-amber-300 font-medium">
+                <Wrench className="w-3 h-3 text-amber-400" />
+                <span>รถปัจจุบัน: {activeJob.bikeModel} {activeJob.licensePlate ? `(${activeJob.licensePlate})` : ''}</span>
+              </div>
+            )}
             <p className="text-xs font-mono text-slate-400">{formatTime(callDuration)}</p>
           </div>
 
@@ -352,7 +469,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         </div>
 
         {/* Scrollable Dialogue History */}
-        <div className="w-full flex-1 overflow-y-auto space-y-2 p-3 bg-slate-950/60 rounded-2xl border border-slate-800 text-left max-h-48 min-h-28">
+        <div className="w-full flex-1 overflow-y-auto space-y-2.5 p-3 bg-slate-950/60 rounded-2xl border border-slate-800 text-left max-h-52 min-h-32">
           {callHistory.map((item) => (
             <div
               key={item.id}
@@ -371,6 +488,42 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 }`}
               >
                 <p className="leading-relaxed whitespace-pre-wrap">{item.text}</p>
+
+                {/* Inline Action Card */}
+                {item.action && (
+                  <div className="mt-2.5 p-2.5 rounded-xl bg-slate-950 border border-amber-500/40 space-y-2">
+                    <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-amber-300">
+                      <span className="flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        {item.action.title || 'คำสั่งสั่งการร้าน'}
+                      </span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full ${
+                        item.action.status === 'executed'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      }`}>
+                        {item.action.status === 'executed' ? '✅ ทำแล้ว' : '⏳ รอยืนยัน'}
+                      </span>
+                    </div>
+
+                    {item.action.summary && (
+                      <p className="text-[10px] text-slate-300 leading-snug">
+                        {item.action.summary}
+                      </p>
+                    )}
+
+                    {item.action.status !== 'executed' && onExecuteAction && (
+                      <button
+                        onClick={() => handleExecuteAction(item.action!)}
+                        className="w-full py-1.5 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition shadow-sm"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>ยืนยันทำทันที (หรือพูด "ตกลง")</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <span className="text-[9px] text-slate-500 mt-1 block text-right">{item.timestamp}</span>
               </div>
               {item.role === 'user' && (
@@ -401,7 +554,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 onClick={() => handleProcessUserQuery(q)}
                 className="px-2.5 py-1 text-[11px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 transition whitespace-nowrap cursor-pointer shrink-0"
               >
-                💬 {q.slice(0, 32)}...
+                💬 {q.slice(0, 34)}...
               </button>
             ))}
           </div>

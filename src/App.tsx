@@ -10,7 +10,7 @@ import { JobPartsTracker } from './components/chat/JobPartsTracker';
 import { ChatEmptyState } from './components/chat/ChatEmptyState';
 import { ChatInputBar } from './components/chat/ChatInputBar';
 import { AIGarageManagerBar } from './components/chat/AIGarageManagerBar';
-import { parseActionFromText, detectDirectCommand } from './services/garageActionEngine';
+import { parseActionFromText } from './services/garageActionEngine';
 import { SettingsModal } from './components/SettingsModal';
 import { CustomerDatabase } from './components/CustomerDatabase';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
@@ -709,10 +709,140 @@ export default function App() {
         break;
       }
 
+      case 'open_tool': {
+        const { tool } = action.data || {};
+        switch (tool) {
+          case 'valve_specs':
+          case 'valve':
+            setIsValveSpecsOpen(true);
+            showToast('⚙️ เปิดตารางสเปกตั้งระยะห่างวาล์ว (Valve Clearance) ให้แล้วจ้า', 'success');
+            break;
+          case 'parts_diagram':
+          case 'diagram':
+          case 'fiche':
+            setIsPartsLibraryOpen(true);
+            showToast('📐 เปิดไดอะแกรมผังระเบิดอะไหล่ (OEM Fiche) ให้แล้วจ้า', 'success');
+            break;
+          case 'wiring':
+            setIsWiringDiagramOpen(true);
+            showToast('⚡ เปิดไดอะแกรมวงจรไฟฟ้าและรหัสสีสายไฟให้แล้วจ้า', 'success');
+            break;
+          case 'sound_analyzer':
+          case 'sound':
+            setIsSoundAnalyzerOpen(true);
+            showToast('🔊 เปิดเครื่องมือตรวจวิเคราะห์เสียงเครื่องยนต์ให้แล้วจ้า', 'success');
+            break;
+          case 'part_inspector':
+          case 'inspector':
+            setIsPartInspectorOpen(true);
+            showToast('🔍 เปิดกล้อง AI สแกนตรวจสภาพอะไหล่ให้แล้วจ้า', 'success');
+            break;
+          case 'inventory':
+          case 'stock':
+            setIsInventoryOpen(true);
+            showToast('📦 เปิดคลังอะไหล่และเช็คสต็อกให้แล้วจ้า', 'success');
+            break;
+          case 'customers':
+          case 'customer':
+            setIsCustomerDatabaseOpen(true);
+            showToast('👥 เปิดฐานข้อมูลลูกค้าและประวัติทะเบียนให้แล้วจ้า', 'success');
+            break;
+          case 'history':
+            setIsHistoryOpen(true);
+            showToast('📜 เปิดประวัติงานซ่อมให้แล้วจ้า', 'success');
+            break;
+          case 'invoice':
+          case 'bill':
+            openInvoiceFromActiveJob();
+            showToast('🧾 เปิดระบบสร้างบิล & ประเมินราคาด่วนให้แล้วจ้า', 'success');
+            break;
+          case 'notebook':
+            setIsNotebookOpen(true);
+            showToast('📓 เปิดสมุดจดงานให้แล้วจ้า', 'success');
+            break;
+          case 'voice_call':
+          case 'call':
+            setIsVoiceCallOpen(true);
+            showToast('📞 เปิดระบบโทรสายด่วน AI น้องซิ่งให้แล้วจ้า', 'success');
+            break;
+          case 'hands_free':
+            setIsHandsFreeOpen(true);
+            showToast('🎙️ เปิดโหมดมือเลอะ (Hands-Free) ให้แล้วจ้า', 'success');
+            break;
+          case 'drive':
+          case 'backup':
+            setIsDriveOpen(true);
+            showToast('💾 เปิดหน้าต่างสำรองข้อมูล Google Drive ให้แล้วจ้า', 'success');
+            break;
+          case 'tool_maintenance':
+            setIsToolMaintenanceOpen(true);
+            showToast('🛠️ เปิดแนวทางบำรุงรักษาเครื่องมือช่างให้แล้วจ้า', 'success');
+            break;
+          case 'ai_memory':
+          case 'memory':
+            setIsAIMemoryOpen(true);
+            showToast('🧠 เปิดคลังความจำและการเรียนรู้ AI ให้แล้วจ้า', 'success');
+            break;
+          default:
+            showToast('🛠️ เปิดเครื่องมือในระบบเรียบร้อยแล้วจ้า', 'success');
+            break;
+        }
+        break;
+      }
+
       default:
         break;
     }
-  }, [activeJob, activeCase, customers, inventoryItems, messages, handleAddPendingItem, addCustomer, handleUpdateStock, handleAddInventoryItem, handleSyncAll, showToast]);
+  }, [activeJob, activeCase, customers, inventoryItems, messages, handleAddPendingItem, addCustomer, handleUpdateStock, handleAddInventoryItem, handleSyncAll, showToast, openInvoiceFromActiveJob]);
+
+  const handleOpenTool = useCallback((toolName: string) => {
+    executeGarageAction({
+      id: `tool-${Date.now()}`,
+      type: 'open_tool',
+      title: `เปิดเครื่องมือ: ${toolName}`,
+      status: 'executed',
+      data: { tool: toolName },
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    });
+  }, [executeGarageAction]);
+
+  const handleLogVoiceExchange = useCallback((userText: string, aiText: string, action?: GarageAction) => {
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const userMsg: ChatMessage = {
+      id: `usr-voice-${Date.now()}`,
+      role: 'user',
+      content: userText,
+      timestamp: timeStr,
+    };
+    const aiMsg: ChatMessage = {
+      id: `ai-voice-${Date.now() + 1}`,
+      role: 'assistant',
+      content: aiText,
+      action: action,
+      provider: aiConfig.provider,
+      timestamp: timeStr,
+    };
+    setMessages((prev) => [...prev, userMsg, aiMsg]);
+  }, [aiConfig.provider]);
+
+  const voiceStoreContext = useMemo(() => ({
+    activeJob: activeJob ? {
+      bikeModel: activeJob.bikeModel,
+      customerName: activeJob.customerName,
+      licensePlate: activeJob.licensePlate,
+      symptoms: activeJob.symptoms,
+      status: activeJob.status,
+    } : null,
+    inventoryStats: {
+      totalItems: inventoryItems.length,
+      lowStock: inventoryItems.filter((i) => i.stock <= (i.minThreshold ?? 5)).map((i) => ({
+        name: i.name,
+        partNo: i.partNo,
+        stock: i.stock,
+      })),
+    },
+    customersCount: customers.length,
+  }), [activeJob, inventoryItems, customers]);
 
   // Send Chat Message Handler (Unified with Gemini + Ollama + BigGo)
   const handleSendMessage = useCallback(async (content?: string, image?: string | null, audio?: string | null) => {
@@ -721,33 +851,6 @@ export default function App() {
     if (!textToSend && !imageToSend && !audio) return;
 
     const lowerText = textToSend.toLowerCase();
-
-    // สมุดโน๊ตเสียง: พิมพ์/พูด "จดงาน" -> เปิดสมุดแล้วอัดทันที (ไม่ต้องกดค้าง)
-    // หยุดด้วยปุ่มสต็อป หรือพูดว่า "หุบปากค่ะ"
-    if (lowerText.replace(/\s+/g, '').startsWith('จดงาน')) {
-      const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setMessages(prev => [
-        ...prev,
-        { id: `user-${Date.now()}`, role: 'user', content: textToSend, timestamp: timeStr },
-        {
-          id: `sys-${Date.now() + 1}`,
-          role: 'assistant',
-          content: '📓 เปิดสมุดโน๊ตให้แล้วจ้า พูดได้เลย — แตะสต็อปหรือพูดว่า "หุบปากค่ะ" เมื่อจดเสร็จ',
-          timestamp: timeStr,
-        },
-      ]);
-      setInput('');
-      setNotebookAutoRecord(true);
-      setIsNotebookOpen(true);
-      return;
-    }
-
-    // สำคัญ: จับคำสั่งร้านก่อน keyword shortcuts เสมอ
-    // ไม่เช่นนั้น "รับรถ...ลูกค้า...", "ออกบิล...", "บันทึกลูกค้า..." จะโดน shortcut
-    // คำว่า ลูกค้า/บิล ดักไปเปิดหน้าต่างเปล่าๆ แทนที่จะได้การ์ดยืนยันพร้อมรายการ
-    // (ปุ่มลัด รับรถ/ออกบิล/บันทึกลูกค้า เคยพังด้วยสาเหตุนี้)
-    // 0. Detect direct commands - show as pending confirmation, NOT executed yet
-    const directAction = detectDirectCommand(textToSend);
 
     if (
       lowerText.includes('ซิงข้อมูลด้วยบัญชีเจ้าของร้าน') ||
@@ -901,208 +1004,6 @@ export default function App() {
       return;
     }
 
-    // ตรวจจับคำสั่งด่วน (Quick Commands) เฉพาะเมื่อผู้ใช้พิมพ์ "คำสั่งเปิดหน้าต่างสั้นๆ" โดยตรงเท่านั้น
-    // กฎเหล็ก: หากมีรูปภาพ แนบเสียง ข้อความยาว หรือเป็นประโยคคำถาม/ปรึกษาอาการ/บริบทผังอะไหล่ -> ส่งถาม AI เสมอ ห้ามดักเปิดหน้าต่าง!
-    const isQuestionOrLongText =
-      Boolean(imageToSend) ||
-      Boolean(audio) ||
-      textToSend.length > 25 ||
-      /(\?|ช่วย|ไหม|มั้ย|ยังไง|เท่าไหร่|อะไร|ทำไม|รบกวน|สอบถาม|วิธี|ขั้นตอน|อาการ|ควัน|ดัง|ดับ|ไม่ติด|หลวม|หัก|รั่ว|สเปก|บริบท|ผัง|พาร์ท|รหัส|แท้|เทียบ|แนะนำ|วิเคราะห์|หน่อย|ครับ|ค่ะ|เด้อ|น้อ|สาเหตุ|แก้|กี่)/i.test(textToSend);
-
-    const cleanCommand = lowerText.replace(/^[\/#!]/, '').trim();
-
-    if (!isQuestionOrLongText) {
-      if (cleanCommand === 'ตั้งวาล์ว' || cleanCommand === 'สเปกวาล์ว' || cleanCommand === 'ตารางวาล์ว' || cleanCommand === 'เปิดตั้งวาล์ว' || cleanCommand === 'valve') {
-        setIsValveSpecsOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '⚙️ เปิดตารางสเปกตั้งระยะห่างวาล์ว (Valve Clearance) ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (
-        cleanCommand === 'ผังอะไหล่' ||
-        cleanCommand === 'เปิดผังอะไหล่' ||
-        cleanCommand === 'ไดอะแกรมอะไหล่' ||
-        cleanCommand === 'ผังระเบิด' ||
-        cleanCommand === 'แคตตาล็อก' ||
-        cleanCommand === 'เปิดแคตตาล็อก' ||
-        cleanCommand === 'อะไหล่รูปภาพ' ||
-        cleanCommand === 'fiche'
-      ) {
-        setIsPartsLibraryOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '📐 เปิดไดอะแกรมผังระเบิดอะไหล่แท้ตรงรุ่น (OEM Fiche) ให้แล้วจ้า! เลือกรุ่นรถหรือค้นหาพาร์ทได้ทันที',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'สายไฟ' || cleanCommand === 'วงจรไฟฟ้า' || cleanCommand === 'ไดอะแกรมสายไฟ' || cleanCommand === 'เปิดสายไฟ' || cleanCommand === 'wiring') {
-        setIsWiringDiagramOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '⚡ เปิดไดอะแกรมวงจรไฟฟ้าและรหัสสีสายไฟให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'เสียงเครื่อง' || cleanCommand === 'วิเคราะห์เสียง' || cleanCommand === 'ตรวจเสียง' || cleanCommand === 'เปิดตรวจเสียง' || cleanCommand === 'sound') {
-        setIsSoundAnalyzerOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '🔊 เปิดเครื่องมือตรวจวิเคราะห์เสียงเครื่องยนต์ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'ตรวจอะไหล่' || cleanCommand === 'ตรวจสภาพ' || cleanCommand === 'สแกนอะไหล่' || cleanCommand === 'inspector') {
-        setIsPartInspectorOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '🔍 เปิดเครื่องมือตรวจสภาพอะไหล่ด้วยกล้อง AI Vision ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'contact' || cleanCommand === 'contacts' || cleanCommand === 'สมุดรายชื่อ' || cleanCommand === 'กูเกิล คอนแทค') {
-        setIsGoogleContactsOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '📇 เปิดหน้าต่าง Google Contacts (สมุดรายชื่อลูกค้า) ให้แล้วจ้า! สามารถนำเข้าและซิงค์ลงมือถือได้เลย',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'ลูกค้า' || cleanCommand === 'เปิดลูกค้า' || cleanCommand === 'ฐานข้อมูลลูกค้า' || cleanCommand === 'customer') {
-        setIsCustomerDatabaseOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '👥 เปิดฐานข้อมูลลูกค้าและประวัติทะเบียนรถให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'ประวัติ' || cleanCommand === 'เปิดประวัติ' || cleanCommand === 'ประวัติงานซ่อม' || cleanCommand === 'history') {
-        setHistoryFilterCustomer(null);
-        setIsHistoryOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '📜 เปิดประวัติงานซ่อมทั้งหมดให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'บิล' || cleanCommand === 'เปิดบิล' || cleanCommand === 'ทำบิล' || cleanCommand === 'ใบเสนอราคา' || cleanCommand === 'invoice') {
-        openInvoiceFromActiveJob();
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '🧾 เปิดระบบสร้างบิล & ประเมินราคาด่วนให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'คลัง' || cleanCommand === 'เปิดคลัง' || cleanCommand === 'คลังอะไหล่' || cleanCommand === 'สต็อก' || cleanCommand === 'inventory') {
-        setIsInventoryOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '📦 เปิดคลังอะไหล่ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'บำรุงเครื่องมือ' || cleanCommand === 'ดูแลเครื่องมือ' || cleanCommand === 'เครื่องมือช่าง') {
-        setIsToolMaintenanceOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '🛠️ เปิดโหมดบำรุงรักษาเครื่องมือให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'โทร' || cleanCommand === 'โทรคุย' || cleanCommand === 'โทรสายด่วน' || cleanCommand === 'สายด่วน' || cleanCommand === 'call') {
-        setIsVoiceCallOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '📞 เปิดระบบโทรสายด่วน AI น้องซิ่งให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'มือเลอะ' || cleanCommand === 'โหมดมือเลอะ' || cleanCommand === 'hands-free' || cleanCommand === 'handsfree') {
-        setIsHandsFreeOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '🎙️ เปิดโหมดมือเลอะ (Hands-Free) ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'สำรองข้อมูล' || cleanCommand === 'กูเกิลไดรฟ์' || cleanCommand === 'drive' || cleanCommand === 'google drive') {
-        setIsDriveOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '💾 เปิดหน้าต่างสำรองข้อมูล Google Drive ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-
-      if (cleanCommand === 'ความจำ' || cleanCommand === 'เมมโมรี่' || cleanCommand === 'สอน ai' || cleanCommand === 'สมอง ai' || cleanCommand === 'memory') {
-        setIsAIMemoryOpen(true);
-        setMessages(prev => [...prev, {
-          id: `sys-${Date.now()}`,
-          role: 'assistant',
-          content: '🧠 เปิดคลังความจำและการเรียนรู้ AI (เชื่อมโยง Google Drive: sirisakkhacha@gmail.com) ให้แล้วจ้า!',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-        setInput('');
-        return;
-      }
-    }
-
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `ai-${Date.now()}`;
 
@@ -1145,6 +1046,43 @@ export default function App() {
         partsCost,
         laborFee,
         config: aiConfig,
+        storeContext: {
+          activeJob: activeJob ? {
+            bikeModel: activeJob.bikeModel,
+            customerName: activeJob.customerName,
+            licensePlate: activeJob.licensePlate,
+            symptoms: activeJob.symptoms,
+            status: activeJob.status,
+            partsUsed: activeJob.partsUsed,
+            laborItems: activeJob.laborItems,
+            totalPartsCost: activeJob.totalPartsCost,
+            totalLaborCost: activeJob.totalLaborCost,
+          } : null,
+          customers: customers.slice(0, 25).map(c => ({
+            name: c.name,
+            phone: c.phone,
+            licensePlate: c.licensePlate,
+            bikeModel: c.bikeModel,
+            notes: c.notes,
+          })),
+          customersCount: customers.length,
+          inventoryStats: {
+            totalItems: inventoryItems.length,
+            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).map(i => ({
+              name: i.name,
+              partNo: i.partNo,
+              stock: i.stock,
+              minThreshold: i.minThreshold,
+              sellPrice: i.sellPrice,
+            })),
+            topItems: inventoryItems.slice(0, 15).map(i => ({
+              name: i.name,
+              partNo: i.partNo,
+              stock: i.stock,
+              sellPrice: i.sellPrice,
+            })),
+          },
+        },
         onChunk: (chunkText) => {
           setLoading(false);
           const { cleanText } = parseActionFromText(chunkText);
@@ -1168,10 +1106,12 @@ export default function App() {
 
       setLoading(false);
       const { cleanText, action: parsedAction } = parseActionFromText(fullText);
-      const finalAction = parsedAction || directAction;
+      const finalAction = parsedAction;
 
-      // Do NOT execute action automatically - wait for user confirmation via GarageActionCard
-      // if (parsedAction) { executeGarageAction(parsedAction); }
+      // If user asked AI to open a tool ("เปิด...ให้หน่อย") and AI decided to open it, execute immediately
+      if (parsedAction && parsedAction.type === 'open_tool') {
+        executeGarageAction(parsedAction);
+      }
 
       setMessages((prev) =>
         prev.map((msg) =>
@@ -1245,7 +1185,9 @@ export default function App() {
       details: `รับรถตรวจเช็ค:${custText}${plateText}\nอาการที่แจ้ง: ${symptomText}\nระยะทาง: ${job.mileage ? `${job.mileage.toLocaleString()} กม.` : 'ไม่ระบุ'}`,
     });
 
-    handleSendMessage(`ช่างน้องซิ่งจ๋า เปิดเคสรับรถใหม่เข้ามาแล้ว:\n- รุ่นรถ: ${job.bikeModel}${custText}${plateText}\n- อาการที่แจ้ง: ${symptomText}\nช่วยแนะนำจุดตรวจเช็คหลัก โค้ดไฟเตือน FI ที่ต้องระวัง อะไหล่ที่น่าจะต้องเปลี่ยน และขั้นตอนแก้ไขที่รวดเร็วปลอดภัยทีจ้า 🛠️`);
+    handleSendMessage(
+      `เปิดเคสรับรถใหม่เข้าสู่ระบบอู่:\n- รุ่นรถ: ${job.bikeModel}${custText}${plateText}\n- อาการที่แจ้ง: ${symptomText}\n- ระยะทาง: ${job.mileage ? `${job.mileage.toLocaleString()} กม.` : 'ไม่ระบุ'}\n\nกรุณาช่วยดำเนินการอย่างเป็นระบบ:\n1) วิเคราะห์สาเหตุหลักที่เป็นไปได้ตามหลักช่าง และรหัสโค้ดไฟเตือน FI ที่อาจเกี่ยวข้อง\n2) ลำดับขั้นตอนการรื้อตรวจเช็ค 1-2-3 และเครื่องมือจำเป็น\n3) รายการอะไหล่ที่คาดว่าจะต้องเปลี่ยน พร้อมสเปกสำคัญ (แรงขันปอนด์ N.m หรือเบอร์อะไหล่)\n4) แนบ action card \`\`\`garage_action สำหรับเครื่องมือที่เกี่ยวข้อง (เช่น open_tool: 'wiring' หรือ 'valve_specs' หรือ 'parts_diagram') หรือเตรียมเปิดบิล create_invoice ได้ทันทีครับ 🛠️`
+    );
   }, [handleSendMessage, handleAddPendingItem]);
 
   const handleStartJobWithInvoice = useCallback((job: ActiveJob) => {
@@ -1534,7 +1476,7 @@ export default function App() {
           if (item.bikeModel) handleSetActiveCase(item.bikeModel);
           setActiveMobileTab('chat');
           handleSendMessage(
-            `ช่างขอตรวจเช็คเคสนี้ต่อครับ: ${item.title} (${item.details})\n- รุ่นรถ: ${item.bikeModel || activeCase}\nช่วยวิเคราะห์อาการต่อเนื่อง แนะนำจุดที่ต้องตรวจสอบเพิ่มเติม อะไหล่ที่เกี่ยวข้อง และแนวทางปิดงานซ่อมนี้ทีครับ`
+            `ดำเนินการตรวจเช็คและซ่อมต่อจากเคสเดิมในระบบ:\n- หัวข้องาน: ${item.title}\n- ข้อมูลรถ: ${item.bikeModel || activeCase} (ลูกค้า: ${item.customerName || 'ลูกค้าหน้าร้าน'})\n- อาการ/บันทึกเดิม: ${item.details}\n\nกรุณาช่วยวิเคราะห์และดำเนินการ:\n1) วิเคราะห์อาการต่อเนื่อง และประเมินจุดที่ต้องรื้อตรวจสอบเพิ่มเติม\n2) สเปกสำคัญและเครื่องมือที่ต้องใช้\n3) แนะนำอะไหล่และค่าแรงที่ต้องประเมินเพิ่มเติม\n4) แนบ action card \`\`\`garage_action (เช่น create_invoice หรือ open_tool ที่เกี่ยวข้อง) เพื่อให้ช่างกดดำเนินการต่อในระบบได้ทันทีครับ`
           );
         }}
         onSelectCaseToInvoice={(item) => {
@@ -1758,9 +1700,10 @@ export default function App() {
       <VoiceCallModal
         isOpen={isVoiceCallOpen}
         onClose={() => setIsVoiceCallOpen(false)}
-        onSendMessageToChat={(text) => {
-          handleSendMessage(text);
-        }}
+        activeJob={activeJob}
+        onExecuteAction={executeGarageAction}
+        onLogExchange={handleLogVoiceExchange}
+        storeContext={voiceStoreContext}
       />
 
       <HandsFreeDashboardModal
@@ -1775,6 +1718,11 @@ export default function App() {
           setNotebookAutoRecord(true);
           setIsNotebookOpen(true);
         }}
+        activeJob={activeJob}
+        onExecuteAction={executeGarageAction}
+        onLogExchange={handleLogVoiceExchange}
+        onOpenTool={handleOpenTool}
+        storeContext={voiceStoreContext}
       />
 
       <NotebookModal
