@@ -12,15 +12,10 @@ import {
   Sparkles,
   Download,
   Copy,
-  Share2,
   Eye,
   Camera,
   Layers,
-  Bike,
-  Phone,
-  FileCheck,
-  Send,
-  RefreshCw,
+  RefreshCw
 } from 'lucide-react';
 import { toBlob as htmlToImageToBlob } from 'html-to-image';
 import { domToBlob } from 'modern-screenshot';

@@ -1,6 +1,13 @@
 import React from 'react';
 import { MOTORBOY_LOGO } from '../assets/logo';
-import { Bike, Phone, User, Calendar, CheckCircle, Sparkles, Wrench, ShieldCheck } from 'lucide-react';
+import {
+  Bike,
+  Phone,
+  User,
+  Calendar,
+  Wrench,
+  ShieldCheck
+} from 'lucide-react';
 
 export interface CustomerInvoiceSlipProps {
   customerName: string;

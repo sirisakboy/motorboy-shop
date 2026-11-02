@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Mic, MicOff, Radio } from 'lucide-react';
+import { Mic, Radio } from 'lucide-react';
 import { speechService } from '../../services/speechService';
 import { DialectMode } from '../../types';
 

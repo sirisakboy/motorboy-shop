@@ -1,5 +1,11 @@
 import React from 'react';
-import { ShieldAlert, Activity, Wrench, Zap, Cpu, Sparkles } from 'lucide-react';
+import {
+  ShieldAlert,
+  Wrench,
+  Zap,
+  Cpu,
+  Sparkles
+} from 'lucide-react';
 
 interface ChatEmptyStateProps {
   onQuickAsk: (prompt: string) => void;
@@ -46,19 +52,20 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({ onQuickAsk }) =>
         พิมพ์สอบถามอาการเสีย วิเคราะห์ไดอะแกรมผังอะไหล่ รหัสโค้ด FI ระบบไฟ หรือส่งรูปภาพอะไหล่เพื่อให้ AI ช่วยวินิจฉัยได้ทันที
       </p>
 
-      <div className="w-full space-y-2 text-left">
+      <div className="w-full space-y-2.5 text-left">
         {suggestions.map((item, index) => (
           <button
             key={index}
             onClick={() => onQuickAsk(item.prompt)}
-            className="w-full p-3 rounded-xl bg-slate-900/90 border border-slate-800 hover:border-amber-500/40 hover:bg-slate-850 transition flex items-start gap-3 cursor-pointer group"
+            className="w-full p-3.5 rounded-2xl bg-white/[0.02] border border-[var(--border)] hover:border-amber-500/40 hover:bg-white/[0.05] transition flex items-start gap-3.5 cursor-pointer group shadow-sm"
           >
-            <div className="p-2 rounded-lg bg-slate-800 group-hover:bg-slate-750 transition shrink-0">
+            <div className="p-2 rounded-xl bg-white/[0.03] border border-[var(--border)] shrink-0 group-hover:scale-105 transition-transform">
               {item.icon}
             </div>
-            <div>
-              <div className="text-xs font-bold text-slate-200 group-hover:text-amber-300 transition">
-                {item.title}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-white group-hover:text-amber-300 transition-colors flex items-center justify-between">
+                <span>{item.title}</span>
+                <span className="text-[10px] text-slate-500 group-hover:text-amber-400 font-geist-mono transition-colors">ถามทันที →</span>
               </div>
               <div className="text-[11px] text-slate-400 mt-0.5">
                 {item.desc}

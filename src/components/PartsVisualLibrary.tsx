@@ -18,18 +18,12 @@ import {
   ChevronLeft,
   ChevronRight as ChevronNext,
   ChevronDown,
-  ChevronUp,
-  MessageSquare,
-  HelpCircle,
   CheckCircle2,
-  AlertTriangle,
   Grid,
   Filter,
   Pencil,
   Save,
   Camera,
-  BookOpen,
-  Upload,
   CloudUpload,
   CloudDownload,
   RefreshCw,
@@ -37,7 +31,7 @@ import {
   Database,
   Copy,
   ExternalLink,
-  Bot,
+  Bot
 } from 'lucide-react';
 import { POPULAR_PARTS_CATALOG } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';

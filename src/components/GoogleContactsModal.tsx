@@ -11,12 +11,9 @@ import {
   Check,
   AlertTriangle,
   UploadCloud,
-  FileText,
-  Wrench,
-  ExternalLink,
   ShieldCheck,
   LogOut,
-  Sparkles,
+  Sparkles
 } from 'lucide-react';
 import {
   googleSignIn,

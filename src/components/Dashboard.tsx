@@ -1,21 +1,15 @@
 import React, { useState } from 'react';
-import { 
-  Package, 
-  FileText, 
-  Wrench, 
-  Calendar, 
-  Mic, 
-  Sparkles, 
-  PhoneCall, 
-  AlertTriangle, 
-  TrendingUp, 
-  Layers, 
+import {
+  Package,
+  FileText,
+  Wrench,
+  Calendar,
+  Sparkles,
+  Layers,
   Activity,
-  CheckCircle2,
   Users,
   PlusCircle,
-  History,
-  Bike
+  History
 } from 'lucide-react';
 import { InventoryItem, PendingSyncItem, ActiveJob } from '../types';
 import { MOTORBOY_LOGO } from '../assets/logo';

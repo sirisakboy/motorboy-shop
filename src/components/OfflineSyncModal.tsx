@@ -3,9 +3,6 @@ import {
   X,
   RotateCw,
   CheckCircle2,
-  AlertTriangle,
-  Cloud,
-  CloudOff,
   Database,
   ShieldCheck,
   Server,
@@ -15,16 +12,11 @@ import {
   PlusCircle,
   Activity,
   Layers,
-  ArrowRight,
-  HardDrive,
-  Check,
   Radio,
-  FileSpreadsheet,
   Clock,
   Sparkles,
   Wifi,
-  WifiOff,
-  UserCheck
+  WifiOff
 } from 'lucide-react';
 import { Customer, InventoryItem } from '../types';
 import { PendingSyncItem } from '../types/job';

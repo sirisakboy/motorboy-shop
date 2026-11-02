@@ -2,14 +2,21 @@
 
 @layer base {
   :root {
-    --color-bg: #0b0f19;
-    --color-surface: #131b2e;
-    --color-surface-2: #1c2742;
-    --color-surface-3: #273659;
-    --color-border: #2a3b63;
+    --bg: #0f1118;
+    --ink: #f1f5f9;
+    --accent: #f59e0b;
+    --surface: rgba(255, 255, 255, 0.03);
+    --glass: rgba(15, 17, 24, 0.8);
+    --border: rgba(241, 245, 249, 0.08);
+
+    --color-bg: #0f1118;
+    --color-surface: rgba(255, 255, 255, 0.03);
+    --color-surface-2: rgba(255, 255, 255, 0.06);
+    --color-surface-3: rgba(255, 255, 255, 0.1);
+    --color-border: rgba(241, 245, 249, 0.08);
     --color-accent: #f59e0b;
     --color-accent-hover: #d97706;
-    --color-text-primary: #f8fafc;
+    --color-text-primary: #f1f5f9;
     --color-text-secondary: #94a3b8;
     --color-text-muted: #64748b;
     --color-success: #10b981;
@@ -19,14 +26,64 @@
   }
 
   body {
-    font-family: 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: var(--color-bg);
-    color: var(--color-text-primary);
+    background-color: var(--bg);
+    background-image: 
+      radial-gradient(circle at 10% 10%, rgba(245, 158, 11, 0.08) 0%, transparent 40%),
+      radial-gradient(circle at 90% 90%, rgba(30, 64, 175, 0.1) 0%, transparent 40%);
+    color: var(--ink);
+    font-family: 'Inter', 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 
-  code, pre, .font-mono {
-    font-family: 'JetBrains Mono', monospace;
+  code, pre, .font-mono, .font-geist-mono {
+    font-family: 'Geist Mono', 'JetBrains Mono', monospace;
   }
+
+  .font-serif-brand {
+    font-family: 'Cormorant Garamond', Georgia, serif;
+  }
+}
+
+/* Variation 3 Utility & Glass Styling */
+.nav-label {
+  font-family: 'Geist Mono', monospace;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  opacity: 0.45;
+}
+
+.stat-value {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.85rem;
+  line-height: 1.1;
+  color: var(--accent);
+}
+
+.sync-tag {
+  font-family: 'Geist Mono', monospace;
+  font-size: 10px;
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--accent);
+  padding: 3px 10px;
+  border-radius: 100px;
+  border: 1px solid rgba(245, 158, 11, 0.2);
+}
+
+.pill-btn {
+  background: var(--accent);
+  color: #0f1118;
+  border-radius: 12px;
+  padding: 10px 20px;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: all 0.2s ease;
+}
+
+.pill-btn:hover {
+  filter: brightness(1.08);
 }
 
 /* Custom smooth scrollbars */

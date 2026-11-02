@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, PhoneCall, PhoneOff, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, AlertCircle, Wrench } from 'lucide-react';
+import { PhoneOff, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { aiService } from '../services/aiService';
 import { parseActionFromText } from '../services/garageActionEngine';

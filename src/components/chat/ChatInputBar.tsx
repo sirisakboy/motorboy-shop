@@ -1,5 +1,13 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { Send, Camera, Volume2, VolumeX, X, ImagePlus, Wrench, Zap, Calculator, Loader2, Languages, Sparkles } from 'lucide-react';
+import {
+  Send,
+  Camera,
+  Volume2,
+  VolumeX,
+  X,
+  Loader2,
+  Sparkles
+} from 'lucide-react';
 import { WalkieTalkieButton } from './WalkieTalkieButton';
 import { speechService } from '../../services/speechService';
 import { DialectMode } from '../../types';
@@ -105,28 +113,27 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
 
 
   return (
-    <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 sm:p-4 shrink-0 space-y-2 shadow-lg">
-      
+    <div className="p-3 sm:p-5 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/90 to-transparent shrink-0 space-y-2">
       {/* --- REVISED: Compact Action Row --- */}
-      <div className="flex items-center justify-between pb-1 px-1">
+      <div className="flex items-center justify-between pb-1 px-2">
         <button
           type="button"
           onClick={() => setShowTools(!showTools)}
-          className={`flex items-center gap-1 text-[10px] font-bold transition ${
+          className={`flex items-center gap-1.5 text-[10px] font-bold font-geist-mono transition cursor-pointer ${
             showTools
-              ? 'text-[var(--color-accent)]'
-              : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]'
+              ? 'text-[var(--accent)]'
+              : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          <Sparkles className="w-3 h-3" />
-          {showTools ? 'ซ่อนเครื่องมือ' : 'เครื่องมือช่วยช่าง'}
+          <Sparkles className="w-3 h-3 text-amber-400" />
+          <span>{showTools ? 'ซ่อนเครื่องมือ' : 'เครื่องมือช่วยช่าง'}</span>
         </button>
 
         {/* Dialect Switcher (Simplified) */}
         <button
           type="button"
           onClick={handleToggleDialect}
-          className="text-[10px] font-mono font-bold text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition"
+          className="text-[10px] font-geist-mono font-bold text-slate-400 hover:text-amber-400 transition cursor-pointer"
         >
           {dialect === 'isan' ? '🌾 ภาษาอีสาน' : dialect === 'central' ? '🇹🇭 ไทยกลาง' : '🔄 อัตโนมัติ'}
         </button>
@@ -134,27 +141,26 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
 
       {/* --- REVISED: Collapsible Tool Drawer --- */}
       {showTools && (
-        <div className="flex flex-wrap gap-2 pb-2 animate-in fade-in slide-in-from-top-1 border-b border-[var(--color-border)]/30 mb-2">
+        <div className="flex flex-wrap gap-2 pb-2 px-2 animate-in fade-in slide-in-from-top-1 border-b border-[var(--border)] mb-1">
           {onOpenValveSpecs && (
-            <button type="button" onClick={onOpenValveSpecs} className="text-[10px] bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] px-2.5 py-1 rounded-full border border-transparent text-slate-300 transition cursor-pointer">⚙️ ตั้งวาล์ว</button>
+            <button type="button" onClick={onOpenValveSpecs} className="text-[10px] bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 rounded-full border border-[var(--border)] text-slate-300 transition cursor-pointer">⚙️ ตั้งวาล์ว</button>
           )}
           {onOpenWiringDiagram && (
-            <button type="button" onClick={onOpenWiringDiagram} className="text-[10px] bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] px-2.5 py-1 rounded-full border border-transparent text-slate-300 transition cursor-pointer">⚡ วงจรไฟฟ้า</button>
+            <button type="button" onClick={onOpenWiringDiagram} className="text-[10px] bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 rounded-full border border-[var(--border)] text-slate-300 transition cursor-pointer">⚡ วงจรไฟฟ้า</button>
           )}
           <button
             type="button"
             onClick={() => setShowEstimator(!showEstimator)}
-            className={`text-[10px] px-2.5 py-1 rounded-full border transition cursor-pointer ${showEstimator ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] border-transparent text-slate-300'}`}
+            className={`text-[10px] px-3 py-1 rounded-full border transition cursor-pointer ${showEstimator ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-white/[0.04] hover:bg-white/[0.08] border-[var(--border)] text-slate-300'}`}
           >
             💰 คำนวณราคา
           </button>
         </div>
       )}
 
-
       {/* Image Preview Thumbnail with Diagnostic Label */}
       {selectedImage && (
-        <div className="relative inline-flex items-center gap-2 bg-[var(--color-surface-2)] p-2 rounded-xl border border-[var(--color-border-hover)]">
+        <div className="relative inline-flex items-center gap-2 bg-white/[0.04] p-2 rounded-xl border border-[var(--border)] mx-2">
           <img src={selectedImage} alt="ภาพอาการเสีย" className="h-16 w-16 object-cover rounded-lg" />
           <div className="text-left pr-4">
             <span className="text-[11px] font-bold text-amber-400 block">
@@ -166,7 +172,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           </div>
           <button
             onClick={() => setSelectedImage(null)}
-            className="absolute -top-2 -right-2 bg-[var(--color-accent)] text-white rounded-full p-1 shadow-md hover:bg-rose-700 transition cursor-pointer"
+            className="absolute -top-2 -right-2 bg-rose-600 text-white rounded-full p-1 shadow-md hover:bg-rose-700 transition cursor-pointer"
             title="ลบรูปภาพ"
           >
             <X className="w-3.5 h-3.5" />
@@ -174,103 +180,90 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
         </div>
       )}
 
-      {/* Main Input Controls Form */}
-      <div className="flex items-end gap-2">
-        <div className="flex-1 bg-[var(--color-surface-2)] border border-[var(--color-border)] focus-within:border-[var(--color-accent)] rounded-xl p-2 transition flex items-center gap-2">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              dialect === 'isan'
-                ? "เว้าหรือพิมพ์อาการเสีย, รถเป็นหยังมา, สเปกน็อต (สำเนียงช่างบอย หนองตาไก้)..."
-                : "พิมพ์อาการซ่อม, รหัสโค้ด FI, สเปกน็อต หรือกดไมค์พูด..."
-            }
-            rows={1}
-            className="w-full bg-transparent text-xs sm:text-sm text-[var(--color-text-primary)] placeholder-slate-500 outline-none resize-none max-h-24 py-1"
-          />
+      {/* Main Input Bar: Frosted Glass Floating Capsule */}
+      <div className="input-bar bg-[var(--glass)] backdrop-blur-2xl border border-[var(--border)] rounded-[20px] p-2 sm:p-2.5 shadow-2xl shadow-black/40 flex items-center gap-2">
+        {/* Camera Upload Button */}
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="p-2.5 text-slate-400 hover:text-amber-400 hover:bg-white/[0.05] rounded-xl transition cursor-pointer shrink-0"
+          title="แนบรูปถ่ายอาการเสียเพื่อวิเคราะห์ด้วย AI Vision"
+        >
+          <Camera className="w-5 h-5" />
+        </button>
 
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleImageUpload}
-            accept="image/*"
-            className="hidden"
-          />
+        <input
+          type="file"
+          ref={fileInputRef}
+          onChange={handleImageUpload}
+          accept="image/*"
+          className="hidden"
+        />
 
-          {/* Camera / Image Upload Button */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="p-2 text-[var(--color-text-muted)] hover:text-[var(--color-warning)] hover:bg-[var(--color-surface-3)] rounded-lg transition cursor-pointer shrink-0"
-            title="แนบรูปถ่ายอาการเสียเพื่อวิเคราะห์ด้วย AI Vision"
-          >
-            <Camera className="w-4 h-4" />
-          </button>
+        {/* Text Input Field */}
+        <textarea
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={
+            dialect === 'isan'
+              ? "เว้าหรือพิมพ์อาการเสีย, รถเป็นหยังมา, สเปกน็อต (สำเนียงช่างบอย)..."
+              : "พิมพ์อาการซ่อม หรือกดไมค์พูด..."
+          }
+          rows={1}
+          className="flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-slate-500 outline-none resize-none max-h-24 py-1.5 px-2"
+        />
 
-          {/* Walkie-Talkie Speech Recognition Button */}
-          <WalkieTalkieButton
-            onTranscript={handleVoiceTranscript}
-            onSendVoiceMessage={onSend}
-          />
+        {/* Walkie-Talkie Speech Recognition Button */}
+        <WalkieTalkieButton
+          onTranscript={handleVoiceTranscript}
+          onSendVoiceMessage={onSend}
+        />
 
-          {/* TTS Audio Toggle & Synchronized Player Status */}
-          <button
-            type="button"
-            onClick={handleAudioButtonClick}
-            className={`p-2 rounded-lg transition cursor-pointer shrink-0 border ${
-              isSpeaking
-                ? 'tts-synced-active ring-2 ring-amber-500/40'
-                : ttsEnabled
-                ? 'tts-synced-idle-on hover:bg-amber-500/20'
-                : 'tts-synced-off hover:text-slate-200'
-            }`}
-            title={
-              isSpeaking
-                ? 'กำลังอ่านเสียงตอบกลับ (คลิกเพื่อหยุดเสียง)'
-                : ttsEnabled
-                ? 'เปิดอ่านเสียงตอบกลับอัตโนมัติอยู่ (คลิกเพื่อปิด)'
-                : 'คลิกเพื่อเปิดระบบอ่านเสียงตอบกลับ'
-            }
-          >
-            {isSpeaking ? (
-              <div className="flex items-end gap-0.5 h-4 px-0.5" title="กำลังเล่นเสียง">
-                <span className="w-1 bg-amber-300 rounded-full h-2.5 audio-bar-1" />
-                <span className="w-1 bg-amber-300 rounded-full h-4 audio-bar-2" />
-                <span className="w-1 bg-amber-300 rounded-full h-2 audio-bar-3" />
-              </div>
-            ) : ttsEnabled ? (
-              <Volume2 className="w-4 h-4 text-amber-400" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-slate-400" />
-            )}
-          </button>
-        </div>
+        {/* TTS Audio Toggle Button */}
+        <button
+          type="button"
+          onClick={handleAudioButtonClick}
+          className={`p-2.5 rounded-xl transition cursor-pointer shrink-0 border ${
+            isSpeaking
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 ring-2 ring-amber-500/30'
+              : ttsEnabled
+              ? 'bg-white/[0.05] text-amber-400 border-[var(--border)]'
+              : 'text-slate-400 border-transparent hover:text-slate-200'
+          }`}
+          title={isSpeaking ? 'กำลังอ่านเสียง (กดเพื่อหยุด)' : 'เปิด/ปิดอ่านเสียงอัตโนมัติ'}
+        >
+          {isSpeaking ? (
+            <div className="flex items-end gap-0.5 h-4 px-0.5" title="กำลังเล่นเสียง">
+              <span className="w-1 bg-amber-300 rounded-full h-2.5 audio-bar-1" />
+              <span className="w-1 bg-amber-300 rounded-full h-4 audio-bar-2" />
+              <span className="w-1 bg-amber-300 rounded-full h-2 audio-bar-3" />
+            </div>
+          ) : ttsEnabled ? (
+            <Volume2 className="w-4 h-4 text-amber-400" />
+          ) : (
+            <VolumeX className="w-4 h-4 text-slate-500" />
+          )}
+        </button>
 
-        {/* Send Message Button */}
+        {/* Send Button: Pill Button */}
         <button
           onClick={onSend}
           disabled={loading || (!input.trim() && !selectedImage)}
-          className={`p-3 rounded-xl transition flex items-center justify-center shrink-0 ${
+          className={`pill-btn px-6 py-2.5 text-sm font-semibold flex items-center justify-center gap-1.5 shrink-0 ${
             loading
-              ? 'bg-amber-500 text-slate-950 cursor-wait shadow-md'
+              ? 'opacity-70 cursor-wait'
               : input.trim() || selectedImage
-              ? 'bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold shadow-md shadow-amber-500/20 cursor-pointer'
-              : 'bg-slate-800/90 border border-slate-700/50 text-slate-500 cursor-not-allowed opacity-60'
+              ? 'opacity-100 shadow-md shadow-amber-500/20'
+              : 'opacity-40 cursor-not-allowed'
           }`}
-          title={loading ? 'กำลังส่งข้อมูล...' : 'ส่งข้อความ (Enter)'}
+          title={loading ? 'กำลังส่งข้อมูล...' : 'ส่ง (Enter)'}
           type="button"
         >
           {loading ? (
-            <Loader2 className="w-5 h-5 animate-spin text-slate-950 stroke-[2.5]" />
+            <Loader2 className="w-4 h-4 animate-spin text-[#0f1118]" />
           ) : (
-            <Send
-              className={`w-5 h-5 transition-transform ${
-                input.trim() || selectedImage
-                  ? 'text-slate-950 stroke-[2.3] group-hover:translate-x-0.5'
-                  : 'text-slate-500 stroke-[1.8]'
-              }`}
-            />
+            <span>ส่ง</span>
           )}
         </button>
       </div>

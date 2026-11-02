@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { X, Users, Search, Plus, Phone, Bike, Calendar, FileText, Wrench, History, Sparkles } from 'lucide-react';
+import {
+  X,
+  Users,
+  Search,
+  Plus,
+  Phone,
+  Bike,
+  FileText,
+  Wrench,
+  History,
+  Sparkles
+} from 'lucide-react';
 import { Customer } from '../types';
 
 interface CustomerDatabaseProps {

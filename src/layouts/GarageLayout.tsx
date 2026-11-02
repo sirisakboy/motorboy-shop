@@ -1,34 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import { MOTORBOY_LOGO } from '../assets/logo';
-import { 
-  Wrench, 
-  Menu, 
-  X, 
-  PlusCircle, 
-  Package, 
-  Users, 
-  FileText, 
-  History, 
-  Cloud, 
-  CloudOff, 
-  Settings, 
-  RotateCw, 
-  HardDrive, 
-  Calendar, 
-  PhoneCall, 
-  Mic, 
+import {
+  Wrench,
+  Menu,
+  X,
+  PlusCircle,
+  Package,
+  Users,
+  FileText,
+  History,
+  Settings,
+  RotateCw,
+  HardDrive,
+  Calendar,
+  PhoneCall,
+  Mic,
   LayoutDashboard,
   ShieldCheck,
   Zap,
-  Sparkles,
-  Search,
-  KeyRound,
-  Shield,
-  Activity,
   Sliders,
   Volume2,
   Camera,
-  Layers
+  Layers,
+  ChevronRight
 } from 'lucide-react';
 import { InventoryItem, PendingSyncItem, ActiveJob } from '../types';
 import { authService } from '../services/authService';
@@ -105,24 +99,6 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   children,
 }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(authService.getCurrentUser());
-  const [openSections, setOpenSections] = useState({ ops: true, tools: true, modes: false });
-
-  const NavButton = ({ onClick, icon: Icon, label, className = "", badge }: { onClick: () => void, icon: any, label: string, className?: string, badge?: string }) => (
-    <button
-      onClick={onClick}
-      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition text-left cursor-pointer ${className}`}
-    >
-      <div className="flex items-center gap-3">
-        {typeof Icon === 'function' ? <Icon /> : <Icon className="w-4 h-4" />}
-        <span>{label}</span>
-      </div>
-      {badge && (
-        <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/30">
-          {badge}
-        </span>
-      )}
-    </button>
-  );
 
   useEffect(() => {
     const unsub = authService.subscribeUser(setCurrentUser);
@@ -144,174 +120,173 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
     'E-Bike / จักรยานไฟฟ้า',
   ];
 
+  const NavItem = ({
+    onClick,
+    icon: Icon,
+    label,
+    badge,
+    badgeColor = 'rose',
+    active = false,
+  }: {
+    onClick: () => void;
+    icon?: any;
+    label: string;
+    badge?: string | number;
+    badgeColor?: 'rose' | 'amber' | 'emerald';
+    active?: boolean;
+  }) => (
+    <button
+      onClick={onClick}
+      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-xs sm:text-[0.85rem] transition cursor-pointer ${
+        active
+          ? 'bg-[var(--accent)] text-[#0f1118] font-semibold shadow-sm'
+          : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+      }`}
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        {Icon && (typeof Icon === 'function' ? <Icon /> : <Icon className="w-4 h-4 shrink-0" />)}
+        <span className="truncate">{label}</span>
+      </div>
+      {badge !== undefined && (
+        <span
+          className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full border ${
+            badgeColor === 'rose'
+              ? 'bg-rose-500/20 text-rose-400 border-rose-500/30'
+              : badgeColor === 'amber'
+              ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+              : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+          }`}
+        >
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 font-sans">
+    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--ink)] font-sans">
       {/* Mobile Drawer Overlay */}
       {isSidebarOpen && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 lg:hidden"
+          className="fixed inset-0 bg-black/70 backdrop-blur-xs z-40 lg:hidden"
           onClick={onCloseSidebar}
         />
       )}
 
-      {/* Left Sidebar */}
+      {/* Glass Sidebar (Width: 280px) */}
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-72 bg-slate-900/95 border-r border-slate-800 flex flex-col transition-transform duration-300 ease-in-out ${
+        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-[280px] bg-[var(--surface)] backdrop-blur-2xl border-r border-[var(--border)] flex flex-col transition-transform duration-300 ease-in-out shrink-0 ${
           isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         {/* Brand Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="p-6 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-800 border border-amber-500/40 shadow-lg shadow-amber-500/20 shrink-0">
+            <div className="w-11 h-11 rounded-full overflow-hidden bg-slate-800 border border-amber-500/40 shadow-[0_0_20px_rgba(245,158,11,0.3)] shrink-0">
               <img
                 src={MOTORBOY_LOGO}
-                alt="บอย อะไหล่ยนต์"
+                alt="MotorBoy"
                 className="w-full h-full object-cover animate-brand-logo"
                 referrerPolicy="no-referrer"
               />
             </div>
             <div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-base tracking-tight text-white">บอย อะไหล่ยนต์</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 font-bold border border-amber-500/30">PRO</span>
-              </div>
-              <p className="text-xs text-slate-400">ช่างบอย หนองตาไก้ AI Assist</p>
+              <h1 className="font-serif-brand text-2xl font-semibold tracking-tight text-white leading-tight">
+                MotorBoy
+              </h1>
+              <p className="text-[11px] text-slate-400 font-light">
+                ช่างบอย หนองตาไก้ AI Assist
+              </p>
             </div>
           </div>
           <button
             onClick={onCloseSidebar}
-            className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+            className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Action Button: New Case */}
-        <div className="p-3">
+        <div className="p-4 pb-2">
           <button
             onClick={() => {
               onNewCase();
               onCloseSidebar();
             }}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold rounded-xl shadow-md shadow-amber-500/10 transition cursor-pointer"
+            className="pill-btn w-full h-[46px] flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 text-sm font-semibold"
           >
             <PlusCircle className="w-4 h-4" />
-            <span>เปิดเคสซ่อมใหม่</span>
+            <span>+ เปิดเคสซ่อมใหม่</span>
           </button>
         </div>
 
-        {/* Model Selector Case */}
-        <div className="px-3 pb-2">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5 block">
-            เลือกรุ่นรถที่กำลังตรวจเช็ค
-          </label>
-          <select
-            value={activeCase}
-            onChange={(e) => setActiveCase(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-700 text-amber-300 text-xs font-semibold rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500 cursor-pointer"
-          >
-            {popularModels.map((m) => (
-              <option key={m} value={m} className="bg-slate-900 text-slate-100">
-                {m === '' ? '-- (ว่าง / ยังไม่เลือกรุ่น) --' : m}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto custom-scrollbar px-3 space-y-4 py-4 text-sm">
-          {/* Main Operations */}
-          <div className="space-y-1">
-            <button
-              onClick={() => setOpenSections(prev => ({ ...prev, ops: !prev.ops }))}
-              className="w-full flex items-center justify-between px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-300"
-            >
-              <span>ระบบงานซ่อม & ลูกค้า</span>
-              <span className="text-[10px]">{openSections.ops ? '▼' : '▶'}</span>
-            </button>
-            {openSections.ops && (
-              <div className="space-y-0.5 animate-in fade-in slide-in-from-top-2">
-                <NavButton onClick={() => { onOpenDashboard(); onCloseSidebar(); }} icon={LayoutDashboard} label="แดชบอร์ดสรุปงานร้าน" />
-                <NavButton onClick={() => { onOpenInventory(); onCloseSidebar(); }} icon={Package} label="คลังอะไหล่ & เช็คสต็อก" badge={lowStockCount > 0 ? `${lowStockCount} เตือน` : undefined} />
-                <NavButton onClick={() => { onOpenInvoice(); onCloseSidebar(); }} icon={FileText} label="สร้างบิล & ประเมินราคา" />
-                <NavButton onClick={() => { onOpenCustomers(); onCloseSidebar(); }} icon={Users} label="ฐานข้อมูลลูกค้า" />
-                <NavButton onClick={() => { onOpenGoogleContacts?.(); onCloseSidebar(); }} icon={() => <svg className="w-4 h-4 text-blue-400 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6zm7 13H5v-.23c0-.62.28-1.2.76-1.58C7.47 15.82 9.64 15 12 15s4.53.82 6.24 2.19c.48.38.76.97.76 1.58V19z" /></svg>} label="Google Contacts" />
-                <NavButton onClick={() => { onOpenHistory(); onCloseSidebar(); }} icon={History} label="ประวัติงานซ่อมบันทึก" />
-                <NavButton onClick={() => { onOpenMaintenance(); onCloseSidebar(); }} icon={Calendar} label="ตารางเช็คระยะบำรุงรักษา" />
-              </div>
-            )}
+        {/* Navigation Container */}
+        <nav className="flex-1 overflow-y-auto custom-scrollbar px-3 space-y-4 py-2">
+          {/* Main Services */}
+          <div>
+            <div className="nav-label px-2 pt-2 pb-1 text-slate-400">Main Services</div>
+            <div className="space-y-0.5 mt-1">
+              <NavItem onClick={() => { onOpenDashboard(); onCloseSidebar(); }} icon={LayoutDashboard} label="สรุปงานร้าน" />
+              <NavItem onClick={() => { onOpenInventory(); onCloseSidebar(); }} icon={Package} label="คลังอะไหล่" badge={lowStockCount > 0 ? `(${lowStockCount})` : undefined} />
+              <NavItem onClick={() => { onOpenInvoice(); onCloseSidebar(); }} icon={FileText} label="สร้างบิล & ประเมินราคา" />
+              <NavItem onClick={() => { onOpenCustomers(); onCloseSidebar(); }} icon={Users} label="ฐานข้อมูลลูกค้า" />
+              <NavItem onClick={() => { onOpenGoogleContacts?.(); onCloseSidebar(); }} icon={() => <svg className="w-4 h-4 text-blue-400 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6zm7 13H5v-.23c0-.62.28-1.2.76-1.58C7.47 15.82 9.64 15 12 15s4.53.82 6.24 2.19c.48.38.76.97.76 1.58V19z" /></svg>} label="Google Contacts" />
+              <NavItem onClick={() => { onOpenHistory(); onCloseSidebar(); }} icon={History} label="ประวัติงานซ่อมบันทึก" />
+              <NavItem onClick={() => { onOpenMaintenance(); onCloseSidebar(); }} icon={Calendar} label="ตารางเช็คระยะบำรุงรักษา" />
+            </div>
           </div>
 
-          {/* AI Tools */}
-          <div className="space-y-1">
-            <button
-              onClick={() => setOpenSections(prev => ({ ...prev, tools: !prev.tools }))}
-              className="w-full flex items-center justify-between px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-300"
-            >
-              <span>เครื่องมือผู้ช่วย AI</span>
-              <span className="text-[10px]">{openSections.tools ? '▼' : '▶'}</span>
-            </button>
-            {openSections.tools && (
-              <div className="space-y-0.5 animate-in fade-in slide-in-from-top-2">
-                <NavButton onClick={() => { onOpenValveSpecs?.(); onCloseSidebar(); }} icon={Sliders} label="ระยะวาล์ว (Clearance)" />
-                <NavButton onClick={() => { onOpenWiringDiagram?.(); onCloseSidebar(); }} icon={Zap} label="วงจร & สีสายไฟ" />
-                <NavButton onClick={() => { onOpenSoundAnalyzer?.(); onCloseSidebar(); }} icon={Volume2} label="วิเคราะห์เสียงเครื่อง" />
-                <NavButton onClick={() => { onOpenPartInspector?.(); onCloseSidebar(); }} icon={Camera} label="ตรวจสอบสภาพอะไหล่" />
-                <NavButton onClick={() => { onOpenPartsLibrary?.(); onCloseSidebar(); }} icon={Layers} label="ไดอะแกรม & ผังอะไหล่แท้" />
-                <NavButton onClick={() => { onOpenToolMaintenance?.(); onCloseSidebar(); }} icon={Wrench} label="โหมดบำรุงเครื่องมือ" />
-              </div>
-            )}
+          {/* Mechanical Tools */}
+          <div>
+            <div className="nav-label px-2 pt-3 pb-1 text-slate-400">Mechanical Tools</div>
+            <div className="space-y-0.5 mt-1">
+              <NavItem onClick={() => { onOpenValveSpecs?.(); onCloseSidebar(); }} icon={Sliders} label="ระยะวาล์ว" />
+              <NavItem onClick={() => { onOpenWiringDiagram?.(); onCloseSidebar(); }} icon={Zap} label="วงจรสีสายไฟ" />
+              <NavItem onClick={() => { onOpenSoundAnalyzer?.(); onCloseSidebar(); }} icon={Volume2} label="วิเคราะห์เสียงเครื่อง" />
+              <NavItem onClick={() => { onOpenPartInspector?.(); onCloseSidebar(); }} icon={Camera} label="ตรวจสอบสภาพอะไหล่" />
+              <NavItem onClick={() => { onOpenPartsLibrary?.(); onCloseSidebar(); }} icon={Layers} label="ผังอะไหล่แท้" />
+              <NavItem onClick={() => { onOpenToolMaintenance?.(); onCloseSidebar(); }} icon={Wrench} label="บำรุงเครื่องมือ" />
+            </div>
           </div>
 
-          {/* System/Modes */}
-          <div className="space-y-1">
-            <button
-              onClick={() => setOpenSections(prev => ({ ...prev, modes: !prev.modes }))}
-              className="w-full flex items-center justify-between px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-300"
-            >
-              <span>โหมดพิเศษ & ระบบ</span>
-              <span className="text-[10px]">{openSections.modes ? '▼' : '▶'}</span>
-            </button>
-            {openSections.modes && (
-              <div className="space-y-0.5 animate-in fade-in slide-in-from-top-2">
-                <NavButton onClick={() => { onOpenVoiceCall(); onCloseSidebar(); }} icon={PhoneCall} label="สายด่วน AI น้องซิ่ง" className="text-amber-300 hover:text-amber-200" />
-                <NavButton onClick={() => { onOpenHandsFree(); onCloseSidebar(); }} icon={Mic} label="โหมดมือเลอะ (Hands-Free)" className="text-sky-300 hover:text-sky-200" />
-                <NavButton onClick={() => { onOpenAuthModal?.('access'); onCloseSidebar(); }} icon={ShieldCheck} label="สิทธิ์เข้าถึง (Access)" />
-                <NavButton onClick={() => { onOpenDrive(); onCloseSidebar(); }} icon={HardDrive} label="สำรองข้อมูล Drive" />
-              </div>
-            )}
+          {/* Special Modes & System */}
+          <div>
+            <div className="nav-label px-2 pt-3 pb-1 text-slate-400">Special Modes & System</div>
+            <div className="space-y-0.5 mt-1">
+              <NavItem onClick={() => { onOpenVoiceCall(); onCloseSidebar(); }} icon={PhoneCall} label="โทรคุยกับน้องซิ่ง" />
+              <NavItem onClick={() => { onOpenHandsFree(); onCloseSidebar(); }} icon={Mic} label="โหมดมือเลอะ (Hands-Free)" />
+              <NavItem onClick={() => { onOpenAuthModal?.('access'); onCloseSidebar(); }} icon={ShieldCheck} label="สิทธิ์เข้าถึง (Access)" />
+              <NavItem onClick={() => { onOpenDrive(); onCloseSidebar(); }} icon={HardDrive} label="สำรองข้อมูล Drive" />
+            </div>
           </div>
         </nav>
 
-
-        {/* Footer Status & Sync */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950/60 space-y-2">
-          {/* Sync status button */}
+        {/* Footer Status */}
+        <div className="mt-auto p-4 border-t border-[var(--border)] bg-black/20 space-y-2.5">
           <button
             onClick={onOpenSyncModal}
-            className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition cursor-pointer text-xs"
+            className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white/[0.03] border border-[var(--border)] hover:bg-white/[0.06] transition cursor-pointer text-xs"
           >
             <div className="flex items-center gap-2">
               <RotateCw className={`w-3.5 h-3.5 ${pendingCount > 0 ? 'text-amber-400 animate-spin' : 'text-slate-400'}`} />
               <span className="text-slate-300">คิวซิงค์ออฟไลน์</span>
             </div>
-            <span className={`px-1.5 py-0.2 rounded-full font-bold text-[11px] ${pendingCount > 0 ? 'bg-amber-500/20 text-amber-400' : 'text-slate-400'}`}>
+            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${pendingCount > 0 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'text-slate-400'}`}>
               {pendingCount} รายการ
             </span>
           </button>
 
           <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500 ring-2 ring-emerald-500/30' : 'bg-rose-500'}`} />
-              <span className="text-[11px] text-slate-400 font-medium">
-                {isOnline ? 'ออนไลน์' : 'ออฟไลน์ (Local)'}
-              </span>
+            <div className="flex items-center gap-2 font-geist-mono text-[0.7rem] text-slate-400">
+              <span>V.2.0.4 - Premium</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
+              <span className="text-emerald-400 font-semibold">{isOnline ? 'Online' : 'Offline'}</span>
             </div>
 
             <button
               onClick={onOpenSettings}
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition cursor-pointer"
+              className="p-1.5 text-slate-400 hover:text-white hover:bg-white/5 rounded-lg transition cursor-pointer"
               title="ตั้งค่าระบบ"
             >
               <Settings className="w-4 h-4" />
@@ -320,49 +295,51 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-[#0b0f19]">
-        {/* Top App Header */}
-        <header className="h-14 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-3 sm:px-4 flex items-center justify-between shrink-0 z-20">
-          <div className="flex items-center gap-2 sm:gap-3">
+      {/* Main Workspace (Middle Section) */}
+      <main className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden relative">
+        {/* Workspace Header (Height: 76px) */}
+        <header className="h-[76px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] bg-[var(--glass)] backdrop-blur-xl shrink-0 z-20">
+          <div className="flex items-center gap-3">
             <button
               onClick={onToggleSidebar}
-              className="lg:hidden p-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800"
+              className="lg:hidden p-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-2.5">
-              <img
-                src={MOTORBOY_LOGO}
-                alt="MotorBoy"
-                className="w-8 h-8 rounded-lg object-cover border border-amber-500/40 shadow-sm shrink-0 animate-brand-logo"
-                referrerPolicy="no-referrer"
-              />
-              <div>
-                <h1 className="text-sm font-bold text-white flex items-center gap-1.5">
-                  <span></span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-semibold border border-amber-500/30 hidden sm:inline-block">
-                    {activeCase}
+            <div>
+              <p className="font-geist-mono text-[0.7rem] opacity-50 uppercase tracking-wider text-slate-400">
+                Assistant Mode
+              </p>
+              <h2 className="font-semibold text-white text-sm sm:text-base tracking-tight flex items-center gap-2">
+                <span>ช่างบอย หนองตาไก้ AI Assist</span>
+                {activeJob?.bikeModel && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono border border-amber-500/30 hidden sm:inline-block">
+                    {activeJob.bikeModel}
                   </span>
-                </h1>
-                <p className="text-[10px] text-slate-400 hidden sm:block">
-                  ระบบวิเคราะห์ซ่อมและไดอะแกรมอัจฉริยะ
-                </p>
-              </div>
+                )}
+              </h2>
             </div>
           </div>
 
-          {/* Quick Header Tools */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Google Account Profile & Access Control Button */}
+          {/* Right Header Actions */}
+          <div className="flex items-center gap-2.5">
+            {/* Quick Voice Call */}
+            <button
+              onClick={onOpenVoiceCall}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-semibold transition cursor-pointer"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>โทรคุยกับน้องซิ่ง</span>
+            </button>
+
+            {/* User Profile Capsule */}
             {currentUser ? (
-              <button
+              <div
                 onClick={() => onOpenAuthModal?.('access')}
-                className="flex items-center gap-2 py-1 px-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700/80 hover:border-amber-500/50 transition cursor-pointer text-xs group shadow-xs"
-                title="People and groups with access / จัดการบัญชี Google"
+                className="user-profile flex items-center gap-2.5 bg-[var(--surface)] border border-[var(--border)] px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
               >
-                <div className="w-6 h-6 rounded-full overflow-hidden border border-amber-500/60 bg-slate-700 shrink-0">
+                <div className="w-6 h-6 rounded-full overflow-hidden bg-slate-700 border border-amber-500/60 shrink-0">
                   {currentUser.picture ? (
                     <img
                       src={currentUser.picture}
@@ -376,20 +353,14 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                     </div>
                   )}
                 </div>
-                <div className="hidden md:flex flex-col text-left leading-tight">
-                  <span className="text-[11px] font-bold text-white max-w-[100px] truncate">
-                    {currentUser.name.split(' ')[0]}
-                  </span>
-                  <span className="text-[9px] text-amber-400 font-mono">
-                    {currentUser.role === 'owner' ? 'เจ้าของร้าน' : currentUser.roleTitle.split(' ')[0]}
-                  </span>
-                </div>
-                <Users className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-400 shrink-0" />
-              </button>
+                <span className="text-xs font-medium text-white max-w-[110px] truncate">
+                  {currentUser.name.split(' ')[0]}
+                </span>
+              </div>
             ) : (
               <button
                 onClick={() => onOpenAuthModal?.('login')}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs transition cursor-pointer shadow-xs"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs transition cursor-pointer shadow-xs"
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
                   <path
@@ -409,57 +380,22 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                     d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
                   />
                 </svg>
-                <span className="hidden sm:inline">เข้าสู่ระบบ Google</span>
+                <span>เข้าสู่ระบบ Google</span>
               </button>
             )}
-
-            {/* Sync Status Button */}
-            <button
-              onClick={onOpenSyncModal}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                pendingCount > 0
-                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
-                  : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/80 text-slate-300'
-              }`}
-              title="ตรวจเช็คการซิงค์ข้อมูลและฐานข้อมูลออฟไลน์"
-            >
-              <RotateCw className={`w-3.5 h-3.5 ${pendingCount > 0 ? 'text-amber-400 animate-spin' : isOnline ? 'text-emerald-400' : 'text-rose-400'}`} />
-              <span className="hidden sm:inline">
-                {pendingCount > 0 ? `ซิงค์ (${pendingCount})` : isOnline ? 'ซิงค์แล้ว' : 'ออฟไลน์'}
-              </span>
-              {pendingCount > 0 && (
-                <span className="sm:hidden w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-              )}
-            </button>
-
-            <button
-              onClick={onOpenVoiceCall}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-bold transition cursor-pointer"
-            >
-              <PhoneCall className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">โทรคุยกับน้องซิ่ง</span>
-            </button>
-
-            <button
-              onClick={onOpenSettings}
-              className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
-              title="ตั้งค่า"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
           </div>
         </header>
 
-        {/* Active Case Workflow Status Banner */}
-        <div className="bg-slate-900/95 border-b border-amber-500/20 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 z-10 shadow-xs">
+        {/* Active Case Banner */}
+        <div className="bg-[var(--surface)] border-b border-[var(--border)] px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 z-10">
           <div className="flex items-center gap-2 flex-wrap min-w-0">
-            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30 text-[11px] shrink-0">
+            <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 text-[11px] shrink-0">
               <Wrench className="w-3 h-3 text-amber-400" />
               <span>เคสที่กำลังตรวจเช็ค:</span>
             </span>
 
             <span className="font-bold text-white shrink-0">
-              {activeJob?.bikeModel || activeCase}
+              {activeJob?.bikeModel || activeCase || 'ยังไม่เลือกรุ่น'}
             </span>
 
             {activeJob?.customerName && (
@@ -469,38 +405,150 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             )}
 
             {activeJob?.licensePlate && (
-              <span className="px-1.5 py-0.2 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300 shrink-0">
+              <span className="px-1.5 py-0.2 rounded bg-slate-800 border border-[var(--border)] text-[10px] font-mono text-slate-300 shrink-0">
                 {activeJob.licensePlate}
               </span>
             )}
 
-            {activeJob?.symptoms && (
-              <span className="text-slate-400 truncate max-w-[200px] hidden md:inline text-[11px]">
-                อาการ: {activeJob.symptoms}
-              </span>
-            )}
-            {activeJob?.status && (activeJob?.bikeModel || activeCase) && (
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold border ${
-                activeJob.status === 'pending' ? 'bg-slate-800 text-slate-300 border-slate-700' :
-                activeJob.status === 'repairing' ? 'bg-blue-500/20 text-blue-300 border-blue-500/30' :
-                activeJob.status === 'waiting_for_parts' ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' :
-                'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-              }`}>
-                {activeJob.status === 'pending' ? 'ว่าง' :
-                 activeJob.status === 'repairing' ? 'กำลังซ่อม' :
-                 activeJob.status === 'waiting_for_parts' ? 'รออะไหล่' : 'ซ่อมเสร็จ'}
+            {activeJob?.status && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  activeJob.status === 'completed'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                    : activeJob.status === 'waiting_for_parts'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : 'bg-blue-500/20 text-blue-300 border-blue-500/30'
+                }`}
+              >
+                {activeJob.status === 'completed'
+                  ? 'ซ่อมเสร็จ'
+                  : activeJob.status === 'waiting_for_parts'
+                  ? 'รออะไหล่'
+                  : 'กำลังซ่อม'}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-            {/* The quick action buttons here were removed for UI cleanliness */}
+          <div className="flex items-center gap-1.5 text-xs">
+            <button
+              onClick={onOpenHandsFree}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 transition cursor-pointer"
+            >
+              <Mic className="w-3 h-3" />
+              <span>โหมดมือเลอะ</span>
+            </button>
           </div>
         </div>
 
-        {/* Children: Chat + Quick Diagnostic Bar */}
+        {/* Children (Chat area) */}
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
           {children}
+        </div>
+      </main>
+
+      {/* Floating Details / Right Tool Panel (Width: 320px) */}
+      <div className="floating-details hidden xl:flex flex-col w-[300px] 2xl:w-[320px] bg-[var(--surface)] border-l border-[var(--border)] p-6 space-y-6 shrink-0 h-screen overflow-y-auto custom-scrollbar">
+        {/* Vehicle Details */}
+        <div>
+          <div className="nav-label mb-2 text-slate-400">Vehicle Details</div>
+          <select
+            value={activeCase}
+            onChange={(e) => setActiveCase(e.target.value)}
+            className="model-select w-full bg-[#1a1d24] border border-[var(--border)] text-white text-xs rounded-xl p-3.5 focus:outline-none focus:border-amber-500 cursor-pointer"
+          >
+            {popularModels.map((m) => (
+              <option key={m} value={m} className="bg-slate-900 text-slate-100">
+                {m === '' ? '-- (ว่าง / ยังไม่เลือกรุ่น) --' : m}
+              </option>
+            ))}
+          </select>
+
+          {activeJob && (
+            <div className="mt-3 p-3 rounded-xl bg-white/[0.02] border border-[var(--border)] text-xs space-y-1">
+              <div className="font-semibold text-amber-300 flex items-center justify-between">
+                <span>{activeJob.bikeModel}</span>
+                <span className="text-[10px] text-slate-400 font-mono">{activeJob.licensePlate || '-'}</span>
+              </div>
+              {activeJob.customerName && (
+                <div className="text-[11px] text-slate-300">ลูกค้า: {activeJob.customerName}</div>
+              )}
+              {activeJob.symptoms && (
+                <div className="text-[10px] text-slate-400 truncate">อาการ: {activeJob.symptoms}</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Active Intelligence */}
+        <div className="stat-item pt-4 border-t border-[var(--border)]">
+          <div className="nav-label mb-1 text-slate-400">Active Intelligence</div>
+          <div className="stat-value">
+            {activeJob?.status === 'repairing' ? 'Active Case' : 'Automated'}
+          </div>
+          <button
+            onClick={onOpenInvoice}
+            className="pill-btn w-full mt-3 flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
+          >
+            <Zap className="w-4 h-4" />
+            <span>⚡ ดึงอะไหล่อัตโนมัติ</span>
+          </button>
+        </div>
+
+        {/* Sync Status */}
+        <div className="stat-item pt-4 border-t border-[var(--border)]">
+          <div className="nav-label mb-2 text-slate-400">Sync Status</div>
+          <div className="flex justify-between items-center text-xs">
+            <span className="text-slate-400 text-xs">Offline Queue</span>
+            <span className="sync-tag">
+              {pendingCount > 0 ? `${pendingCount} ITEM${pendingCount > 1 ? 'S' : ''}` : 'SYNCED'}
+            </span>
+          </div>
+        </div>
+
+        {/* Mechanical Quick Tools */}
+        <div className="stat-item pt-4 border-t border-[var(--border)] space-y-2">
+          <div className="nav-label mb-2 text-slate-400">Quick Diagnostics</div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={onOpenValveSpecs}
+              className="p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-[var(--border)] text-left text-xs text-slate-300 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-amber-400" />
+              <span>ระยะวาล์ว</span>
+            </button>
+            <button
+              onClick={onOpenWiringDiagram}
+              className="p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-[var(--border)] text-left text-xs text-slate-300 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5 text-yellow-400" />
+              <span>วงจรไฟ</span>
+            </button>
+            <button
+              onClick={onOpenPartsLibrary}
+              className="p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-[var(--border)] text-left text-xs text-slate-300 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5 text-sky-400" />
+              <span>ผังอะไหล่</span>
+            </button>
+            <button
+              onClick={onOpenSoundAnalyzer}
+              className="p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-[var(--border)] text-left text-xs text-slate-300 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-rose-400" />
+              <span>เสียงเครื่อง</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom CTA */}
+        <div className="mt-auto pt-6">
+          <button
+            onClick={onOpenVoiceCall}
+            className="w-full border border-[var(--border)] hover:border-amber-500/40 p-3.5 rounded-xl text-white bg-transparent hover:bg-white/[0.04] transition flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer shadow-sm"
+          >
+            <PhoneCall className="w-4 h-4 text-amber-400" />
+            <span>📞 โทรคุยกับน้องซิ่ง</span>
+          </button>
         </div>
       </div>
     </div>

@@ -15,14 +15,11 @@ import {
   Languages,
   CheckCircle2,
   RefreshCw,
-  AlertCircle,
-  Activity,
   Bot
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { aiService } from '../services/aiService';
 import { parseActionFromText } from '../services/garageActionEngine';
-import { MOTORBOY_LOGO } from '../assets/logo';
 import { ActiveJob, GarageAction, DialectMode } from '../types';
 
 interface HandsFreeDashboardModalProps {

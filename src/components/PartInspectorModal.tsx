@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { X, Camera, Upload, Sparkles, Send, RefreshCw } from 'lucide-react';
+import { X, Camera, Upload, Sparkles } from 'lucide-react';
 
 interface PartInspectorModalProps {
   isOpen: boolean;

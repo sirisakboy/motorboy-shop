@@ -18,8 +18,7 @@ import {
   Video,
   VideoOff,
   Database,
-  History,
-  Plus,
+  History
 } from 'lucide-react';
 import { aiMemoryService } from '../services/aiMemoryService';
 import { syncManager } from '../lib/syncManager';

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Calendar, CheckCircle2, Clock, Wrench } from 'lucide-react';
+import { X, Calendar, CheckCircle2 } from 'lucide-react';
 
 interface MaintenanceScheduleModalProps {
   isOpen: boolean;

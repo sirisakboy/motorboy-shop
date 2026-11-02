@@ -3,15 +3,13 @@ import { ActiveJob, JobPartItem, JobLaborItem } from '../../types/job';
 import {
   Package,
   Wrench,
-  Plus,
-  X,
   Trash2,
   Calculator,
   ChevronDown,
   ChevronUp,
   ShoppingCart,
   Clock,
-  Sparkles,
+  Sparkles
 } from 'lucide-react';
 import { createAutoBill } from '../../services/autoBillService';
 

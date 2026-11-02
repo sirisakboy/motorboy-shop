@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { X, Zap, Search, HelpCircle, ChevronRight, Activity, BatteryCharging, Power, Cpu, Sparkles } from 'lucide-react';
+import {
+  X,
+  Zap,
+  Search,
+  ChevronRight,
+  Activity,
+  BatteryCharging,
+  Power,
+  Cpu,
+  Sparkles
+} from 'lucide-react';
 
 interface WiringDiagramModalProps {
   isOpen: boolean;

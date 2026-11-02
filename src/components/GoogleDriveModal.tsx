@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { X, HardDrive, Download, CheckCircle2, ShieldCheck, Cloud, RotateCw, Brain } from 'lucide-react';
+import {
+  X,
+  HardDrive,
+  Download,
+  CheckCircle2,
+  ShieldCheck,
+  Cloud
+} from 'lucide-react';
 import { syncManager } from '../lib/syncManager';
 import { aiMemoryService } from '../services/aiMemoryService';
 

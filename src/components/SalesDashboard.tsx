@@ -9,16 +9,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import {
-  TrendingUp,
-  Calendar,
-  DollarSign,
-  FileText,
-  ShoppingBag,
-  Wrench,
-  Sparkles,
-  ArrowUpRight,
-} from 'lucide-react';
+import { TrendingUp, DollarSign, FileText, Sparkles } from 'lucide-react';
 import { PendingSyncItem } from '../types';
 
 interface SalesDashboardProps {

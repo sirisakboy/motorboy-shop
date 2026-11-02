@@ -10,12 +10,7 @@ import {
   ShieldCheck,
   Search,
   Filter,
-  Info,
-  Calendar,
-  Layers,
-  ChevronRight,
-  HelpCircle,
-  Plus
+  Info
 } from 'lucide-react';
 
 export interface ToolItem {

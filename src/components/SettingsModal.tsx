@@ -1,5 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, X, Key, Volume2, ShieldCheck, Phone, MapPin, Moon, WifiOff, Sun, Cpu, CheckCircle2, AlertTriangle, RefreshCw, Languages, Zap } from 'lucide-react';
+import {
+  Settings,
+  X,
+  Key,
+  Volume2,
+  Phone,
+  MapPin,
+  Moon,
+  WifiOff,
+  Sun,
+  Cpu,
+  Languages,
+  Zap
+} from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { AIConfig, AIProvider, DialectMode } from '../types';
 import { aiService } from '../services/aiService';

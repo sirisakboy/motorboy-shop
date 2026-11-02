@@ -1,6 +1,12 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { ChatMessage, BigGoPart } from '../../types';
-import { Volume2, VolumeX, Sparkles, AlertCircle, CheckCircle2, ShoppingBag, Square, Brain, Plus, FileText } from 'lucide-react';
+import {
+  Volume2,
+  ShoppingBag,
+  Brain,
+  Plus,
+  FileText
+} from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
 import { GarageActionCard } from './GarageActionCard';
@@ -193,28 +199,30 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
       {messages.map((msg) => (
         <div
           key={msg.id}
-          className={`max-w-[95%] sm:max-w-[85%] p-3.5 sm:p-5 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-sm animate-fadeIn ${
+          className={`max-w-[95%] sm:max-w-[620px] p-4 sm:p-6 rounded-[24px] text-xs sm:text-sm leading-relaxed shadow-xl animate-fadeIn ${
             msg.role === 'user'
-              ? 'bg-[var(--color-surface-2)] text-[var(--color-text-primary)] self-end ml-auto rounded-br-none border border-[var(--color-border-hover)]'
-              : 'bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-primary)] self-start mr-auto rounded-bl-none border-l-4 border-l-[var(--color-accent)]'
+              ? 'bg-amber-500/15 border border-amber-500/30 text-amber-100 self-end ml-auto rounded-br-[4px]'
+              : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)] self-start mr-auto rounded-bl-[4px] backdrop-blur-md'
           }`}
         >
           {msg.role === 'assistant' && (
-            <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-[var(--color-border)]">
+            <div className="bubble-header flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[var(--border)] font-geist-mono text-[0.7rem] text-amber-400">
               <div className="flex items-center gap-2">
-                <img
-                  src={motorboyLogo}
-                  alt="ช่างน้องซิ่ง"
-                  className="w-6.5 h-6.5 rounded-full border border-[var(--color-warning)] object-cover shadow-xs"
-                  referrerPolicy="no-referrer"
-                />
-                <span className="font-bold text-xs uppercase text-[var(--color-warning)] font-mono tracking-wide">
-                  ช่างน้องซิ่ง (บอย อะไหล่ยนต์)
-                </span>
+                <div className="w-5 h-5 rounded-full overflow-hidden border border-amber-400/50 shrink-0">
+                  <img
+                    src={motorboyLogo}
+                    alt="AI"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <span className="font-bold tracking-wider">NONG_ZING_AI</span>
+                <span className="opacity-40">•</span>
+                <span className="opacity-60 text-slate-400">{msg.timestamp || '18:46'}</span>
               </div>
               {msg.provider && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--color-surface-2)] text-slate-400 border border-[var(--color-border)]">
-                  {msg.provider === 'poolside' ? '🚀 Poolside AI' : msg.provider === 'public' ? '🌐 Public AI (ฟรี)' : '✨ Gemini Pro'}
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.04] text-slate-400 border border-[var(--border)]">
+                  {msg.provider === 'poolside' ? 'Poolside' : msg.provider === 'public' ? 'Public AI' : 'Gemini'}
                 </span>
               )}
             </div>
@@ -331,10 +339,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
               <button
                 type="button"
                 onClick={() => typeof msg.content === 'string' && onSpeak(msg.content, msg.id)}
-                className={`font-bold px-3 py-1.5 rounded-lg text-[11px] sm:text-xs flex items-center gap-2 transition cursor-pointer border ${
-                  activeSpeakingMsgId === msg.id
-                    ? 'tts-synced-active ring-2 ring-amber-500/40'
-                    : 'tts-synced-idle-on hover:bg-amber-500/20'
+                className={`pill-btn mt-2 bg-white/[0.04] hover:bg-white/[0.08] text-amber-400 border border-[var(--border)] text-xs flex items-center gap-2 py-2 px-4 font-medium transition cursor-pointer ${
+                  activeSpeakingMsgId === msg.id ? 'ring-2 ring-amber-500/50 bg-amber-500/10' : ''
                 }`}
                 title={
                   activeSpeakingMsgId === msg.id
@@ -353,8 +359,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                   </>
                 ) : (
                   <>
-                    <Volume2 className="w-3.5 h-3.5 text-[var(--color-accent)]" />
-                    <span>ฟังเสียงตอบกลับ</span>
+                    <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+                    <span>🔊 ฟังเสียงตอบกลับ</span>
                   </>
                 )}
               </button>

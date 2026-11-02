@@ -1,5 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { X, Wrench, Search, Bike, User, Phone, FileText, CheckCircle2, Sparkles, Tag, ArrowRight } from 'lucide-react';
+import {
+  X,
+  Wrench,
+  Search,
+  Bike,
+  User,
+  FileText,
+  Sparkles,
+  Tag,
+  ArrowRight
+} from 'lucide-react';
 import { Customer, ActiveJob, PendingSyncItem } from '../types';
 import { aiService } from '../services/aiService';
 import { getSuggestedTools } from '../services/toolSuggestionEngine';

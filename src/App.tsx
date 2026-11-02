@@ -49,7 +49,6 @@ import {
 } from './services/repairSummaryService';
 import { getCustomerRepairSummary } from './components/CustomerRepairHistoryModal';
 import { getAiDiagnosis } from './services/autoBillService';
-import { Wrench, ShieldAlert, Cpu, Zap, Activity, Users, RotateCw, Volume2, Camera, Layers, FileText, CheckCircle2, Brain, ClipboardList, Receipt, Package, RefreshCw, Cloud } from 'lucide-react';
 
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([
