@@ -544,7 +544,7 @@ export default function App() {
 
         // Record customer if new
         if (customerName && customerName !== 'ลูกค้าหน้าร้าน' && customerName !== 'ลูกค้าทั่วไป') {
-          const existing = customers.find(c => c.name.toLowerCase() === customerName.toLowerCase() || (licensePlate && c.licensePlate === licensePlate));
+          const existing = customers.find(c => (c.name || '').toLowerCase() === String(customerName).toLowerCase() || (licensePlate && c.licensePlate === licensePlate));
           if (!existing) {
             addCustomer({
               name: customerName,
@@ -638,10 +638,16 @@ export default function App() {
         const { partName, operation = 'deduct', quantity: rawQty = 1 } = action.data;
         // กันจำนวนติดลบ/ไม่ใช่ตัวเลขจาก AI — อย่างน้อย 1 ชิ้นเสมอ
         const quantity = Math.max(1, Math.floor(Number(rawQty) || 1));
-        const targetItem = inventoryItems.find(i => 
-          i.name.toLowerCase().includes(partName.toLowerCase()) || 
-          i.partNo.toLowerCase().includes(partName.toLowerCase())
-        );
+        // AI อาจส่งชื่ออะไหล่ว่าง/ไม่ใช่ข้อความ — ห้ามเดา (ชื่อว่างจะ match อะไหล่ตัวแรกแล้วตัดสต็อกผิดตัว)
+        const needle = typeof partName === 'string' ? partName.trim().toLowerCase() : '';
+        if (!needle) {
+          showToast('⚠️ AI ไม่ได้ระบุชื่ออะไหล่ จึงยังไม่แตะสต็อก', 'info');
+          break;
+        }
+        // ตรงเป๊ะก่อน แล้วค่อยหาแบบมีคำนี้อยู่ในชื่อ
+        const targetItem =
+          inventoryItems.find(i => (i.name || '').toLowerCase() === needle || (i.partNo || '').toLowerCase() === needle) ||
+          inventoryItems.find(i => (i.name || '').toLowerCase().includes(needle) || (i.partNo || '').toLowerCase().includes(needle));
 
         if (targetItem) {
           const newStock = operation === 'deduct' 

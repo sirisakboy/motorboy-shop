@@ -204,7 +204,11 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
       });
       setCloudRevision(res.revision);
       setSyncStatusText(
-        res.skippedNoChange ? `ข้อมูลเป็นปัจจุบันแล้ว (v${res.revision})` : `Push สำเร็จ (v${res.revision})`
+        res.skippedNoChange
+          ? `ข้อมูลเป็นปัจจุบันแล้ว (v${res.revision})`
+          : res.pushed
+          ? `Push สำเร็จ (v${res.revision})`
+          : 'บันทึกในเครื่องแล้ว (ยังส่งขึ้น Cloud ไม่ได้ จะลองใหม่รอบหน้า)'
       );
     } catch {
       setSyncStatusText('บันทึกออฟไลน์แล้ว (รอ Push อัตโนมัติ)');

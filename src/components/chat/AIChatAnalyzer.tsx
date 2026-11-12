@@ -259,7 +259,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="font-bold text-purple-300 flex items-center gap-1.5 flex-wrap">
                   <span>🧠 AI บันทึกลงความจำ Google Drive ของร้านแล้ว!</span>
-                  <span className="px-1.5 py-0.2 rounded bg-purple-500/30 text-[10px] text-purple-200 font-mono">
+                  <span className="px-1.5 py-px rounded bg-purple-500/30 text-[10px] text-purple-200 font-mono">
                     {msg.learnedMemory.title}
                   </span>
                 </div>
