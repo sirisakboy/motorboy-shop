@@ -194,12 +194,12 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   return (
     <div
       ref={containerRef}
-      className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4 sm:space-y-6 bg-[var(--color-bg)] custom-scrollbar"
+      className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 custom-scrollbar"
     >
       {messages.map((msg) => (
         <div
           key={msg.id}
-          className={`max-w-[95%] sm:max-w-[620px] p-4 sm:p-6 rounded-[24px] text-xs sm:text-sm leading-relaxed shadow-xl animate-fadeIn ${
+          className={`w-fit max-w-[94%] p-3.5 rounded-2xl text-sm leading-relaxed shadow-lg animate-fadeIn ${
             msg.role === 'user'
               ? 'bg-amber-500/15 border border-amber-500/30 text-amber-100 self-end ml-auto rounded-br-[4px]'
               : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)] self-start mr-auto rounded-bl-[4px] backdrop-blur-md'
@@ -221,7 +221,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                   <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 font-mono font-bold">RCMB</span>
                 </div>
                 <span className="opacity-40">•</span>
-                <span className="opacity-60 text-slate-400">{msg.timestamp || '18:46'}</span>
+                <span className="opacity-60 text-slate-400">{msg.timestamp || ''}</span>
               </div>
               {msg.provider && (
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.04] text-slate-400 border border-[var(--border)]">
@@ -246,7 +246,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           )}
 
           {/* Main message text */}
-          <div className="whitespace-pre-wrap break-words space-y-1.5 text-[var(--color-text-primary)]/90 leading-relaxed font-sans">
+          <div className="whitespace-pre-wrap break-words space-y-1.5 text-[var(--color-text-primary)]/90 leading-relaxed font-sans select-text">
             {renderContent(msg.content)}
           </div>
 
@@ -319,7 +319,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                   )}
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2">
                 {msg.parts.map((part) => {
                   const isAdded = addedPartNames.some(
                     (name) => name && part.name && name.toLowerCase() === part.name.trim().toLowerCase()

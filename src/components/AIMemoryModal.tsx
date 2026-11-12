@@ -168,7 +168,7 @@ export const AIMemoryModal: React.FC<AIMemoryModalProps> = ({ isOpen, onClose, o
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-in fade-in duration-200"
       id="ai-memory-modal"
     >
-      <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-[var(--color-border)] bg-gradient-to-r from-purple-950/40 via-[var(--color-surface)] to-sky-950/30 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">

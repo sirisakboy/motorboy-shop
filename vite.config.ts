@@ -8,9 +8,14 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  build: {
+    // โค้ดถูกแบ่งตาม React.lazy ใน App.tsx แล้ว (โมดัล/แดชบอร์ด/กราฟโหลดเมื่อใช้)
+    chunkSizeWarningLimit: 900,
+  },
   server: {
     port: 3000,
     host: '0.0.0.0',
     hmr: false,
+    allowedHosts: true,
   }
 });

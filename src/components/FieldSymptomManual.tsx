@@ -666,7 +666,7 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-70 flex items-center justify-center p-2.5 sm:p-4 bg-black/85 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 bg-gradient-to-r from-slate-950 via-emerald-950/30 to-slate-950 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">

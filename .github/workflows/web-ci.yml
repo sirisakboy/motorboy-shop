@@ -1,0 +1,27 @@
+name: Web CI - Typecheck, Bill Tests & Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Typecheck / test / build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      # npm ci fails when package-lock.json drifts from package.json — catches broken deploys early
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:bill
+      - run: npm run build

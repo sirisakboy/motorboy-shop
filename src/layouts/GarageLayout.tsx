@@ -181,7 +181,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--ink)] font-sans">
+    <div className="flex h-dvh w-screen overflow-hidden bg-[var(--bg)] text-[var(--ink)] font-sans">
       {/* Mobile Drawer Overlay */}
       {isSidebarOpen && (
         <div
@@ -349,26 +349,27 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
       </aside>
 
       {/* Main Workspace (Middle Section) */}
-      <main className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden relative">
+      <main className="flex-1 flex flex-col min-w-0 h-dvh overflow-hidden relative">
         {/* Workspace Header (Height: 64px - Central v4.4 spec) */}
         <header className={`h-[64px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] backdrop-blur-xl shrink-0 z-20 transition-all ${
           isTurboMode
             ? 'bg-gradient-to-r from-[#0F1117] via-[#171226] to-[#0d1624] border-purple-500/30 shadow-[0_4px_24px_rgba(139,92,255,0.08)]'
             : 'bg-[var(--glass)]'
         }`}>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={onToggleSidebar}
-              className="lg:hidden p-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
+              aria-label="เปิดเมนู"
+              className="lg:hidden p-2 -ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <p className="font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase">
+                <p className="font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase whitespace-nowrap">
                   <span>RCMB ASSISTANT</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
+                  <span className="hidden sm:inline text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
                     MB-33-MASTER-001
                   </span>
                 </p>
@@ -378,8 +379,8 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                   </span>
                 )}
               </div>
-              <h2 className="font-bold text-white text-sm sm:text-base tracking-tight flex items-center gap-2">
-                <span className="font-kanit-display">Racing MotorBoy</span>
+              <h2 className="font-bold text-white text-sm sm:text-base tracking-tight flex items-center gap-2 whitespace-nowrap">
+                <span className="font-kanit-display truncate">Racing MotorBoy</span>
                 <span className="text-[11px] text-slate-400 font-normal hidden md:inline">
                   (ช่างบอย หนองตาไก้ AI)
                 </span>
@@ -393,7 +394,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </div>
 
           {/* Right Header Actions */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0">
             {/* Quick Voice Call */}
             <button
               onClick={onOpenVoiceCall}
@@ -409,9 +410,11 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
 
             {/* User Profile Capsule */}
             {currentUser ? (
-              <div
+              <button
+                type="button"
                 onClick={() => onOpenAuthModal?.('access')}
-                className="user-profile flex items-center gap-2.5 bg-[var(--surface)] border border-[var(--border)] px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
+                title="บัญชีและสิทธิ์เข้าถึง"
+                className="user-profile flex items-center gap-2 bg-[var(--surface)] border border-[var(--border)] px-2.5 sm:px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
               >
                 <div className="w-6 h-6 rounded-full overflow-hidden bg-slate-700 border border-amber-500/60 shrink-0">
                   {currentUser.picture ? (
@@ -427,10 +430,10 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                     </div>
                   )}
                 </div>
-                <span className="text-xs font-medium text-white max-w-[110px] truncate">
+                <span className="text-xs font-medium text-white max-w-[72px] sm:max-w-[110px] truncate">
                   {currentUser.name.split(' ')[0]}
                 </span>
-              </div>
+              </button>
             ) : (
               <button
                 onClick={() => onOpenAuthModal?.('login')}
@@ -484,7 +487,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               </span>
             )}
 
-            {activeJob?.status && (
+            {activeJob?.status && (activeJob.id || activeJob.bikeModel) && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                   activeJob.status === 'completed'
@@ -498,6 +501,8 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                   ? 'ซ่อมเสร็จ'
                   : activeJob.status === 'waiting_for_parts'
                   ? 'รออะไหล่'
+                  : activeJob.status === 'pending'
+                  ? 'รอตรวจเช็ค'
                   : 'กำลังซ่อม'}
               </span>
             )}
@@ -632,7 +637,9 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             </div>
             <div className="mt-2.5 pt-2 border-t border-white/[0.05] flex items-center justify-between text-[10px]">
               <span className="text-slate-400">ระบบ AI ซ่อมบำรุง</span>
-              <span className="text-emerald-400 font-mono">ONLINE ● 99.8%</span>
+              <span className={`font-mono ${isOnline ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {isOnline ? '● ONLINE' : '● OFFLINE'}
+              </span>
             </div>
           </div>
         </div>

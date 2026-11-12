@@ -473,7 +473,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
           <div className="flex items-center gap-2.5">
@@ -777,7 +777,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
         {/* ================= การ์ดหน้าแก้ไขข้อมูลอะไหล่ & บันทึกความรู้ช่าง ================= */}
         {editingPart && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-fadeIn">
-            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
               {/* Card Header */}
               <div className="p-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">

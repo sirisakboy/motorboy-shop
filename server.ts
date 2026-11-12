@@ -41,6 +41,11 @@ try {
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
+// อยู่หลัง reverse proxy (AI Studio / Cloud Run) — ต้องเชื่อ X-Forwarded-For 1 ชั้น
+// ไม่งั้น req.ip เป็น IP ของพร็อกซีทุกคำขอ แล้วทุกเครื่องจะแชร์โควต้า rate limit ก้อนเดียวกัน
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
 app.use(express.json({ limit: "25mb" }));
 
 // --- Rate Limiter (in-memory, per IP) ---
@@ -507,6 +512,7 @@ app.post("/api/chat", async (req, res) => {
     dialect = "auto",
     memories,
     storeContext,
+    screenContext,
   } = req.body;
 
   if (!message && (!images || images.length === 0) && (!audios || audios.length === 0)) {
@@ -540,7 +546,7 @@ app.post("/api/chat", async (req, res) => {
 
   // Inject persistent memories from owner's Google Drive database (sirisakkhacha@gmail.com)
   if (memories && typeof memories === "string" && memories.trim()) {
-    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
+    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
   }
 
   // Inject real-time private store database snapshot (active job, customers, inventory)
@@ -558,20 +564,43 @@ app.post("/api/chat", async (req, res) => {
     }
     if (Array.isArray(storeContext.customers) && storeContext.customers.length > 0) {
       storeInfo += `\n• ข้อมูลลูกค้าในร้าน (รวม ${storeContext.customersCount || storeContext.customers.length} คน): ` +
-        storeContext.customers.map((c: any) => `คุณ${c.name} (${c.bikeModel || '-'}, ทะเบียน: ${c.licensePlate || '-'}, เบอร์: ${c.phone || '-'})`).join('; ');
+        storeContext.customers.slice(0, 30).map((c: any) => `คุณ${c.name} (${c.bikeModel || '-'}, ทะเบียน: ${c.licensePlate || '-'}, เบอร์: ${c.phone || '-'})`).join('; ');
     }
     if (storeContext.inventoryStats) {
       const inv = storeContext.inventoryStats;
       storeInfo += `\n• สต็อกคลังอะไหล่ (มีทั้งหมด ${inv.totalItems || 0} รายการ):`;
       if (Array.isArray(inv.lowStock) && inv.lowStock.length > 0) {
-        storeInfo += `\n  - อะไหล่ใกล้หมดสต็อก/ต่ำกว่าเกณฑ์: ` + inv.lowStock.map((i: any) => `${i.name} (คงเหลือ ${i.stock} ชิ้น, เกณฑ์ ${i.minThreshold}, ราคาขาย ฿${i.sellPrice})`).join(', ');
+        storeInfo += `\n  - อะไหล่ใกล้หมดสต็อก/ต่ำกว่าเกณฑ์: ` + inv.lowStock.slice(0, 30).map((i: any) => `${i.name} (คงเหลือ ${i.stock} ชิ้น, เกณฑ์ ${i.minThreshold}, ราคาขาย ฿${i.sellPrice})`).join(', ');
       }
       if (Array.isArray(inv.topItems) && inv.topItems.length > 0) {
-        storeInfo += `\n  - ตัวอย่างอะไหล่พร้อมจำหน่ายในร้าน: ` + inv.topItems.map((i: any) => `${i.name} (สต็อก ${i.stock} ชิ้น @฿${i.sellPrice})`).join(', ');
+        storeInfo += `\n  - ตัวอย่างอะไหล่พร้อมจำหน่ายในร้าน: ` + inv.topItems.slice(0, 20).map((i: any) => `${i.name} (สต็อก ${i.stock} ชิ้น @฿${i.sellPrice})`).join(', ');
       }
     }
     systemInstruction += storeInfo;
   }
+
+  // --- มาสคอต AI อิสระ: รู้ว่าช่างกำลังเปิดหน้าไหนอยู่ แล้วโฟกัสเรื่องนั้น (แต่ไม่ล็อกหัวข้อ) ---
+  if (screenContext && typeof screenContext === "object") {
+    const clip = (v: unknown, n: number) => (typeof v === "string" ? sanitizeInput(v).slice(0, n) : "");
+    const title = clip(screenContext.title, 80);
+    const focus = clip(screenContext.focus, 400);
+    const facts = Array.isArray(screenContext.facts)
+      ? screenContext.facts.map((f: unknown) => clip(f, 240)).filter(Boolean).slice(0, 12)
+      : [];
+    if (title) {
+      systemInstruction += `\n\n[บริบทหน้าจอปัจจุบัน — คุณเป็นมาสคอตผู้ช่วยลอยตัวที่ตามช่างไปทุกหน้า]:\n• ตอนนี้ช่างกำลังเปิดหน้า: "${title}"` +
+        (focus ? `\n• เรื่องที่ควรโฟกัสในหน้านี้: ${focus}` : "") +
+        (facts.length ? `\n• ข้อมูลสดของหน้านี้:\n${facts.map((f: string) => `  - ${f}`).join("\n")}` : "") +
+        `\n(แนวทาง: ถ้าคำถามกำกวมหรือสั้น ให้ตีความตามบริบทหน้านี้ก่อนและใช้ข้อมูลสดข้างบนตอบให้ตรงจุด กระชับ ลงมือทำได้ทันที ` +
+        `แต่คุณเป็นอิสระเต็มที่ — ถ้าช่างถามเรื่องอื่นนอกหน้านี้ ให้ตอบเรื่องนั้นเต็มที่ ห้ามบังคับดึงกลับมาที่หน้านี้ และห้ามปฏิเสธว่าอยู่คนละหน้า)`;
+    }
+  }
+
+  // ทางลัดคำถามถัดไปแบบไม่ตายตัว — ให้ AI คิดเองทุกครั้งจากบทสนทนา + หน้าจอ + ข้อมูลร้าน
+  systemInstruction += `\n\n[ทางลัดคำถามถัดไป (บังคับรูปแบบ)]: ปิดท้ายคำตอบทุกครั้งด้วยแท็กซ่อนบรรทัดสุดท้าย 1 บรรทัดในรูปแบบ ` +
+    `<!--SUGGESTIONS:["...","...","..."]--> เป็น JSON array ของข้อความ 3 ข้อ ที่ช่างน่าจะอยากถามหรือสั่งต่อจากคำตอบนี้จริงๆ ` +
+    `(เขียนในมุมของช่างเป็นคนพูด, ภาษาเดียวกับช่าง, ข้อละไม่เกิน 32 ตัวอักษร, เจาะจงกับรุ่นรถ/อะไหล่/ลูกค้า/หน้าจอที่กำลังคุย, ห้ามซ้ำกับที่เพิ่งถาม, ห้ามใช้ชุดคำถามสำเร็จรูปเดิมๆ) ` +
+    `ห้ามพูดถึงแท็กนี้ในเนื้อคำตอบ`;
 
   if (dialect === "isan") {
     systemInstruction += `\n\n[ข้อกำหนดภาษา (บังคับ)]: ขณะนี้ลูกพี่เปิดโหมด "ภาษาอีสาน (ช่างบอย หนองตาไก้)" ให้ตอบกลับเป็นภาษาอีสานแท้ๆ ที่เป็นกันเอง อบอุ่น ซื่อสัตย์ และชัดเจนเสมอ เช่น "สวัสดีเด้อครับลูกพี่", "รถเป็นหยังมาน้อ เดี๋ยวข้อยเบิ่งให้", "บ่ต้องห่วง จัดการให้งามๆ เลย"`;
@@ -596,7 +625,7 @@ app.post("/api/chat", async (req, res) => {
   const buildPublicHistory = () => Array.isArray(history)
     ? history.slice(-6).map((h: any) => ({
         role: h.role === "assistant" ? "assistant" : "user",
-        content: typeof h.content === "string" ? h.content : "",
+        content: typeof h?.content === "string" ? h.content.slice(0, 4000) : "",
       }))
     : [];
   const hasPublicMedia =
@@ -792,6 +821,8 @@ async function streamGeminiWithFallback(
     .filter(Boolean);
 
   let lastError: any = null;
+  // เคยส่งข้อความบางส่วนให้ลูกค้าแล้วหรือยัง — ถ้าส่งแล้วห้าม retry/สลับโมเดล (คำตอบจะซ้ำซ้อน)
+  let streamedAnyChunk = false;
 
   for (let i = 0; i < modelsToTry.length; i++) {
     const model = modelsToTry[i];
@@ -806,7 +837,6 @@ async function streamGeminiWithFallback(
           config: { systemInstruction: systemInstruction }
         });
 
-        let streamedAnyChunk = false;
         for await (const chunk of responseStream) {
           if (chunk.text) {
             onTextChunk(chunk.text);
@@ -820,6 +850,11 @@ async function streamGeminiWithFallback(
         }
       } catch (err: any) {
         lastError = err;
+        if (streamedAnyChunk) {
+          // สตรีมขาดกลางทาง: ส่งเท่าที่ได้ ดีกว่าเริ่มใหม่แล้วข้อความซ้ำในแชท
+          console.warn(`[Gemini] Stream from ${model} interrupted after partial output:`, err?.message || err);
+          return true;
+        }
         const errMsg = err?.message || String(err);
         const isTransient = errMsg.includes("503") ||
           errMsg.includes("high demand") ||
@@ -849,20 +884,27 @@ async function streamGeminiWithFallback(
 
   // 2. ROUTE TO GEMINI API (Cloud Multimodal with Auto-Failover)
   try {
+    if (!GEMINI_API_KEY) {
+      // ไม่มีคีย์ — ไม่ต้องเสียเวลายิง Gemini ให้ล้มก่อน ข้ามไป AI สำรองทันที
+      throw new Error('GEMINI_API_KEY not set');
+    }
     countQuota('chat');
     const contents: any[] = [];
 
     // Append previous dialogue context if available
     if (Array.isArray(history) && history.length > 0) {
       const recentHistory = history.slice(-4);
-      const historyContext = recentHistory.map(h => `${h.role === 'user' ? 'ช่าง' : 'Racing MotorBoy (RCMB)'}: ${h.content}`).join('\n');
+      const historyContext = recentHistory
+        .map((h: any) => `${h?.role === 'user' ? 'ช่าง' : 'Racing MotorBoy (RCMB)'}: ${typeof h?.content === 'string' ? h.content.slice(0, 4000) : ''}`)
+        .join('\n');
       contents.push(`[บทสนทนาก่อนหน้า]:\n${historyContext}\n\n[ข้อความใหม่]:\n${finalMessage}`);
     } else {
       contents.push(finalMessage);
     }
 
     if (images && Array.isArray(images)) {
-      for (const img of images) {
+      for (const img of images.slice(0, 4)) {
+        if (typeof img !== 'string') continue;
         const match = img.match(/^data:(.+);base64,(.+)$/);
         if (match) {
           contents.push({
@@ -876,7 +918,8 @@ async function streamGeminiWithFallback(
     }
 
     if (audios && Array.isArray(audios)) {
-      for (const aud of audios) {
+      for (const aud of audios.slice(0, 2)) {
+        if (typeof aud !== 'string') continue;
         const match = aud.match(/^data:(.+);base64,(.+)$/);
         if (match) {
           contents.push({
@@ -1352,8 +1395,6 @@ interface CloudSyncStore {
   partEdits: Record<string, any>;
   symptomCases: any[];
   bikeModels: any[];
-  pendingItems: any[];
-  customers: any[];
 }
 
 const cloudSyncStore: CloudSyncStore = {
@@ -1363,8 +1404,6 @@ const cloudSyncStore: CloudSyncStore = {
   partEdits: {},
   symptomCases: [],
   bikeModels: [],
-  pendingItems: [],
-  customers: [],
 };
 
 app.post("/api/cloud-sync/push", async (req, res) => {
@@ -1404,7 +1443,10 @@ app.post("/api/cloud-sync/push", async (req, res) => {
           map.set(incoming.id, { ...existing, ...incoming, updatedAt: incoming.updatedAt || now });
         }
       }
-      cloudSyncStore.symptomCases = Array.from(map.values());
+      // กันหน่วยความจำบวม (เคสมีรูป base64) — เก็บ 300 เคสล่าสุด
+      cloudSyncStore.symptomCases = Array.from(map.values())
+        .sort((x: any, y: any) => String(y?.updatedAt || '').localeCompare(String(x?.updatedAt || '')))
+        .slice(0, 300);
     }
 
     // 3. Merge auto-discovered bikeModels
@@ -1420,31 +1462,12 @@ app.post("/api/cloud-sync/push", async (req, res) => {
           map.set(key, { ...incoming, updatedAt: incoming.updatedAt || now });
         }
       }
-      cloudSyncStore.bikeModels = Array.from(map.values());
+      cloudSyncStore.bikeModels = Array.from(map.values()).slice(0, 2000);
     }
 
-    // 4. Merge pendingItems & customers if provided
-    if (Array.isArray(body.pendingItems)) {
-      const map = new Map<string, any>();
-      for (const p of cloudSyncStore.pendingItems) {
-        if (p?.id) map.set(p.id, p);
-      }
-      for (const incoming of body.pendingItems) {
-        if (incoming?.id) map.set(incoming.id, incoming);
-      }
-      cloudSyncStore.pendingItems = Array.from(map.values());
-    }
-
-    if (Array.isArray(body.customers)) {
-      const map = new Map<string, any>();
-      for (const c of cloudSyncStore.customers) {
-        if (c?.id) map.set(c.id, c);
-      }
-      for (const incoming of body.customers) {
-        if (incoming?.id) map.set(incoming.id, incoming);
-      }
-      cloudSyncStore.customers = Array.from(map.values());
-    }
+    // 4. pendingItems / customers: จงใจ "ไม่เก็บ" บนเซิร์ฟเวอร์
+    // endpoint นี้ยังไม่มีการยืนยันตัวตน — ถ้าเก็บไว้ ใครก็ดึงชื่อ/เบอร์โทรลูกค้าผ่าน /pull ได้
+    // (ฝั่งแอปไม่เคยอ่านสองก้อนนี้กลับมาใช้อยู่แล้ว ข้อมูลลูกค้าอยู่ในเครื่องร้านเท่านั้น)
 
     cloudSyncStore.revision = Math.max(cloudSyncStore.revision + 1, Number(body.revision) || 1);
     cloudSyncStore.syncHash = String(body.syncHash || '');
@@ -1506,8 +1529,9 @@ app.get("/api/cloud-sync/pull", async (_req, res) => {
       partEdits: cloudSyncStore.partEdits,
       symptomCases: cloudSyncStore.symptomCases,
       bikeModels: cloudSyncStore.bikeModels,
-      pendingItems: cloudSyncStore.pendingItems,
-      customers: cloudSyncStore.customers,
+      // คงคีย์ไว้ให้ client รุ่นเก่าไม่พัง แต่ไม่ส่งข้อมูลลูกค้าออกจาก endpoint ที่ไม่มี auth
+      pendingItems: [],
+      customers: [],
     });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err?.message || 'Pull failed' });
@@ -1545,6 +1569,8 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        // dev/preview เท่านั้น: อนุญาตโฮสต์พร็อกซี (AI Studio / sandbox preview) ไม่งั้น Vite ตอบ 403
+        allowedHosts: true,
       },
       appType: "spa",
     });

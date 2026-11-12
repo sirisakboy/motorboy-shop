@@ -93,7 +93,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div id="settings-modal" className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs animate-fadeIn">
-      <div className="bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-2xl)] w-full max-w-lg flex flex-col max-h-[90vh] shadow-2xl text-[var(--color-text-primary)] overflow-hidden glass accent-glow">
+      <div className="bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-2xl)] w-full max-w-lg flex flex-col max-h-[90dvh] shadow-2xl text-[var(--color-text-primary)] overflow-hidden glass accent-glow">
         
         {/* Header */}
         <div className="bg-[var(--color-surface)]/50 p-5 border-b border-[var(--color-border)] flex items-center justify-between shrink-0 glass">
