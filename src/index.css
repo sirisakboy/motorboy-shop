@@ -319,3 +319,15 @@ code,
 @keyframes mascot-bounce { 0%, 100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(-3px); opacity: 1; } }
 @keyframes mascot-pop { from { opacity: 0; transform: scale(0.85) translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes mascot-rise { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: none; } }
+/* ปุ่มฟังเสียงในหน้าต่างมาสคอต — เล็กและไม่แย่งสายตาจากคำตอบ */
+.mascot-chat .pill-btn {
+  margin-top: 0;
+  padding: 0.3rem 0.7rem;
+  min-height: 0;
+  font-size: 0.7rem;
+  background: rgba(255, 255, 255, 0.05);
+  color: #fbbf24;
+  box-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.mascot-chat .pill-btn:hover { background: rgba(245, 158, 11, 0.15); transform: none; }

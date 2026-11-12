@@ -449,6 +449,11 @@ export function buildSuggestions(
       add(!m && 'รับรถเข้าใหม่ ช่วยเปิดเคสให้หน่อย', 3);
       add(d.recentCustomer?.name && `${shortName(d.recentCustomer.name)} ควรนัดกลับมาเมื่อไหร่`, 2);
       add('รถสตาร์ทติดยากตอนเช้า เกิดจากอะไร', 1);
+      add(d.cust.length === 0 && 'เริ่มเก็บฐานลูกค้ายังไงดี', 2);
+      add(d.todayInvoices.length === 0 && hour >= 12 && 'วันนี้ยังไม่มีบิล ทำโปรอะไรดึงลูกค้าดี', 2);
+      add(d.inStock.length === 0 && d.inv.length > 0 && 'ช่วยวางแผนรับของเข้าคลังรอบแรก', 2);
+      add('ตั้งราคาค่าแรงมาตรฐานของร้านยังไง', 1);
+      add('เครื่องสะดุดตอนเร่ง ไล่เช็คอะไรก่อน', 1);
     }
   }
 
@@ -460,16 +465,20 @@ export function buildSuggestions(
   const seed = opts.seed ?? 0;
   const max = opts.max ?? 4;
 
-  // เรียงตามน้ำหนัก แล้วหมุนเวียนภายในกลุ่มน้ำหนักใกล้กันด้วย seed → กดรีเฟรชได้ชุดใหม่
-  const ranked = seededShuffle(c, seed).sort((a, b) => Math.round(b.weight) - Math.round(a.weight));
-  const offset = ranked.length > max ? (seed * 2) % (ranked.length - max + 1) : 0;
-  const rotated = seed === 0 ? ranked : [...ranked.slice(offset), ...ranked.slice(0, offset)];
-
-  const out: string[] = [];
-  for (const cand of rotated) {
-    if (cand.text === last || out.includes(cand.text)) continue;
-    out.push(cand.text);
-    if (out.length >= max) break;
-  }
+  // ข้อที่ตรงสถานการณ์ที่สุด 2 ข้อแรกอยู่เสมอ ที่เหลือหมุนเวียนตาม seed → กดรีเฟรชได้ชุดใหม่
+  const seen = new Set<string>();
+  const ranked = seededShuffle(c, seed)
+    .sort((x, y) => y.weight - x.weight)
+    .filter((cand) => {
+      if (cand.text === last || seen.has(cand.text)) return false;
+      seen.add(cand.text);
+      return true;
+    });
+  const pinned = ranked.slice(0, Math.min(2, max));
+  const pool = ranked.slice(pinned.length);
+  const need = Math.max(0, max - pinned.length);
+  const start = pool.length > need ? (seed * need) % pool.length : 0;
+  const rest = pool.length > need ? Array.from({ length: need }, (_, i) => pool[(start + i) % pool.length]) : pool;
+  const out = [...pinned, ...rest].map((cand) => cand.text);
   return out;
 }

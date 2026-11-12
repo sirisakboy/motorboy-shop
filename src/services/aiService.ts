@@ -26,7 +26,7 @@ export function stripHiddenTags(text: string, streaming = false): string {
   let out = (text || '').replace(/<!--(?:SUGGESTIONS|RECOMMENDED_PARTS|LEARN_MEMORY):[\s\S]*?-->/g, '');
   if (streaming) {
     // แท็กที่ยังมาไม่ครบ (ค้างท้ายข้อความ) — ซ่อนไว้ก่อนจนกว่าจะปิด -->
-    out = out.replace(/<!--[\s\S]*$/, '').replace(/<(?:!-?)?$/, '');
+    out = out.replace(/<!--(?![\s\S]*-->)[\s\S]*$/, '').replace(/<(?:!-?)?$/, '');
   }
   return out;
 }
