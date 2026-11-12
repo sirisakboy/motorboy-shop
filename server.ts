@@ -1569,6 +1569,8 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        // ปิด WebSocket ของ Vite (ไม่ใช้ HMR) — ไม่งั้นจะเปิดพอร์ต 24678 แยก ทำให้พรีวิวชี้ผิดพอร์ต
+        ws: false,
         // dev/preview เท่านั้น: อนุญาตโฮสต์พร็อกซี (AI Studio / sandbox preview) ไม่งั้น Vite ตอบ 403
         allowedHosts: true,
       },
