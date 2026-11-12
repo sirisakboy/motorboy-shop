@@ -1,3 +1,5 @@
+import { useThemeMode } from '../lib/themeMode';
+import { TurboHero } from './turbo/TurboHero';
 import React, { useState } from 'react';
 import {
   Package,
@@ -62,10 +64,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const totalStockValue = inventoryItems.reduce((acc, item) => acc + item.stock * item.sellPrice, 0);
 
   const [showFullMenu, setShowFullMenu] = useState(false);
+  const isTurbo = useThemeMode() === 'turbo';
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-6xl mx-auto w-full">
-      {/* Top Banner */}
+    <div className="turbo-stagger p-4 sm:p-6 space-y-6 max-w-6xl mx-auto w-full">
+      {/* Hero Zone: โหมดซิ่งใช้ Party Hero / โหมด Calm ใช้แบนเนอร์เดิม */}
+      {isTurbo ? (
+        <TurboHero />
+      ) : (
       <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950/40 border border-slate-800 rounded-2xl p-5 sm:p-6 relative overflow-hidden shadow-xl">
         <div className="relative z-10 space-y-2">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold border border-amber-500/30">
@@ -75,14 +81,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <h2 className="text-xl sm:text-2xl font-bold text-white">ยินดีต้อนรับสู่ศูนย์ซ่อมฯ</h2>
         </div>
       </div>
+      )}
 
       {/* Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="turbo-lift bg-slate-900 border border-slate-800 rounded-xl p-4">
           <div className="text-slate-400 text-xs font-medium mb-1">รายการอะไหล่</div>
           <div className="text-xl font-bold text-white">{inventoryItems.length}</div>
         </div>
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div className="turbo-lift bg-slate-900 border border-slate-800 rounded-xl p-4">
           <div className="text-slate-400 text-xs font-medium mb-1">อะไหล่ใกล้หมด</div>
           <div className={`text-xl font-bold ${lowStockItems.length > 0 ? 'text-amber-400' : 'text-slate-100'}`}>
             {lowStockItems.length}

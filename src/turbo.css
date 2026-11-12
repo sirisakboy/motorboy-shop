@@ -1,0 +1,274 @@
+/* =====================================================================
+   MotorBoy Turbo System v1.0 — โหมดซิ่ง (Full Send, Safe Return)
+   โครงเดิม 100% เปลี่ยนแค่ผิว +30% · ใช้เมื่อ <html data-theme="turbo">
+   - สี 70/20/10: พื้นกลางคืน 70 · หลัก (ม่วง) 20 · ป๊อป (ชมพู/ไลม์) 10
+   - 3 โซน: Hero บนสุดสีจัดเต็ม · Content สะอาด · Control สงบ (ลาเวนเดอร์)
+   - 1 หน้าไม่เกิน 3 สีแอ็กเซนต์: ม่วง · ชมพู · ไลม์
+   - สัญญาณ: สำเร็จ/เงินขึ้น Mint · เตือน/ผิดพลาด Peach · ไม่ใช้แดงล้วน
+   ===================================================================== */
+:root {
+  --mb-turbo-bg-top: #0a0a12;
+  --mb-turbo-bg-bottom: #14101f;
+  --mb-turbo-surface: #1c1f2e;
+  --mb-turbo-text: #eceaf4;
+  --mb-turbo-text-muted: #a7a4b8;
+  --mb-turbo-violet: #8b5cff;
+  --mb-turbo-violet-soft: #b79cff;
+  --mb-turbo-pink: #ff4d8d;
+  --mb-turbo-lime: #c6ff4a;
+  --mb-turbo-orange: #ff6b2c;
+  --mb-turbo-cyan: #00e5ff;
+  --mb-turbo-mint: #7ee0b5;
+  --mb-turbo-peach: #f4a6a6;
+  --mb-turbo-amber: #ffb86b;
+  --mb-turbo-sky: #4cc9f0;
+  --mb-turbo-ease: cubic-bezier(0.34, 1.4, 0.4, 1);
+  --mb-turbo-t-quick: 150ms;
+  --mb-turbo-t-base: 260ms;
+  --mb-turbo-t-slow: 500ms;
+  --mb-turbo-t-celebration: 1500ms;
+  --mb-turbo-radius-card: 20px;
+  --mb-turbo-radius-button: 14px;
+  --mb-turbo-radius-chip: 999px;
+  --mb-turbo-shadow-card: 0 8px 30px rgba(0, 0, 0, 0.25);
+  --mb-turbo-glow: 0 0 32px rgba(139, 92, 255, 0.32);
+  --mb-turbo-grad: linear-gradient(135deg, #8b5cff, #ff4d8d 55%, #00e5ff);
+  --mb-turbo-grad-hero: linear-gradient(160deg, rgba(139, 92, 255, 0.3), rgba(255, 77, 141, 0.12) 60%, transparent);
+}
+
+/* ---------- ผิวทั้งแอป: สลับพาเลตต์ของ Tailwind เฉพาะโหมดซิ่ง ---------- */
+html[data-theme='turbo'] {
+  /* ตัวแปรธีมที่แอปใช้อยู่ */
+  --bg: var(--mb-turbo-bg-top);
+  --color-bg: var(--mb-turbo-bg-top);
+  --ink: var(--mb-turbo-text);
+  --accent: var(--mb-turbo-violet);
+  --accent-glow: rgba(139, 92, 255, 0.32);
+  --glass: rgba(12, 11, 20, 0.86);
+  --border: rgba(255, 255, 255, 0.07);
+  --color-border: rgba(255, 255, 255, 0.07);
+  --color-accent: var(--mb-turbo-violet);
+  --color-accent-hover: #7443f0;
+  --color-success: var(--mb-turbo-mint);
+  --color-warning: var(--mb-turbo-amber);
+  --color-danger: var(--mb-turbo-peach);
+  --color-info: var(--mb-turbo-sky);
+  --mb-brand-red: var(--mb-turbo-violet);
+
+  /* สีหลักของแอป (เดิมอำพัน) → Electric Violet */
+  --color-amber-50: #f3eeff;
+  --color-amber-100: #e7deff;
+  --color-amber-200: #d6c7ff;
+  --color-amber-300: #b79cff;
+  --color-amber-400: #a583ff;
+  --color-amber-500: #8b5cff;
+  --color-amber-600: #7443f0;
+  --color-amber-700: #5b2fd0;
+  --color-amber-800: #44239c;
+  --color-amber-900: #2a1763;
+  --color-amber-950: #1b1238;
+  --color-purple-300: #b79cff;
+  --color-purple-400: #a583ff;
+  --color-purple-500: #8b5cff;
+  --color-purple-600: #7443f0;
+  --color-pink-300: #ff9cc0;
+  --color-pink-400: #ff77a8;
+  --color-pink-500: #ff4d8d;
+  --color-pink-600: #e63a7a;
+
+  /* เตือน/ผิดพลาด → Peach (ห้ามแดงล้วน) */
+  --color-red-200: #fad4d4;
+  --color-red-300: #f7bdbd;
+  --color-red-400: #f4a6a6;
+  --color-red-500: #ec8a93;
+  --color-red-600: #dc6f7e;
+  --color-red-700: #b8546a;
+  --color-red-900: #3a1a22;
+  --color-red-950: #2a1418;
+  --color-rose-200: #fad4d4;
+  --color-rose-300: #f7bdbd;
+  --color-rose-400: #f4a6a6;
+  --color-rose-500: #ec8a93;
+  --color-rose-600: #dc6f7e;
+  --color-rose-700: #b8546a;
+  --color-rose-900: #3a1a22;
+  --color-rose-950: #2a1418;
+
+  /* สำเร็จ/เงินขึ้น → Mint */
+  --color-emerald-300: #a8ebd0;
+  --color-emerald-400: #7ee0b5;
+  --color-emerald-500: #5fd3a2;
+  --color-emerald-600: #3fb886;
+  --color-emerald-900: #123528;
+  --color-emerald-950: #0e2a20;
+  --color-green-300: #a8ebd0;
+  --color-green-400: #7ee0b5;
+  --color-green-500: #5fd3a2;
+  --color-green-600: #3fb886;
+
+  /* ข้อมูล/ลิงก์ → Sky */
+  --color-cyan-300: #8adcf5;
+  --color-cyan-400: #4cc9f0;
+  --color-cyan-500: #2bb5e0;
+
+  /* พื้นการ์ด → Deep Violet */
+  --color-slate-950: #0a0a12;
+  --color-slate-900: #14101f;
+  --color-slate-800: #231c36;
+}
+
+html[data-theme='turbo'] body {
+  background-color: var(--mb-turbo-bg-top);
+  background-image: linear-gradient(180deg, var(--mb-turbo-bg-top), var(--mb-turbo-bg-bottom));
+  background-attachment: fixed;
+}
+
+/* ปุ่มหลักเดิม (แดง) → ม่วงของ Turbo */
+html[data-theme='turbo'] .pill-btn {
+  background: var(--mb-turbo-violet);
+  box-shadow: 0 4px 14px rgba(139, 92, 255, 0.35);
+  border-radius: var(--mb-turbo-radius-button);
+}
+html[data-theme='turbo'] .pill-btn:hover { box-shadow: 0 6px 18px rgba(139, 92, 255, 0.5); }
+html[data-theme='turbo'] .pill-btn-turbo { border-radius: var(--mb-turbo-radius-button); }
+
+/* มาสคอตใช้สีผู้ช่วยตามธีม (ลาเวนเดอร์) — ไม่เพิ่มสีแอ็กเซนต์ที่ 4 */
+html[data-theme='turbo'] .mascot-root { --m-normal: var(--mb-turbo-violet-soft); }
+
+/* ---------- ตัวอักษร: ใหญ่ขึ้นแค่หัวข้อ เนื้อหาเท่าเดิม ---------- */
+.turbo-display {
+  font-family: 'Kanit', 'Inter', 'Noto Sans Thai', system-ui, sans-serif;
+  font-weight: 900;
+  font-size: 30px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+@media (min-width: 700px) {
+  .turbo-display { font-size: 44px; }
+}
+html[data-theme='turbo'] .tabular-nums,
+html[data-theme='turbo'] .stat-value { font-variant-numeric: tabular-nums; }
+
+/* ---------- Hero Zone ---------- */
+.turbo-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--mb-turbo-radius-card);
+  padding: 16px;
+  background: var(--mb-turbo-grad-hero), var(--mb-turbo-bg-bottom);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: var(--mb-turbo-shadow-card), var(--mb-turbo-glow);
+}
+@media (min-width: 700px) {
+  .turbo-hero { padding: 24px; }
+}
+.turbo-hero::before {
+  /* เส้นไล่เฉดม่วง→ชมพู→ฟ้า แบบเดียวกับใต้ Wordmark */
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--mb-turbo-grad);
+}
+
+/* Control Zone: ทางออกต้องสงบ เห็นชัด ไม่ใช่นีออน */
+.turbo-exit {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--mb-turbo-radius-chip);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mb-turbo-violet-soft);
+  background: rgba(183, 156, 255, 0.08);
+  border: 1px solid rgba(183, 156, 255, 0.4);
+  cursor: pointer;
+  transition: background var(--mb-turbo-t-quick) ease, color var(--mb-turbo-t-quick) ease;
+}
+.turbo-exit:hover { background: rgba(183, 156, 255, 0.16); color: #fff; }
+
+/* Wordmark: ตัวหนังสือเดิมสีขาว + ไล่เฉดใต้ตัวหนังสือ */
+.turbo-wordmark {
+  position: relative;
+  display: inline-block;
+  padding-bottom: 4px;
+}
+.turbo-wordmark::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--mb-turbo-violet), var(--mb-turbo-pink));
+}
+
+/* ---------- โมชัน: เร็ว เด้ง 1 ทีแล้วหยุด ต่อคิว ไม่มาพร้อมกัน ---------- */
+html[data-theme='turbo'] .turbo-stagger > * {
+  animation: turbo-bounce-in var(--mb-turbo-t-slow) var(--mb-turbo-ease) both;
+}
+html[data-theme='turbo'] .turbo-stagger > *:nth-child(2) { animation-delay: 50ms; }
+html[data-theme='turbo'] .turbo-stagger > *:nth-child(3) { animation-delay: 100ms; }
+html[data-theme='turbo'] .turbo-stagger > *:nth-child(4) { animation-delay: 150ms; }
+html[data-theme='turbo'] .turbo-stagger > *:nth-child(n + 5) { animation-delay: 200ms; }
+
+html[data-theme='turbo'] .turbo-lift {
+  transition: transform var(--mb-turbo-t-base) var(--mb-turbo-ease), box-shadow var(--mb-turbo-t-base) ease;
+}
+@media (hover: hover) {
+  html[data-theme='turbo'] .turbo-lift:hover {
+    transform: translateY(-5px);
+    box-shadow: var(--mb-turbo-shadow-card), var(--mb-turbo-glow);
+  }
+}
+
+/* กดปุ่ม: ย่อ 0.94 แล้วเด้งกลับ 180ms (ยกเว้นตัวมาสคอตที่ต้องลากได้) */
+html[data-theme='turbo'] button:not(.mascot-character) {
+  transition-timing-function: var(--mb-turbo-ease);
+}
+html[data-theme='turbo'] button:not(.mascot-character):not(:disabled):active {
+  transform: scale(0.94);
+  transition: transform 180ms var(--mb-turbo-ease);
+}
+
+/* Celebration Burst — 1.5 วิ ครั้งเดียว */
+.turbo-confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  overflow: hidden;
+}
+.turbo-confetti span {
+  position: absolute;
+  top: -16px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: turbo-confetti var(--mb-turbo-t-celebration) cubic-bezier(0.2, 0.6, 0.4, 1) both;
+}
+
+@keyframes turbo-bounce-in {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes turbo-confetti {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0); }
+  10% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--drift, 0), 62vh) rotate(var(--spin, 360deg)); }
+}
+
+/* reduce motion: เหลือแค่เฟด 120ms */
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme='turbo'] .turbo-stagger > * {
+    animation: turbo-fade 120ms ease both !important;
+    animation-delay: 0ms !important;
+  }
+  html[data-theme='turbo'] .turbo-lift:hover,
+  html[data-theme='turbo'] button:active { transform: none !important; }
+  .turbo-confetti { display: none; }
+}
+@keyframes turbo-fade { from { opacity: 0; } to { opacity: 1; } }
