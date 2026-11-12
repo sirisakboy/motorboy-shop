@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Loader2, MessageCircle, Sparkles, Volume2 } from 'lucide-react';
 import { MascotBubble } from './MascotBubble';
-import type { MascotOverlayProps } from './mascot.types';
+import type { MascotOverlayProps, MascotPose } from './mascot.types';
 import './mascot.css';
 
 interface Pos {
@@ -46,6 +46,8 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const {
     state,
     characterSrc,
+    poses,
+    pose: poseOverride,
     hasUnread,
     onToggleBubble,
     onMinimize,
@@ -59,7 +61,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const [pos, setPos] = useState<Pos>(() => loadPos(storageKey, window.innerWidth));
   const [dragging, setDragging] = useState(false);
-  const [ratio, setRatio] = useState(0.363);
+  const [ratio, setRatio] = useState(0.392);
   const [focusPill, setFocusPill] = useState<string | null>(null);
   const dragRef = useRef<{ sx: number; sy: number; right: number; bottom: number; moved: boolean } | null>(null);
 
@@ -242,10 +244,17 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   ) : accent !== 'normal' ? (
     '!'
   ) : hasUnread ? (
-    '💬'
+    <MessageCircle className="w-2.5 h-2.5" />
   ) : isSpeaking ? (
-    '🔊'
+    <Volume2 className="w-2.5 h-2.5" />
   ) : null;
+
+  // ท่าทางตามสถานะ (แสดงผลล้วน) — ภาพทุกท่าซ้อนกันแล้ว crossfade จึงไม่กระพริบตอนสลับ
+  const pose: MascotPose =
+    poseOverride ??
+    (isBusy ? 'think' : accent === 'critical' ? 'alert' : accent === 'warning' ? 'tired' : state === 'talking' ? 'explain' : hasUnread ? 'happy' : 'idle');
+  const poseEntries = poses ? (Object.entries(poses) as Array<[MascotPose, string]>).filter(([, src]) => !!src) : [];
+  const activePose: MascotPose | null = poseEntries.some(([k]) => k === pose) ? pose : null;
 
   const pillOnLeft = charLeft + charW / 2 > vp.w / 2;
 
@@ -296,15 +305,33 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
           className={`mascot-character pointer-events-auto relative block bg-transparent ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{ height: charH, width: charW }}
         >
-          <img
-            src={characterSrc}
-            alt=""
-            draggable={false}
-            onLoad={(e) => {
-              const im = e.currentTarget;
-              if (im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
-            }}
-          />
+          {activePose === null ? (
+            <img
+              src={characterSrc}
+              alt=""
+              draggable={false}
+              onLoad={(e) => {
+                const im = e.currentTarget;
+                if (im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
+              }}
+            />
+          ) : (
+            poseEntries.map(([k, src]) => (
+              <img
+                key={k}
+                src={src}
+                alt=""
+                draggable={false}
+                data-pose={k}
+                className="mascot-pose"
+                style={{ opacity: k === activePose ? 1 : 0 }}
+                onLoad={(e) => {
+                  const im = e.currentTarget;
+                  if (k === activePose && im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
+                }}
+              />
+            ))
+          )}
           {dot && (
             <span
               aria-hidden

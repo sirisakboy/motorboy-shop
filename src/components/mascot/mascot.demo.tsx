@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { MascotOverlay } from './MascotOverlay';
-import type { MascotAccent, MascotVisualState } from './mascot.types';
-import { RCMB_MASCOT_CHARACTER } from '../../assets/logo';
+import type { MascotAccent, MascotPose, MascotVisualState } from './mascot.types';
+import { RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from '../../assets/logo';
 
 /**
  * หน้า demo ของมาสคอต — เปิดด้วย /?mascot-demo
@@ -25,6 +25,7 @@ const MascotDemo: React.FC = () => {
   const [input, setInput] = useState('');
   const [muted, setMuted] = useState(false);
   const [seed, setSeed] = useState(0);
+  const [pose, setPose] = useState<MascotPose | 'auto'>('auto');
   const [log, setLog] = useState<string[]>([]);
   const say = (t: string) => setLog((l) => [t, ...l].slice(0, 6));
 
@@ -62,6 +63,23 @@ const MascotDemo: React.FC = () => {
           </button>
         ))}
       </div>
+      <h2 className="font-kanit-display text-base mt-6">ท่าทาง</h2>
+      <p className="text-xs text-[#A7A4B8] mt-0.5">auto = เลือกจากสถานะ (คิด → think, ผิดพลาด → alert, ออฟไลน์ → tired, คุย → explain, มีคำตอบใหม่ → happy)</p>
+      <div className="mt-2 flex flex-wrap gap-2 max-w-xl">
+        {(['auto', 'idle', 'explain', 'think', 'alert', 'tired', 'happy'] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setPose(k)}
+            aria-pressed={pose === k}
+            className={`px-3 py-1.5 rounded-full border font-mono text-xs transition cursor-pointer ${
+              pose === k ? 'border-amber-400/70 bg-amber-400/10' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
+            }`}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
       <div className="mt-5 max-w-xl rounded-[14px] border border-white/10 bg-[#141725] p-3 font-mono text-xs text-[#A7A4B8] min-h-24">
         <div className="text-[#8B88A0] mb-1">event log</div>
         {log.length === 0 ? '— กดปุ่มในกล่องข้อความเพื่อดู event —' : log.map((l, i) => <div key={i}>{l}</div>)}
@@ -71,6 +89,8 @@ const MascotDemo: React.FC = () => {
         storageKey="motorboy:mascot_pos_demo"
         state={state}
         characterSrc={RCMB_MASCOT_CHARACTER}
+        poses={RCMB_MASCOT_POSES}
+        pose={pose === 'auto' ? undefined : pose}
         name="RCMB"
         focusTitle="คลังอะไหล่"
         accent={accent}

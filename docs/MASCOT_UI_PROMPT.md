@@ -112,9 +112,29 @@ Background: perfectly flat solid chroma green (#00FF00), no gradient, no floor, 
 no props, no extra text, no watermark. Nothing green on the character.
 ```
 
-ลบพื้นเขียวออกแล้วบันทึกเป็น WebP โปร่งใสสูง ~520px (ไฟล์จริง: `src/assets/images/rcmb_mascot_character.webp`, ~25 kB)
+ลบพื้นเขียวออกแล้วบันทึกเป็น WebP โปร่งใสสูง 520px
 
-ชุดท่าทาง (ถ้าจะทำต่อ): ชูนิ้วโป้ง · ชี้อธิบาย · คิด (มือจับคาง) · ตกใจ/เตือน · ถือประแจ · เหนื่อย — สัดส่วนและสีเดียวกันทุกภาพ
+**ชุดท่าทาง (ทำแล้ว 6 ท่า — `src/assets/images/mascot/rcmb_<ท่า>.webp`, รวม ~138 kB)**
+สั่งทีละภาพโดยแนบภาพท่าแรกเป็นตัวอ้างอิง แล้วเปลี่ยนเฉพาะย่อหน้า "New pose":
+
+```text
+The exact same 3D stylized character as the reference image (same face, hair, RCMB shirt, cargo pants,
+boots, wristwatch, shading, lighting, proportions and colors). New pose: <ท่า>.
+Full body head to boots, centered, front view. Background: flat solid chroma green (#00FF00),
+no floor, no shadow, no props, no text. Nothing green on the character.
+```
+
+| ท่า | คำสั่งท่า | ใช้เมื่อ |
+| --- | --- | --- |
+| `idle` | arms crossed, friendly confident smile | ยืนรอ / ย่ออยู่ |
+| `explain` | index finger raised, other hand on hip, talking | เปิดกล่องข้อความ กำลังคุย |
+| `think` | hand on chin, eyes up to the side | กำลังคิดคำตอบ |
+| `alert` | surprised, both palms forward "careful" | ส่งข้อความไม่สำเร็จ |
+| `tired` | shoulders dropped, weary apologetic half-smile | ออฟไลน์ |
+| `happy` | thumbs up, warm smile | มีคำตอบใหม่ที่ยังไม่ได้เปิด |
+
+ทุกภาพต้องจัดกลางบนผืนขนาดเท่ากัน (204×520) เพื่อให้สลับท่าแล้วตัวละครไม่ขยับ
+คอมโพเนนต์ซ้อนทุกท่าไว้แล้วสลับด้วย opacity 300ms (ไม่กระพริบ ไม่ต้องรอโหลด)
 
 ## Checklist
 - [ ] มาสคอตตัวเดียว ลากหนี / ย่อ / ซ่อนได้ และเรียกกลับได้เสมอ

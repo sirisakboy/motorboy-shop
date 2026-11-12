@@ -31,6 +31,12 @@
   pointer-events: none;
   user-select: none;
 }
+/* ชุดท่าทาง: ซ้อนทุกท่าไว้ที่เดียวกัน แล้วสลับด้วย opacity */
+.mascot-character img.mascot-pose {
+  position: absolute;
+  inset: 0;
+  transition: opacity 300ms ease;
+}
 .mascot-character[data-dragging='true'] img { animation-play-state: paused; }
 .mascot-character:focus-visible {
   outline: 2px solid var(--m-accent);

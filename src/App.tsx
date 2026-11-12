@@ -15,7 +15,7 @@ import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
 import { SyncNotification } from './components/SyncNotification';
-import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER } from './assets/logo';
+import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
 import { aiService, stripHiddenTags } from './services/aiService';
 import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
 import { MascotOverlay } from './components/mascot/MascotOverlay';
@@ -1679,6 +1679,7 @@ export default function App() {
       <MascotOverlay
         state={mascotOverlayState}
         characterSrc={RCMB_MASCOT_CHARACTER}
+        poses={RCMB_MASCOT_POSES}
         name="RCMB"
         focusTitle={mascotScreen.title}
         message={mascotBubbleMessage}

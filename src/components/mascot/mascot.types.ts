@@ -16,6 +16,12 @@ export type MascotVisualState =
   /** ไม่เรนเดอร์อะไรเลย (เช่น ระหว่างโหมดโทร / เปิดแชทเต็ม) */
   | 'hidden';
 
+/**
+ * ท่าทางของตัวละคร — ปกติเลือกเองจากสถานะ:
+ * กำลังคิด → think · ผิดพลาด → alert · เตือน/ออฟไลน์ → tired · กำลังคุย → explain · มีคำตอบใหม่ → happy · อื่นๆ → idle
+ */
+export type MascotPose = 'idle' | 'explain' | 'think' | 'alert' | 'tired' | 'happy';
+
 /** ระดับการเน้น — มีข้อความ/ไอคอนกำกับเสมอ ไม่ใช้สีอย่างเดียว */
 export type MascotAccent = 'normal' | 'warning' | 'critical';
 
@@ -68,8 +74,12 @@ export interface MascotBubbleProps {
 export interface MascotOverlayProps
   extends Omit<MascotBubbleProps, 'side' | 'tail' | 'maxHeight' | 'onMinimize' | 'onHide'> {
   state: MascotVisualState;
-  /** รูปตัวละคร PNG/WebP พื้นโปร่งใส */
+  /** รูปตัวละคร PNG/WebP พื้นโปร่งใส (ท่าพื้นฐาน ใช้เมื่อไม่มีภาพของท่านั้น) */
   characterSrc: string;
+  /** ชุดท่าทาง (ไม่บังคับ) — ภาพทุกท่าควรมีขนาดผืนเท่ากัน */
+  poses?: Partial<Record<MascotPose, string>>;
+  /** บังคับท่าเอง (ไม่ใส่ = เลือกจากสถานะ) */
+  pose?: MascotPose;
   /** มีคำตอบใหม่ที่ยังไม่ได้เปิดดู */
   hasUnread?: boolean;
   /** กดที่ตัวละคร = เปิด/ปิดกล่องข้อความ */
