@@ -1941,7 +1941,7 @@ ${partsList}${manualText}`;
                 </div>
                 <div>
                   <div className="font-bold text-xs text-white flex items-center gap-1.5">
-                    <span>ถามช่างน้องซิ่ง AI: ผัง {diagram.title}</span>
+                    <span>ถาม Racing MotorBoy (RCMB): ผัง {diagram.title}</span>
                     {selectedModel && (
                       <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
                         {selectedModel.name}
@@ -2124,7 +2124,7 @@ ${partsList}${manualText}`;
                   </div>
                   <div>
                     <div className="font-black text-xs sm:text-sm text-white flex items-center gap-2 flex-wrap">
-                      <span>คำตอบจากช่างน้องซิ่ง AI (ผัง {diagram.title})</span>
+                      <span>คำตอบจาก Racing MotorBoy (RCMB) (ผัง {diagram.title})</span>
                       {inDiagramAiLoading && (
                         <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[10px] text-amber-300 font-mono animate-pulse flex items-center gap-1">
                           <Loader2 className="w-2.5 h-2.5 animate-spin" /> กำลังประมวลผล...
@@ -2185,7 +2185,7 @@ ${partsList}${manualText}`;
                 {inDiagramAiResponse || (
                   <div className="py-6 flex flex-col items-center justify-center gap-2 text-slate-400">
                     <Loader2 className="w-6 h-6 animate-spin text-amber-500" />
-                    <span>ช่างน้องซิ่งกำลังดึงสเปกและข้อมูลคู่มือมาวิเคราะห์ให้ครับ...</span>
+                    <span>Racing MotorBoy (RCMB) กำลังดึงสเปกและข้อมูลคู่มือมาวิเคราะห์ให้ครับ...</span>
                   </div>
                 )}
               </div>

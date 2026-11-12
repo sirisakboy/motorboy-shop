@@ -1,7 +1,7 @@
 /**
  * MotorBoy Pro - Public AI Fallback Service (NO API KEY REQUIRED)
  *
- * สำรองยาม AI หลัก (Gemini / Poolside) ใช้งานไม่ได้ โดยไม่ต้องใช้ API key ใดๆ:
+ * สำรองยาม AI หลัก (Gemini) ใช้งานไม่ได้ โดยไม่ต้องใช้ API key ใดๆ:
  *   1. Pollinations AI  (https://text.pollinations.ai) - แชท AI ฟรี ไม่ใช้คีย์ (ตัวหลักของกลุ่ม public)
  *      แบบนิรนาม ~1 request/15 วิ; ถ้าตั้ง POLLINATIONS_API_KEY (sk_ ฟรี) จะได้โควต้าสูงกว่า
  *   2. DuckDuckGo AI Chat (https://duck.ai)             - แชท AI ฟรี ไม่ใช้คีย์ (ถ้าโดน bot-check จะข้ามอัตโนมัติ)

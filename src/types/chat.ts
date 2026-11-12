@@ -22,7 +22,7 @@ export interface BigGoPart {
   cloudStatus?: 'pending' | 'synced' | 'error';
 }
 
-export type AIProvider = 'gemini' | 'poolside' | 'public';
+export type AIProvider = 'gemini' | 'public';
 export type DialectMode = 'auto' | 'isan' | 'central';
 
 export type GarageActionType =
@@ -48,7 +48,6 @@ export interface GarageAction {
 
 export interface AIConfig {
   provider: AIProvider;
-  poolsideApiKey: string;
   geminiApiKey?: string;
   dialect?: DialectMode;
 }

@@ -81,7 +81,6 @@ export default function App() {
 
   const [aiConfig, setAiConfig] = useLocalStorage<AIConfig>('motorboy:ai_config', {
     provider: 'gemini',
-    poolsideApiKey: '',
   });
 
   const [activeMobileTab, setActiveMobileTab] = useState('chat');
@@ -270,7 +269,7 @@ export default function App() {
     const next = !ttsEnabled;
     setTtsEnabled(next);
     if (next) {
-      speakText('เปิดระบบเสียงอ่านคำตอบช่างน้องซิ่งเรียบร้อยแล้วจ้า');
+      speakText('เปิดระบบเสียงอ่านคำตอบ Racing MotorBoy เรียบร้อยแล้วจ้า');
     } else {
       speechService.stopSpeaking();
     }
@@ -662,7 +661,7 @@ export default function App() {
           phone,
           licensePlate,
           bikeModel,
-          notes: notes || 'บันทึกโดย AI น้องซิ่ง',
+          notes: notes || 'บันทึกโดย Racing MotorBoy (RCMB)',
         });
         showToast(`👥 AI บันทึกข้อมูลลูกค้าคุณ ${name} เข้าสู่ระบบแล้ว`, 'success');
         break;
@@ -762,7 +761,7 @@ export default function App() {
           case 'voice_call':
           case 'call':
             setIsVoiceCallOpen(true);
-            showToast('📞 เปิดระบบโทรสายด่วน AI น้องซิ่งให้แล้วจ้า', 'success');
+            showToast('📞 เปิดระบบโทรสายด่วน Racing MotorBoy (RCMB) ให้แล้วจ้า', 'success');
             break;
           case 'hands_free':
             setIsHandsFreeOpen(true);
@@ -843,7 +842,7 @@ export default function App() {
     customersCount: customers.length,
   }), [activeJob, inventoryItems, customers]);
 
-  // Send Chat Message Handler (Unified with Gemini + Ollama + BigGo)
+  // Send Chat Message Handler (Unified with Gemini + BigGo)
   const handleSendMessage = useCallback(async (content?: string, image?: string | null, audio?: string | null) => {
     const textToSend = (content !== undefined ? content : input).trim();
     const imageToSend = image !== undefined ? image : selectedImage;
@@ -944,7 +943,7 @@ export default function App() {
 ✅ **5. สัญลักษณ์ อิโมจิ และไอคอน (UI/UX Branding):**
 - โลโก้เว็บบริการ: **โลโก้ Boy Garage Web App ติดตั้งพร้อมในแถบ Header & Sidebar**
 - ไอคอน Lucide SVG & Animated Emoji: **คมชัด ไร้รอยต่อ รองรับทั้งมือถือและเดสก์ท็อป**
-- โหมดมือเลอะ (Hands-Free) & สายด่วน AI น้องซิ่ง: **พร้อมรับคำสั่งเสียง**
+- โหมดมือเลอะ (Hands-Free) & สายด่วน Racing MotorBoy (RCMB): **พร้อมรับคำสั่งเสียง**
 
 ทุกฟังก์ชัน ปุ่ม คำสั่ง และโมดูลทำงานได้อย่างสมบูรณ์แบบแล้วครับช่างบอย! 🚀`,
           timestamp: timeStr,
@@ -991,7 +990,7 @@ export default function App() {
 • \`ประวัติ\` - เปิดประวัติงานซ่อมที่ผ่านมาทั้งหมด
 • \`บิล\` หรือ \`ใบเสนอราคา\` - เปิดระบบออกบิล/คิดเงินด่วน
 • \`บำรุงเครื่องมือ\` - เปิดแนวทางดูแลรักษาเครื่องมือช่าง
-• \`โทร\` หรือ \`น้องซิ่ง\` - เปิดระบบโทรสายด่วน AI สั่งงานด้วยเสียง
+• \`โทร\` หรือ \`rcmb\` - เปิดระบบโทรสายด่วน AI สั่งงานด้วยเสียง
 • \`มือเลอะ\` - เปิดโหมด Hands-Free ทำงานด้วยเสียงล้วนๆ
 • \`สำรองข้อมูล\` - สำรองข้อมูลขึ้น Google Drive
 
@@ -1034,7 +1033,7 @@ export default function App() {
     try {
       const history = messages.map(m => ({
         role: m.role,
-        content: typeof m.content === 'string' ? m.content : 'สวัสดีช่างน้องซิ่ง'
+        content: typeof m.content === 'string' ? m.content : 'สวัสดี Racing MotorBoy'
       }));
 
       const { fullText, parts, learnedMemory } = await aiService.sendMessage({

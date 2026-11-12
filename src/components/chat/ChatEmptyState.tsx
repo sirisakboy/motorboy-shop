@@ -6,6 +6,7 @@ import {
   Cpu,
   Sparkles
 } from 'lucide-react';
+import { RCMB_MASCOT_AVATAR } from '../../assets/logo';
 
 interface ChatEmptyStateProps {
   onQuickAsk: (prompt: string) => void;
@@ -41,15 +42,26 @@ export const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({ onQuickAsk }) =>
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-lg mx-auto">
-      <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500/20 to-amber-600/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-4 shadow-lg shadow-amber-500/10">
-        <Sparkles className="w-8 h-8" />
+      <div className="relative mb-4">
+        <div className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-amber-500/40 shadow-xl shadow-amber-500/10">
+          <img src={RCMB_MASCOT_AVATAR} alt="Racing MotorBoy" className="w-full h-full object-cover" />
+        </div>
+        <div className="absolute -bottom-2 -right-2 px-2 py-0.5 rounded-full bg-red-600 text-white font-mono text-[9px] font-bold border border-black/40 shadow-sm">
+          RCMB
+        </div>
       </div>
 
-      <h3 className="text-lg font-bold text-white mb-1">
-        ถามช่างน้องซิ่งได้ทุกเรื่อง!
+      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.04] border border-[var(--border)] text-[10px] text-amber-400 font-geist-mono mb-2">
+        <span>MB-33-MASTER-001</span>
+        <span>•</span>
+        <span>OLD SOUL, MODERN SYSTEM</span>
+      </div>
+
+      <h3 className="text-lg font-bold text-white mb-1 font-kanit-display">
+        สวัสดีครับลูกพี่! ผมน้อง Racing MotorBoy (RCMB)
       </h3>
-      <p className="text-xs text-slate-400 mb-6 leading-relaxed">
-        พิมพ์สอบถามอาการเสีย วิเคราะห์ไดอะแกรมผังอะไหล่ รหัสโค้ด FI ระบบไฟ หรือส่งรูปภาพอะไหล่เพื่อให้ AI ช่วยวินิจฉัยได้ทันที
+      <p className="text-xs text-slate-400 mb-6 leading-relaxed max-w-md">
+        พร้อมลุยงานซ่อม วิเคราะห์โค้ดไฟกระพริบ ไดอะแกรมสายไฟ ค้นหาราคาอะไหล่ และคำนวณบิลค่าซ่อมมาตรฐาน
       </p>
 
       <div className="w-full space-y-2.5 text-left">

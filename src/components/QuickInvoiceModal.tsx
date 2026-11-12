@@ -1492,7 +1492,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               onClick={() => {
                 const partsList = repairParts.map(p => `${p.name} (${p.quantity} ชิ้น x ฿${p.price})`).join(', ') || 'ไม่มี';
                 const laborsList = repairLabors.map(l => `${l.name} (฿${l.price})`).join(', ') || 'ไม่มี';
-                const prompt = `ช่างน้องซิ่ง ช่วยตรวจเช็คความสมบูรณ์ของบิลนี้ให้หน่อยครับ:
+                const prompt = `น้อง Racing MotorBoy (RCMB) ช่วยตรวจเช็คความสมบูรณ์ของบิลนี้ให้หน่อยครับ:
 - ลูกค้า: ${customerName || 'หน้าร้าน'} ${licensePlate ? `(ทะเบียน: ${licensePlate})` : ''}
 - รุ่นรถ: ${bikeModel || '-'}
 - รายการอะไหล่: ${partsList} (รวม ฿${repairPartsTotal.toLocaleString()})

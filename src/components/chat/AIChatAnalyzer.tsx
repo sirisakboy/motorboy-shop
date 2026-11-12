@@ -10,9 +10,9 @@ import {
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
 import { GarageActionCard } from './GarageActionCard';
-import { MOTORBOY_LOGO } from '../../assets/logo';
+import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
-const motorboyLogo = MOTORBOY_LOGO;
+const motorboyLogo = RCMB_MASCOT_AVATAR;
 
 interface AIChatAnalyzerProps {
   messages: ChatMessage[];
@@ -208,21 +208,24 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {msg.role === 'assistant' && (
             <div className="bubble-header flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[var(--border)] font-geist-mono text-[0.7rem] text-amber-400">
               <div className="flex items-center gap-2">
-                <div className="w-5 h-5 rounded-full overflow-hidden border border-amber-400/50 shrink-0">
+                <div className="w-6 h-6 rounded-full overflow-hidden border border-amber-400/50 shrink-0 shadow-sm">
                   <img
-                    src={motorboyLogo}
-                    alt="AI"
+                    src={RCMB_MASCOT_AVATAR}
+                    alt="Racing MotorBoy"
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"
                   />
                 </div>
-                <span className="font-bold tracking-wider">NONG_ZING_AI</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold tracking-wider text-amber-300">RACING_MOTORBOY_AI</span>
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 font-mono font-bold">RCMB</span>
+                </div>
                 <span className="opacity-40">•</span>
                 <span className="opacity-60 text-slate-400">{msg.timestamp || '18:46'}</span>
               </div>
               {msg.provider && (
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.04] text-slate-400 border border-[var(--border)]">
-                  {msg.provider === 'poolside' ? 'Poolside' : msg.provider === 'public' ? 'Public AI' : 'Gemini'}
+                  {msg.provider === 'public' ? 'Public AI' : 'Gemini'}
                 </span>
               )}
             </div>
@@ -345,7 +348,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                 title={
                   activeSpeakingMsgId === msg.id
                     ? 'กำลังอ่านเสียงตอบกลับ (คลิกเพื่อหยุดเสียง)'
-                    : 'ฟังเสียงตอบกลับจากช่างน้องซิ่ง'
+                    : 'ฟังเสียงตอบกลับจาก Racing MotorBoy (RCMB)'
                 }
               >
                 {activeSpeakingMsgId === msg.id ? (
@@ -373,7 +376,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
       {loading && (
         <div className="flex items-center gap-2.5 bg-[var(--color-surface)] border border-[var(--color-accent)]/40 text-[var(--color-warning)] text-xs font-bold px-4 py-3 rounded-2xl w-fit shadow-md animate-pulse">
           <div className="w-4 h-4 border-2 border-[var(--color-accent)] border-b-transparent rounded-full animate-spin" />
-          <span>ช่างน้องซิ่งกำลังวิเคราะห์ข้อมูลและค้นหาอะไหล่...</span>
+          <span>Racing MotorBoy (RCMB) กำลังวิเคราะห์ข้อมูลและค้นหาอะไหล่...</span>
         </div>
       )}
       <div ref={messagesEndRef} className="h-1" />

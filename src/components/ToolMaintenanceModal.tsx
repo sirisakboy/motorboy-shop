@@ -541,13 +541,13 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
                     onClick={() => {
                       onClose();
                       onAskAI(
-                        `ช่างน้องซิ่ง ขอคำแนะนำวิธีบำรุงรักษาและการตรวจเช็คเครื่องมือ "${selectedTool.name}" ในอู่ซ่อมแบบละเอียดหน่อยครับ ทั้งรอบการดูแล สารหล่อลื่นที่ควรใช้ และวิธีแก้ปัญหาเมื่อเครื่องมือมีอาการผิดปกติ 🛠️`
+                        `น้อง Racing MotorBoy (RCMB) ขอคำแนะนำวิธีบำรุงรักษาและการตรวจเช็คเครื่องมือ "${selectedTool.name}" ในอู่ซ่อมแบบละเอียดหน่อยครับ ทั้งรอบการดูแล สารหล่อลื่นที่ควรใช้ และวิธีแก้ปัญหาเมื่อเครื่องมือมีอาการผิดปกติ 🛠️`
                       );
                     }}
                     className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-600/10 to-transparent border border-amber-500/30 hover:border-amber-500/60 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
                   >
                     <Sparkles className="w-4 h-4 text-amber-400" />
-                    <span>ถามช่างน้องซิ่ง AI เกี่ยวกับการดูแลและซ่อมบำรุง {selectedTool.name}</span>
+                    <span>ถาม Racing MotorBoy (RCMB) เกี่ยวกับการดูแลและซ่อมบำรุง {selectedTool.name}</span>
                   </button>
                 </div>
               )}

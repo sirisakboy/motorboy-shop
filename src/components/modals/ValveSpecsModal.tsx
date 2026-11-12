@@ -261,7 +261,7 @@ export const ValveSpecsModal: React.FC<ValveSpecsModalProps> = ({
                 <button
                   onClick={() => {
                     onAskAI(
-                      `ขอค่าสเปกระยะห่างวาล์วไอดี-ไอเสีย, สเปกเครื่องยนต์ และตำแหน่งมาร์คตั้งวาล์วสำหรับรถรุ่น "${searchTerm}" หน่อยครับช่างน้องซิ่ง`
+                      `ขอค่าสเปกระยะห่างวาล์วไอดี-ไอเสีย, สเปกเครื่องยนต์ และตำแหน่งมาร์คตั้งวาล์วสำหรับรถรุ่น "${searchTerm}" หน่อยครับ Racing MotorBoy (RCMB)`
                     );
                     onClose();
                   }}

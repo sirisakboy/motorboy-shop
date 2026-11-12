@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   Settings,
   X,
-  Key,
   Volume2,
   Phone,
   MapPin,
@@ -22,8 +21,8 @@ import { MOTORBOY_LOGO } from '../assets/logo';
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey: string;
-  onSaveApiKey: (key: string) => void;
+  apiKey?: string;
+  onSaveApiKey?: (key: string) => void;
   ttsEnabled: boolean;
   onToggleTTS: () => void;
   isOnline?: boolean;
@@ -35,7 +34,7 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
-  apiKey,
+  apiKey = '',
   onSaveApiKey,
   ttsEnabled,
   onToggleTTS,
@@ -43,28 +42,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleOnline,
   aiConfig = {
     provider: 'gemini',
-    poolsideApiKey: '',
     dialect: 'auto',
   },
   onSaveAIConfig,
 }) => {
   const { nightShiftEnabled, toggleNightShift, highContrastEnabled, toggleHighContrast } = useTheme();
-  const [inputKey, setInputKey] = useState(apiKey);
   const [provider, setProvider] = useState<AIProvider>(aiConfig.provider || 'gemini');
-  const [poolsideApiKey, setPoolsideApiKey] = useState(aiConfig.poolsideApiKey || '');
   const [selectedDialect, setSelectedDialect] = useState<DialectMode>(aiConfig.dialect || speechService.getDialect());
-  const [savedSuccess, setSavedSuccess] = useState(false);
 
   useEffect(() => {
-    setInputKey(apiKey);
     if (aiConfig) {
       setProvider(aiConfig.provider || 'gemini');
-      setPoolsideApiKey(aiConfig.poolsideApiKey || '');
       setSelectedDialect(aiConfig.dialect || speechService.getDialect());
     }
-  }, [apiKey, aiConfig, isOpen]);
+  }, [aiConfig, isOpen]);
 
   if (!isOpen) return null;
+
+  const handleSetProvider = (newProvider: AIProvider) => {
+    setProvider(newProvider);
+    if (onSaveAIConfig) {
+      onSaveAIConfig({
+        ...aiConfig,
+        provider: newProvider,
+        dialect: selectedDialect,
+      });
+    }
+  };
 
   const handleSetDialect = (d: DialectMode) => {
     setSelectedDialect(d);
@@ -73,8 +77,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onSaveAIConfig({
         ...aiConfig,
         provider,
-        poolsideApiKey,
-        geminiApiKey: inputKey,
         dialect: d,
       });
     }
@@ -87,21 +89,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         speechService.speak('เปลี่ยนเป็นโหมดตรวจจับภาษาอัตโนมัติแล้วจ้า');
       }
     }
-  };
-
-  const handleSave = () => {
-    onSaveApiKey(inputKey);
-    speechService.setDialect(selectedDialect);
-    if (onSaveAIConfig) {
-      onSaveAIConfig({
-        provider,
-        poolsideApiKey,
-        geminiApiKey: inputKey,
-        dialect: selectedDialect,
-      });
-    }
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
   };
 
   return (
@@ -130,18 +117,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] tracking-wide flex items-center gap-2">
-                <Cpu className="w-4 h-4 text-[var(--color-accent)]" /> AI Engine Selection (เครื่องยนต์ประมวลผล)
+                <Cpu className="w-4 h-4 text-[var(--color-accent)]" /> AI Engine (ระบบประมวลผล)
               </span>
               <span className="text-[10px] font-mono font-bold text-amber-400">
-                {provider === 'poolside' ? '🚀 Poolside AI' : provider === 'public' ? '🌐 Public AI (ฟรี)' : '✨ Gemini Pro Cloud'}
+                {provider === 'public' ? '🌐 Public AI (ฟรี)' : '✨ Google Gemini 3.8 Flash'}
               </span>
             </div>
 
             {/* Provider Tabs */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setProvider('gemini')}
+                onClick={() => handleSetProvider('gemini')}
                 className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
                   provider === 'gemini'
                     ? 'bg-[var(--color-accent)]/15 border-[var(--color-accent)] text-[var(--color-text-primary)] ring-1 ring-[var(--color-accent)]'
@@ -149,53 +136,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               >
                 <div className="font-bold text-xs">✨ Google Gemini Cloud</div>
-                <div className="text-[10px] opacity-70 mt-0.5">คลาวด์ความเร็วสูง + ภาพ AI Vision</div>
+                <div className="text-[10px] opacity-70 mt-0.5">โมเดลหลัก: ความเร็วสูง + AI Vision + ถอดเสียง</div>
               </button>
 
               <button
                 type="button"
-                onClick={() => setProvider('poolside')}
-                className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                  provider === 'poolside'
-                    ? 'bg-amber-500/15 border-amber-500 text-[var(--color-text-primary)] ring-1 ring-amber-500'
-                    : 'bg-[var(--color-surface-3)] border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-4)]'
-                }`}
-              >
-                <div className="font-bold text-xs text-amber-400">🚀 Poolside AI</div>
-                <div className="text-[10px] opacity-70 mt-0.5">AI หลักคู่ Gemini (Laguna)</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setProvider('public')}
+                onClick={() => handleSetProvider('public')}
                 className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
                   provider === 'public'
                     ? 'bg-emerald-500/15 border-emerald-500 text-[var(--color-text-primary)] ring-1 ring-emerald-500'
                     : 'bg-[var(--color-surface-3)] border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-4)]'
                 }`}
               >
-                <div className="font-bold text-xs text-emerald-400">🌐 Public AI</div>
-                <div className="text-[10px] opacity-70 mt-0.5">ฟรี ไม่ใช้คีย์ สำรองยามตัวหลักล่ม</div>
+                <div className="font-bold text-xs text-emerald-400">🌐 Public AI (สำรอง)</div>
+                <div className="text-[10px] opacity-70 mt-0.5">ฟรี ไม่ใช้คีย์ สำรองกรณีฉุกเฉิน</div>
               </button>
             </div>
-
-            {/* Poolside Details Configuration */}
-            {provider === 'poolside' && (
-              <div className="space-y-2 pt-2 border-t border-[var(--color-border)] animate-fadeIn">
-                <div>
-                  <label className="text-[10px] font-bold text-slate-400 block mb-1">
-                    Poolside API Key:
-                  </label>
-                  <input
-                    type="password"
-                    value={poolsideApiKey}
-                    onChange={(e) => setPoolsideApiKey(e.target.value)}
-                    placeholder="Enter your API Key"
-                    className="w-full bg-[var(--color-bg)] border border-[var(--color-border)] rounded-xl px-3 py-2 text-xs font-mono text-slate-200 outline-none focus:border-[var(--color-accent)]"
-                  />
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Night Shift Mode Toggle */}
@@ -279,7 +235,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <div>
                 <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] block">Voice Response (TTS)</span>
-                <span className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-60">อ่านคำตอบเสียงช่างน้องซิ่งให้อัตโนมัติ</span>
+                <span className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-60">อ่านคำตอบเสียง Racing MotorBoy (RCMB) ให้อัตโนมัติ</span>
               </div>
             </div>
             <button
@@ -364,36 +320,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ระบบจะอ่านออกเสียงประโยคแรกทันทีที่ AI คิดคำตอบเสร็จ โดยไม่ต้องรอให้สร้างเนื้อหาจนจบ แก้ปัญหาเสียงดีเลย์ได้อย่างมีประสิทธิภาพ
               </p>
             </div>
-          </div>
-
-          {/* Custom API Key for Gemini */}
-          <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
-            <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] tracking-wide flex items-center gap-2">
-              <Key className="w-4 h-4 text-[var(--color-accent)]" /> Gemini API Key
-            </span>
-            <p className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-70 leading-relaxed">
-              สำหรับใช้งานโมเดล Gemini Cloud และ AI Vision ในโหมดสแตนด์อโลน:
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="password"
-                placeholder="Gemini API Key..."
-                value={inputKey}
-                onChange={(e) => setInputKey(e.target.value)}
-                className="flex-1 min-w-0 bg-[var(--color-bg)] border border-[var(--color-border)] focus:border-[var(--color-accent)] rounded-xl px-3.5 py-2.5 text-xs text-[var(--color-text-primary)] outline-none transition-all font-mono placeholder:opacity-30"
-              />
-              <button
-                onClick={handleSave}
-                className="w-full sm:w-auto px-4 py-2.5 bg-[var(--color-accent)] hover:opacity-90 text-white font-black text-[10px] uppercase tracking-wider rounded-xl transition-all shadow-md active:scale-95 shrink-0 cursor-pointer"
-              >
-                บันทึกการตั้งค่า
-              </button>
-            </div>
-            {savedSuccess && (
-              <span className="text-[var(--color-success)] text-[10px] font-black uppercase tracking-widest block animate-pulse">
-                ✓ บันทึกการตั้งค่าเรียบร้อยแล้วจ้า!
-              </span>
-            )}
           </div>
 
           {/* Shop Information & Contact */}

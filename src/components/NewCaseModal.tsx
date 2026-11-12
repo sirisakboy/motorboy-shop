@@ -207,7 +207,7 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
             .join(', ')}`
         : '';
 
-    const prompt = `ช่างน้องซิ่งจ๋า เปิดเคสรับรถเข้ามาตรวจซ่อมใหม่ครับ:
+    const prompt = `น้อง Racing MotorBoy (RCMB) ครับ เปิดเคสรับรถเข้ามาตรวจซ่อมใหม่ครับ:
 - รุ่นรถ: ${job.bikeModel}
 - ลูกค้า: ${job.customerName || 'ลูกค้าหน้าร้าน'} ${job.licensePlate ? `(ทะเบียน: ${job.licensePlate})` : ''}
 ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม.\n` : ''}- อาการที่แจ้ง: ${job.symptoms}${toolSummaryText}
@@ -537,7 +537,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
               onClick={handleStartWithAI}
               className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition cursor-pointer"
             >
-              <span>เริ่มตรวจเช็ค & ถาม AI น้องซิ่ง</span>
+              <span>เริ่มตรวจเช็ค & ถาม Racing MotorBoy (RCMB)</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

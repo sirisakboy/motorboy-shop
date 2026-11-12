@@ -75,16 +75,14 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
     saveNotes(notes);
   }, [notes]);
 
-  // เปิดสมุด -> เช็คสถานะตัวถอดเสียง (Gemini หลัก / Qwen สำรอง) จากเซิร์ฟเวอร์
+  // เปิดสมุด -> เช็คสถานะตัวถอดเสียง Gemini จากเซิร์ฟเวอร์
   useEffect(() => {
     if (!isOpen) return;
     fetch('/api/voice-note/status')
       .then((r) => r.json())
       .then((s) => {
-        if (s?.geminiReady && s?.qwenBackup) setProviderStatus('ถอดเสียง: Gemini หลัก • สำรอง Qwen พร้อม');
-        else if (s?.geminiReady) setProviderStatus('ถอดเสียง: Gemini หลัก • สำรอง Qwen ยังไม่ตั้งคีย์');
-        else if (s?.qwenBackup) setProviderStatus('ถอดเสียง: Qwen สำรองพร้อม (Gemini ยังไม่มีคีย์)');
-        else setProviderStatus('ถอดเสียง: ใช้ในเครื่อง (ยังไม่ตั้งคีย์เซิร์ฟเวอร์)');
+        if (s?.geminiReady) setProviderStatus('ถอดเสียง: Google Gemini AI');
+        else setProviderStatus('ถอดเสียง: Web Speech ในเครื่อง');
       })
       .catch(() => setProviderStatus(''));
   }, [isOpen]);
@@ -147,7 +145,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
       const { blob, mimeType } = await controller.stop();
       const audioUrl = URL.createObjectURL(blob);
       try {
-        const { text } = await transcribeVoiceNote(blob, mimeType, 'auto');
+        const { text } = await transcribeVoiceNote(blob, mimeType, 'gemini');
         addNote(text, 'voice-server', audioUrl);
       } catch (err: any) {
         // เซิร์ฟเวอร์ล้ม -> ใช้ข้อความ interim จากเบราว์เซอร์แทน (ฟรี)

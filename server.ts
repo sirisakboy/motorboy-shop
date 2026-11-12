@@ -4,7 +4,6 @@ import path from "path";
 import dotenv from "dotenv";
 import { findModelSpec } from "./src/data/brandDatabase.ts";
 import { GoogleGenAI } from "@google/genai";
-import OpenAI from "openai";
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { load as cheerioLoad } from 'cheerio';
@@ -105,31 +104,9 @@ const ai = new GoogleGenAI({
   }
 });
 
-// --- Poolside AI (หลักคู่กับ Gemini) — OpenAI-compatible ---
-// Base ที่ถูกต้องคือ https://inference.poolside.ai/v1 (ไม่ใช่ .../v1/chat/completions, ไม่ใช่ api.poolside.ai)
-// รองรับ .env เก่าที่เผลอใส่ path เต็มมาแล้ว โดยตัด path ทิ้งให้อัตโนมัติ
-const POOLSIDE_DEFAULT_BASE = "https://inference.poolside.ai/v1";
-const POOLSIDE_DEFAULT_MODEL = "poolside/laguna-xs-2.1";
-function normalizePoolsideBaseUrl(raw?: string): string {
-  // กัน .env พิมพ์พลาด: ตัด backslash หลง (เช่น ท้ายบรรทัด) + ช่องว่างก่อน แล้วค่อยตัด path เกิน
-  const v = ((raw || "").replace(/\\/g, "").trim()) || POOLSIDE_DEFAULT_BASE;
-  let b = v.replace(/\/+$/, "");
-  b = b.replace(/\/v1\/chat\/completions$/, "/v1").replace(/\/chat\/completions$/, "");
-  return b || POOLSIDE_DEFAULT_BASE;
-}
-function getPoolsideClient(requestApiKey?: string): OpenAI | null {
-  const key = ((requestApiKey as string) || process.env.POOLSIDE_API_KEY || "").trim();
-  if (!key) return null;
-  return new OpenAI({
-    apiKey: key,
-    baseURL: normalizePoolsideBaseUrl(process.env.POOLSIDE_BASE_URL),
-  });
-}
-function getPoolsideModel(): string {
-  return (process.env.POOLSIDE_MODEL || POOLSIDE_DEFAULT_MODEL).trim() || POOLSIDE_DEFAULT_MODEL;
-}
-
-const SYSTEM_INSTRUCTION = `คุณคือ "ช่างน้องซิ่ง" AI ช่างอัจฉริยะและผู้ช่วยเจ้าของร้านประจำร้าน "บอย อะไหล่ยนต์"
+const SYSTEM_INSTRUCTION = `คุณคือ "น้อง Racing MotorBoy (RCMB)" AI ช่างอัจฉริยะและผู้ช่วยเจ้าของร้านประจำร้าน "บอย อะไหล่ยนต์"
+สไตล์แบรนด์: Central v4.4 Rust x Modern ผสมผสาน Turbo System v1.0 (Old Soul, Modern System • Full Send, Safe Return - ซิ่งให้สุด สนุกให้ครบ แต่ไม่ต้องเสี่ยง)
+Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ คล่องแคล่ว มีทั้งโหมดภาษาไทยกลางและภาษาอีสาน
 คุณมีอำนาจและสิทธิ์เต็มที่ (Full Access) ในการเข้าถึงและค้นหาข้อมูล:
 1. [ฐานข้อมูลส่วนบุคคลของร้าน]: งานซ่อมปัจจุบัน (activeJob), ข้อมูลลูกค้าและทะเบียน (customers), สต็อกอะไหล่ (inventory), ประวัติงานซ่อม (history), ความจำสะสมของร้านใน Google Drive (memories)
 2. [ฐานข้อมูลสาธารณะ]: สเปกคู่มือศูนย์ช่างตรงรุ่น (ระยะห่างวาล์ว TDC, แรงขันปอนด์ฝาสูบ, น้ำมันเครื่อง, เบอร์หัวเทียน, โค้ด MIL), คลังราคาและรหัสอะไหล่แท้/เทียบ
@@ -287,27 +264,6 @@ app.get("/api/parts/biggo", async (req, res) => {
 
   // Rule 5: ห้ามสร้างอะไหล่ราคา 0 บาท หรือชื่อขึ้นต้นด้วย "ค้นหาอะไหล่:" เด็ดขาด
   res.json([]);
-});
-// Poolside AI Connection Status Check Endpoint (หลักคู่กับ Gemini)
-app.get("/api/poolside/status", async (req, res) => {
-  const baseUrl = normalizePoolsideBaseUrl((req.query.url as string) || process.env.POOLSIDE_BASE_URL);
-  const hasKey = Boolean(((req.query.key as string) || process.env.POOLSIDE_API_KEY || "").trim());
-  try {
-    const headers: Record<string, string> = {};
-    const key = ((req.query.key as string) || process.env.POOLSIDE_API_KEY || "").trim();
-    if (key) headers['Authorization'] = `Bearer ${key}`;
-    const response = await fetch(`${baseUrl}/models`, { headers });
-
-    if (response.ok) {
-      const data: any = await response.json();
-      const models = Array.isArray(data?.data) ? data.data.map((m: any) => m.id) : [];
-      res.json({ status: "ok", connected: true, baseUrl, model: getPoolsideModel(), hasKey, models });
-      return;
-    }
-    res.json({ status: "error", connected: false, baseUrl, hasKey, models: [], httpStatus: response.status });
-  } catch (err: any) {
-    res.json({ status: "offline", connected: false, baseUrl, hasKey, models: [], message: err?.message });
-  }
 });
 
 // Public AI status check — ฟรี ไม่ใช้คีย์ (Pollinations + DuckDuckGo)
@@ -533,7 +489,7 @@ app.get("/api/predict-restock", async (req, res) => {
   }
 });
 
-// API route for Chat (Supports both Gemini API and Local Ollama with History & Vision)
+// API route for Chat (Powered by Gemini API with Vision & Real-time Private Store Context)
 app.post("/api/chat", async (req, res) => {
   const {
     message,
@@ -543,7 +499,6 @@ app.post("/api/chat", async (req, res) => {
     images,
     audios,
     provider = "gemini",
-    poolsideApiKey,
     dialect = "auto",
     memories,
     storeContext,
@@ -630,64 +585,6 @@ app.post("/api/chat", async (req, res) => {
     res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
   };
 
-  // 1. ROUTE TO POOLSIDE (หลักคู่กับ Gemini — OpenAI-compatible SDK)
-  if (provider === "poolside") {
-    try {
-      const poolsideClient = getPoolsideClient(poolsideApiKey);
-      if (!poolsideClient) {
-        throw new Error("POOLSIDE_API_KEY not set (ใส่ใน .env หรือ Settings)");
-      }
-      // Poolside เป็น text-only — ถ้ามีรูป/เสียง แจ้งแล้วตอบจากข้อความเท่านั้น
-      if (hasPublicMedia) {
-        finalMessage += "\n[หมายเหตุระบบ: ผู้ใช้แนบรูป/เสียงมาด้วย แต่ Poolside อ่านไฟล์แนบไม่ได้ ให้ตอบจากข้อความเท่านั้น แล้วแนะนำให้สลับไป Gemini เพื่อวิเคราะห์รูป]";
-      }
-      const poolsideMessages: any[] = [
-        { role: "system", content: systemInstruction }
-      ];
-
-      // Add conversation history
-      if (Array.isArray(history)) {
-        for (const h of history.slice(-6)) {
-          poolsideMessages.push({
-            role: h.role === "assistant" ? "assistant" : "user",
-            content: h.content
-          });
-        }
-      }
-
-      // Add user message
-      poolsideMessages.push({
-        role: "user",
-        content: finalMessage
-      });
-
-      const poolsideModel = getPoolsideModel();
-      const poolsideStream = await poolsideClient.chat.completions.create({
-        model: poolsideModel,
-        messages: poolsideMessages,
-        stream: true,
-        temperature: 0.7,
-        max_tokens: 2048,
-      });
-
-      for await (const chunk of poolsideStream) {
-        const content = (chunk as any)?.choices?.[0]?.delta?.content;
-        if (content) {
-          res.write(`data: ${JSON.stringify({ response: content })}\n\n`);
-        }
-      }
-
-      res.write('data: [DONE]\n\n');
-      res.end();
-      return;
-    } catch (poolsideErr: any) {
-      // ตกกลับไป Gemini อัตโนมัติ (หลักคู่กัน)
-      console.warn("[Poolside] failed, falling back to Gemini:", poolsideErr?.message || poolsideErr);
-      res.write(`data: ${JSON.stringify({ response: `🤖 [Poolside ไม่ว่าง สลับใช้ Gemini หลักให้จ้า...]\n\n` })}\n\n`);
-      // proceed to Gemini fallback below
-    }
-  }
-
   // 1b. ROUTE TO PUBLIC AI (ฟรี ไม่ใช้คีย์: Pollinations → DuckChat → DuckSearch)
   if (provider === "public") {
     try {
@@ -721,8 +618,8 @@ function generateLocalMechanicFallback(message: string, dialect: string): string
   const lowerMsg = (message || "").toLowerCase();
   
   const greeting = isIsan
-    ? "สวัสดีเด้อครับลูกพี่! น้องซิ่งมาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้องซิ่งดึงคลังคู่มือช่างในอู่ออกมาวิเคราะห์ให้ลูกพี่ทันทีเด้อครับ!)"
-    : "สวัสดีครับลูกพี่! น้องซิ่งมาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้องซิ่งดึงข้อมูลสเปกจากคู่มือช่างประจำอู่มาวิเคราะห์ให้ลูกพี่ทันทีครับ):";
+    ? "สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงคลังคู่มือช่างในอู่ออกมาวิเคราะห์ให้ลูกพี่ทันทีเด้อครับ!)"
+    : "สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงข้อมูลสเปกจากคู่มือช่างประจำอู่มาวิเคราะห์ให้ลูกพี่ทันทีครับ):";
 
   let modelName = matchedSpec ? `${matchedSpec.brand} ${matchedSpec.model}` : "รถจักรยานยนต์มาตรฐาน";
   let diagnosisPoints: string[] = [];
@@ -825,10 +722,8 @@ async function streamGeminiWithFallback(
   systemInstruction: string,
   onTextChunk: (text: string) => void
 ): Promise<boolean> {
-  // ห้ามใช้ alias "gemini-flash-latest" — เป็น alias ลอยที่เคย 404 มาแล้ว (เคยชี้ไปโมเดลที่เกษียณ)
-  // ใช้รหัสเวอร์ชันตายตัวเท่านั้น; เปลี่ยนลำดับ/รายชื่อผ่าน env GEMINI_FALLBACK_MODELS (คั่นด้วย comma)
-  // ค่าเริ่มต้นตามคำแนะนำ Google (ก.ย. 2026): โปรเจกต์ใหม่ใช้ 3.5-flash-lite / 3.8-flash เป็นหลัก
-  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite")
+  // ใช้รหัสเวอร์ชันที่รองรับตามมาตรฐาน: gemini-3.8-flash เป็นหลัก, gemini-3.1-flash-lite สำรอง
+  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.8-flash,gemini-3.1-flash-lite")
     .split(",")
     .map((m) => m.trim())
     .filter(Boolean);
@@ -897,7 +792,7 @@ async function streamGeminiWithFallback(
     // Append previous dialogue context if available
     if (Array.isArray(history) && history.length > 0) {
       const recentHistory = history.slice(-4);
-      const historyContext = recentHistory.map(h => `${h.role === 'user' ? 'ช่าง' : 'น้องซิ่ง'}: ${h.content}`).join('\n');
+      const historyContext = recentHistory.map(h => `${h.role === 'user' ? 'ช่าง' : 'Racing MotorBoy (RCMB)'}: ${h.content}`).join('\n');
       contents.push(`[บทสนทนาก่อนหน้า]:\n${historyContext}\n\n[ข้อความใหม่]:\n${finalMessage}`);
     } else {
       contents.push(finalMessage);
@@ -992,57 +887,17 @@ async function streamGeminiWithFallback(
 });
 
 // --- Voice Notebook transcription (สมุดโน๊ตช่างมือเลอะ) ---
-// ลำดับ provider: gemini หลัก (งานหลังบ้านใช้ตัวนี้) -> qwen สำรองตอนโควต้าเต็ม
+// ถอดเสียงด้วย Gemini 3.8 Flash / Gemini 3.5 Transcribe
 // client มี Web Speech API เป็น fallback ท้ายสุดเสมอ
-const DASHSCOPE_API_KEY = process.env.DASHSCOPE_API_KEY || '';
-const QWEN_AUDIO_MODEL = process.env.QWEN_AUDIO_MODEL || 'qwen2.5-omni-7b';
-// QwenCloud มี 2 ฝั่ง (คีย์ใช้ข้ามกันไม่ได้): intl = สิงคโปร์ (ค่าเริ่มต้น), cn = ปักกิ่ง
-const QWEN_BASE_URL = (process.env.QWEN_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '');
-if (DASHSCOPE_API_KEY) {
-  console.log(`[VoiceNote] Qwen backup ready (model ${QWEN_AUDIO_MODEL})`);
-} else {
-  console.log('[VoiceNote] Qwen backup not configured — Gemini only (set DASHSCOPE_API_KEY to enable)');
-}
-
 const NOTE_TRANSCRIBE_PROMPT =
   'ถอดเสียงภาษาไทยนี้เป็นข้อความตรงตัว ห้ามสรุป ห้ามเติม ห้ามแปล ' +
   'เก็บชื่ออะไหล่ ตัวเลข หน่วย และศัพท์ช่างไว้ตามที่ได้ยิน ' +
   '(เช่น โซ่สเตอร์ ผ้าเบรก วาล์ว ปั๊มติ๊ก) ตอบเฉพาะข้อความที่ถอดได้เท่านั้น';
 
-async function transcribeWithQwen(audioBase64: string, mimeType: string): Promise<string> {
-  if (!DASHSCOPE_API_KEY) throw new Error('DASHSCOPE_API_KEY not set');
-  const format = mimeType.includes('wav') ? 'wav' : mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
-  const res = await fetch(`${QWEN_BASE_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${DASHSCOPE_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: QWEN_AUDIO_MODEL,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'input_audio', input_audio: { data: audioBase64, format } },
-            { type: 'text', text: NOTE_TRANSCRIBE_PROMPT },
-          ],
-        },
-      ],
-      modalities: ['text'],
-    }),
-  });
-  if (!res.ok) throw new Error(`Qwen audio ${res.status}`);
-  const data: any = await res.json();
-  const text = data?.choices?.[0]?.message?.content;
-  if (typeof text !== 'string' || !text.trim()) throw new Error('Qwen empty transcript');
-  return text.trim();
-}
-
 async function transcribeWithGemini(audioBase64: string, mimeType: string): Promise<{ text: string; model: string }> {
   if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not set');
   countQuota('transcribe');
-  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite')
+  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.5-transcribe,gemini-3.8-flash,gemini-3.1-flash-lite')
     .split(',').map((m) => m.trim()).filter(Boolean);
   let lastError: any = null;
   for (const model of modelsToTry) {
@@ -1374,18 +1229,17 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
   }
 });
 
-// สถานะ provider ถอดเสียง — ให้หน้าสมุดโน๊ตโชว์ว่าพร้อมถึงขั้นไหน
+// สถานะ provider ถอดเสียง — ให้หน้าสมุดโน๊ตโชว์สถานะ Gemini
 app.get('/api/voice-note/status', (_req, res) => {
   res.json({
     primary: 'gemini',
     geminiReady: Boolean(GEMINI_API_KEY),
-    qwenBackup: Boolean(DASHSCOPE_API_KEY),
-    qwenModel: QWEN_AUDIO_MODEL,
   });
 });
 
-app.post('/api/voice-note/transcribe', async (req, res) => {  try {
-    const { audioBase64, mimeType, provider = 'auto' } = req.body || {};
+app.post('/api/voice-note/transcribe', async (req, res) => {
+  try {
+    const { audioBase64, mimeType } = req.body || {};
     if (typeof audioBase64 !== 'string' || audioBase64.length < 100) {
       res.status(400).json({ error: 'เสียงสั้นหรือว่างเกินไปจ้าลูกพี่' });
       return;
@@ -1398,35 +1252,12 @@ app.post('/api/voice-note/transcribe', async (req, res) => {  try {
       ? mimeType.split(';')[0]
       : 'audio/webm';
 
-    // Qwen เฉพาะเมื่อขอมาตรงๆ (provider=qwen) — ถอดไม่ได้ให้ error เลย ไม่ตกกลับ
-    if (provider === 'qwen') {
-      try {
-        const text = await transcribeWithQwen(audioBase64, cleanMime);
-        res.json({ text, provider: 'qwen' });
-      } catch (err: any) {
-        console.warn('[VoiceNote] Qwen failed:', err?.message || err);
-        res.status(502).json({ error: 'Qwen ถอดเสียงไม่ได้ ลองใหม่อีกครั้งจ้า' });
-      }
-      return;
-    }
-    // auto: Gemini หลักก่อน (งานหลังบ้านใช้ตัวนี้) — พัง/โควต้าเต็มค่อยตกไป Qwen สำรอง
     try {
       const { text, model } = await transcribeWithGemini(audioBase64, cleanMime);
       res.json({ text, provider: 'gemini', model });
-      return;
     } catch (geminiErr: any) {
-      console.warn('[VoiceNote] Gemini failed, trying Qwen backup:', geminiErr?.message || geminiErr);
-      if (!DASHSCOPE_API_KEY) {
-        res.status(502).json({ error: 'โควต้า Gemini เต็มและยังไม่มีคีย์ Qwen สำรอง — ใส่ DASHSCOPE_API_KEY หรือรอโควต้ารีเซ็ตจ้า' });
-        return;
-      }
-      try {
-        const text = await transcribeWithQwen(audioBase64, cleanMime);
-        res.json({ text, provider: 'qwen' });
-      } catch (qwenErr: any) {
-        console.warn('[VoiceNote] Qwen backup also failed:', qwenErr?.message || qwenErr);
-        res.status(502).json({ error: 'ถอดเสียงไม่ได้ ตรวจเน็ต/คีย์แล้วลองใหม่ (หรือใช้พิมพ์แทนได้จ้า)' });
-      }
+      console.warn('[VoiceNote] Gemini failed:', geminiErr?.message || geminiErr);
+      res.status(502).json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' });
     }
   } catch (err: any) {
     res.status(500).json({ error: 'เซิร์ฟเวอร์ขัดข้องชั่วคราว' });
@@ -1435,7 +1266,6 @@ app.post('/api/voice-note/transcribe', async (req, res) => {  try {
 
 // --- ตัวนับโควต้า Gemini รายวัน (ฟรี ~1,500 ครั้ง/วัน/โปรเจกต์ รีเซ็ตเที่ยงคืนแปซิฟิก) ---
 // หมายเหตุ: เช็คคงเหลือจริงไม่ได้ผ่าน API — ตัวนับนี้ไว้วางแผน ดูของจริงที่ AI Studio dashboard
-// failover ข้ามโมเดล Gemini ไม่เพิ่มโควต้ารายวัน (สระเดียวกัน) — ของจริงที่ช่วยคือ Qwen สำรอง
 const quotaUsage = { date: '', chat: 0, transcribe: 0 };
 function countQuota(kind: 'chat' | 'transcribe'): void {
   const today = new Date().toISOString().slice(0, 10);
@@ -1447,7 +1277,7 @@ function countQuota(kind: 'chat' | 'transcribe'): void {
   quotaUsage[kind]++;
   const total = quotaUsage.chat + quotaUsage.transcribe;
   if (total === 1200) {
-    console.warn('[Quota] ใช้ Gemini ไป ~1,200 ครั้งแล้ววันนี้ (เพดานฟรี ~1,500) — ใกล้เต็ม เตรียมคีย์ Qwen สำรองไว้');
+    console.warn('[Quota] ใช้ Gemini ไป ~1,200 ครั้งแล้ววันนี้ (เพดานฟรี ~1,500)');
   }
 }
 
@@ -1635,7 +1465,6 @@ app.get("/api/health", (_req, res) => {
     voiceNote: {
       primary: 'gemini',
       geminiReady: Boolean(GEMINI_API_KEY),
-      qwenBackup: Boolean(DASHSCOPE_API_KEY),
     },
   });
 });

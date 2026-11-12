@@ -281,7 +281,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               <button
                 onClick={() => {
                   onSendToChat(
-                    `ช่างน้องซิ่ง ช่วยสรุปและวิเคราะห์รายงานสถานะออฟไลน์ของร้าน:\n- สถานะเครือข่าย: ${isOnline ? 'เชื่อมต่อออนไลน์ปกติ' : 'ทำงานออฟไลน์ (Local Dexie)'}\n- ข้อมูลค้างซิงค์: ${pendingCount} รายการ (ซิงค์แล้ว ${syncedCount} รายการ)\n- ลูกค้าในระบบ: ${customers.length} คน\n- อะไหล่ในสต็อก: ${inventoryItems.length} รายการ\nช่วยประเมินความพร้อมและสรุปวิธีป้องกันข้อมูลสูญหายสำหรับอู่ให้ทีครับ`
+                    `น้อง Racing MotorBoy (RCMB) ช่วยสรุปและวิเคราะห์รายงานสถานะออฟไลน์ของร้าน:\n- สถานะเครือข่าย: ${isOnline ? 'เชื่อมต่อออนไลน์ปกติ' : 'ทำงานออฟไลน์ (Local Dexie)'}\n- ข้อมูลค้างซิงค์: ${pendingCount} รายการ (ซิงค์แล้ว ${syncedCount} รายการ)\n- ลูกค้าในระบบ: ${customers.length} คน\n- อะไหล่ในสต็อก: ${inventoryItems.length} รายการ\nช่วยประเมินความพร้อมและสรุปวิธีป้องกันข้อมูลสูญหายสำหรับอู่ให้ทีครับ`
                   );
                   onClose();
                 }}

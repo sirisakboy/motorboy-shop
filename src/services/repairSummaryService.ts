@@ -405,7 +405,7 @@ export function generateRepairSummary(
   const chatExcerpt = chatHistory
     .filter((h) => typeof h.content === 'string' && h.content.trim().length > 0)
     .slice(-4)
-    .map((h) => `${h.role === 'user' ? 'ลูกพี่' : 'น้องซิ่ง'}: ${cleanText(h.content, 140)}`)
+    .map((h) => `${h.role === 'user' ? 'ลูกพี่' : 'Racing MotorBoy'}: ${cleanText(h.content, 140)}`)
     .join('\n');
 
   const packageName = extra?.packageName || autoPkgName;

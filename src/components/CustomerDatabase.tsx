@@ -284,7 +284,7 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
                       onClose();
                     }}
                     className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                    title="เปิดเคสตรวจเช็ครถคันนี้ พร้อมส่งเข้า AI ช่างน้องซิ่ง"
+                    title="เปิดเคสตรวจเช็ครถคันนี้ พร้อมส่งเข้า Racing MotorBoy (RCMB)"
                   >
                     <Wrench className="w-3.5 h-3.5 text-amber-400" />
                     <span>เปิดเคสตรวจเช็ครถคันนี้</span>

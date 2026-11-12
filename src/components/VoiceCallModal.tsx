@@ -3,7 +3,7 @@ import { PhoneOff, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, R
 import { speechService } from '../services/speechService';
 import { aiService } from '../services/aiService';
 import { parseActionFromText } from '../services/garageActionEngine';
-import { MOTORBOY_LOGO } from '../assets/logo';
+import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR } from '../assets/logo';
 import { DialectMode, ActiveJob, GarageAction } from '../types';
 
 interface VoiceCallModalProps {
@@ -258,10 +258,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     if (isOpen && isCalling) {
       try {
         const vehicleNote = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่เด้อ` : '';
-        const vehicleNoteCentral = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่นะคะ` : '';
+        const vehicleNoteCentral = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่นะครับ` : '';
         const greeting = dialect === 'isan'
-          ? `สวัสดีเด้อครับลูกพี่! น้องซิ่งผู้ช่วยช่างบอยหนองตาไก้รับสายแล้วเด้อ${vehicleNote} เว้าสู่ฟังได้เลยครับ`
-          : `สวัสดีจ้าลูกพี่ น้องซิ่งผู้ช่วยส่วนตัวช่างบอยรับสายแล้วจ้า${vehicleNoteCentral} มีปัญหาเรื่องรถอะไรปรึกษาหนูได้เลยนะจ๊ะ`;
+          ? `สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy อาร์ซีเอ็มบี ผู้ช่วยช่างบอยหนองตาไก้รับสายแล้วเด้อ${vehicleNote} เว้าสู่ฟังได้เลยครับ`
+          : `สวัสดีครับลูกพี่! น้อง Racing MotorBoy อาร์ซีเอ็มบี ผู้ช่วยส่วนตัวช่างบอยรับสายแล้วครับ${vehicleNoteCentral} มีปัญหาเรื่องรถอะไรปรึกษาผมได้เลยครับ`;
         
         setCallHistory([{
           id: `greet-${Date.now()}`,
@@ -364,16 +364,16 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         {/* Header Avatar & Call Info */}
         <div className="flex flex-col items-center space-y-2 shrink-0">
           <div className="relative">
-            <div className={`w-20 h-20 rounded-full bg-gradient-to-tr from-amber-500 via-amber-400 to-amber-600 p-1 shadow-xl shadow-amber-500/20 overflow-hidden ${isAiSpeaking ? 'scale-105 ring-4 ring-amber-400 animate-pulse' : ''}`}>
+            <div className={`w-20 h-20 rounded-2xl bg-gradient-to-tr from-amber-500 via-red-500 to-amber-600 p-1 shadow-xl shadow-amber-500/20 overflow-hidden ${isAiSpeaking ? 'scale-105 ring-4 ring-amber-400 animate-pulse' : ''}`}>
               <img
-                src={MOTORBOY_LOGO}
-                alt="ช่างน้องซิ่ง"
-                className="w-full h-full rounded-full object-cover"
+                src={RCMB_MASCOT_AVATAR}
+                alt="Racing MotorBoy (RCMB)"
+                className="w-full h-full rounded-xl object-cover"
                 referrerPolicy="no-referrer"
               />
             </div>
             <span
-              className={`absolute bottom-1 right-1 w-4 h-4 rounded-full ring-4 ring-slate-900 ${
+              className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full ring-4 ring-slate-900 ${
                 isAiSpeaking
                   ? 'bg-amber-400 animate-ping'
                   : isAiProcessing
@@ -386,8 +386,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           </div>
 
           <div className="space-y-0.5">
-            <h3 className="font-bold text-base text-white">ช่างน้องซิ่ง (AI Live Voice)</h3>
-            <p className="text-[11px] text-amber-400 font-medium">บอย อะไหล่ยนต์ หนองตาไก้</p>
+            <div className="flex items-center justify-center gap-1.5">
+              <h3 className="font-bold text-base text-white">น้อง Racing MotorBoy</h3>
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-red-600/30 text-red-400 font-mono font-bold">RCMB</span>
+            </div>
+            <p className="text-[11px] text-amber-400 font-mono">Face ID: MB-33-MASTER-001 • Turbo Live Voice</p>
             {activeJob && (
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-amber-500/30 text-[10px] text-amber-300 font-medium">
                 <Wrench className="w-3 h-3 text-amber-400" />
@@ -417,12 +420,12 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             {isAiSpeaking ? (
               <span className="text-amber-300 flex items-center gap-1.5">
                 <Volume2 className="w-4 h-4 animate-bounce text-amber-400" />
-                <span>น้องซิ่งกำลังตอบด้วยเสียง...</span>
+                <span>Racing MotorBoy กำลังตอบด้วยเสียง...</span>
               </span>
             ) : isAiProcessing ? (
               <span className="text-sky-300 flex items-center gap-1.5">
                 <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
-                <span>น้องซิ่งกำลังวิเคราะห์ข้อมูล...</span>
+                <span>Racing MotorBoy กำลังวิเคราะห์ข้อมูล...</span>
               </span>
             ) : micActive ? (
               <span className="text-emerald-400 flex items-center gap-1.5">
@@ -536,7 +539,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           {isAiProcessing && (
             <div className="flex items-center gap-2 text-xs text-amber-400 animate-pulse">
               <Bot className="w-4 h-4" />
-              <span>น้องซิ่งกำลังคิดและหาคำตอบ...</span>
+              <span>Racing MotorBoy กำลังคิดและหาคำตอบ...</span>
             </div>
           )}
           <div ref={historyEndRef} />

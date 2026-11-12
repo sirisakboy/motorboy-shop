@@ -46,7 +46,6 @@ export const aiService = {
           partsCost,
           laborFee,
           provider: config?.provider || 'gemini',
-          poolsideApiKey: config?.poolsideApiKey,
           dialect: activeDialect,
           memories: promptMemories,
           storeContext,
@@ -163,26 +162,6 @@ export const aiService = {
       parts: uniqueParts,
       learnedMemory,
     };
-  },
-
-  /**
-   * Check Poolside connection status (AI หลักคู่กับ Gemini)
-   * ไม่ส่ง url = ให้ server ใช้ POOLSIDE_BASE_URL จาก .env (https://inference.poolside.ai/v1)
-   */
-  async checkPoolsideStatus(poolsideUrl?: string): Promise<{ isConnected: boolean; models: string[] }> {
-    try {
-      const url = poolsideUrl
-        ? `/api/poolside/status?url=${encodeURIComponent(poolsideUrl)}`
-        : '/api/poolside/status';
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        return { isConnected: true, models: data.models || [] };
-      }
-      return { isConnected: false, models: [] };
-    } catch (e) {
-      return { isConnected: false, models: [] };
-    }
   },
 
   /**

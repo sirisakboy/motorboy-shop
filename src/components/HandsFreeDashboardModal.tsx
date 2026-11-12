@@ -152,8 +152,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
             : ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วจ้า`;
         } else if (parsedAction.type === 'create_invoice') {
           voiceSpeech += dialect === 'isan'
-            ? ' น้องซิ่งเตรียมบิลให้แล้วเด้อครับ แตะยืนยันหรือเว้าว่า ตกลง ได้เลยครับ'
-            : ' น้องซิ่งเตรียมบิลให้แล้วจ้าลูกพี่ แตะยืนยันหรือพูดว่า ตกลง ได้เลยนะคะ';
+            ? ' น้อง Racing MotorBoy เตรียมบิลให้แล้วเด้อครับ แตะยืนยันหรือเว้าว่า ตกลง ได้เลยครับ'
+            : ' น้อง Racing MotorBoy เตรียมบิลให้แล้วครับลูกพี่ แตะยืนยันหรือพูดว่า ตกลง ได้เลยครับ';
         }
       }
 
@@ -425,7 +425,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
               <div className="flex items-center justify-between text-xs font-bold text-amber-400">
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-amber-400" />
-                  <span>คำตอบจากช่างน้องซิ่ง:</span>
+                  <span>คำตอบจาก Racing MotorBoy (RCMB):</span>
                 </div>
                 {isAiSpeaking && (
                   <span className="flex items-center gap-1.5 text-emerald-400 animate-pulse text-[11px]">

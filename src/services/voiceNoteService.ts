@@ -3,7 +3,7 @@
  *
  * โฟลว์: กด "จดงาน" (หรือพิมพ์สั่ง) -> อัดเสียงทันทีแบบ toggle (ไม่ต้องกดค้าง)
  *  -> หยุดด้วยปุ่มสต็อป หรือพูดคำหยุด ("หุบปากค่ะ" ฯลฯ)
- *  -> ส่งเสียงไปถอดเป็นข้อความที่เซิร์ฟเวอร์ (Qwen ถ้ามีคีย์ -> Gemini ฟรี)
+ *  -> ส่งเสียงไปถอดเป็นข้อความที่เซิร์ฟเวอร์ด้วย Gemini AI
  *  -> ตกกลับเป็น Web Speech ฟรีถ้าเซิร์ฟเวอร์ล้มเหลว
  */
 
@@ -209,14 +209,14 @@ export async function startVoiceNoteRecording(opts: {
 
 export interface TranscribeResult {
   text: string;
-  provider: 'qwen' | 'gemini';
+  provider: 'gemini';
 }
 
 /** ส่งเสียงไปถอดข้อความที่เซิร์ฟเวอร์ (ล้ม -> โยน error ให้ UI ตกกลับไปใช้ข้อความ interim) */
 export async function transcribeVoiceNote(
   blob: Blob,
   mimeType: string,
-  provider: 'auto' | 'qwen' | 'gemini' = 'auto'
+  provider: 'gemini' = 'gemini'
 ): Promise<TranscribeResult> {
   const buf = await blob.arrayBuffer();
   let binary = '';
@@ -234,7 +234,7 @@ export async function transcribeVoiceNote(
   if (!res.ok || !data?.text) {
     throw new Error(data?.error || 'ถอดเสียงไม่ได้');
   }
-  return { text: stripStopPhrase(String(data.text)), provider: data.provider === 'qwen' ? 'qwen' : 'gemini' };
+  return { text: stripStopPhrase(String(data.text)), provider: 'gemini' };
 }
 
 const NOTEBOOK_KEY = 'motorboy:notebook:v1';

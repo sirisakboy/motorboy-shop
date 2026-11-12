@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { MOTORBOY_LOGO } from '../assets/logo';
+import { MOTORBOY_LOGO, RCMB_LOGO, RCMB_MASCOT_AVATAR, RCMB_MASCOT_FULL } from '../assets/logo';
 import {
   Wrench,
   Menu,
@@ -99,6 +99,23 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   children,
 }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(authService.getCurrentUser());
+  const [isTurboMode, setIsTurboMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('motorboy:turbo_mode');
+      return saved !== null ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleTurbo = (enabled: boolean) => {
+    setIsTurboMode(enabled);
+    try {
+      localStorage.setItem('motorboy:turbo_mode', String(enabled));
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const unsub = authService.subscribeUser(setCurrentUser);
@@ -180,22 +197,27 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
         }`}
       >
         {/* Brand Header */}
-        <div className="p-6 border-b border-[var(--border)] flex items-center justify-between">
+        <div className="p-5 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full overflow-hidden bg-slate-800 border border-amber-500/40 shadow-[0_0_20px_rgba(245,158,11,0.3)] shrink-0">
+            <div className="w-12 h-12 rounded-2xl overflow-hidden bg-slate-900 border-2 border-red-500/50 shadow-[0_0_24px_rgba(255,0,51,0.4)] shrink-0 p-0.5">
               <img
-                src={MOTORBOY_LOGO}
-                alt="MotorBoy"
-                className="w-full h-full object-cover animate-brand-logo"
+                src={RCMB_LOGO}
+                alt="MotorBoy RCMB"
+                className="w-full h-full object-cover rounded-xl animate-brand-logo"
                 referrerPolicy="no-referrer"
               />
             </div>
             <div>
-              <h1 className="font-serif-brand text-2xl font-semibold tracking-tight text-white leading-tight">
-                MotorBoy
-              </h1>
-              <p className="text-[11px] text-slate-400 font-light">
-                ช่างบอย หนองตาไก้ AI Assist
+              <div className="flex items-center gap-1.5">
+                <h1 className="font-kanit-display text-2xl font-black tracking-tight text-white leading-tight">
+                  MotorBoy
+                </h1>
+                <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-red-600/30 text-red-400 border border-red-500/40">
+                  RCMB
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 font-medium">
+                Racing MotorBoy AI Studio
               </p>
             </div>
           </div>
@@ -207,6 +229,35 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </button>
         </div>
 
+        {/* Style Mode Switcher: Turbo vs Calm */}
+        <div className="px-4 pt-3 pb-1">
+          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.04] border border-[var(--border)] text-xs">
+            <button
+              onClick={() => handleToggleTurbo(true)}
+              className={`flex-1 py-1.5 px-2 rounded-lg font-bold text-[11px] transition flex items-center justify-center gap-1 cursor-pointer ${
+                isTurboMode
+                  ? 'bg-gradient-to-r from-purple-600 via-pink-600 to-cyan-500 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="โหมดซิ่ง TURBO: เร็ว แรง สีสดสะใจ Hero 30%"
+            >
+              <Zap className="w-3 h-3 text-yellow-300" />
+              <span>⚡ TURBO</span>
+            </button>
+            <button
+              onClick={() => handleToggleTurbo(false)}
+              className={`flex-1 py-1.5 px-2 rounded-lg font-bold text-[11px] transition flex items-center justify-center gap-1 cursor-pointer ${
+                !isTurboMode
+                  ? 'bg-slate-800 text-white border border-slate-700 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="โหมดสงบ CALM: สะอาด ชัดเจน เน้นงานซ่อมและเอกสาร"
+            >
+              <span>🛡️ CALM</span>
+            </button>
+          </div>
+        </div>
+
         {/* Action Button: New Case */}
         <div className="p-4 pb-2">
           <button
@@ -214,7 +265,9 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               onNewCase();
               onCloseSidebar();
             }}
-            className="pill-btn w-full h-[46px] flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 text-sm font-semibold"
+            className={`${
+              isTurboMode ? 'pill-btn-turbo' : 'pill-btn'
+            } w-full h-[46px] flex items-center justify-center gap-2 text-sm font-semibold`}
           >
             <PlusCircle className="w-4 h-4" />
             <span>+ เปิดเคสซ่อมใหม่</span>
@@ -254,7 +307,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           <div>
             <div className="nav-label px-2 pt-3 pb-1 text-slate-400">Special Modes & System</div>
             <div className="space-y-0.5 mt-1">
-              <NavItem onClick={() => { onOpenVoiceCall(); onCloseSidebar(); }} icon={PhoneCall} label="โทรคุยกับน้องซิ่ง" />
+              <NavItem onClick={() => { onOpenVoiceCall(); onCloseSidebar(); }} icon={PhoneCall} label="โทรคุยกับน้อง Racing MotorBoy" />
               <NavItem onClick={() => { onOpenHandsFree(); onCloseSidebar(); }} icon={Mic} label="โหมดมือเลอะ (Hands-Free)" />
               <NavItem onClick={() => { onOpenAuthModal?.('access'); onCloseSidebar(); }} icon={ShieldCheck} label="สิทธิ์เข้าถึง (Access)" />
               <NavItem onClick={() => { onOpenDrive(); onCloseSidebar(); }} icon={HardDrive} label="สำรองข้อมูล Drive" />
@@ -269,17 +322,17 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white/[0.03] border border-[var(--border)] hover:bg-white/[0.06] transition cursor-pointer text-xs"
           >
             <div className="flex items-center gap-2">
-              <RotateCw className={`w-3.5 h-3.5 ${pendingCount > 0 ? 'text-amber-400 animate-spin' : 'text-slate-400'}`} />
+              <RotateCw className={`w-3.5 h-3.5 ${pendingCount > 0 ? 'text-cyan-400 animate-spin' : 'text-slate-400'}`} />
               <span className="text-slate-300">คิวซิงค์ออฟไลน์</span>
             </div>
-            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${pendingCount > 0 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'text-slate-400'}`}>
+            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${pendingCount > 0 ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' : 'text-slate-400'}`}>
               {pendingCount} รายการ
             </span>
           </button>
 
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2 font-geist-mono text-[0.7rem] text-slate-400">
-              <span>V.2.0.4 - Premium</span>
+              <span className="text-red-400 font-bold">RCMB v4.4</span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
               <span className="text-emerald-400 font-semibold">{isOnline ? 'Online' : 'Offline'}</span>
             </div>
@@ -297,8 +350,12 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
 
       {/* Main Workspace (Middle Section) */}
       <main className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden relative">
-        {/* Workspace Header (Height: 76px) */}
-        <header className="h-[76px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] bg-[var(--glass)] backdrop-blur-xl shrink-0 z-20">
+        {/* Workspace Header (Height: 64px - Central v4.4 spec) */}
+        <header className={`h-[64px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] backdrop-blur-xl shrink-0 z-20 transition-all ${
+          isTurboMode
+            ? 'bg-gradient-to-r from-[#0F1117] via-[#171226] to-[#0d1624] border-purple-500/30 shadow-[0_4px_24px_rgba(139,92,255,0.08)]'
+            : 'bg-[var(--glass)]'
+        }`}>
           <div className="flex items-center gap-3">
             <button
               onClick={onToggleSidebar}
@@ -308,13 +365,26 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             </button>
 
             <div>
-              <p className="font-geist-mono text-[0.7rem] opacity-50 uppercase tracking-wider text-slate-400">
-                Assistant Mode
-              </p>
-              <h2 className="font-semibold text-white text-sm sm:text-base tracking-tight flex items-center gap-2">
-                <span>ช่างบอย หนองตาไก้ AI Assist</span>
+              <div className="flex items-center gap-2">
+                <p className="font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase">
+                  <span>RCMB ASSISTANT</span>
+                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
+                    MB-33-MASTER-001
+                  </span>
+                </p>
+                {isTurboMode && (
+                  <span className="turbo-tag text-[9px] hidden sm:inline-block">
+                    ⚡ TURBO 130%
+                  </span>
+                )}
+              </div>
+              <h2 className="font-bold text-white text-sm sm:text-base tracking-tight flex items-center gap-2">
+                <span className="font-kanit-display">Racing MotorBoy</span>
+                <span className="text-[11px] text-slate-400 font-normal hidden md:inline">
+                  (ช่างบอย หนองตาไก้ AI)
+                </span>
                 {activeJob?.bikeModel && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono border border-amber-500/30 hidden sm:inline-block">
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-mono border border-red-500/30 hidden sm:inline-block">
                     {activeJob.bikeModel}
                   </span>
                 )}
@@ -327,10 +397,14 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             {/* Quick Voice Call */}
             <button
               onClick={onOpenVoiceCall}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-semibold transition cursor-pointer"
+              className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                isTurboMode
+                  ? 'bg-gradient-to-r from-purple-500/20 to-pink-500/20 border border-pink-500/40 text-pink-300 hover:brightness-110 shadow-sm'
+                  : 'bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400'
+              }`}
             >
-              <PhoneCall className="w-3.5 h-3.5" />
-              <span>โทรคุยกับน้องซิ่ง</span>
+              <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+              <span>โทรคุยกับ RCMB</span>
             </button>
 
             {/* User Profile Capsule */}
@@ -540,14 +614,37 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </div>
         </div>
 
+        {/* Mascot Spotlight Card (Central v4.4 & Turbo v1.0) */}
+        <div className="stat-item pt-4 border-t border-[var(--border)]">
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white/[0.04] to-amber-500/[0.04] border border-[var(--border)] relative overflow-hidden">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl overflow-hidden border border-amber-500/30 shadow-md shadow-amber-500/10 shrink-0">
+                <img src={RCMB_MASCOT_AVATAR} alt="Racing MotorBoy" className="w-full h-full object-cover" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-xs text-white truncate">Racing MotorBoy</span>
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 font-mono font-bold">RCMB</span>
+                </div>
+                <div className="text-[10px] text-amber-400 font-mono">Face ID: MB-33-MASTER-001</div>
+                <div className="text-[10px] text-slate-400 truncate">Old Soul, Modern System</div>
+              </div>
+            </div>
+            <div className="mt-2.5 pt-2 border-t border-white/[0.05] flex items-center justify-between text-[10px]">
+              <span className="text-slate-400">ระบบ AI ซ่อมบำรุง</span>
+              <span className="text-emerald-400 font-mono">ONLINE ● 99.8%</span>
+            </div>
+          </div>
+        </div>
+
         {/* Bottom CTA */}
-        <div className="mt-auto pt-6">
+        <div className="mt-auto pt-2">
           <button
             onClick={onOpenVoiceCall}
-            className="w-full border border-[var(--border)] hover:border-amber-500/40 p-3.5 rounded-xl text-white bg-transparent hover:bg-white/[0.04] transition flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer shadow-sm"
+            className="w-full border border-amber-500/30 hover:border-amber-400/60 p-3.5 rounded-xl text-white bg-gradient-to-r from-amber-500/10 to-red-500/10 hover:from-amber-500/20 hover:to-red-500/20 transition flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer shadow-sm group"
           >
-            <PhoneCall className="w-4 h-4 text-amber-400" />
-            <span>📞 โทรคุยกับน้องซิ่ง</span>
+            <PhoneCall className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
+            <span>📞 โทรคุยสด Racing MotorBoy</span>
           </button>
         </div>
       </div>
