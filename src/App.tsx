@@ -15,9 +15,12 @@ import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
 import { SyncNotification } from './components/SyncNotification';
-import { RCMB_MASCOT_AVATAR } from './assets/logo';
+import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER } from './assets/logo';
 import { aiService, stripHiddenTags } from './services/aiService';
-import { MascotAssistant, type MascotMode } from './components/mascot/MascotAssistant';
+import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
+import { MascotOverlay } from './components/mascot/MascotOverlay';
+import { useMascotUi } from './components/mascot/useMascotUi';
+import type { MascotAccent, MascotVisualState } from './components/mascot/mascot.types';
 import { buildScreenContext, buildSuggestions, type MascotScreenId, type MascotLiveData } from './services/mascotContext';
 import { speechService } from './services/speechService';
 import {
@@ -90,6 +93,16 @@ export default function App() {
   // มาสคอต AI ลอยอิสระ: พับ / กาง / เต็มจอ — แทนหน้าแชทเดิม ตามช่างไปทุกหน้าต่าง
   const [mascotMode, setMascotMode] = useState<MascotMode>('closed');
   const openMascot = useCallback(() => setMascotMode((m) => (m === 'closed' ? 'panel' : m)), []);
+  // ตัวละครลอย + กล่องข้อความสั้น (เปิดกล่อง / ย่อ / เงียบ)
+  const mascotUi = useMascotUi();
+  const { openBubble: openMascotBubble } = mascotUi;
+  const [aiSpeaking, setAiSpeaking] = useState(false);
+  useEffect(() => speechService.subscribeSpeaking((speaking) => setAiSpeaking(speaking)), []);
+  // ส่งข้อความล่าสุดไม่สำเร็จ → มาสคอตขึ้นสถานะเตือน
+  const [chatFailed, setChatFailed] = useState(false);
+  // หน้าที่ถามล่าสุด — กล่องข้อความโชว์คำตอบเฉพาะตอนยังอยู่หน้านั้น เปลี่ยนหน้าแล้วกลับไปทักเรื่องของหน้าใหม่
+  const [replyScreenId, setReplyScreenId] = useState<string | null>(null);
+  const [seenAssistantId, setSeenAssistantId] = useState<string | null | undefined>(undefined);
   // ทางลัดที่ AI คิดให้หลังคำตอบล่าสุด (ผูกกับหน้าที่ถามตอนนั้น — เปลี่ยนหน้าแล้วใช้ชุดของหน้าใหม่)
   const [aiSuggestions, setAiSuggestions] = useState<{ screenId: string; items: string[] } | null>(null);
   const [suggestionSeed, setSuggestionSeed] = useState(0);
@@ -855,6 +868,14 @@ export default function App() {
 
   const lastAssistantMsg = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant'), [messages]);
 
+  // มีคำตอบใหม่ที่ยังไม่ได้เปิดดู (ตอนกล่อง/แชทเต็มปิดอยู่)
+  const mascotViewing = mascotUi.bubbleOpen || mascotMode !== 'closed';
+  useEffect(() => {
+    if (seenAssistantId === undefined || mascotViewing) setSeenAssistantId(lastAssistantMsg?.id ?? null);
+  }, [mascotViewing, lastAssistantMsg?.id, seenAssistantId]);
+  const mascotHasUnread =
+    !loading && !mascotViewing && seenAssistantId !== undefined && !!lastAssistantMsg?.id && lastAssistantMsg.id !== seenAssistantId;
+
   // ---- มาสคอต: รู้ว่าช่างอยู่หน้าไหน (หน้าต่างบนสุดที่เปิดอยู่) ----
   const mascotScreenId: MascotScreenId =
     isQuickInvoiceOpen ? 'invoice'
@@ -910,6 +931,30 @@ export default function App() {
     [aiChipsForScreen, mascotScreen, mascotData, suggestionSeed, lastUserText],
   );
 
+  // ---- ค่าที่ป้อนให้ตัวละครลอย (UI ล้วน) ----
+  const mascotOverlayState: MascotVisualState =
+    isVoiceCallOpen || isHandsFreeOpen || mascotMode !== 'closed'
+      ? 'hidden'
+      : mascotUi.quiet
+      ? 'quiet'
+      : mascotUi.bubbleOpen
+      ? 'talking'
+      : mascotUi.minimized
+      ? 'minimized'
+      : 'idle';
+  const mascotAccent: MascotAccent = chatFailed ? 'critical' : !isOnline ? 'warning' : 'normal';
+  const mascotShowsReply = replyScreenId === mascotScreen.id && !!lastAssistantMsg;
+  const mascotBubbleMessage = useMemo(() => {
+    if (!mascotShowsReply || typeof lastAssistantMsg?.content !== 'string') return mascotScreen.hint;
+    const flat = lastAssistantMsg.content
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/[*_#`>]/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return flat.length > 700 ? `${flat.slice(0, 700)}…` : flat;
+  }, [mascotShowsReply, lastAssistantMsg, mascotScreen.hint]);
+
   // Send Chat Message Handler (Unified with Gemini + BigGo)
   const handleSendMessage = useCallback(async (content?: string, image?: string | null, audio?: string | null) => {
     const textToSend = (content !== undefined ? content : input).trim();
@@ -918,8 +963,11 @@ export default function App() {
 
     // ไม่มีคำสั่งตายตัวดักไว้แล้ว (เดิมมี "ทดสอบ" / "ช่วยเหลือ" / "ซิงข้อมูล..." ตอบข้อความสำเร็จรูป)
     // ทุกข้อความส่งให้ AI ตีความอิสระ — ถ้าต้องลงมือทำ AI จะส่ง garage_action กลับมาเอง
-    openMascot();
+    // ถ้าแชทเต็มปิดอยู่ ให้ตอบในกล่องข้อความของมาสคอต (ไม่เด้งหน้าต่างใหญ่มาบังงาน)
+    if (mascotMode === 'closed') openMascotBubble();
     setLastUserText(textToSend);
+    setChatFailed(false);
+    setReplyScreenId(mascotScreen.id);
 
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `ai-${Date.now()}`;
@@ -1071,9 +1119,10 @@ export default function App() {
             : msg
         )
       );
+      setChatFailed(true);
       showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, executeGarageAction, openInvoiceFromActiveJob, activeJob, customers, inventoryItems, pendingItems, showToast, openMascot, mascotScreen]);
+  }, [input, selectedImage, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, executeGarageAction, openInvoiceFromActiveJob, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -1127,7 +1176,7 @@ export default function App() {
     if (tab === 'inventory') { setIsInventoryOpen(true); return; }
     if (tab === 'settings') { setIsSettingsOpen(true); return; }
     // "ผู้ช่วย AI" = กาง/พับมาสคอต, "หน้าร้าน" = พับมาสคอตกลับไปดูหน้าร้าน
-    if (tab === 'chat') { setMascotMode((m) => (m === 'closed' ? 'panel' : 'closed')); return; }
+    if (tab === 'chat') { mascotUi.restore(); setMascotMode((m) => (m === 'closed' ? 'panel' : 'closed')); return; }
     setMascotMode('closed');
   };
 
@@ -1627,7 +1676,45 @@ export default function App() {
       />
       </Suspense>
       {/* มาสคอต AI ลอยอิสระ — อยู่เหนือทุกหน้าต่าง พับ/กาง/เต็มจอได้ */}
-      <MascotAssistant
+      <MascotOverlay
+        state={mascotOverlayState}
+        characterSrc={RCMB_MASCOT_CHARACTER}
+        name="RCMB"
+        focusTitle={mascotScreen.title}
+        message={mascotBubbleMessage}
+        accent={mascotAccent}
+        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : undefined}
+        isBusy={loading || (mascotShowsReply && !!lastAssistantMsg && lastAssistantMsg.content === '')}
+        isSpeaking={aiSpeaking}
+        stats={mascotScreen.stats}
+        suggestions={mascotSuggestions}
+        onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
+        onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        primaryAction={{
+          label: mascotShowsReply && (lastAssistantMsg?.action || lastAssistantMsg?.parts?.length) ? 'ดูรายละเอียดในแชทเต็ม' : 'เปิดแชทเต็ม (รูป / เสียง / ประวัติ)',
+          onClick: () => setMascotMode('panel'),
+        }}
+        inputValue={input}
+        onInputChange={setInput}
+        onSend={() => { if (!loading) handleSendMessage(); }}
+        onSpeak={() => {
+          if (aiSpeaking) { speechService.stopSpeaking(); return; }
+          speakText(mascotBubbleMessage, mascotShowsReply ? lastAssistantMsg?.id : undefined);
+        }}
+        muted={!ttsEnabled}
+        onToggleMute={() => {
+          if (ttsEnabled) speechService.stopSpeaking();
+          setTtsEnabled(!ttsEnabled);
+        }}
+        hasUnread={mascotHasUnread}
+        onToggleBubble={mascotUi.toggleBubble}
+        onMinimize={mascotUi.minimize}
+        onHide={mascotUi.hide}
+        onRestore={mascotUi.restore}
+      />
+
+      {/* แชทเต็ม — เปิดจากกล่องข้อความ / เมนูล่าง / Ctrl+K */}
+      <MascotChatPanel
         mode={mascotMode}
         onModeChange={setMascotMode}
         screen={mascotScreen}
@@ -1637,15 +1724,15 @@ export default function App() {
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
         onNewChat={() => {
           if (loading) return;
+          speechService.stopSpeaking();
           setMessages([]);
           setAiSuggestions(null);
           setLastUserText('');
+          setReplyScreenId(null);
+          setChatFailed(false);
           setSuggestionSeed((n) => n + 1);
         }}
         busy={loading}
-        lastAssistantText={typeof lastAssistantMsg?.content === 'string' ? lastAssistantMsg.content : undefined}
-        lastAssistantId={lastAssistantMsg?.id}
-        hidden={isVoiceCallOpen || isHandsFreeOpen}
         topSlot={
           (activeJob.partsUsed?.length || 0) + (activeJob.laborItems?.length || 0) > 0 ? (
             <JobPartsTracker

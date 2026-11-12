@@ -1,0 +1,83 @@
+/**
+ * Mascot UI — types (แสดงผลอย่างเดียว ไม่มี logic ธุรกิจ)
+ * สถานะทั้งหมดถูกป้อนจากภายนอก (App) แล้วคอมโพเนนต์เรนเดอร์ตามที่ได้รับ
+ */
+
+/** สถานะการแสดงผลของมาสคอต */
+export type MascotVisualState =
+  /** ยืนลอยเฉยๆ ไม่มีกล่องข้อความ */
+  | 'idle'
+  /** เปิดกล่องข้อความ (กำลังคุย/แจ้งเตือน) */
+  | 'talking'
+  /** ย่อตัวเล็ก กล่องข้อความพับ */
+  | 'minimized'
+  /** เหลือชิปเล็ก "AI · เงียบ" กดเพื่อเรียกกลับ */
+  | 'quiet'
+  /** ไม่เรนเดอร์อะไรเลย (เช่น ระหว่างโหมดโทร / เปิดแชทเต็ม) */
+  | 'hidden';
+
+/** ระดับการเน้น — มีข้อความ/ไอคอนกำกับเสมอ ไม่ใช้สีอย่างเดียว */
+export type MascotAccent = 'normal' | 'warning' | 'critical';
+
+/** ตัวเลขสั้นๆ ของหน้าปัจจุบัน (ค่าจริงจากร้านเท่านั้น) */
+export interface MascotStat {
+  label: string;
+  value: string;
+}
+
+export interface MascotAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface MascotBubbleProps {
+  name: string;
+  /** หน้าที่มาสคอตกำลังโฟกัส เช่น "คลังอะไหล่" */
+  focusTitle?: string;
+  message: string;
+  accent: MascotAccent;
+  /** ข้อความกำกับระดับเตือน เช่น "ออฟไลน์" / "ส่งไม่สำเร็จ" */
+  accentLabel?: string;
+  isBusy: boolean;
+  stats?: MascotStat[];
+  /** ทางลัดคำถามของหน้านี้ (ไม่ตายตัว — ส่งมาจากภายนอก) */
+  suggestions?: string[];
+  onPickSuggestion?: (text: string) => void;
+  onRefreshSuggestions?: () => void;
+  primaryAction?: MascotAction;
+  inputValue: string;
+  onInputChange: (value: string) => void;
+  onSend: () => void;
+  inputPlaceholder?: string;
+  /** ให้ AI อ่านข้อความออกเสียง */
+  onSpeak?: () => void;
+  isSpeaking?: boolean;
+  /** ปิดเสียงตอบอัตโนมัติอยู่หรือไม่ */
+  muted: boolean;
+  onToggleMute: () => void;
+  onMinimize: () => void;
+  /** ซ่อนมาสคอต (เหลือชิปเล็กไว้เรียกกลับ) */
+  onHide: () => void;
+  /** กล่องอยู่ฝั่งไหนของตัวละคร — ใช้วางหางชี้ */
+  side: 'left' | 'right';
+  /** หางชี้อยู่บนหรือล่าง — 'none' เมื่อกล่องซ้อนอยู่เหนือ/ใต้ตัวละคร */
+  tail: 'top' | 'bottom' | 'none';
+  maxHeight?: number;
+}
+
+export interface MascotOverlayProps
+  extends Omit<MascotBubbleProps, 'side' | 'tail' | 'maxHeight' | 'onMinimize' | 'onHide'> {
+  state: MascotVisualState;
+  /** รูปตัวละคร PNG/WebP พื้นโปร่งใส */
+  characterSrc: string;
+  /** มีคำตอบใหม่ที่ยังไม่ได้เปิดดู */
+  hasUnread?: boolean;
+  /** กดที่ตัวละคร = เปิด/ปิดกล่องข้อความ */
+  onToggleBubble: () => void;
+  onMinimize: () => void;
+  onHide: () => void;
+  /** กดชิป "AI · เงียบ" เพื่อเรียกมาสคอตกลับ */
+  onRestore: () => void;
+  /** key ของ localStorage สำหรับจำตำแหน่ง (หน้า demo ใช้ key แยก) */
+  storageKey?: string;
+}

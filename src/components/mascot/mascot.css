@@ -1,0 +1,81 @@
+/* ================= Mascot tokens + motion =================
+   โทนเดียวกับแอป Racing MotorBoy: พื้นเข้ม + อำพัน (สีแบรนด์ของผู้ช่วย)
+   อนิเมชันต้องเบา ไม่ดึงสายตา — ไม่มี bounce / หมุนวนต่อเนื่อง            */
+.mascot-root {
+  --m-card: #1c1f2e;
+  --m-sunken: #141725;
+  --m-line: rgba(255, 255, 255, 0.09);
+  --m-ink: #eceaf4;
+  --m-ink-2: #a7a4b8;
+  --m-ink-3: #8b88a0;
+  --m-normal: #f5b544;   /* อำพัน — ผู้ช่วย AI ของร้าน */
+  --m-warning: #ff8a4c;  /* ส้ม — เตือน */
+  --m-critical: #f4a6a6; /* ชมพูอ่อน — ผิดพลาด (ไม่ใช้แดงล้วน) */
+  --m-info: #4cc9f0;
+  --m-accent: var(--m-normal);
+  --m-ease: cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+.mascot-root[data-accent='warning'] { --m-accent: var(--m-warning); }
+.mascot-root[data-accent='critical'] { --m-accent: var(--m-critical); }
+
+.mascot-character {
+  transition: height 400ms ease, width 400ms ease;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.mascot-character img {
+  height: 100%;
+  width: auto;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.55));
+  animation: mascot-float 7s var(--m-ease) infinite;
+  pointer-events: none;
+  user-select: none;
+}
+.mascot-character[data-dragging='true'] img { animation-play-state: paused; }
+.mascot-character:focus-visible {
+  outline: 2px solid var(--m-accent);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+.mascot-bubble-card {
+  width: 100%;
+  background: color-mix(in srgb, var(--m-card) 90%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--m-accent) 38%, var(--m-line));
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: var(--m-ink);
+  transition: border-color 400ms ease, opacity 300ms ease, transform 300ms var(--m-ease);
+  animation: mascot-bubble-in 300ms var(--m-ease) both;
+}
+.mascot-bubble-tail {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  background: color-mix(in srgb, var(--m-card) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--m-accent) 38%, var(--m-line));
+}
+.mascot-chip-scroll { scrollbar-width: none; }
+.mascot-chip-scroll::-webkit-scrollbar { display: none; }
+
+@keyframes mascot-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes mascot-bubble-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-character,
+  .mascot-character img,
+  .mascot-bubble-card,
+  .mascot-root * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

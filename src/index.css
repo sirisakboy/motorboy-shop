@@ -293,31 +293,10 @@ code,
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
-.mascot-ring {
-  background: conic-gradient(from 0deg, #f59e0b, #ff0033, #8b5cff, #00e5ff, #f59e0b);
-  opacity: 0.55;
-  filter: blur(3px);
-  animation: mascot-spin 9s linear infinite;
-}
-.mascot-thinking .mascot-ring { opacity: 0.95; animation-duration: 1.4s; }
-.mascot-speaking .mascot-ring { opacity: 0.9; animation: mascot-spin 4s linear infinite, mascot-pulse 0.9s ease-in-out infinite; }
-.mascot-idle > img { animation: mascot-float 4.5s ease-in-out infinite; }
-
-.mascot-dot {
-  width: 4px; height: 4px; border-radius: 9999px; background: #fbbf24;
-  animation: mascot-bounce 0.9s ease-in-out infinite;
-}
-
-.mascot-peek { animation: mascot-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
 .mascot-panel { animation: mascot-rise 0.2s ease-out both; }
 /* ในหน้าต่างมาสคอตไม่ต้องมีหัวฟองแชทซ้ำ (ชื่อ AI อยู่บนหัวหน้าต่างแล้ว) */
 .mascot-chat .bubble-header { display: none; }
 
-@keyframes mascot-spin { to { transform: rotate(360deg); } }
-@keyframes mascot-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
-@keyframes mascot-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-@keyframes mascot-bounce { 0%, 100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(-3px); opacity: 1; } }
-@keyframes mascot-pop { from { opacity: 0; transform: scale(0.85) translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes mascot-rise { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: none; } }
 /* ปุ่มฟังเสียงในหน้าต่างมาสคอต — เล็กและไม่แย่งสายตาจากคำตอบ */
 .mascot-chat .pill-btn {

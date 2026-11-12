@@ -43,6 +43,8 @@ export interface MascotScreenContext {
   facts: string[];
   /** ประโยคทักสั้นๆ ตอนช่างเปลี่ยนหน้า (ฟองคำพูดของมาสคอต) */
   hint: string;
+  /** ตัวเลขสั้นๆ ของหน้านี้ สำหรับการ์ดในกล่องข้อความ (ค่าจริงเท่านั้น) */
+  stats: Array<{ label: string; value: string }>;
 }
 
 export interface MascotLiveData {
@@ -285,7 +287,41 @@ export function buildScreenContext(id: MascotScreenId, data: MascotLiveData): Ma
       hint = `อยู่หน้า${meta.title} — ถามได้ทุกเรื่องครับ`;
   }
 
-  return { id, title: meta.title, focus: meta.focus, facts, hint };
+  const dr = data.invoiceDraft;
+  const stats: Array<{ label: string; value: string }> =
+    id === 'dashboard'
+      ? [
+          { label: 'บิลวันนี้', value: String(d.todayInvoices.length) },
+          { label: 'ยอดวันนี้', value: baht(d.todaySales) },
+          { label: 'ของใกล้หมด', value: String(d.runningLow.length) },
+        ]
+      : id === 'inventory'
+      ? [
+          { label: 'ทั้งหมด', value: String(d.inv.length) },
+          { label: 'ใกล้หมด', value: String(d.runningLow.length) },
+          { label: 'หมด', value: String(d.outOfStock.length) },
+        ]
+      : id === 'invoice' && dr
+      ? [
+          { label: 'อะไหล่', value: String(dr.partCount || 0) },
+          { label: 'ค่าแรง', value: String(dr.laborCount || 0) },
+          { label: 'ยอดรวม', value: baht(dr.total || 0) },
+        ]
+      : id === 'customers' || id === 'contacts'
+      ? [{ label: 'ลูกค้าในระบบ', value: String(d.cust.length) }]
+      : id === 'history'
+      ? [
+          { label: 'ประวัติ', value: String(data.pendingItems.length) },
+          { label: 'บิล', value: String(d.invoices.length) },
+        ]
+      : id === 'sync' || id === 'drive'
+      ? [
+          { label: 'สถานะ', value: data.isOnline ? 'ออนไลน์' : 'ออฟไลน์' },
+          { label: 'รอซิงค์', value: String(d.unsynced) },
+        ]
+      : [];
+
+  return { id, title: meta.title, focus: meta.focus, facts, hint, stats };
 }
 
 /** สุ่มแบบกำหนด seed ได้ — กดรีเฟรชแล้วได้ชุดใหม่ แต่ไม่กระพริบเปลี่ยนเองทุกเรนเดอร์ */

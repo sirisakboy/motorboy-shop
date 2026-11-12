@@ -21,13 +21,23 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// หน้ารวมทุกสถานะของมาสคอต (UI ล้วน ไม่ต่อ backend): เปิดด้วย /?mascot-demo
+const isMascotDemo = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mascot-demo');
+const MascotDemo = React.lazy(() => import('./components/mascot/mascot.demo'));
+
 const rootElement = document.getElementById('root');
 if (rootElement) {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
-      <ToastProvider>
-        <App />
-      </ToastProvider>
+      {isMascotDemo ? (
+        <React.Suspense fallback={null}>
+          <MascotDemo />
+        </React.Suspense>
+      ) : (
+        <ToastProvider>
+          <App />
+        </ToastProvider>
+      )}
     </React.StrictMode>
   );
 }
