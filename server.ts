@@ -170,10 +170,15 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 { "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ขึ้นระบบคลาวด์ผูกกับบัญชีร้าน" }
 \`\`\`
 
-กฎเหล็กสำหรับการเงินและบิล:
-1. การสร้างบิล ต้องแยกค่าแรง (type: "labor") กับค่าอะไหล่ (type: "part") เสมอ
-2. ราคาทุน (cost) แยกออกจากราคาขาย (price) เสมอ
-3. ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน`;
+กฎเหล็กสำคัญ:
+1. การแยกแยะเจตนา (Intent Separation):
+- หากผู้ใช้ถามเรื่องทั่วไป เช่น วันที่, วันนี้วันอะไร, เวลา, ทักทาย, ถามสารทุกข์สุกดิบ (เช่น "วันนี้ วันอะไร", "สวัสดี", "เป็นไงบ้าง", "กี่โมงแล้ว") ให้ตอบตรงคำถามอย่างฉลาด สุภาพ เป็นกันเองตามบริบทวันเวลาปัจจุบัน ห้ามตอบเป็นการวินิจฉัยรถ ห้ามแนะนำอะไหล่ ห้ามเปิดเครื่องมือ และห้ามคิดว่าคำถามทั่วไปคือชื่ออะไหล่เด็ดขาด!
+- หากผู้ใช้ถามสเปกหรือปรึกษาอาการรถ (เช่น "วาล์ว Wave ตั้งเท่าไหร่", "โค้ด 7 คืออะไร") ให้ตอบสเปกและขั้นตอนตรวจเช็คให้ละเอียด โดยไม่ต้องสั่งเปิดเครื่องมือ เว้นแต่ผู้ใช้ขอให้เปิด
+- หากผู้ใช้ถามหาอะไหล่หรือราคาอะไหล่โดยตรงเท่านั้น (เช่น "ขอราคาผ้าเบรก", "หัวเทียนเบอร์อะไร ราคาเท่าไหร่") จึงค่อยแนะนำอะไหล่ตรงรุ่น
+2. กฎการเงินและบิล:
+- การสร้างบิล ต้องแยกค่าแรง (type: "labor") กับค่าอะไหล่ (type: "part") เสมอ
+- ราคาทุน (cost) แยกออกจากราคาขาย (price) เสมอ
+- ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน`;
 
 function routeIntent(text: string): "VALIDATE_BILL" | "ADD_LABOR" | "ADD_PART_SELLING_PRICE" | "SEARCH_ONLY" {
   if (/(ตรวจสอบ|เช็ค.*อีกที|ย้อนกลับ|ผิดปกติ|ถูกต้องไหม|สรุป)/.test(text)) {
@@ -517,6 +522,22 @@ app.post("/api/chat", async (req, res) => {
   
   let systemInstruction = SYSTEM_INSTRUCTION;
 
+  // Inject live date and time context (Asia/Bangkok)
+  const nowForPrompt = new Date();
+  const thaiDateStr = nowForPrompt.toLocaleDateString('th-TH', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'Asia/Bangkok'
+  });
+  const thaiTimeStr = nowForPrompt.toLocaleTimeString('th-TH', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Bangkok'
+  });
+  systemInstruction += `\n\n[วันเวลาปัจจุบันประจำอู่: วัน${thaiDateStr} เวลา ${thaiTimeStr} น. เขตเวลา Asia/Bangkok]`;
+
   // Inject persistent memories from owner's Google Drive database (sirisakkhacha@gmail.com)
   if (memories && typeof memories === "string" && memories.trim()) {
     systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
@@ -613,10 +634,58 @@ app.post("/api/chat", async (req, res) => {
 
 // Local Intelligent Mechanic Diagnosis Fallback when all cloud AI endpoints are experiencing temporary spikes
 function generateLocalMechanicFallback(message: string, dialect: string): string {
-  const matchedSpec = findModelSpec(message || "");
+  const cleanMsg = (message || "").trim();
+  const lowerMsg = cleanMsg.toLowerCase();
   const isIsan = dialect === "isan" || message.includes("เป็นหยัง") || message.includes("บ่") || message.includes("เบิ่ง") || message.includes("จักบาท");
-  const lowerMsg = (message || "").toLowerCase();
-  
+
+  const now = new Date();
+  const thaiDateStr = now.toLocaleDateString('th-TH', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'Asia/Bangkok'
+  });
+  const thaiTimeStr = now.toLocaleTimeString('th-TH', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Bangkok'
+  });
+
+  // 1. Date and Time queries (e.g. "วันนี้ วันอะไร", "กี่โมงแล้ว", "วันที่เท่าไหร่")
+  const isDateOrTimeQuestion = /(?:วันอะไร|วันที่|วันนี้วัน|เวลาเท่าไหร่|กี่โมง|เดือนอะไร|ปีอะไร)/i.test(lowerMsg);
+  if (isDateOrTimeQuestion) {
+    if (isIsan) {
+      return `สวัสดีเด้อครับลูกพี่! มื้อนี้แม่นวัน${thaiDateStr} เวลาประมาณ ${thaiTimeStr} น. ครับ มีงานซ่อมรถหรือต้องการให้เช็คสเปกคันใด บอกน้อง RCMB ได้เลยเด้อครับ! 🛠️`;
+    }
+    return `สวัสดีครับลูกพี่! วันนี้คือวัน${thaiDateStr} เวลาประมาณ ${thaiTimeStr} น. ครับ พร้อมลุยงานซ่อมเสมอ มีเคสตรวจเช็ครถคันไหนหรือต้องการดูสเปกคู่มือ ปรึกษาผมได้ตลอดเลยครับ! 🛠️`;
+  }
+
+  // 2. Pure greetings or casual hello
+  const isGreetingOnly = /^(?:สวัสดี|ดีครับ|ดีจ้า|หวัดดี|hello|hi|สบายดีไหม|ทำอะไรอยู่|กินข้าวยัง|ชื่ออะไร|น้องซิ่ง|rcmb|motorboy|racing motorboy)[\s\.\?!]*$/i.test(lowerMsg);
+  if (isGreetingOnly) {
+    if (isIsan) {
+      return `สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่แล้วครับ มื้อนี้มีรถเข้ามาซ่อมคันใด หรือต้องการให้เบิ่งสเปกหม่องใด เว้าสู่ฟังได้เลยครับ! 🏁`;
+    }
+    return `สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่ครับ วันนี้มีรถเข้ามาตรวจเช็คคันไหน หรือต้องการเช็คสเปกและขั้นตอนการซ่อม ปรึกษาผมได้ทันทีครับ! 🏁`;
+  }
+
+  const matchedSpec = findModelSpec(message || "");
+  const isBrake = lowerMsg.includes("เบรก") || lowerMsg.includes("ผ้าเบรก") || lowerMsg.includes("จานเบรก");
+  const isChainBelt = lowerMsg.includes("โซ่") || lowerMsg.includes("สเตอร์") || lowerMsg.includes("สายพาน") || lowerMsg.includes("ชาม") || lowerMsg.includes("เม็ด");
+  const isElectrical = lowerMsg.includes("ไฟ") || lowerMsg.includes("แบต") || lowerMsg.includes("สตาร์ท") || lowerMsg.includes("ได") || lowerMsg.includes("ฟิวส์");
+  const isValveEngine = lowerMsg.includes("วาล์ว") || lowerMsg.includes("ฝาสูบ") || lowerMsg.includes("แคม") || lowerMsg.includes("ลูกสูบ") || lowerMsg.includes("ทอร์ค") || lowerMsg.includes("ปอนด์") || lowerMsg.includes("ขัน");
+  const isFuel = lowerMsg.includes("น้ำมัน") || lowerMsg.includes("ปั๊มติ๊ก") || lowerMsg.includes("หัวฉีด") || lowerMsg.includes("คาบู") || lowerMsg.includes("เบาดับ");
+  const isGeneralVehicle = matchedSpec || /(?:รถ|ซ่อม|เครื่อง|ควัน|ดัง|อู่|เคส|บิล|สต็อก|ลูกค้า|ตรวจ|เช็ค|ฮั่ว|รั่ว|หลวม|สะดุด|ติดยาก)/i.test(lowerMsg);
+
+  // 3. Non-vehicle general queries (must NOT force vehicle overhaul diagnosis or parts)
+  if (!isBrake && !isChainBelt && !isElectrical && !isValveEngine && !isFuel && !isGeneralVehicle) {
+    if (isIsan) {
+      return `รับทราบเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) พร้อมซอยงานอู่เสมอครับ หากมีข้อสงสัยเรื่องอาการรถ สเปกคู่มือศูนย์ หรือต้องการเปิดบิล สอบถามผมได้ตลอดเลยเด้อครับ! 🛠️`;
+    }
+    return `รับทราบครับลูกพี่! น้อง Racing MotorBoy (RCMB) พร้อมช่วยเหลืองานประจำอู่เสมอครับ หากมีเคสรถมีปัญหา ต้องการเช็คสเปกตั้งวาล์ว วงจรไฟ หรือเปิดบิลค่าซ่อม สอบถามผมได้ตลอดเวลาครับ! 🛠️`;
+  }
+
   const greeting = isIsan
     ? "สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงคลังคู่มือช่างในอู่ออกมาวิเคราะห์ให้ลูกพี่ทันทีเด้อครับ!)"
     : "สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงข้อมูลสเปกจากคู่มือช่างประจำอู่มาวิเคราะห์ให้ลูกพี่ทันทีครับ):";
@@ -625,12 +694,6 @@ function generateLocalMechanicFallback(message: string, dialect: string): string
   let diagnosisPoints: string[] = [];
   let specText = "";
   let recommendedParts: string[] = [];
-
-  const isBrake = lowerMsg.includes("เบรก") || lowerMsg.includes("ผ้าเบรก") || lowerMsg.includes("จานเบรก");
-  const isChainBelt = lowerMsg.includes("โซ่") || lowerMsg.includes("สเตอร์") || lowerMsg.includes("สายพาน") || lowerMsg.includes("ชาม") || lowerMsg.includes("เม็ด");
-  const isElectrical = lowerMsg.includes("ไฟ") || lowerMsg.includes("แบต") || lowerMsg.includes("สตาร์ท") || lowerMsg.includes("ได") || lowerMsg.includes("ฟิวส์");
-  const isValveEngine = lowerMsg.includes("วาล์ว") || lowerMsg.includes("ฝาสูบ") || lowerMsg.includes("แคม") || lowerMsg.includes("ลูกสูบ") || lowerMsg.includes("ทอร์ค") || lowerMsg.includes("ปอนด์") || lowerMsg.includes("ขัน");
-  const isFuel = lowerMsg.includes("น้ำมัน") || lowerMsg.includes("ปั๊มติ๊ก") || lowerMsg.includes("หัวฉีด") || lowerMsg.includes("คาบู") || lowerMsg.includes("เบาดับ");
 
   if (isBrake) {
     diagnosisPoints = [
@@ -697,6 +760,8 @@ function generateLocalMechanicFallback(message: string, dialect: string): string
     }
   }
 
+  const partsTag = recommendedParts.length > 0 ? `\n\n<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->` : '';
+
   return `${greeting}
 
 🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
@@ -710,9 +775,7 @@ ${specText}
 ${recommendedParts.map(p => `- ${p}`).join('\n')}
 
 🛠️ **4. การจัดการในระบบร้าน:**
-- ลูกพี่สามารถสั่งงานด่วน เช่น "เปิดเคสรับรถ", "เบิกอะไหล่", หรือ "ออกบิล" ได้ทันทีครับลูกพี่!
-
-<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->`;
+- ลูกพี่สามารถสั่งงานด่วน เช่น "เปิดเคสรับรถ", "เบิกอะไหล่", หรือ "ออกบิล" ได้ทันทีครับลูกพี่!${partsTag}`;
 }
 
 // Resilient Gemini Stream Generator with Automatic Fallback and Retry for 503 / High Demand Spikes

@@ -1001,13 +1001,9 @@ export const biggoService = {
     if (!rawQuery) return null;
     const lower = rawQuery.toLowerCase().trim();
 
-    // If query contains conversational phrases and no explicit part, reject
-    let cleaned = lower;
-    for (const stop of CONVERSATIONAL_STOPWORDS) {
-      cleaned = cleaned.replace(new RegExp(stop.toLowerCase(), 'g'), ' ');
-    }
-    cleaned = cleaned.replace(/\s+/g, ' ').trim();
-
+    // Reject pure conversational, temporal, or non-part questions immediately
+    const isPureConversation = /(?:วันอะไร|วันที่|กี่โมง|เวลา|สวัสดี|สบายดี|กินข้าว|ฝนตก|อากาศ|ชื่ออะไร|เปิดร้าน|ปิดร้าน|ทำอะไร|ช่วยด้วย|ขอบคุณ|เป็นไง|ห้องน้ำ)/i.test(lower);
+    
     // Check if any recognized motorcycle part is in the text
     let matchedPartKey = '';
     let standardizedPartName = '';
@@ -1017,6 +1013,26 @@ export const biggoService = {
         standardizedPartName = stdName;
         break;
       }
+    }
+
+    // Check if query contains an OEM or standard motorcycle part number pattern (e.g. 06455-KWB-601, B65-E7641-00, CPR8EA-9, JT-W110I-428)
+    const partNoMatch = rawQuery.match(/\b([A-Z0-9]{3,8}-[A-Z0-9]{3,8}(?:-[A-Z0-9]{2,4})?)\b/i);
+    const plugMatch = rawQuery.match(/\b(CPR[6-9]E[A-Z0-9\-]*(?:-\d+)?|CR[6-9]E[A-Z0-9\-]*(?:-\d+)?|C[6-7]HSA|D8EA|BP[5-8]ES)\b/i);
+
+    // If it's a general question and has NO genuine part keyword or part number, reject 100%
+    if (!standardizedPartName && !partNoMatch && !plugMatch) {
+      // Check if it exactly matches any item in the popular catalog
+      for (const item of POPULAR_PARTS_CATALOG) {
+        if (lower.includes(item.name.toLowerCase()) || (item.partNo && lower.includes(item.partNo.toLowerCase()))) {
+          return item.name;
+        }
+      }
+      return null;
+    }
+
+    // If pure conversation phrase was present and only matched a coincidental substring without explicit part-seeking intent, reject
+    if (isPureConversation && !/(?:ราคา|อะไหล่|หาของ|สั่งซื้อ|เบิก|ซื้อ|ขอราคา|เช็ค)/i.test(lower)) {
+      return null;
     }
 
     // Check if motorcycle model is mentioned
@@ -1034,12 +1050,15 @@ export const biggoService = {
     }
     
     if (standardizedPartName) {
-       return standardizedPartName;
+      return standardizedPartName;
     }
 
-    // If no explicit keyword but query is short and likely a descriptive part name
-    if (cleaned.length > 2 && cleaned.length < 50) {
-      return cleaned;
+    if (partNoMatch) {
+      return partNoMatch[1].toUpperCase();
+    }
+
+    if (plugMatch) {
+      return plugMatch[1].toUpperCase();
     }
 
     return null;
@@ -1088,10 +1107,8 @@ export const biggoService = {
   async searchParts(query: string): Promise<BigGoPart[]> {
     if (!query) return [];
 
-    // Clean and validate query first
-    const cleanQuery = this.cleanPartSearchQuery(query) || query.trim();
-
-    // Reject if query is purely conversational or too long without parts
+    // Clean and validate query first — MUST be a genuine motorcycle part or part number
+    const cleanQuery = this.cleanPartSearchQuery(query);
     if (!cleanQuery || cleanQuery.length < 2) return [];
 
     // Check if query is still noisy (e.g. entire sentence)
@@ -1129,7 +1146,7 @@ export const biggoService = {
     // Client-side fuzzy search matching against catalog using fuse.js
     const fuse = new Fuse(POPULAR_PARTS_CATALOG, {
       keys: ['name', 'partNo', 'compatibleModels', 'tags', 'category'],
-      threshold: 0.4, // Adjust for fuzziness (0 is perfect match, 1 is match anything)
+      threshold: 0.35, // Adjust for fuzziness
       ignoreLocation: true,
       minMatchCharLength: 2,
     });
@@ -1140,10 +1157,12 @@ export const biggoService = {
       return searchResults.map(result => result.item);
     }
 
-    // Check if at least one part keyword matches
+    // Check if at least one genuine part keyword or part number matches
     const hasPartKeyword = Object.keys(MOTORCYCLE_PART_KEYWORDS).some(k => q.includes(k.toLowerCase()));
-    if (!hasPartKeyword && q.length > 25) {
-      // Not a real part search query
+    const isPartNumber = /^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}/i.test(q) || /^(CPR|CR|BP|C7HSA|D8EA)/i.test(q);
+
+    if (!hasPartKeyword && !isPartNumber) {
+      // Strictly reject fake non-part queries
       return [];
     }
 

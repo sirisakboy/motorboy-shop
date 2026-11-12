@@ -1133,20 +1133,6 @@ export default function App() {
         showToast(`🧠 บันทึกลงความจำ Google Drive ของร้านแล้ว: "${learnedMemory.title}"`, 'success');
       }
 
-      // ดึงอะไหล่แนะนำลงใน activeJob ให้ลูกพี่ทันที ไม่ต้องให้ช่างนั่งพิมพ์เอง
-      if (parts && parts.length > 0) {
-        parts.forEach((p) => {
-          handleAddPartToJob({
-            name: p.name,
-            partNo: p.partNo,
-            price: p.price ?? 0,
-            cost: p.originalPrice ?? (p.price ? Math.round(p.price * 0.75) : 0),
-            source: 'biggo',
-          });
-        });
-        showToast(`⚡ ดึงอะไหล่แนะนำ ${parts.length} รายการลงงานซ่อมและบิลให้อัตโนมัติแล้วครับ!`, 'success');
-      }
-
       if (ttsEnabled) {
         speechService.finishStream(assistantMsgId);
       }

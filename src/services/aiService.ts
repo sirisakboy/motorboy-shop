@@ -128,12 +128,15 @@ export const aiService = {
       }
     }
 
-    // 2. If no tag from AI, check if user specifically asked for a motorcycle part
+    // 2. If no tag from AI, check ONLY if user explicitly asked to search or price spare parts
     if (recommendedParts.length === 0) {
-      const cleanUserPart = biggoService.cleanPartSearchQuery(message);
-      if (cleanUserPart) {
-        const matches = await biggoService.searchParts(cleanUserPart);
-        recommendedParts.push(...matches);
+      const isAskingForParts = /(?:ราคา|อะไหล่|หาของ|สั่งซื้อ|เบิกอะไหล่|เช็คราคา|ขอราคา|มีของไหม|มีอะไหล่)/i.test(message);
+      if (isAskingForParts) {
+        const cleanUserPart = biggoService.cleanPartSearchQuery(message);
+        if (cleanUserPart) {
+          const matches = await biggoService.searchParts(cleanUserPart);
+          recommendedParts.push(...matches);
+        }
       }
     }
 
