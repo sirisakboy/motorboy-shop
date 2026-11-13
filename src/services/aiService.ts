@@ -13,7 +13,22 @@ export interface SendMessageOptions {
   config?: AIConfig;
   dialect?: DialectMode;
   storeContext?: any;
+  /** หน้าจอ/ฟีเจอร์ที่ช่างเปิดอยู่ — ให้มาสคอตโฟกัสเรื่องนั้น (ไม่ล็อกหัวข้อ) */
+  screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
   onChunk?: (chunk: string) => void;
+}
+
+/**
+ * ตัดแท็กซ่อนทั้งหมดออกจากข้อความที่จะแสดง — รวมแท็กที่ยังสตรีมมาไม่จบ (<!--... ค้างท้ายข้อความ)
+ * ไม่งั้นช่างจะเห็น "<!--SUGGESTIONS:[..." กระพริบกลางฟองแชทระหว่างสตรีม
+ */
+export function stripHiddenTags(text: string, streaming = false): string {
+  let out = (text || '').replace(/<!--(?:SUGGESTIONS|RECOMMENDED_PARTS|LEARN_MEMORY):[\s\S]*?-->/g, '');
+  if (streaming) {
+    // แท็กที่ยังมาไม่ครบ (ค้างท้ายข้อความ) — ซ่อนไว้ก่อนจนกว่าจะปิด -->
+    out = out.replace(/<!--(?![\s\S]*-->)[\s\S]*$/, '').replace(/<(?:!-?)?$/, '');
+  }
+  return out;
 }
 
 export const aiService = {
@@ -24,8 +39,10 @@ export const aiService = {
     fullText: string;
     parts: BigGoPart[];
     learnedMemory: AIMemoryItem | null;
+    /** ทางลัดคำถามถัดไปที่ AI คิดให้เอง (ไม่ตายตัว) */
+    suggestions: string[];
   }> {
-    const { message, image, audio, history, partsCost, laborFee, config, dialect, storeContext, onChunk } = options;
+    const { message, image, audio, history, partsCost, laborFee, config, dialect, storeContext, screenContext, onChunk } = options;
 
     let fullText = '';
     const recommendedParts: BigGoPart[] = [];
@@ -46,9 +63,11 @@ export const aiService = {
           partsCost,
           laborFee,
           provider: config?.provider || 'gemini',
+          model: config?.geminiModel || undefined,
           dialect: activeDialect,
           memories: promptMemories,
           storeContext,
+          screenContext: screenContext || undefined,
         })
       });
 
@@ -60,31 +79,43 @@ export const aiService = {
       const decoder = new TextDecoder();
 
       if (reader) {
+        // SSE บรรทัดหนึ่งอาจถูกหั่นข้าม network chunk — ต้องต่อบัฟเฟอร์ก่อน parse
+        // ไม่งั้น JSON ครึ่งท่อนจะ parse ไม่ผ่านแล้วข้อความช่วงนั้นหายเงียบๆ
+        let buffer = '';
+        let streamError: string | null = null;
+        const handleLine = (line: string) => {
+          if (!line.startsWith('data: ')) return;
+          const dataStr = line.slice(6).trim();
+          if (!dataStr || dataStr === '[DONE]') return;
+          let parsed: any;
+          try {
+            parsed = JSON.parse(dataStr);
+          } catch {
+            return; // บรรทัดเสีย ข้ามไป
+          }
+          if (parsed.response) {
+            fullText += parsed.response;
+            onChunk?.(fullText);
+          } else if (parsed.error) {
+            streamError = String(parsed.error);
+          }
+        };
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-
-          const lines = chunk.split('\n');
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const dataStr = line.slice(6).trim();
-              if (dataStr === '[DONE]') continue;
-              try {
-                const parsed = JSON.parse(dataStr);
-                if (parsed.response) {
-                  fullText += parsed.response;
-                  onChunk?.(fullText);
-                } else if (parsed.error && !fullText) {
-                  console.warn('Backend stream reported error:', parsed.error);
-                  throw new Error(parsed.error);
-                }
-              } catch (err) {
-                // partial chunk, continue
-              }
-            }
-          }
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) handleLine(line);
         }
+        buffer += decoder.decode();
+        if (buffer) handleLine(buffer);
+        if (streamError && !fullText) {
+          throw new Error(streamError);
+        }
+      }
+      if (!fullText.trim()) {
+        throw new Error('Empty AI response');
       }
     } catch (err: any) {
       console.warn('AI API stream error, using offline local fallback knowledge:', err);
@@ -154,16 +185,32 @@ export const aiService = {
     // Auto-detect and learn new memory from chat
     const learnedMemory = aiMemoryService.detectAndLearnFromChat(message, fullText);
 
+    // ทางลัดคำถามถัดไปจาก AI: <!--SUGGESTIONS:["..",".."]-->
+    const suggestions: string[] = [];
+    const sugMatch = fullText.match(/<!--SUGGESTIONS:([\s\S]*?)-->/);
+    if (sugMatch) {
+      try {
+        const list = JSON.parse(sugMatch[1]);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            const t = typeof item === 'string' ? item.trim() : '';
+            if (t && t.length <= 80 && !suggestions.includes(t)) suggestions.push(t);
+            if (suggestions.length >= 4) break;
+          }
+        }
+      } catch {
+        // AI ส่ง JSON เพี้ยน — ปล่อยให้ฝั่งแอปคิดทางลัดจากข้อมูลร้านแทน
+      }
+    }
+
     // Clean internal tags from displayed text
-    const cleanedFullText = fullText
-      .replace(/<!--RECOMMENDED_PARTS:[\s\S]*?-->/g, '')
-      .replace(/<!--LEARN_MEMORY:[\s\S]*?-->/g, '')
-      .trim();
+    const cleanedFullText = stripHiddenTags(fullText).trim();
 
     return {
       fullText: cleanedFullText,
       parts: uniqueParts,
       learnedMemory,
+      suggestions,
     };
   },
 

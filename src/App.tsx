@@ -1,45 +1,27 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { ChatMessage, PendingSyncItem, InventoryItem, AIConfig, BigGoPart, ActiveJob, Customer, GarageAction } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useInventory } from './hooks/useInventory';
 import { useCustomers } from './hooks/useCustomers';
 import { GarageLayout } from './layouts/GarageLayout';
-import { Dashboard } from './components/Dashboard';
 import { AIChatAnalyzer } from './components/chat/AIChatAnalyzer';
 import { JobPartsTracker } from './components/chat/JobPartsTracker';
-import { ChatEmptyState } from './components/chat/ChatEmptyState';
 import { ChatInputBar } from './components/chat/ChatInputBar';
-import { AIGarageManagerBar } from './components/chat/AIGarageManagerBar';
 import { parseActionFromText } from './services/garageActionEngine';
-import { SettingsModal } from './components/SettingsModal';
-import { CustomerDatabase } from './components/CustomerDatabase';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
-import { QuickInvoiceModal } from './components/QuickInvoiceModal';
-import { NewCaseModal } from './components/NewCaseModal';
-import { OfflineSyncModal } from './components/OfflineSyncModal';
-import { InventoryTrackerModal } from './components/InventoryTrackerModal';
-import { GoogleDriveModal } from './components/GoogleDriveModal';
-import { MaintenanceScheduleModal } from './components/MaintenanceScheduleModal';
-import { PartInspectorModal } from './components/PartInspectorModal';
-import { EngineSoundAnalyzerModal } from './components/EngineSoundAnalyzerModal';
-import { PartsVisualLibrary } from './components/PartsVisualLibrary';
-import { VoiceCallModal } from './components/VoiceCallModal';
-import { HandsFreeDashboardModal } from './components/HandsFreeDashboardModal';
-import { NotebookModal } from './components/NotebookModal';
-import { CalendarModal } from './components/CalendarModal';
-import { ToolMaintenanceModal } from './components/ToolMaintenanceModal';
-import { ValveSpecsModal } from './components/modals/ValveSpecsModal';
-import { WiringDiagramModal } from './components/modals/WiringDiagramModal';
-import { GoogleLoginAccessModal } from './components/auth/GoogleLoginAccessModal';
-import { GoogleContactsModal } from './components/GoogleContactsModal';
-import { AIMemoryModal } from './components/AIMemoryModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { syncManager } from './lib/syncManager';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
 import { SyncNotification } from './components/SyncNotification';
-import { aiService } from './services/aiService';
+import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
+import { aiService, stripHiddenTags } from './services/aiService';
+import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
+import { MascotOverlay } from './components/mascot/MascotOverlay';
+import { useMascotUi } from './components/mascot/useMascotUi';
+import type { MascotAccent, MascotVisualState } from './components/mascot/mascot.types';
+import { buildScreenContext, buildSuggestions, type MascotScreenId, type MascotLiveData } from './services/mascotContext';
 import { speechService } from './services/speechService';
 import {
   generateRepairSummary as buildRepairSummary,
@@ -49,6 +31,31 @@ import {
 } from './services/repairSummaryService';
 import { getCustomerRepairSummary } from './components/CustomerRepairHistoryModal';
 import { getAiDiagnosis } from './services/autoBillService';
+
+// หน้าต่างเครื่องมือ/โมดัลหนักๆ โหลดแยกไฟล์ (code-split) — หน้าแชทขึ้นก่อน ที่เหลือตามมาเบื้องหลัง
+// เดิมทุกอย่างรวมก้อนเดียว ~1.9 MB ต้องโหลดจบก่อนถึงจะเห็นหน้าแรก (ช้ามากบนเน็ตมือถือหน้าร้าน)
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const CustomerDatabase = lazy(() => import('./components/CustomerDatabase').then((m) => ({ default: m.CustomerDatabase })));
+const QuickInvoiceModal = lazy(() => import('./components/QuickInvoiceModal').then((m) => ({ default: m.QuickInvoiceModal })));
+const NewCaseModal = lazy(() => import('./components/NewCaseModal').then((m) => ({ default: m.NewCaseModal })));
+const OfflineSyncModal = lazy(() => import('./components/OfflineSyncModal').then((m) => ({ default: m.OfflineSyncModal })));
+const InventoryTrackerModal = lazy(() => import('./components/InventoryTrackerModal').then((m) => ({ default: m.InventoryTrackerModal })));
+const GoogleDriveModal = lazy(() => import('./components/GoogleDriveModal').then((m) => ({ default: m.GoogleDriveModal })));
+const MaintenanceScheduleModal = lazy(() => import('./components/MaintenanceScheduleModal').then((m) => ({ default: m.MaintenanceScheduleModal })));
+const PartInspectorModal = lazy(() => import('./components/PartInspectorModal').then((m) => ({ default: m.PartInspectorModal })));
+const EngineSoundAnalyzerModal = lazy(() => import('./components/EngineSoundAnalyzerModal').then((m) => ({ default: m.EngineSoundAnalyzerModal })));
+const PartsVisualLibrary = lazy(() => import('./components/PartsVisualLibrary').then((m) => ({ default: m.PartsVisualLibrary })));
+const VoiceCallModal = lazy(() => import('./components/VoiceCallModal').then((m) => ({ default: m.VoiceCallModal })));
+const HandsFreeDashboardModal = lazy(() => import('./components/HandsFreeDashboardModal').then((m) => ({ default: m.HandsFreeDashboardModal })));
+const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) => ({ default: m.NotebookModal })));
+const CalendarModal = lazy(() => import('./components/CalendarModal').then((m) => ({ default: m.CalendarModal })));
+const ToolMaintenanceModal = lazy(() => import('./components/ToolMaintenanceModal').then((m) => ({ default: m.ToolMaintenanceModal })));
+const ValveSpecsModal = lazy(() => import('./components/modals/ValveSpecsModal').then((m) => ({ default: m.ValveSpecsModal })));
+const WiringDiagramModal = lazy(() => import('./components/modals/WiringDiagramModal').then((m) => ({ default: m.WiringDiagramModal })));
+const GoogleLoginAccessModal = lazy(() => import('./components/auth/GoogleLoginAccessModal').then((m) => ({ default: m.GoogleLoginAccessModal })));
+const GoogleContactsModal = lazy(() => import('./components/GoogleContactsModal').then((m) => ({ default: m.GoogleContactsModal })));
+const AIMemoryModal = lazy(() => import('./components/AIMemoryModal').then((m) => ({ default: m.AIMemoryModal })));
+const Dashboard = lazy(() => import('./components/Dashboard').then((m) => ({ default: m.Dashboard })));
 
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -83,7 +90,23 @@ export default function App() {
     provider: 'gemini',
   });
 
-  const [activeMobileTab, setActiveMobileTab] = useState('chat');
+  // มาสคอต AI ลอยอิสระ: พับ / กาง / เต็มจอ — แทนหน้าแชทเดิม ตามช่างไปทุกหน้าต่าง
+  const [mascotMode, setMascotMode] = useState<MascotMode>('closed');
+  const openMascot = useCallback(() => setMascotMode((m) => (m === 'closed' ? 'panel' : m)), []);
+  // ตัวละครลอย + กล่องข้อความสั้น (เปิดกล่อง / ย่อ / เงียบ)
+  const mascotUi = useMascotUi();
+  const { openBubble: openMascotBubble } = mascotUi;
+  const [aiSpeaking, setAiSpeaking] = useState(false);
+  useEffect(() => speechService.subscribeSpeaking((speaking) => setAiSpeaking(speaking)), []);
+  // ส่งข้อความล่าสุดไม่สำเร็จ → มาสคอตขึ้นสถานะเตือน
+  const [chatFailed, setChatFailed] = useState(false);
+  // หน้าที่ถามล่าสุด — กล่องข้อความโชว์คำตอบเฉพาะตอนยังอยู่หน้านั้น เปลี่ยนหน้าแล้วกลับไปทักเรื่องของหน้าใหม่
+  const [replyScreenId, setReplyScreenId] = useState<string | null>(null);
+  const [seenAssistantId, setSeenAssistantId] = useState<string | null | undefined>(undefined);
+  // ทางลัดที่ AI คิดให้หลังคำตอบล่าสุด (ผูกกับหน้าที่ถามตอนนั้น — เปลี่ยนหน้าแล้วใช้ชุดของหน้าใหม่)
+  const [aiSuggestions, setAiSuggestions] = useState<{ screenId: string; items: string[] } | null>(null);
+  const [suggestionSeed, setSuggestionSeed] = useState(0);
+  const [lastUserText, setLastUserText] = useState('');
   const [partsCost, setPartsCost] = useState('');
   const [laborFee, setLaborFee] = useState('');
 
@@ -185,18 +208,19 @@ export default function App() {
   };
 
   // Pending items for sync
-  const [pendingItems, setPendingItems] = useLocalStorage<PendingSyncItem[]>('motorboy:pendingItems', [
-    {
-      id: 'item-1',
-      type: 'repair_note',
-      title: 'ซ่อมระบบหัวฉีด Honda Wave 110i (Local Mode)',
-      customerName: 'คุณสมชาย ใจดี',
-      bikeModel: 'Honda Wave 110i',
-      details: 'ล้างหัวฉีด เปลี่ยนกรองเบนซิน และรีเซ็ทกล่อง ECU ด้วยฐานข้อมูลภายใน',
-      createdAt: new Date().toISOString(),
-      status: 'sync_pending'
-    }
-  ]);
+  // คิวเริ่มว่าง — ไม่ seed งานซ่อมตัวอย่างแล้ว (ร้านจริงต้องเห็นแต่งานจริง ยอดขาย/ประวัติจะได้ไม่เพี้ยน)
+  const [pendingItems, setPendingItems] = useLocalStorage<PendingSyncItem[]>('motorboy:pendingItems', []);
+
+  // migration ครั้งเดียว: ล้างรายการตัวอย่างยุคเก่า (item-1 "คุณสมชาย ใจดี") ออกจากเครื่องที่เคยเปิดแล้ว
+  useEffect(() => {
+    setPendingItems((prev) => {
+      if (!Array.isArray(prev)) return [];
+      const cleaned = prev.filter(
+        (i) => !(i.id === 'item-1' && i.customerName === 'คุณสมชาย ใจดี' && (i.title || '').includes('(Local Mode)'))
+      );
+      return cleaned.length === prev.length ? prev : cleaned;
+    });
+  }, [setPendingItems]);
 
   const handleAddPendingItem = async (item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'>) => {
     const newItem = await syncManager.queueOfflineItem(item);
@@ -516,7 +540,7 @@ export default function App() {
 
         // Record customer if new
         if (customerName && customerName !== 'ลูกค้าหน้าร้าน' && customerName !== 'ลูกค้าทั่วไป') {
-          const existing = customers.find(c => c.name.toLowerCase() === customerName.toLowerCase() || (licensePlate && c.licensePlate === licensePlate));
+          const existing = customers.find(c => (c.name || '').toLowerCase() === String(customerName).toLowerCase() || (licensePlate && c.licensePlate === licensePlate));
           if (!existing) {
             addCustomer({
               name: customerName,
@@ -610,10 +634,16 @@ export default function App() {
         const { partName, operation = 'deduct', quantity: rawQty = 1 } = action.data;
         // กันจำนวนติดลบ/ไม่ใช่ตัวเลขจาก AI — อย่างน้อย 1 ชิ้นเสมอ
         const quantity = Math.max(1, Math.floor(Number(rawQty) || 1));
-        const targetItem = inventoryItems.find(i => 
-          i.name.toLowerCase().includes(partName.toLowerCase()) || 
-          i.partNo.toLowerCase().includes(partName.toLowerCase())
-        );
+        // AI อาจส่งชื่ออะไหล่ว่าง/ไม่ใช่ข้อความ — ห้ามเดา (ชื่อว่างจะ match อะไหล่ตัวแรกแล้วตัดสต็อกผิดตัว)
+        const needle = typeof partName === 'string' ? partName.trim().toLowerCase() : '';
+        if (!needle) {
+          showToast('⚠️ AI ไม่ได้ระบุชื่ออะไหล่ จึงยังไม่แตะสต็อก', 'info');
+          break;
+        }
+        // ตรงเป๊ะก่อน แล้วค่อยหาแบบมีคำนี้อยู่ในชื่อ
+        const targetItem =
+          inventoryItems.find(i => (i.name || '').toLowerCase() === needle || (i.partNo || '').toLowerCase() === needle) ||
+          inventoryItems.find(i => (i.name || '').toLowerCase().includes(needle) || (i.partNo || '').toLowerCase().includes(needle));
 
         if (targetItem) {
           const newStock = operation === 'deduct' 
@@ -842,165 +872,108 @@ export default function App() {
     customersCount: customers.length,
   }), [activeJob, inventoryItems, customers]);
 
+  const lastAssistantMsg = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant'), [messages]);
+
+  // มีคำตอบใหม่ที่ยังไม่ได้เปิดดู (ตอนกล่อง/แชทเต็มปิดอยู่)
+  const mascotViewing = mascotUi.bubbleOpen || mascotMode !== 'closed';
+  useEffect(() => {
+    if (seenAssistantId === undefined || mascotViewing) setSeenAssistantId(lastAssistantMsg?.id ?? null);
+  }, [mascotViewing, lastAssistantMsg?.id, seenAssistantId]);
+  const mascotHasUnread =
+    !loading && !mascotViewing && seenAssistantId !== undefined && !!lastAssistantMsg?.id && lastAssistantMsg.id !== seenAssistantId;
+
+  // ---- มาสคอต: รู้ว่าช่างอยู่หน้าไหน (หน้าต่างบนสุดที่เปิดอยู่) ----
+  const mascotScreenId: MascotScreenId =
+    isQuickInvoiceOpen ? 'invoice'
+    : isNewCaseModalOpen ? 'new_case'
+    : isPartsLibraryOpen ? 'parts_library'
+    : isValveSpecsOpen ? 'valve'
+    : isWiringDiagramOpen ? 'wiring'
+    : isSoundAnalyzerOpen ? 'sound'
+    : isPartInspectorOpen ? 'inspector'
+    : isHistoryOpen ? 'history'
+    : isGoogleContactsOpen ? 'contacts'
+    : isCustomerDatabaseOpen ? 'customers'
+    : isInventoryOpen ? 'inventory'
+    : isMaintenanceOpen ? 'maintenance'
+    : isToolMaintenanceOpen ? 'tool_maintenance'
+    : isNotebookOpen ? 'notebook'
+    : isCalendarOpen ? 'calendar'
+    : isSyncModalOpen ? 'sync'
+    : isDriveOpen ? 'drive'
+    : isAIMemoryOpen ? 'memory'
+    : isAuthModalOpen ? 'auth'
+    : isSettingsOpen ? 'settings'
+    : 'dashboard';
+
+  const mascotData: MascotLiveData = useMemo(() => {
+    const draftParts = (activeJob.partsUsed || []).length;
+    const draftLabor = (activeJob.laborItems || []).length;
+    return {
+      activeJob,
+      inventoryItems,
+      customers,
+      pendingItems,
+      isOnline,
+      historyFilter: historyFilterCustomer,
+      invoiceDraft: isQuickInvoiceOpen
+        ? {
+            customerName: invoiceCustomer?.name || activeJob.customerName,
+            bikeModel: invoiceCustomer?.bikeModel || activeJob.bikeModel,
+            partCount: draftParts,
+            laborCount: draftLabor,
+            total: (activeJob.totalPartsCost || 0) + (activeJob.totalLaborCost || 0),
+          }
+        : null,
+    };
+  }, [activeJob, inventoryItems, customers, pendingItems, isOnline, historyFilterCustomer, isQuickInvoiceOpen, invoiceCustomer]);
+
+  const mascotScreen = useMemo(() => buildScreenContext(mascotScreenId, mascotData), [mascotScreenId, mascotData]);
+
+  // ทางลัดคำถาม: ชุดจาก AI (ถ้ายังอยู่หน้าเดิมที่ถาม) ไม่งั้นสร้างสดจากข้อมูลร้านของหน้านี้
+  const aiChipsForScreen = aiSuggestions && aiSuggestions.screenId === mascotScreen.id ? aiSuggestions.items : null;
+  const mascotSuggestions = useMemo(
+    () => aiChipsForScreen || buildSuggestions(mascotScreen, mascotData, { seed: suggestionSeed, lastUserText }),
+    [aiChipsForScreen, mascotScreen, mascotData, suggestionSeed, lastUserText],
+  );
+
+  // ---- ค่าที่ป้อนให้ตัวละครลอย (UI ล้วน) ----
+  const mascotOverlayState: MascotVisualState =
+    isVoiceCallOpen || isHandsFreeOpen || mascotMode !== 'closed'
+      ? 'hidden'
+      : mascotUi.quiet
+      ? 'quiet'
+      : mascotUi.bubbleOpen
+      ? 'talking'
+      : mascotUi.minimized
+      ? 'minimized'
+      : 'idle';
+  const mascotAccent: MascotAccent = chatFailed ? 'critical' : !isOnline ? 'warning' : 'normal';
+  const mascotShowsReply = replyScreenId === mascotScreen.id && !!lastAssistantMsg;
+  const mascotBubbleMessage = useMemo(() => {
+    if (!mascotShowsReply || typeof lastAssistantMsg?.content !== 'string') return mascotScreen.hint;
+    const flat = lastAssistantMsg.content
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/[*_#`>]/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return flat.length > 700 ? `${flat.slice(0, 700)}…` : flat;
+  }, [mascotShowsReply, lastAssistantMsg, mascotScreen.hint]);
+
   // Send Chat Message Handler (Unified with Gemini + BigGo)
   const handleSendMessage = useCallback(async (content?: string, image?: string | null, audio?: string | null) => {
     const textToSend = (content !== undefined ? content : input).trim();
     const imageToSend = image !== undefined ? image : selectedImage;
     if (!textToSend && !imageToSend && !audio) return;
 
-    const lowerText = textToSend.toLowerCase();
-
-    if (
-      lowerText.includes('ซิงข้อมูลด้วยบัญชีเจ้าของร้าน') ||
-      lowerText.includes('ซิงค์ข้อมูลด้วยบัญชีเจ้าของร้าน') ||
-      (lowerText.includes('ซิง') && lowerText.includes('เจ้าของ')) ||
-      (lowerText.includes('sync') && lowerText.includes('owner'))
-    ) {
-      await handleSyncAll({
-        email: 'sirisakkhacha@gmail.com',
-        name: 'ช่างบอย (บอย อะไหล่ยนต์)',
-        role: 'owner',
-      });
-      const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setMessages(prev => [
-        ...prev,
-        {
-          id: `user-${Date.now()}`,
-          role: 'user',
-          content: textToSend,
-          timestamp: timeStr,
-        },
-        {
-          id: `sys-${Date.now() + 1}`,
-          role: 'assistant',
-          content: `✅ ซิงค์ข้อมูลด้วยบัญชีเจ้าของร้านสำเร็จเรียบร้อยแล้วจ้า!
-
-👑 **บัญชีผู้ดำเนินการ:** \`sirisakkhacha@gmail.com\` (ช่างบอย - บอย อะไหล่ยนต์)
-🛡️ **สถานะสิทธิ์:** เจ้าของร้าน (Owner) • สิทธิ์สูงสุด
-📦 **สรุปข้อมูลที่ซิงค์:**
-- ฐานข้อมูลลูกค้า: **${customers.length}** รายการ
-- คลังสต็อกอะไหล่: **${inventoryItems.length}** รายการ
-- คิวบันทึกงานซ่อม & ออฟไลน์: **${pendingItems.length}** รายการ
-- ฐานข้อมูล IndexedDB (Dexie) & Google Drive พร้อมใช้งาน
-
-ข้อมูลทั้งหมดถูกเชื่อมโยงและจัดเก็บตรงกับบัญชีของเจ้าของร้านแล้วนะจ๊ะลูกพี่! สามารถกดเปิดดูสถานะการซิงค์หรือจัดการสิทธิ์ทีมงานได้ตลอดเวลาเลยจ้า`,
-          timestamp: timeStr,
-        }
-      ]);
-      setInput('');
-      return;
-    }
-
-    // System Testing & Diagnostic Command
-    if (
-      lowerText.includes('ทดสอบ') ||
-      lowerText.includes('เทส') ||
-      lowerText === 'test' ||
-      lowerText.includes('ตรวจระบบ') ||
-      lowerText.includes('ตรวจเช็คระบบ') ||
-      lowerText.includes('ทดสอบระบบ')
-    ) {
-      const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const currentOwner = syncManager.getSyncedByAccount() || 'sirisakkhacha@gmail.com';
-      const lastSync = syncManager.getLastSyncedAt();
-      const lowStockList = inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5));
-
-      setMessages(prev => [
-        ...prev,
-        {
-          id: `user-${Date.now()}`,
-          role: 'user',
-          content: textToSend,
-          timestamp: timeStr,
-        },
-        {
-          id: `sys-${Date.now() + 1}`,
-          role: 'assistant',
-          content: `🔬 **ผลการทดสอบระบบและฟังก์ชันทั้งหมดของ "บอย อะไหล่ยนต์"** 🛠️
-
-✅ **1. ระบบซิงค์ข้อมูล & บัญชีเจ้าของร้าน (Owner Sync):**
-- บัญชีเจ้าของร้าน: \`${currentOwner}\` (ช่างบอย - บอย อะไหล่ยนต์)
-- สถานะระบบออฟไลน์ IndexedDB (Dexie): **ปกติ (พร้อมทำงาน 100%)**
-- รายการรอซิงค์: **${pendingItems.length}** รายการ (ค้างส่ง: ${pendingItems.filter(i => i.status === 'sync_pending').length})
-- บันทึกล่าสุด: ${lastSync ? new Date(lastSync).toLocaleString('th-TH') : 'ซิงค์เรียบร้อยแล้ว'}
-
-✅ **2. คลังอะไหล่ & สต็อกสินค้า (Inventory & Parts):**
-- อะไหล่ทั้งหมดในระบบ: **${inventoryItems.length}** รายการ
-- อะไหล่ใกล้หมด / ต้องสั่งเพิ่ม: **${lowStockList.length}** รายการ ${lowStockList.length > 0 ? `(${lowStockList.map(i => i.name).slice(0, 2).join(', ')}${lowStockList.length > 2 ? ' ...' : ''})` : '(สต็อกครบถ้วน)'}
-- ระบบคิดเงิน & ตารางต้นทุน/กำไร: **พร้อมใช้งาน**
-
-✅ **3. ฐานข้อมูลลูกค้า & ประวัติการซ่อม:**
-- รายชื่อลูกค้าลงทะเบียน: **${customers.length}** ราย
-- ประวัติการซ่อม & ออกใบเสร็จ: **เชื่อมต่อสมบูรณ์**
-
-✅ **4. เครื่องมือช่างอัจฉริยะ (AI & Diagnostic Tools):**
-- ⚙️ **สเปกตั้งระยะวาล์ว (Valve Clearance):** ฮอนด้า, ยามาฮ่า, ซูซูกิ, คาวาซากิ
-- ⚡ **ไดอะแกรมวงจรไฟฟ้า (Wiring Diagram):** แผงชาร์จ, ปั๊มติ๊ก, คอยล์หัวเทียน, สีสายไฟ
-- 🔊 **วิเคราะห์เสียงเครื่องยนต์ (Audio Analyzer):** เสียงวาล์วดัง, ก้านสูบหลวม, โซ่ราวลิ้นหย่อน
-- 🔍 **ตรวจสอบสภาพอะไหล่ (AI Vision):** หัวเทียน, ผ้าเบรก, เม็ดชามสายพาน, ยาง
-- 📦 **แคตตาล็อกอะไหล่รูปภาพ (Visual Library):** ดูภาพจริงพร้อมราคาอ้างอิง
-
-✅ **5. สัญลักษณ์ อิโมจิ และไอคอน (UI/UX Branding):**
-- โลโก้เว็บบริการ: **โลโก้ Boy Garage Web App ติดตั้งพร้อมในแถบ Header & Sidebar**
-- ไอคอน Lucide SVG & Animated Emoji: **คมชัด ไร้รอยต่อ รองรับทั้งมือถือและเดสก์ท็อป**
-- โหมดมือเลอะ (Hands-Free) & สายด่วน Racing MotorBoy (RCMB): **พร้อมรับคำสั่งเสียง**
-
-ทุกฟังก์ชัน ปุ่ม คำสั่ง และโมดูลทำงานได้อย่างสมบูรณ์แบบแล้วครับช่างบอย! 🚀`,
-          timestamp: timeStr,
-        }
-      ]);
-      setInput('');
-      return;
-    }
-
-    // Help / Commands List
-    if (
-      lowerText === 'คำสั่ง' ||
-      lowerText === 'ช่วยเหลือ' ||
-      lowerText === 'help' ||
-      lowerText === 'เมนู' ||
-      lowerText === 'ฟังก์ชัน' ||
-      lowerText === 'ฟีเจอร์' ||
-      lowerText === 'features'
-    ) {
-      const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setMessages(prev => [
-        ...prev,
-        {
-          id: `user-${Date.now()}`,
-          role: 'user',
-          content: textToSend,
-          timestamp: timeStr,
-        },
-        {
-          id: `sys-${Date.now() + 1}`,
-          role: 'assistant',
-          content: `📋 **คู่มือคำสั่งและฟังก์ชันด่วน (Quick Commands & Shortcuts)**
-
-💡 **พิมพ์คำสั่งเหล่านี้ในแชทเพื่อเปิดใช้งานทันที:**
-• \`ซิงข้อมูลด้วยบัญชีเจ้าของร้าน\` - ซิงค์ข้อมูลทั้งหมดผูกกับ sirisakkhacha@gmail.com
-• \`ทดสอบ\` - ตรวจสอบการทำงานของทุกระบบ ปุ่ม และไอคอนทั้งหมด
-• \`คลัง\` หรือ \`inventory\` - เปิดหน้าจัดการสต็อกอะไหล่
-• \`ตั้งวาล์ว\` หรือ \`valve\` - เปิดตารางระยะห่างวาล์วไอดี-ไอเสีย
-• \`สายไฟ\` หรือ \`วงจรไฟฟ้า\` - เปิดคู่มือไดอะแกรมและรหัสสีสายไฟ
-• \`วิเคราะห์เสียง\` หรือ \`เสียงเครื่อง\` - เปิดเครื่องมือตรวจเสียงผิดปกติของเครื่องยนต์
-• \`ตรวจอะไหล่\` หรือ \`ตรวจสภาพ\` - เปิดกล้อง AI สแกนตรวจเช็คอะไหล่
-• \`แคตตาล็อก\` หรือ \`อะไหล่รูปภาพ\` - เปิดคลังภาพอะไหล่จริง
-• \`ลูกค้า\` - เปิดฐานข้อมูลลูกค้าและประวัติทะเบียนรถ
-• \`ประวัติ\` - เปิดประวัติงานซ่อมที่ผ่านมาทั้งหมด
-• \`บิล\` หรือ \`ใบเสนอราคา\` - เปิดระบบออกบิล/คิดเงินด่วน
-• \`บำรุงเครื่องมือ\` - เปิดแนวทางดูแลรักษาเครื่องมือช่าง
-• \`โทร\` หรือ \`rcmb\` - เปิดระบบโทรสายด่วน AI สั่งงานด้วยเสียง
-• \`มือเลอะ\` - เปิดโหมด Hands-Free ทำงานด้วยเสียงล้วนๆ
-• \`สำรองข้อมูล\` - สำรองข้อมูลขึ้น Google Drive
-
-หรือคลิกที่ปุ่มแถบเมนูด้านบนและแถบด้านข้างได้เลยจ้า!`,
-          timestamp: timeStr,
-        }
-      ]);
-      setInput('');
-      return;
-    }
+    // ไม่มีคำสั่งตายตัวดักไว้แล้ว (เดิมมี "ทดสอบ" / "ช่วยเหลือ" / "ซิงข้อมูล..." ตอบข้อความสำเร็จรูป)
+    // ทุกข้อความส่งให้ AI ตีความอิสระ — ถ้าต้องลงมือทำ AI จะส่ง garage_action กลับมาเอง
+    // ถ้าแชทเต็มปิดอยู่ ให้ตอบในกล่องข้อความของมาสคอต (ไม่เด้งหน้าต่างใหญ่มาบังงาน)
+    if (mascotMode === 'closed') openMascotBubble();
+    setLastUserText(textToSend);
+    setChatFailed(false);
+    setReplyScreenId(mascotScreen.id);
 
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `ai-${Date.now()}`;
@@ -1036,7 +1009,9 @@ export default function App() {
         content: typeof m.content === 'string' ? m.content : 'สวัสดี Racing MotorBoy'
       }));
 
-      const { fullText, parts, learnedMemory } = await aiService.sendMessage({
+      const askedOnScreen = mascotScreen.id;
+      const { fullText, parts, learnedMemory, suggestions: nextSuggestions } = await aiService.sendMessage({
+        screenContext: { id: mascotScreen.id, title: mascotScreen.title, focus: mascotScreen.focus, facts: mascotScreen.facts },
         message: textToSend || 'กรุณาวิเคราะห์เสียงเครื่องยนต์ที่แนบมานี้',
         image: imageToSend,
         audio: audio,
@@ -1066,7 +1041,8 @@ export default function App() {
           customersCount: customers.length,
           inventoryStats: {
             totalItems: inventoryItems.length,
-            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).map(i => ({
+            // จำกัดจำนวน — ร้านเปิดใหม่สต็อก 0 ทั้งคลัง จะยัดทั้ง 78 รายการเข้า prompt ทุกข้อความไม่ได้
+            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 30).map(i => ({
               name: i.name,
               partNo: i.partNo,
               stock: i.stock,
@@ -1085,9 +1061,7 @@ export default function App() {
           setLoading(false);
           const { cleanText } = parseActionFromText(chunkText);
           const rawText = cleanText || chunkText;
-          const displayChunk = rawText
-            .replace(/<!--RECOMMENDED_PARTS:[\s\S]*?-->/g, '')
-            .replace(/<!--LEARN_MEMORY:[\s\S]*?-->/g, '');
+          const displayChunk = stripHiddenTags(rawText, true);
 
           setMessages((prev) =>
             prev.map((msg) =>
@@ -1129,6 +1103,10 @@ export default function App() {
         )
       );
 
+      // ทางลัดคำถามถัดไป: ใช้ชุดที่ AI คิดเอง ถ้าไม่มี (ออฟไลน์/สำรอง) จะถอยไปใช้ชุดจากข้อมูลร้านสด
+      setAiSuggestions(nextSuggestions.length > 0 ? { screenId: askedOnScreen, items: nextSuggestions } : null);
+      setSuggestionSeed((n) => n + 1);
+
       if (learnedMemory) {
         showToast(`🧠 บันทึกลงความจำ Google Drive ของร้านแล้ว: "${learnedMemory.title}"`, 'success');
       }
@@ -1139,18 +1117,28 @@ export default function App() {
     } catch (err: any) {
       setLoading(false);
       console.error('Chat error:', err);
+      // อย่าทิ้งฟองแชทว่างค้างไว้ — บอกช่างตรงๆ ว่าส่งไม่สำเร็จ
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === assistantMsgId && !msg.content
+            ? { ...msg, content: '⚠️ ส่งข้อความไม่สำเร็จ ลองกดส่งใหม่อีกครั้งนะครับลูกพี่ (ตรวจสัญญาณเน็ตด้วย)' }
+            : msg
+        )
+      );
+      setChatFailed(true);
+      showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, executeGarageAction, openInvoiceFromActiveJob]);
+  }, [input, selectedImage, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, executeGarageAction, openInvoiceFromActiveJob, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
-    setActiveMobileTab('chat');
+    openMascot();
     handleSendMessage(promptText);
-  }, [handleSendMessage]);
+  }, [handleSendMessage, openMascot]);
 
   const handleStartJobWithAI = useCallback((job: ActiveJob) => {
     setActiveJob(job);
     setActiveCase(job.bikeModel);
-    setActiveMobileTab('chat');
+    openMascot();
     setIsNewCaseModalOpen(false);
 
     const symptomText = job.symptoms?.trim() || 'ตรวจเช็คและบำรุงรักษาทั่วไป';
@@ -1190,9 +1178,12 @@ export default function App() {
   }, []);
 
   const handleMobileNavigation = (tab: string) => {
-    setActiveMobileTab(tab);
-    if (tab === 'inventory') setIsInventoryOpen(true);
-    if (tab === 'settings') setIsSettingsOpen(true);
+    // คลัง/ตั้งค่า เป็นหน้าต่างลอย ไม่ใช่แท็บ — ไม่เปลี่ยนแท็บ ไม่งั้นปิดหน้าต่างแล้วแถบล่างไม่ไฮไลต์แท็บไหนเลย
+    if (tab === 'inventory') { setIsInventoryOpen(true); return; }
+    if (tab === 'settings') { setIsSettingsOpen(true); return; }
+    // "ผู้ช่วย AI" = กาง/พับมาสคอต, "หน้าร้าน" = พับมาสคอตกลับไปดูหน้าร้าน
+    if (tab === 'chat') { mascotUi.restore(); setMascotMode((m) => (m === 'closed' ? 'panel' : 'closed')); return; }
+    setMascotMode('closed');
   };
 
   const handleAddPartToInvoice = (part: BigGoPart) => {
@@ -1257,7 +1248,7 @@ export default function App() {
             }}
             onOpenDrive={() => setIsDriveOpen(true)}
       onOpenMaintenance={() => setIsMaintenanceOpen(true)}
-      onOpenDashboard={() => setActiveMobileTab('dashboard')}
+      onOpenDashboard={() => setMascotMode('closed')}
       onOpenSettings={() => setIsSettingsOpen(true)}
       onOpenSyncModal={() => setIsSyncModalOpen(true)}
       onSyncAll={handleSyncAll}
@@ -1284,7 +1275,7 @@ export default function App() {
     >
       {/* Main Chat / Dashboard Container */}
       <div className="flex-1 flex flex-col min-h-0 bg-[var(--color-bg)] overflow-y-auto custom-scrollbar">
-        {activeMobileTab === 'dashboard' ? (
+          <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-slate-400">กำลังโหลดแดชบอร์ด...</div>}>
           <Dashboard 
             inventoryItems={inventoryItems} 
             pendingItems={pendingItems}
@@ -1313,105 +1304,20 @@ export default function App() {
             activeCase={activeCase}
             activeJob={activeJob}
           />
-        ) : (
-          <div className="flex-1 flex flex-col min-h-0">
-            {messages.length === 0 ? (
-              <ChatEmptyState onQuickAsk={handleQuickAsk} />
-            ) : (
-              <>
-                <JobPartsTracker
-                  job={activeJob}
-                  onAddPart={handleAddPartToJob}
-                  onRemovePart={handleRemovePartFromJob}
-                  onAddLabor={handleAddLaborToJob}
-                  onRemoveLabor={handleRemoveLaborFromJob}
-                  onOpenInvoice={() => {
-                    openInvoiceFromActiveJob();
-                  }}
-                />
-                <AIChatAnalyzer
-                messages={messages}
-                loading={loading}
-                onSpeak={speakText}
-                onAddToInvoice={handleAddPartToInvoice}
-                onAddAllToInvoice={handleAddAllPartsToInvoice}
-                addedPartNames={(activeJob.partsUsed || []).map((p) => p.name)}
-                onConfirmAction={(action) => {
-                  // Execute the action only after user confirms
-                  executeGarageAction(action);
-                  // Update the message's action status to confirmed
-                  setMessages((prev) =>
-                    prev.map((msg) =>
-                      msg.action?.id === action.id
-                        ? { ...msg, action: { ...msg.action, status: 'executed' as const } }
-                        : msg
-                    )
-                  );
-                  showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
-                }}
-                onCancelAction={(actionId) => {
-                  // Update the message's action status to cancelled
-                  setMessages((prev) =>
-                    prev.map((msg) =>
-                      msg.action?.id === actionId
-                        ? { ...msg, action: { ...msg.action, status: 'cancelled' as const } }
-                        : msg
-                    )
-                  );
-                }}
-                onConfirmAndInvoice={handleConfirmAndInvoice}
-                onOpenInvoice={(data) => {
-                  const aiLines = data && (Array.isArray(data.lineItems) ? data.lineItems : Array.isArray(data.items) ? data.items : undefined);
-                  openInvoiceFromActiveJob(aiLines);
-                }}
-                onOpenInventory={() => setIsInventoryOpen(true)}
-                onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
-                onOpenHistory={() => {
-                  setHistoryFilterCustomer(null);
-                  setIsHistoryOpen(true);
-                }}
-                onOpenCalendar={() => setIsCalendarOpen(true)}
-                onUpdateJobStatus={(status) => {
-                  setActiveJob(prev => ({ ...prev, status }));
-                  showToast(`🔄 อัปเดตสถานะงานเรียบร้อยแล้ว`, 'success');
-                }}
-              />
-              </>
-            )}
-          </div>
-        )}
+          </Suspense>
       </div>
-
-      {/* Chat Input Dock */}
-      {activeMobileTab === 'chat' && (
-        <ChatInputBar
-          input={input}
-          setInput={setInput}
-          selectedImage={selectedImage}
-          setSelectedImage={setSelectedImage}
-          onSend={() => handleSendMessage()}
-          loading={loading}
-          ttsEnabled={ttsEnabled}
-          setTtsEnabled={setTtsEnabled}
-          partsCost={partsCost}
-          setPartsCost={setPartsCost}
-          laborFee={laborFee}
-          setLaborFee={setLaborFee}
-          onOpenValveSpecs={() => setIsValveSpecsOpen(true)}
-          onOpenWiringDiagram={() => setIsWiringDiagramOpen(true)}
-        />
-      )}
 
       {/* Mobile Bottom Navigation Bar */}
       <MobileBottomNav
-        activeTab={activeMobileTab}
+        activeTab={mascotMode === 'closed' ? 'dashboard' : 'chat'}
         onNavigate={handleMobileNavigation}
         lowStockCount={lowStockCount}
         onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
         onOpenHandsFree={() => setIsHandsFreeOpen(true)}
       />
 
-      {/* Modals */}
+      {/* Modals (lazy chunks) */}
+      <Suspense fallback={null}>
       <NewCaseModal
         isOpen={isNewCaseModalOpen}
         onClose={() => setIsNewCaseModalOpen(false)}
@@ -1445,7 +1351,7 @@ export default function App() {
         onDeletePendingItem={handleClearPendingItem}
         onSendToChat={(prompt) => {
           setIsHistoryOpen(false);
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(prompt);
         }}
         onSelectCaseToContinue={(item) => {
@@ -1458,7 +1364,7 @@ export default function App() {
             status: 'repairing',
           });
           if (item.bikeModel) handleSetActiveCase(item.bikeModel);
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(
             `ดำเนินการตรวจเช็คและซ่อมต่อจากเคสเดิมในระบบ:\n- หัวข้องาน: ${item.title}\n- ข้อมูลรถ: ${item.bikeModel || activeCase} (ลูกค้า: ${item.customerName || 'ลูกค้าหน้าร้าน'})\n- อาการ/บันทึกเดิม: ${item.details}\n\nกรุณาช่วยวิเคราะห์และดำเนินการ:\n1) วิเคราะห์อาการต่อเนื่อง และประเมินจุดที่ต้องรื้อตรวจสอบเพิ่มเติม\n2) สเปกสำคัญและเครื่องมือที่ต้องใช้\n3) แนะนำอะไหล่และค่าแรงที่ต้องประเมินเพิ่มเติม\n4) แนบ action card \`\`\`garage_action (เช่น create_invoice หรือ open_tool ที่เกี่ยวข้อง) เพื่อให้ช่างกดดำเนินการต่อในระบบได้ทันทีครับ`
           );
@@ -1556,7 +1462,7 @@ export default function App() {
         }}
         onSendToChat={(prompt) => {
           setIsQuickInvoiceOpen(false);
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(prompt);
         }}
         onSaveOffline={handleAddPendingItem}
@@ -1589,14 +1495,20 @@ export default function App() {
         inventoryItems={inventoryItems}
         onRecordCustomerTransaction={recordCustomerTransaction}
         onDeductInventoryStock={(deductions) => {
-          deductions.forEach(d => {
-            if (d.id) {
-              const item = inventoryItems.find(i => i.id === d.id);
-              if (item) handleUpdateStock(item.id, Math.max(0, item.stock - d.quantity));
-            } else {
-              const item = inventoryItems.find(i => i.name.toLowerCase() === d.name.toLowerCase());
-              if (item) handleUpdateStock(item.id, Math.max(0, item.stock - d.quantity));
-            }
+          // รวมยอดต่อ item ก่อนตัด — เดิมถ้าบิลมีอะไหล่ตัวเดียวกัน 2 บรรทัด จะตัดแค่บรรทัดสุดท้าย
+          // (แต่ละรอบคำนวณจากสต็อกค่าเดิมแล้วเขียนทับกัน)
+          const totals = new Map<string, number>();
+          deductions.forEach((d) => {
+            const qty = Math.max(0, Math.floor(Number(d.quantity) || 0));
+            if (!qty) return;
+            const item = d.id
+              ? inventoryItems.find((i) => i.id === d.id)
+              : inventoryItems.find((i) => i.name.trim().toLowerCase() === (d.name || '').trim().toLowerCase());
+            if (item) totals.set(item.id, (totals.get(item.id) || 0) + qty);
+          });
+          totals.forEach((qty, id) => {
+            const item = inventoryItems.find((i) => i.id === id);
+            if (item) handleUpdateStock(id, Math.max(0, item.stock - qty));
           });
         }}
         onOpenRepairHistory={(filterText) => {
@@ -1653,7 +1565,7 @@ export default function App() {
         isOpen={isPartInspectorOpen}
         onClose={() => setIsPartInspectorOpen(false)}
         onSendToChat={(prompt, image) => {
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(prompt, image);
         }}
       />
@@ -1662,7 +1574,7 @@ export default function App() {
         isOpen={isSoundAnalyzerOpen}
         onClose={() => setIsSoundAnalyzerOpen(false)}
         onSendToChat={(prompt, audioBase64) => {
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(prompt, null, audioBase64);
         }}
       />
@@ -1676,7 +1588,7 @@ export default function App() {
         }}
         onSendToChat={(prompt, image) => {
           setIsPartsLibraryOpen(false);
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(prompt, image);
         }}
       />
@@ -1722,7 +1634,7 @@ export default function App() {
         onSendToChat={(prompt) => {
           setIsNotebookOpen(false);
           setNotebookAutoRecord(false);
-          setActiveMobileTab('chat');
+          openMascot();
           handleSendMessage(prompt);
         }}
         onAddPartToJob={(name) => {
@@ -1741,7 +1653,7 @@ export default function App() {
         onClose={() => setIsToolMaintenanceOpen(false)}
         onAskAI={(prompt) => {
           handleSendMessage(prompt);
-          setActiveMobileTab('chat');
+          openMascot();
         }}
       />
 
@@ -1767,6 +1679,157 @@ export default function App() {
         isOpen={isAIMemoryOpen}
         onClose={() => setIsAIMemoryOpen(false)}
         onToast={showToast}
+      />
+      </Suspense>
+      {/* มาสคอต AI ลอยอิสระ — อยู่เหนือทุกหน้าต่าง พับ/กาง/เต็มจอได้ */}
+
+      <MascotOverlay
+        state={mascotOverlayState}
+        characterSrc={RCMB_MASCOT_CHARACTER}
+        poses={RCMB_MASCOT_POSES}
+        name="RCMB"
+        focusTitle={mascotScreen.title}
+        message={mascotBubbleMessage}
+        accent={mascotAccent}
+        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : undefined}
+        isBusy={loading || (mascotShowsReply && !!lastAssistantMsg && lastAssistantMsg.content === '')}
+        isSpeaking={aiSpeaking}
+        stats={mascotScreen.stats}
+        suggestions={mascotSuggestions}
+        onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
+        onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        primaryAction={{
+          label: mascotShowsReply && (lastAssistantMsg?.action || lastAssistantMsg?.parts?.length) ? 'ดูรายละเอียดในแชทเต็ม' : 'เปิดแชทเต็ม (รูป / เสียง / ประวัติ)',
+          onClick: () => setMascotMode('panel'),
+        }}
+        inputValue={input}
+        onInputChange={setInput}
+        onSend={() => { if (!loading) handleSendMessage(); }}
+        onSpeak={() => {
+          if (aiSpeaking) { speechService.stopSpeaking(); return; }
+          speakText(mascotBubbleMessage, mascotShowsReply ? lastAssistantMsg?.id : undefined);
+        }}
+        muted={!ttsEnabled}
+        onToggleMute={() => {
+          if (ttsEnabled) speechService.stopSpeaking();
+          setTtsEnabled(!ttsEnabled);
+        }}
+        hasUnread={mascotHasUnread}
+        onToggleBubble={mascotUi.toggleBubble}
+        onMinimize={mascotUi.minimize}
+        onHide={mascotUi.hide}
+        onRestore={mascotUi.restore}
+      />
+
+      {/* แชทเต็ม — เปิดจากกล่องข้อความ / เมนูล่าง / Ctrl+K */}
+      <MascotChatPanel
+        mode={mascotMode}
+        onModeChange={setMascotMode}
+        screen={mascotScreen}
+        suggestions={mascotSuggestions}
+        suggestionsFromAI={!!aiChipsForScreen}
+        onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
+        onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        onNewChat={() => {
+          if (loading) return;
+          speechService.stopSpeaking();
+          setMessages([]);
+          setAiSuggestions(null);
+          setLastUserText('');
+          setReplyScreenId(null);
+          setChatFailed(false);
+          setSuggestionSeed((n) => n + 1);
+        }}
+        busy={loading}
+        topSlot={
+          (activeJob.partsUsed?.length || 0) + (activeJob.laborItems?.length || 0) > 0 ? (
+            <JobPartsTracker
+              job={activeJob}
+              onAddPart={handleAddPartToJob}
+              onRemovePart={handleRemovePartFromJob}
+              onAddLabor={handleAddLaborToJob}
+              onRemoveLabor={handleRemoveLaborFromJob}
+              onOpenInvoice={() => openInvoiceFromActiveJob()}
+            />
+          ) : null
+        }
+        chat={
+          messages.length === 0 ? (
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-6 gap-2">
+              <img src={RCMB_MASCOT_AVATAR} alt="" className="w-20 h-20 rounded-full border-2 border-amber-400/70 shadow-xl" />
+              <p className="font-kanit-display text-base text-white mt-1">ว่าไงครับลูกพี่</p>
+              <p className="text-sm text-slate-300 leading-relaxed max-w-[300px]">{mascotScreen.hint}</p>
+              <p className="text-[11px] text-slate-500 max-w-[300px]">
+                ตอนนี้ผมโฟกัสที่ <span className="text-amber-300">{mascotScreen.title}</span> แต่ถามเรื่องอื่นได้ทุกเรื่อง พิมพ์ พูด หรือส่งรูปมาได้เลย
+              </p>
+            </div>
+          ) : (
+                <AIChatAnalyzer
+                messages={messages}
+                loading={loading}
+                onSpeak={speakText}
+                onAddToInvoice={handleAddPartToInvoice}
+                onAddAllToInvoice={handleAddAllPartsToInvoice}
+                addedPartNames={(activeJob.partsUsed || []).map((p) => p.name)}
+                onConfirmAction={(action) => {
+                  // Execute the action only after user confirms
+                  executeGarageAction(action);
+                  // Update the message's action status to confirmed
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.action?.id === action.id
+                        ? { ...msg, action: { ...msg.action, status: 'executed' as const } }
+                        : msg
+                    )
+                  );
+                  showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
+                }}
+                onCancelAction={(actionId) => {
+                  // Update the message's action status to cancelled
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.action?.id === actionId
+                        ? { ...msg, action: { ...msg.action, status: 'cancelled' as const } }
+                        : msg
+                    )
+                  );
+                }}
+                onConfirmAndInvoice={handleConfirmAndInvoice}
+                onOpenInvoice={(data) => {
+                  const aiLines = data && (Array.isArray(data.lineItems) ? data.lineItems : Array.isArray(data.items) ? data.items : undefined);
+                  openInvoiceFromActiveJob(aiLines);
+                }}
+                onOpenInventory={() => setIsInventoryOpen(true)}
+                onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
+                onOpenHistory={() => {
+                  setHistoryFilterCustomer(null);
+                  setIsHistoryOpen(true);
+                }}
+                onOpenCalendar={() => setIsCalendarOpen(true)}
+                onUpdateJobStatus={(status) => {
+                  setActiveJob(prev => ({ ...prev, status }));
+                  showToast(`🔄 อัปเดตสถานะงานเรียบร้อยแล้ว`, 'success');
+                }}
+              />
+          )
+        }
+        inputBar={
+          <ChatInputBar
+            compact
+            input={input}
+            setInput={setInput}
+            selectedImage={selectedImage}
+            setSelectedImage={setSelectedImage}
+            onSend={() => { if (!loading) handleSendMessage(); }}
+            loading={loading}
+            ttsEnabled={ttsEnabled}
+            setTtsEnabled={setTtsEnabled}
+            partsCost={partsCost}
+            setPartsCost={setPartsCost}
+            laborFee={laborFee}
+            setLaborFee={setLaborFee}
+          />
+        }
       />
     </GarageLayout>
   );

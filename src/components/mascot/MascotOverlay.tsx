@@ -1,0 +1,349 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2, MessageCircle, Sparkles, Volume2 } from 'lucide-react';
+import { MascotBubble } from './MascotBubble';
+import type { MascotOverlayProps, MascotPose } from './mascot.types';
+import './mascot.css';
+
+interface Pos {
+  /** ระยะจากขอบขวา / ขอบล่างของจอ (px) */
+  right: number;
+  bottom: number;
+}
+
+const EDGE = 8;
+const GAP = 8;
+/** ซ้อนเหนือทุกหน้าต่างของแอป (โมดัลใช้ z-50/60) แต่อยู่ใต้หน้าต่างแชทเต็ม (z-90) */
+const Z = 85;
+let liveInstances = 0;
+
+const isSmUp = (w: number) => w >= 640;
+
+function defaultPos(vw: number): Pos {
+  // มือถือมีแถบเมนูล่าง ~56px — ให้ยืนเหนือแถบ
+  return { right: 12, bottom: vw < 1024 ? 68 : 12 };
+}
+
+function loadPos(key: string, vw: number): Pos {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (typeof p?.right === 'number' && typeof p?.bottom === 'number') return p;
+    }
+  } catch {
+    // ignore
+  }
+  return defaultPos(vw);
+}
+
+/**
+ * AI Mascot Overlay — ตัวละครลอยอิสระ + กล่องข้อความ (UI ล้วน รับสถานะทาง props)
+ * - ลากย้ายได้ทั่วจอ (ไม่ล้นจอ จำตำแหน่งไว้) · ลูกศรเลื่อน 16px (Shift = 48px)
+ * - กด/Enter/Space = เปิด-ปิดกล่องข้อความ · Esc = ปิดกล่อง
+ * - กล่องสลับฝั่งเอง (ซ้าย/ขวา/บน/ล่าง) ตามที่ว่างบนจอ
+ */
+export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
+  const {
+    state,
+    characterSrc,
+    poses,
+    pose: poseOverride,
+    hasUnread,
+    onToggleBubble,
+    onMinimize,
+    onHide,
+    onRestore,
+    storageKey = 'motorboy:mascot_pos_v2',
+    ...bubble
+  } = props;
+  const { name, accent, accentLabel, isBusy, isSpeaking, focusTitle } = bubble;
+
+  const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const [pos, setPos] = useState<Pos>(() => loadPos(storageKey, window.innerWidth));
+  const [dragging, setDragging] = useState(false);
+  const [ratio, setRatio] = useState(0.392);
+  const [focusPill, setFocusPill] = useState<string | null>(null);
+  const dragRef = useRef<{ sx: number; sy: number; right: number; bottom: number; moved: boolean } | null>(null);
+
+  // มีมาสคอตได้ตัวเดียวบนจอ
+  useEffect(() => {
+    liveInstances += 1;
+    if (liveInstances > 1) console.warn('[Mascot] พบมาสคอตมากกว่า 1 ตัวบนหน้าจอ — ควรมีตัวเดียว');
+    return () => {
+      liveInstances -= 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // ขนาดตัวละคร: จอใหญ่ 190/220/88 · มือถือ 140/160/76 (ไม่บังงาน)
+  const sm = isSmUp(vp.w);
+  const charH = state === 'minimized' ? (sm ? 88 : 76) : state === 'talking' ? (sm ? 220 : 160) : sm ? 190 : 140;
+  const charW = Math.round(charH * ratio);
+
+  const clamp = useCallback(
+    (p: Pos): Pos => ({
+      right: Math.min(Math.max(p.right, EDGE), Math.max(EDGE, vp.w - charW - EDGE)),
+      bottom: Math.min(Math.max(p.bottom, EDGE), Math.max(EDGE, vp.h - charH - EDGE)),
+    }),
+    [vp.w, vp.h, charW, charH],
+  );
+  const p = clamp(pos);
+
+  const persist = (next: Pos) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  // เปลี่ยนหน้า → ขึ้นป้ายโฟกัสสั้นๆ 4 วิ (เฉพาะตอนไม่ได้เปิดกล่อง)
+  const firstFocus = useRef(true);
+  useEffect(() => {
+    if (firstFocus.current) {
+      firstFocus.current = false;
+      return;
+    }
+    if (!focusTitle) return;
+    setFocusPill(focusTitle);
+    const t = setTimeout(() => setFocusPill(null), 4000);
+    return () => clearTimeout(t);
+  }, [focusTitle]);
+
+  // Esc = ปิดกล่องข้อความ
+  useEffect(() => {
+    if (state !== 'talking') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onToggleBubble();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [state, onToggleBubble]);
+
+  if (state === 'hidden') return null;
+
+  const safeBottom = (px: number) => `calc(${px}px + env(safe-area-inset-bottom, 0px))`;
+  const safeRight = (px: number) => `calc(${px}px + env(safe-area-inset-right, 0px))`;
+
+  // ---------- โหมดเงียบ: ชิปเล็กปุ่มเดียว ----------
+  if (state === 'quiet') {
+    return (
+      <div className="mascot-root fixed pointer-events-none" data-accent={accent} style={{ zIndex: Z, right: safeRight(p.right), bottom: safeBottom(p.bottom) }}>
+        <button
+          type="button"
+          onClick={onRestore}
+          aria-label={`เรียก ${name} กลับมา`}
+          title="กดเพื่อเรียกมาสคอตกลับ"
+          className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/70 backdrop-blur border border-white/10 font-mono text-[11px] text-[var(--m-ink-2)] hover:text-[var(--m-ink)] transition-colors cursor-pointer"
+        >
+          <span className={`w-1.5 h-1.5 rounded-full bg-[var(--m-accent)] ${hasUnread || accent === 'critical' ? 'animate-pulse' : ''}`} aria-hidden />
+          AI · เงียบ{hasUnread ? ' · มีคำตอบใหม่' : ''}
+        </button>
+      </div>
+    );
+  }
+
+  // ---------- ตำแหน่งตัวละคร + กล่องข้อความ ----------
+  const charLeft = vp.w - p.right - charW;
+  const charTop = vp.h - p.bottom - charH;
+  const bubbleW = Math.min(sm ? 300 : 264, vp.w - 24);
+  const fitsLeft = charLeft >= bubbleW + GAP + EDGE;
+  const fitsRight = vp.w - (charLeft + charW) >= bubbleW + GAP + EDGE;
+  const placement: 'left' | 'right' | 'above' | 'below' = fitsLeft
+    ? 'left'
+    : fitsRight
+    ? 'right'
+    : charTop >= vp.h - (charTop + charH)
+    ? 'above'
+    : 'below';
+  const alignTop = p.bottom + charH / 2 > vp.h / 2;
+
+  let bubbleStyle: React.CSSProperties = {};
+  let bubbleMaxH = vp.h - 2 * EDGE;
+  if (placement === 'left' || placement === 'right') {
+    const x = placement === 'left' ? charLeft - GAP - bubbleW : charLeft + charW + GAP;
+    if (alignTop) {
+      bubbleStyle = { left: x, top: Math.max(EDGE, charTop) };
+      bubbleMaxH = vp.h - Math.max(EDGE, charTop) - EDGE;
+    } else {
+      bubbleStyle = { left: x, bottom: safeBottom(p.bottom) };
+      bubbleMaxH = vp.h - p.bottom - EDGE;
+    }
+  } else {
+    const x = Math.min(Math.max(charLeft + charW / 2 - bubbleW / 2, 12), vp.w - bubbleW - 12);
+    if (placement === 'above') {
+      bubbleStyle = { left: x, bottom: safeBottom(p.bottom + charH + GAP) };
+      bubbleMaxH = charTop - GAP - EDGE;
+    } else {
+      bubbleStyle = { left: x, top: charTop + charH + GAP };
+      bubbleMaxH = vp.h - (charTop + charH + GAP) - EDGE;
+    }
+  }
+
+  // ---------- ลากย้าย ----------
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    dragRef.current = { sx: e.clientX, sy: e.clientY, right: p.right, bottom: p.bottom, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 6) return;
+    d.moved = true;
+    if (!dragging) setDragging(true);
+    setPos(clamp({ right: d.right - dx, bottom: d.bottom - dy }));
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setDragging(false);
+    if (d?.moved) {
+      persist(clamp(pos));
+      return;
+    }
+    if (d) onToggleBubble();
+  };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onToggleBubble();
+      return;
+    }
+    const step = e.shiftKey ? 48 : 16;
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [step, 0],
+      ArrowRight: [-step, 0],
+      ArrowUp: [0, step],
+      ArrowDown: [0, -step],
+    };
+    const mv = delta[e.key];
+    if (!mv) return;
+    e.preventDefault();
+    const next = clamp({ right: p.right + mv[0], bottom: p.bottom + mv[1] });
+    setPos(next);
+    persist(next);
+  };
+
+  const stateLabel =
+    isBusy ? 'กำลังคิด' : isSpeaking ? 'กำลังพูด' : accent !== 'normal' && accentLabel ? accentLabel : hasUnread ? 'มีคำตอบใหม่' : state === 'talking' ? 'กำลังคุย' : state === 'minimized' ? 'ย่ออยู่' : 'พร้อมช่วย';
+
+  const dot: React.ReactNode = isBusy ? (
+    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+  ) : accent !== 'normal' ? (
+    '!'
+  ) : hasUnread ? (
+    <MessageCircle className="w-2.5 h-2.5" />
+  ) : isSpeaking ? (
+    <Volume2 className="w-2.5 h-2.5" />
+  ) : null;
+
+  // ท่าทางตามสถานะ (แสดงผลล้วน) — ภาพทุกท่าซ้อนกันแล้ว crossfade จึงไม่กระพริบตอนสลับ
+  const pose: MascotPose =
+    poseOverride ??
+    (isBusy ? 'think' : accent === 'critical' ? 'alert' : accent === 'warning' ? 'tired' : state === 'talking' ? 'explain' : hasUnread ? 'happy' : 'idle');
+  const poseEntries = poses ? (Object.entries(poses) as Array<[MascotPose, string]>).filter(([, src]) => !!src) : [];
+  const activePose: MascotPose | null = poseEntries.some(([k]) => k === pose) ? pose : null;
+
+  const pillOnLeft = charLeft + charW / 2 > vp.w / 2;
+
+  return (
+    <div className="mascot-root" data-accent={accent}>
+      {state === 'talking' && (
+        <div className="fixed pointer-events-none" style={{ zIndex: Z, width: bubbleW, ...bubbleStyle }}>
+          <MascotBubble
+            {...bubble}
+            onMinimize={onMinimize}
+            onHide={onHide}
+            side={placement === 'right' ? 'right' : 'left'}
+            tail={placement === 'above' || placement === 'below' ? 'none' : alignTop ? 'top' : 'bottom'}
+            maxHeight={Math.max(180, bubbleMaxH)}
+          />
+        </div>
+      )}
+
+      <div
+        className="fixed pointer-events-none"
+        style={{ zIndex: Z, right: safeRight(p.right), bottom: safeBottom(p.bottom), transition: dragging ? 'none' : undefined }}
+      >
+        {/* ป้ายโฟกัสสั้นๆ เมื่อเปลี่ยนหน้า */}
+        {focusPill && state !== 'talking' && !dragging && (
+          <div
+            className={`absolute bottom-full mb-1.5 ${pillOnLeft ? 'right-0' : 'left-0'} whitespace-nowrap inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/70 backdrop-blur border border-white/10 text-[11px] text-[var(--m-ink)]`}
+            style={{ animation: 'mascot-bubble-in 300ms var(--m-ease) both' }}
+          >
+            <Sparkles className="w-3 h-3 text-[var(--m-accent)]" aria-hidden />
+            โฟกัส: {focusPill}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => {
+            dragRef.current = null;
+            setDragging(false);
+          }}
+          onKeyDown={onKeyDown}
+          aria-label={`${name} — ${stateLabel}. ลากเพื่อย้าย กดเพื่อเปิดกล่องข้อความ`}
+          aria-expanded={state === 'talking'}
+          title="กดเพื่อคุย • ลากเพื่อย้าย"
+          data-dragging={dragging}
+          className={`mascot-character pointer-events-auto relative block bg-transparent ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          style={{ height: charH, width: charW }}
+        >
+          {activePose === null ? (
+            <img
+              src={characterSrc}
+              alt=""
+              draggable={false}
+              onLoad={(e) => {
+                const im = e.currentTarget;
+                if (im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
+              }}
+            />
+          ) : (
+            poseEntries.map(([k, src]) => (
+              <img
+                key={k}
+                src={src}
+                alt=""
+                draggable={false}
+                data-pose={k}
+                className="mascot-pose"
+                style={{ opacity: k === activePose ? 1 : 0 }}
+                onLoad={(e) => {
+                  const im = e.currentTarget;
+                  if (k === activePose && im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
+                }}
+              />
+            ))
+          )}
+          {dot && (
+            <span
+              aria-hidden
+              className={`absolute bottom-0 right-0 w-4 h-4 grid place-items-center rounded-full text-[9px] font-bold leading-none text-[#17130a] bg-[var(--m-accent)] ring-2 ring-[#0f1117] ${
+                accent === 'critical' ? 'animate-pulse' : ''
+              }`}
+            >
+              {dot}
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+};

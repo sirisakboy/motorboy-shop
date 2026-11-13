@@ -215,7 +215,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -359,7 +359,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             <Layers className="w-4 h-4" />
             <span>คิวรอซิงค์</span>
             {pendingCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/40">
+              <span className="px-1.5 py-px rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/40">
                 {pendingCount}
               </span>
             )}
@@ -489,7 +489,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-xs text-white">{table.name}</span>
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 font-mono">
+                          <span className="text-[9px] px-1.5 py-px rounded bg-slate-800 text-slate-400 font-mono">
                             {table.storageType}
                           </span>
                         </div>
@@ -663,7 +663,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                             </span>
                           )}
                           {item.bikeModel && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono">
+                            <span className="text-[10px] px-1.5 py-px rounded bg-slate-800 text-slate-300 font-mono">
                               {item.bikeModel}
                             </span>
                           )}

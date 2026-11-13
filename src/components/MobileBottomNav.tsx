@@ -24,7 +24,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <MessageSquare className="w-4 h-4" />
-        <span className="text-[10px]">แชท AI</span>
+        <span className="text-[10px]">ผู้ช่วย AI</span>
       </button>
 
       <button
@@ -34,7 +34,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         }`}
       >
         <LayoutDashboard className="w-4 h-4" />
-        <span className="text-[10px]">แดชบอร์ด</span>
+        <span className="text-[10px]">หน้าร้าน</span>
       </button>
 
       {/* Center Action Button: Call AI */}

@@ -181,7 +181,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -278,7 +278,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
             {/* Error Message if Mic Blocked */}
             {micError && (
               <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 text-left flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                <AlertCircle className="w-4 h-4 shrink-0 text-yellow-400 mt-0.5" />
                 <div>
                   <div className="font-bold">ไม่สามารถเปิดไมโครโฟนได้:</div>
                   <div>{micError}</div>

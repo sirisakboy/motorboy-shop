@@ -231,13 +231,22 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     }
   }, [isCalling, isMuted, isAiSpeaking, handleProcessUserQuery]);
 
+  // ref ของ callback/ข้อมูลล่าสุด — กัน effect วิ่งซ้ำทุกครั้งที่ App เรนเดอร์ (ตัวฟังก์ชันเปลี่ยนทุกเรนเดอร์)
+  // เดิมตอนปิดหน้าต่างอยู่ก็ยังสั่ง stopListening()/setState ทุกเรนเดอร์ของทั้งแอป
+  const resumeListeningRef = useRef(resumeListening);
+  resumeListeningRef.current = resumeListening;
+  const activeJobRef = useRef(activeJob);
+  activeJobRef.current = activeJob;
+
   useEffect(() => {
+    // สมัครฟังสถานะเสียงเฉพาะตอนเปิดสาย — ตอนปิดไม่ต้อง setState ให้ทั้งโมดัลเรนเดอร์ฟรี
+    if (!isOpen) return;
     const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
     const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
       setIsAiSpeaking(speaking);
       // When AI finishes speaking and call is still active and not muted, resume listening
       if (!speaking && isCalling && !isMuted) {
-        resumeListening();
+        resumeListeningRef.current();
       }
     });
 
@@ -245,7 +254,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       unsubDialect();
       unsubSpeaking();
     };
-  }, [isCalling, isMuted, resumeListening]);
+  }, [isOpen, isCalling, isMuted]);
 
   // Scroll to bottom of call history
   useEffect(() => {
@@ -257,6 +266,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     let timer: any;
     if (isOpen && isCalling) {
       try {
+        // อ่านจาก ref: ถ้า AI เปิดเคส/แก้เคสกลางสาย ไม่ควรรีเซ็ตสายแล้วทักทายใหม่
+        const activeJob = activeJobRef.current;
         const vehicleNote = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่เด้อ` : '';
         const vehicleNoteCentral = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่นะครับ` : '';
         const greeting = dialect === 'isan'
@@ -288,12 +299,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setPendingAction(null);
     }
     return () => clearInterval(timer);
-  }, [isOpen, isCalling, dialect, activeJob]);
+  }, [isOpen, isCalling, dialect]);
 
   // Start listening when call opens and user is not muted and AI is not speaking
   useEffect(() => {
-    if (isOpen && isCalling && !isMuted && !isAiSpeaking && !isAiProcessing) {
-      resumeListening();
+    // ปิดอยู่ = ไม่แตะไมค์เลย (ไม่งั้นไปตัดไมค์ของปุ่มวอล์กกี้ทอล์กกี้/โหมดมือเลอะ)
+    if (!isOpen) return;
+    if (isCalling && !isMuted && !isAiSpeaking && !isAiProcessing) {
+      resumeListeningRef.current();
     } else {
       speechService.stopListening();
       setMicActive(false);
@@ -301,7 +314,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     return () => {
       speechService.stopListening();
     };
-  }, [isOpen, isCalling, isMuted, isAiSpeaking, isAiProcessing, resumeListening]);
+  }, [isOpen, isCalling, isMuted, isAiSpeaking, isAiProcessing]);
 
   if (!isOpen) return null;
 
@@ -360,7 +373,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
-      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-3xl w-full max-w-md p-5 sm:p-6 flex flex-col items-center text-center shadow-2xl space-y-4 max-h-[92vh] overflow-hidden">
+      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-3xl w-full max-w-md p-5 sm:p-6 flex flex-col items-center text-center shadow-2xl space-y-4 max-h-[92dvh] overflow-hidden">
         {/* Header Avatar & Call Info */}
         <div className="flex flex-col items-center space-y-2 shrink-0">
           <div className="relative">
@@ -388,7 +401,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5">
               <h3 className="font-bold text-base text-white">น้อง Racing MotorBoy</h3>
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-red-600/30 text-red-400 font-mono font-bold">RCMB</span>
+              <span className="text-[10px] px-1.5 py-px rounded bg-red-600/30 text-red-400 font-mono font-bold">RCMB</span>
             </div>
             <p className="text-[11px] text-amber-400 font-mono">Face ID: MB-33-MASTER-001 • Turbo Live Voice</p>
             {activeJob && (

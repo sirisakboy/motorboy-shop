@@ -727,11 +727,13 @@ export class SyncManager {
       console.warn('Cloud push offline fallback:', err);
     }
 
-    // Even if offline, record hash locally so we don't loop
-    localStorage.setItem(SYNC_HASH_REGISTRY_KEY, currentHash);
-    localStorage.setItem('motorboy:sync_revision', String(nextRevision));
-    this.setLastSyncedAt(now);
-    return { pushed: false, pushedAt: now, skippedNoChange: false, revision: nextRevision };
+    // ส่งไม่สำเร็จ: ห้ามจำ hash/เวลา ว่าซิงก์แล้ว ไม่งั้นรอบหน้าจะข้าม (skippedNoChange) และข้อมูลไม่ถึงคลาวด์เลย
+    return {
+      pushed: false,
+      pushedAt: this.getLastSyncedAt() || now,
+      skippedNoChange: false,
+      revision: nextRevision - 1,
+    };
   }
 
   /**

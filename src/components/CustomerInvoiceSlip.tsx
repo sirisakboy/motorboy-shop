@@ -97,7 +97,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
               <div>
                 <div className="flex items-center gap-1.5">
                   <h1 className="font-extrabold text-base tracking-tight leading-tight">บอย อะไหล่ยนต์</h1>
-                  <span className="text-[10px] bg-white/20 text-white px-1.5 py-0.2 rounded-full font-bold">
+                  <span className="text-[10px] bg-white/20 text-white px-1.5 py-px rounded-full font-bold">
                     หนองตาไก้
                   </span>
                 </div>
@@ -157,7 +157,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
               </span>
               <div className="font-bold text-amber-800 mt-0.5 truncate">{bikeModel}</div>
               {licensePlate ? (
-                <div className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-bold border border-slate-300">
+                <div className="inline-block mt-0.5 px-1.5 py-px rounded bg-slate-100 text-slate-700 font-mono text-[10px] font-bold border border-slate-300">
                   {licensePlate}
                 </div>
               ) : (
@@ -204,7 +204,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
                 <div className="flex-1 pr-2">
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
+                      className={`text-[9px] font-bold px-1.5 py-px rounded shrink-0 ${
                         item.type === 'part'
                           ? 'bg-sky-100 text-sky-700 border border-sky-200'
                           : 'bg-amber-100 text-amber-800 border border-amber-200'

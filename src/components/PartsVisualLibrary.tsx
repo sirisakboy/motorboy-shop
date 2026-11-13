@@ -204,7 +204,11 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
       });
       setCloudRevision(res.revision);
       setSyncStatusText(
-        res.skippedNoChange ? `ข้อมูลเป็นปัจจุบันแล้ว (v${res.revision})` : `Push สำเร็จ (v${res.revision})`
+        res.skippedNoChange
+          ? `ข้อมูลเป็นปัจจุบันแล้ว (v${res.revision})`
+          : res.pushed
+          ? `Push สำเร็จ (v${res.revision})`
+          : 'บันทึกในเครื่องแล้ว (ยังส่งขึ้น Cloud ไม่ได้ จะลองใหม่รอบหน้า)'
       );
     } catch {
       setSyncStatusText('บันทึกออฟไลน์แล้ว (รอ Push อัตโนมัติ)');
@@ -473,7 +477,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
           <div className="flex items-center gap-2.5">
@@ -558,7 +562,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
             >
               <Camera className="w-3.5 h-3.5" />
               <span>📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-black/30 text-[10px] font-extrabold">
+              <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">
                 {fieldCases.length}
               </span>
             </button>
@@ -777,7 +781,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
         {/* ================= การ์ดหน้าแก้ไขข้อมูลอะไหล่ & บันทึกความรู้ช่าง ================= */}
         {editingPart && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-fadeIn">
-            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
               {/* Card Header */}
               <div className="p-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1784,7 +1788,7 @@ ${partsList}${manualText}`;
                   <Sparkles className="w-3.5 h-3.5 fill-current text-amber-400" />
                   <span className="hidden sm:inline">ถามช่าง AI</span>
                   {selectedMarker && (
-                    <span className="bg-amber-400 text-slate-950 px-1 py-0.2 rounded text-[9px] font-mono font-black">
+                    <span className="bg-amber-400 text-slate-950 px-1 py-px rounded text-[9px] font-mono font-black">
                       #{selectedMarker}
                     </span>
                   )}
@@ -1943,7 +1947,7 @@ ${partsList}${manualText}`;
                   <div className="font-bold text-xs text-white flex items-center gap-1.5">
                     <span>ถาม Racing MotorBoy (RCMB): ผัง {diagram.title}</span>
                     {selectedModel && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
+                      <span className="text-[10px] px-1.5 py-px rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
                         {selectedModel.name}
                       </span>
                     )}
@@ -2069,7 +2073,7 @@ ${partsList}${manualText}`;
                         <span>{topic.emoji}</span>
                         <span>{topic.title}</span>
                         {topic.badge && (
-                          <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-mono font-bold">
+                          <span className="px-1 py-px rounded bg-amber-500/20 text-amber-300 text-[9px] font-mono font-bold">
                             {topic.badge}
                           </span>
                         )}

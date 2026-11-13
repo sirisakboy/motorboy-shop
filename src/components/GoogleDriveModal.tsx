@@ -119,7 +119,7 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
               <div>
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-white text-xs">ช่างบอย (บอย อะไหล่ยนต์)</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
+                  <span className="text-[9px] px-1.5 py-px rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
                     👑 Owner
                   </span>
                 </div>

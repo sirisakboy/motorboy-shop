@@ -1,0 +1,330 @@
+/* =====================================================================
+   MotorBoy Neo Professional — Design System v1.0 (โหมดเดียวทั้งแอป)
+   Minimal + Professional · พื้นดำ/น้ำเงินเข้ม · Neon เน้นเฉพาะจุด
+   แยกชั้นด้วยเส้นขอบและระยะห่าง ไม่ใช้ Glow หนา
+   ===================================================================== */
+:root {
+  /* Background */
+  --bg-0: #050507;
+  --bg-1: #0a0d13;
+  --bg-2: #11151d;
+  --bg-card: #151b24;
+  /* Brand */
+  --primary: #8a2be2;
+  --primary-hover: #9e52f5;
+  --secondary: #00e5ff;
+  --accent: #ff2bd6;
+  --brand-red: #ff0033;
+  /* Status */
+  --buy: #00ff9d;
+  --sell: #ff3355;
+  --warning: #ffc107;
+  --info: #3ea6ff;
+  --success: #00ff9d;
+  /* Text */
+  --text: #ffffff;
+  --text2: #b6bec9;
+  --text3: #7e8794;
+  /* Border / shape */
+  --border: #232a35;
+  --grid: #1b2230;
+  --radius: 14px;
+  /* Gradients */
+  --grad-logo: linear-gradient(135deg, #ff0033 0%, #ff2bd6 40%, #8a2be2 70%, #00e5ff 100%);
+  --grad-ai: linear-gradient(135deg, #8a2be2, #00e5ff);
+  --grad-ok: linear-gradient(135deg, #00ff9d, #00e5ff);
+  --grad-danger: linear-gradient(135deg, #ff3355, #ff2bd6);
+  /* Glow: เฉพาะ Active / Connection / Primary action */
+  --glow-primary: 0 0 20px rgba(138, 43, 226, 0.25);
+  --glow-active: 0 0 18px rgba(0, 229, 255, 0.12);
+  /* Motion 120–180ms */
+  --t-fast: 120ms;
+  --t-base: 160ms;
+
+  /* ---- ตัวแปรที่คอมโพเนนต์เดิมของแอปใช้ ---- */
+  --bg: var(--bg-0);
+  --ink: var(--text);
+  --accent-glow: rgba(138, 43, 226, 0.25);
+  --surface: var(--bg-1);
+  --glass: rgba(10, 13, 19, 0.92);
+  --color-bg: var(--bg-0);
+  --color-surface: var(--bg-1);
+  --color-surface-2: var(--bg-2);
+  --color-surface-3: var(--grid);
+  --color-surface-4: #232a35;
+  --color-border: var(--border);
+  --color-border-hover: #364152;
+  --color-accent: var(--primary);
+  --color-accent-hover: var(--primary-hover);
+  --color-text-primary: var(--text);
+  --color-text-secondary: var(--text2);
+  --color-text-muted: var(--text3);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--sell);
+  --color-info: var(--info);
+  --mb-brand-red: var(--primary);
+
+  /* ---- พาเลตต์ Tailwind → สีของ Neo (คอมโพเนนต์เดิมไม่ต้องแก้คลาส) ---- */
+  /* สีหลักของแอป (amber เดิม) และ purple/violet → Electric Purple */
+  --color-amber-50: #f6eeff;
+  --color-amber-100: #ead9ff;
+  --color-amber-200: #d9bbff;
+  --color-amber-300: #c79bff;
+  --color-amber-400: #b07cf5;
+  --color-amber-500: #9e52f5;
+  --color-amber-600: #8a2be2;
+  --color-amber-700: #6f1fc0;
+  --color-amber-800: #531793;
+  --color-amber-900: #2e0f55;
+  --color-amber-950: #1b0a33;
+  --color-purple-300: #c79bff;
+  --color-purple-400: #b07cf5;
+  --color-purple-500: #9e52f5;
+  --color-purple-600: #8a2be2;
+  --color-violet-400: #b07cf5;
+  --color-violet-500: #9e52f5;
+  --color-violet-600: #8a2be2;
+  /* Magenta */
+  --color-pink-300: #ff8ce8;
+  --color-pink-400: #ff5ce0;
+  --color-pink-500: #ff2bd6;
+  --color-pink-600: #db16b5;
+  /* ลบ / ผิดพลาด / อันตราย */
+  --color-red-200: #ffc2cc;
+  --color-red-300: #ff99a9;
+  --color-red-400: #ff667e;
+  --color-red-500: #ff3355;
+  --color-red-600: #e61f42;
+  --color-red-700: #b81532;
+  --color-red-900: #3d0c16;
+  --color-red-950: #26080e;
+  --color-rose-200: #ffc2cc;
+  --color-rose-300: #ff99a9;
+  --color-rose-400: #ff667e;
+  --color-rose-500: #ff3355;
+  --color-rose-600: #e61f42;
+  --color-rose-700: #b81532;
+  --color-rose-900: #3d0c16;
+  --color-rose-950: #26080e;
+  /* บวก / สำเร็จ / เชื่อมต่อแล้ว */
+  --color-emerald-300: #7dffc9;
+  --color-emerald-400: #00ff9d;
+  --color-emerald-500: #00e08a;
+  --color-emerald-600: #00b871;
+  --color-emerald-900: #063525;
+  --color-emerald-950: #04241a;
+  --color-green-300: #7dffc9;
+  --color-green-400: #00ff9d;
+  --color-green-500: #00e08a;
+  --color-green-600: #00b871;
+  /* คำเตือน */
+  --color-yellow-300: #ffd95a;
+  --color-yellow-400: #ffc107;
+  --color-yellow-500: #e6ac00;
+  --color-orange-400: #ffc107;
+  --color-orange-500: #e6ac00;
+  /* Neon Cyan / Info */
+  --color-cyan-300: #66f0ff;
+  --color-cyan-400: #00e5ff;
+  --color-cyan-500: #00c4db;
+  --color-sky-300: #8cc9ff;
+  --color-sky-400: #3ea6ff;
+  --color-sky-500: #1f8fef;
+  --color-blue-400: #3ea6ff;
+  --color-blue-500: #1f8fef;
+  /* พื้นและตัวหนังสือ */
+  --color-slate-950: #050507;
+  --color-slate-900: #11151d;
+  --color-slate-800: #232a35;
+  --color-slate-700: #364152;
+  --color-slate-500: #7e8794;
+  --color-slate-400: #b6bec9;
+  --color-slate-300: #d3d9e1;
+
+  /* Card radius 14px */
+  --radius-xl: 14px;
+  --radius-2xl: 14px;
+}
+
+html { color-scheme: dark; }
+
+body {
+  background: var(--bg-0);
+  color: var(--text);
+  font-family: 'Inter', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* ---------- Typography ---------- */
+/* หัวข้อ: Rajdhani SemiBold (ไทยตกไปที่ Kanit) */
+.font-kanit-display,
+.font-serif-brand,
+.neo-heading {
+  font-family: 'Rajdhani', 'Kanit', 'Noto Sans Thai', sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+/* ตัวเลขหัวข้อใหญ่: Orbitron Bold — ห้ามใช้กับข้อความยาว */
+.neo-display,
+.stat-value {
+  font-family: 'Orbitron', 'Rajdhani', 'Kanit', sans-serif;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+/* ราคา / จำนวน / รหัส: JetBrains Mono */
+code,
+pre,
+.font-mono,
+.font-geist-mono,
+.nav-label,
+.sync-tag,
+.neo-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Buttons ---------- */
+.pill-btn,
+.neo-btn-primary {
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius);
+  padding: 10px 20px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+  box-shadow: var(--glow-primary);
+  transition: background-color var(--t-base) ease, transform var(--t-fast) ease, opacity var(--t-base) ease;
+  filter: none;
+}
+.pill-btn:hover,
+.neo-btn-primary:hover {
+  background: var(--primary-hover);
+  box-shadow: var(--glow-primary);
+  transform: none;
+  filter: none;
+}
+.pill-btn:active,
+.neo-btn-primary:active { transform: scale(0.98); }
+
+.neo-btn-secondary {
+  background: transparent;
+  color: var(--secondary);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  border-radius: var(--radius);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--t-base) ease, border-color var(--t-base) ease;
+}
+.neo-btn-secondary:hover { background: rgba(0, 229, 255, 0.08); border-color: var(--secondary); }
+
+.neo-btn-danger {
+  background: rgba(255, 51, 85, 0.12);
+  color: var(--sell);
+  border: 1px solid rgba(255, 51, 85, 0.5);
+  border-radius: var(--radius);
+  font-weight: 600;
+  cursor: pointer;
+}
+.neo-btn-danger:hover { background: rgba(255, 51, 85, 0.2); }
+
+/* ---------- Card ---------- */
+.neo-card {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+
+/* ---------- Status badge: จุดสี + คำ ---------- */
+.neo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-1);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text2);
+}
+.neo-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.neo-badge[data-tone='success'] { color: var(--success); border-color: rgba(0, 255, 157, 0.3); }
+.neo-badge[data-tone='danger'] { color: var(--sell); border-color: rgba(255, 51, 85, 0.35); }
+.neo-badge[data-tone='warning'] { color: var(--warning); border-color: rgba(255, 193, 7, 0.35); }
+.neo-badge[data-tone='info'] { color: var(--info); border-color: rgba(62, 166, 255, 0.35); }
+
+/* ---------- Brand ---------- */
+.neo-wordmark {
+  background: var(--grad-logo);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.neo-logo-tile {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* เมนูที่เลือกอยู่ */
+.neo-nav-active {
+  background: rgba(138, 43, 226, 0.14);
+  color: #fff;
+  box-shadow: inset 2px 0 0 var(--secondary);
+}
+
+/* ตัวช่วย: การ์ดเดิมที่มีเงาหนา → แบน */
+.accent-glow { box-shadow: none; }
+.animate-brand-logo { animation: none; }
+
+.sync-tag {
+  background: rgba(0, 229, 255, 0.08);
+  color: var(--secondary);
+  border: 1px solid rgba(0, 229, 255, 0.25);
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb { background: var(--border); }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #364152; }
+
+/* เสียงอ่านที่กำลังเล่น */
+.tts-synced-active {
+  background: rgba(138, 43, 226, 0.2);
+  border-color: rgba(158, 82, 245, 0.65) !important;
+  color: #ead9ff !important;
+  box-shadow: none;
+}
+.tts-synced-idle-on {
+  background: rgba(138, 43, 226, 0.1);
+  border-color: rgba(158, 82, 245, 0.35) !important;
+  color: #c79bff !important;
+}
+
+/* โฟกัสคีย์บอร์ด: Cyan */
+:where(button, a, [role='button'], input, select, textarea):focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 2px;
+}
+
+/* มาสคอต: ใช้สีผู้ช่วยของธีม (ตัวละครไม่เปลี่ยน) */
+.mascot-root { --m-normal: #b07cf5; }
+.mascot-chat .pill-btn { color: #c79bff; box-shadow: none; }
+.mascot-chat .pill-btn:hover { background: rgba(138, 43, 226, 0.15); }
+
+/* เข้าหน้า: เฟดสั้น ๆ ครั้งเดียว */
+.neo-enter { animation: neo-fade var(--t-base) ease both; }
+@keyframes neo-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* หน้าต่างเด้งขึ้น: เฟดสั้น ๆ (คลาสนี้ถูกใช้อยู่แต่เดิมไม่มีนิยาม) */
+.animate-fadeIn { animation: neo-fade var(--t-base) ease both; }

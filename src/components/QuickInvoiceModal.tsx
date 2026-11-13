@@ -501,6 +501,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   const repairLaborTotal = repairLabors.reduce((s, i) => s + i.price * i.quantity, 0);
 
   const handleSaveInvoice = () => {
+    // กันกดซ้ำ: เดิมกด "บันทึกฐานข้อมูล" 2 ครั้ง = บิลซ้ำ 2 ใบ + ยอดลูกค้าบวกซ้ำ + ตัดสต็อกซ้ำ
+    if (savedSuccess) return;
     const partLines = repairParts.length
       ? repairParts.map((i) => `- ${i.name} (จำนวน ${i.quantity}) ฿${(i.price * i.quantity).toLocaleString()}`).join('\n')
       : '- (ไม่มีรายการอะไหล่)';
@@ -837,7 +839,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         />
       </div>
 
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -1511,10 +1513,11 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
             {/* Save Bill to Database Button */}
             <button
               onClick={handleSaveInvoice}
-              className="py-2.5 px-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer border border-slate-700"
+              disabled={savedSuccess}
+              className="py-2.5 px-3.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:bg-slate-800 text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer border border-slate-700"
             >
-              <Save className="w-4 h-4 text-emerald-400" />
-              <span>บันทึกฐานข้อมูล</span>
+              {savedSuccess ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Save className="w-4 h-4 text-emerald-400" />}
+              <span>{savedSuccess ? 'บันทึกแล้ว' : 'บันทึกฐานข้อมูล'}</span>
             </button>
 
             {/* Save as Image Button (Primary Action - USER REQUEST) */}
@@ -1559,7 +1562,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               </button>
             </div>
 
-            <div className="max-h-[70vh] overflow-y-auto rounded-xl border border-slate-800 shadow-inner flex justify-center p-2 bg-slate-950">
+            <div className="max-h-[70dvh] overflow-y-auto rounded-xl border border-slate-800 shadow-inner flex justify-center p-2 bg-slate-950">
               <img src={previewModalImg} alt="ใบเสร็จ บอย อะไหล่ยนต์" className="max-w-full rounded-xl" />
             </div>
 

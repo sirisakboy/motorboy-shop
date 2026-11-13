@@ -27,6 +27,8 @@ interface ChatInputBarProps {
   setLaborFee: (val: string) => void;
   onOpenValveSpecs?: () => void;
   onOpenWiringDiagram?: () => void;
+  /** โหมดกะทัดรัดสำหรับหน้าต่างมาสคอต — ซ่อนแถวเครื่องมือ (ทางลัดของมาสคอตทำหน้าที่แทน) */
+  compact?: boolean;
 }
 
 export const ChatInputBar: React.FC<ChatInputBarProps> = ({
@@ -44,6 +46,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   setLaborFee,
   onOpenValveSpecs,
   onOpenWiringDiagram,
+  compact = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showTools, setShowTools] = useState(false);
@@ -101,7 +104,8 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // isComposing: กัน Enter ตอนกำลังเลือกคำจาก IME (คีย์บอร์ดไทย/จีน/ญี่ปุ่น) หลุดเป็นการส่งข้อความ
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSend();
     }
@@ -113,15 +117,15 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
 
 
   return (
-    <div className="p-3 sm:p-5 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/90 to-transparent shrink-0 space-y-2">
+    <div className={compact ? 'px-2.5 pt-2 pb-2.5 shrink-0 space-y-2' : 'p-3 sm:p-5 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/90 to-transparent shrink-0 space-y-2'}>
       {/* --- REVISED: Compact Action Row --- */}
-      <div className="flex items-center justify-between pb-1 px-2">
+      <div className={compact ? 'hidden' : 'flex items-center justify-between pb-1 px-2'}>
         <button
           type="button"
           onClick={() => setShowTools(!showTools)}
           className={`flex items-center gap-1.5 text-[10px] font-bold font-geist-mono transition cursor-pointer ${
             showTools
-              ? 'text-[var(--accent)]'
+              ? 'text-[var(--primary)]'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
@@ -181,12 +185,13 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       )}
 
       {/* Main Input Bar: Frosted Glass Floating Capsule */}
-      <div className="input-bar bg-[var(--glass)] backdrop-blur-2xl border border-[var(--border)] rounded-[20px] p-2 sm:p-2.5 shadow-2xl shadow-black/40 flex items-center gap-2">
+      <div className="input-bar bg-white/[0.04] border border-[var(--border)] rounded-[20px] p-1.5 sm:p-2.5 shadow-2xl shadow-black/40 flex items-center gap-1 sm:gap-2">
         {/* Camera Upload Button */}
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="p-2.5 text-slate-400 hover:text-amber-400 hover:bg-white/[0.05] rounded-xl transition cursor-pointer shrink-0"
+          aria-label="แนบรูปถ่าย"
           title="แนบรูปถ่ายอาการเสียเพื่อวิเคราะห์ด้วย AI Vision"
         >
           <Camera className="w-5 h-5" />
@@ -206,12 +211,15 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={
-            dialect === 'isan'
-              ? "เว้าหรือพิมพ์อาการเสีย, รถเป็นหยังมา, สเปกน็อต (สำเนียงช่างบอย)..."
-              : "พิมพ์อาการซ่อม หรือกดไมค์พูด..."
+            compact
+              ? (dialect === 'isan' ? "ถามหยังกะได้..." : "ถามอะไรก็ได้...")
+              : dialect === 'isan'
+              ? "พิมพ์อาการ รถเป็นหยังมา..."
+              : "พิมพ์อาการ หรือกดไมค์พูด..."
           }
           rows={1}
-          className="flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-slate-500 outline-none resize-none max-h-24 py-1.5 px-2"
+          aria-label="ข้อความถึง AI"
+          className="flex-1 min-w-0 bg-transparent text-base sm:text-sm text-[var(--ink)] placeholder:text-slate-500 placeholder:text-sm outline-none resize-none max-h-24 py-1.5 px-1.5 sm:px-2 select-text"
         />
 
         {/* Walkie-Talkie Speech Recognition Button */}
@@ -250,7 +258,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
         <button
           onClick={onSend}
           disabled={loading || (!input.trim() && !selectedImage)}
-          className={`pill-btn px-6 py-2.5 text-sm font-semibold flex items-center justify-center gap-1.5 shrink-0 ${
+          className={`pill-btn px-4 sm:px-6 py-2.5 text-sm font-semibold flex items-center justify-center gap-1.5 shrink-0 ${
             loading
               ? 'opacity-70 cursor-wait'
               : input.trim() || selectedImage

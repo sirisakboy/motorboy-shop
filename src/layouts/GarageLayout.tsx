@@ -99,24 +99,6 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   children,
 }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(authService.getCurrentUser());
-  const [isTurboMode, setIsTurboMode] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('motorboy:turbo_mode');
-      return saved !== null ? saved === 'true' : true;
-    } catch {
-      return true;
-    }
-  });
-
-  const handleToggleTurbo = (enabled: boolean) => {
-    setIsTurboMode(enabled);
-    try {
-      localStorage.setItem('motorboy:turbo_mode', String(enabled));
-    } catch {
-      // ignore
-    }
-  };
-
   useEffect(() => {
     const unsub = authService.subscribeUser(setCurrentUser);
     return () => unsub();
@@ -156,7 +138,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
       onClick={onClick}
       className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-xs sm:text-[0.85rem] transition cursor-pointer ${
         active
-          ? 'bg-[var(--accent)] text-[#0f1118] font-semibold shadow-sm'
+          ? 'neo-nav-active font-semibold'
           : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
       }`}
     >
@@ -181,7 +163,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--ink)] font-sans">
+    <div className="flex h-dvh w-screen overflow-hidden bg-[var(--bg)] text-[var(--ink)] font-sans">
       {/* Mobile Drawer Overlay */}
       {isSidebarOpen && (
         <div
@@ -199,20 +181,20 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
         {/* Brand Header */}
         <div className="p-5 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl overflow-hidden bg-slate-900 border-2 border-red-500/50 shadow-[0_0_24px_rgba(255,0,51,0.4)] shrink-0 p-0.5">
+            <div className="neo-logo-tile w-12 h-12 overflow-hidden shrink-0 p-0.5">
               <img
                 src={RCMB_LOGO}
                 alt="MotorBoy RCMB"
-                className="w-full h-full object-cover rounded-xl animate-brand-logo"
+                className="w-full h-full object-cover rounded-[11px]"
                 referrerPolicy="no-referrer"
               />
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <h1 className="font-kanit-display text-2xl font-black tracking-tight text-white leading-tight">
+                <h1 className="neo-heading neo-wordmark text-2xl font-bold tracking-tight leading-tight">
                   MotorBoy
                 </h1>
-                <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-red-600/30 text-red-400 border border-red-500/40">
+                <span className="neo-num text-[10px] font-semibold px-1.5 py-0.5 rounded border border-[var(--border)] text-slate-400">
                   RCMB
                 </span>
               </div>
@@ -229,35 +211,6 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </button>
         </div>
 
-        {/* Style Mode Switcher: Turbo vs Calm */}
-        <div className="px-4 pt-3 pb-1">
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.04] border border-[var(--border)] text-xs">
-            <button
-              onClick={() => handleToggleTurbo(true)}
-              className={`flex-1 py-1.5 px-2 rounded-lg font-bold text-[11px] transition flex items-center justify-center gap-1 cursor-pointer ${
-                isTurboMode
-                  ? 'bg-gradient-to-r from-purple-600 via-pink-600 to-cyan-500 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="โหมดซิ่ง TURBO: เร็ว แรง สีสดสะใจ Hero 30%"
-            >
-              <Zap className="w-3 h-3 text-yellow-300" />
-              <span>⚡ TURBO</span>
-            </button>
-            <button
-              onClick={() => handleToggleTurbo(false)}
-              className={`flex-1 py-1.5 px-2 rounded-lg font-bold text-[11px] transition flex items-center justify-center gap-1 cursor-pointer ${
-                !isTurboMode
-                  ? 'bg-slate-800 text-white border border-slate-700 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-              title="โหมดสงบ CALM: สะอาด ชัดเจน เน้นงานซ่อมและเอกสาร"
-            >
-              <span>🛡️ CALM</span>
-            </button>
-          </div>
-        </div>
-
         {/* Action Button: New Case */}
         <div className="p-4 pb-2">
           <button
@@ -265,9 +218,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               onNewCase();
               onCloseSidebar();
             }}
-            className={`${
-              isTurboMode ? 'pill-btn-turbo' : 'pill-btn'
-            } w-full h-[46px] flex items-center justify-center gap-2 text-sm font-semibold`}
+            className={`pill-btn w-full h-[46px] flex items-center justify-center gap-2 text-sm font-semibold`}
           >
             <PlusCircle className="w-4 h-4" />
             <span>+ เปิดเคสซ่อมใหม่</span>
@@ -349,37 +300,29 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
       </aside>
 
       {/* Main Workspace (Middle Section) */}
-      <main className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden relative">
+      <main className="flex-1 flex flex-col min-w-0 h-dvh overflow-hidden relative">
         {/* Workspace Header (Height: 64px - Central v4.4 spec) */}
-        <header className={`h-[64px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] backdrop-blur-xl shrink-0 z-20 transition-all ${
-          isTurboMode
-            ? 'bg-gradient-to-r from-[#0F1117] via-[#171226] to-[#0d1624] border-purple-500/30 shadow-[0_4px_24px_rgba(139,92,255,0.08)]'
-            : 'bg-[var(--glass)]'
-        }`}>
-          <div className="flex items-center gap-3">
+        <header className={`h-[64px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] shrink-0 z-20 bg-[var(--bg-1)]`}>
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={onToggleSidebar}
-              className="lg:hidden p-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
+              aria-label="เปิดเมนู"
+              className="lg:hidden p-2 -ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <p className="font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase">
+                <p className="font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase whitespace-nowrap">
                   <span>RCMB ASSISTANT</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
+                  <span className="hidden sm:inline text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
                     MB-33-MASTER-001
                   </span>
                 </p>
-                {isTurboMode && (
-                  <span className="turbo-tag text-[9px] hidden sm:inline-block">
-                    ⚡ TURBO 130%
-                  </span>
-                )}
               </div>
-              <h2 className="font-bold text-white text-sm sm:text-base tracking-tight flex items-center gap-2">
-                <span className="font-kanit-display">Racing MotorBoy</span>
+              <h2 className="font-bold text-white text-sm sm:text-base tracking-tight flex items-center gap-2 whitespace-nowrap">
+                <span className="font-kanit-display truncate">Racing MotorBoy</span>
                 <span className="text-[11px] text-slate-400 font-normal hidden md:inline">
                   (ช่างบอย หนองตาไก้ AI)
                 </span>
@@ -393,25 +336,23 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </div>
 
           {/* Right Header Actions */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0">
             {/* Quick Voice Call */}
             <button
               onClick={onOpenVoiceCall}
-              className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
-                isTurboMode
-                  ? 'bg-gradient-to-r from-purple-500/20 to-pink-500/20 border border-pink-500/40 text-pink-300 hover:brightness-110 shadow-sm'
-                  : 'bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400'
-              }`}
+              className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer neo-btn-secondary`}
             >
-              <PhoneCall className="w-3.5 h-3.5 text-red-400" />
+              <PhoneCall className="w-3.5 h-3.5" />
               <span>โทรคุยกับ RCMB</span>
             </button>
 
             {/* User Profile Capsule */}
             {currentUser ? (
-              <div
+              <button
+                type="button"
                 onClick={() => onOpenAuthModal?.('access')}
-                className="user-profile flex items-center gap-2.5 bg-[var(--surface)] border border-[var(--border)] px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
+                title="บัญชีและสิทธิ์เข้าถึง"
+                className="user-profile flex items-center gap-2 bg-[var(--surface)] border border-[var(--border)] px-2.5 sm:px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
               >
                 <div className="w-6 h-6 rounded-full overflow-hidden bg-slate-700 border border-amber-500/60 shrink-0">
                   {currentUser.picture ? (
@@ -427,10 +368,10 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                     </div>
                   )}
                 </div>
-                <span className="text-xs font-medium text-white max-w-[110px] truncate">
+                <span className="text-xs font-medium text-white max-w-[72px] sm:max-w-[110px] truncate">
                   {currentUser.name.split(' ')[0]}
                 </span>
-              </div>
+              </button>
             ) : (
               <button
                 onClick={() => onOpenAuthModal?.('login')}
@@ -479,12 +420,12 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             )}
 
             {activeJob?.licensePlate && (
-              <span className="px-1.5 py-0.2 rounded bg-slate-800 border border-[var(--border)] text-[10px] font-mono text-slate-300 shrink-0">
+              <span className="px-1.5 py-px rounded bg-slate-800 border border-[var(--border)] text-[10px] font-mono text-slate-300 shrink-0">
                 {activeJob.licensePlate}
               </span>
             )}
 
-            {activeJob?.status && (
+            {activeJob?.status && (activeJob.id || activeJob.bikeModel) && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                   activeJob.status === 'completed'
@@ -498,6 +439,8 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
                   ? 'ซ่อมเสร็จ'
                   : activeJob.status === 'waiting_for_parts'
                   ? 'รออะไหล่'
+                  : activeJob.status === 'pending'
+                  ? 'รอตรวจเช็ค'
                   : 'กำลังซ่อม'}
               </span>
             )}
@@ -632,7 +575,9 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             </div>
             <div className="mt-2.5 pt-2 border-t border-white/[0.05] flex items-center justify-between text-[10px]">
               <span className="text-slate-400">ระบบ AI ซ่อมบำรุง</span>
-              <span className="text-emerald-400 font-mono">ONLINE ● 99.8%</span>
+              <span className={`font-mono ${isOnline ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {isOnline ? '● ONLINE' : '● OFFLINE'}
+              </span>
             </div>
           </div>
         </div>

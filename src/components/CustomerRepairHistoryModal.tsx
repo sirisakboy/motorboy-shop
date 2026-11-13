@@ -247,7 +247,7 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
@@ -634,7 +634,7 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                           </span>
                         )}
                         {item.licensePlate && (
-                          <span className="px-1.5 py-0.2 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
+                          <span className="px-1.5 py-px rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300">
                             {item.licensePlate}
                           </span>
                         )}
@@ -740,17 +740,17 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-semibold text-slate-100">{tool.name}</span>
                                     {tool.importance === 'essential' && (
-                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                      <span className="text-[9px] font-bold px-1.5 py-px rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
                                         จำเป็น
                                       </span>
                                     )}
                                     {tool.category === 'special' && (
-                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                      <span className="text-[9px] font-bold px-1.5 py-px rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
                                         เครื่องมือพิเศษ
                                       </span>
                                     )}
                                     {tool.category === 'measuring' && (
-                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                      <span className="text-[9px] font-bold px-1.5 py-px rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                                         เครื่องมือวัด
                                       </span>
                                     )}

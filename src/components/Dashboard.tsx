@@ -64,16 +64,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [showFullMenu, setShowFullMenu] = useState(false);
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-6xl mx-auto w-full">
-      {/* Top Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950/40 border border-slate-800 rounded-2xl p-5 sm:p-6 relative overflow-hidden shadow-xl">
-        <div className="relative z-10 space-y-2">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-bold border border-amber-500/30">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>ระบบวิเคราะห์อัจฉริยะ บอย อะไหล่ยนต์ PRO</span>
-          </div>
-          <h2 className="text-xl sm:text-2xl font-bold text-white">ยินดีต้อนรับสู่ศูนย์ซ่อมฯ</h2>
+    <div className="neo-enter p-4 sm:p-6 space-y-6 max-w-6xl mx-auto w-full">
+      {/* หัวหน้า: ชื่อหน้า + วันที่ (Neo Professional — ไม่มีแบนเนอร์สีจัด) */}
+      <div className="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <p className="nav-label">Dashboard</p>
+          <h2 className="neo-heading text-2xl sm:text-3xl text-white leading-tight">ภาพรวมร้านวันนี้</h2>
         </div>
+        <span className="neo-num text-xs text-slate-400">
+          {new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+        </span>
       </div>
 
       {/* Metrics */}
@@ -84,7 +84,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
           <div className="text-slate-400 text-xs font-medium mb-1">อะไหล่ใกล้หมด</div>
-          <div className={`text-xl font-bold ${lowStockItems.length > 0 ? 'text-amber-400' : 'text-slate-100'}`}>
+          <div className={`text-xl font-bold ${lowStockItems.length > 0 ? 'text-yellow-400' : 'text-slate-100'}`}>
             {lowStockItems.length}
           </div>
         </div>

@@ -201,6 +201,12 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     }
   }, [isOpen, isAiSpeaking, handleProcessCommand]);
 
+  // เก็บ resumeListening ตัวล่าสุดไว้ใน ref — ตัวฟังก์ชันเปลี่ยนทุกครั้งที่ App เรนเดอร์ (props ไม่คงที่)
+  // ถ้าเอาไปใส่ deps ของ effect ตรงๆ effect "ตอนปิด" จะวิ่งทุกเรนเดอร์ แล้วสั่ง stopSpeaking()
+  // ตัดเสียงอ่านคำตอบ AI ทั้งแอปทุกครั้งที่พิมพ์/สตรีมข้อความ (บั๊กเดิม)
+  const resumeListeningRef = useRef(resumeListening);
+  resumeListeningRef.current = resumeListening;
+
   // Toggle listening button
   const toggleListening = () => {
     if (isListening) {
@@ -236,7 +242,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       setIsAiSpeaking(speaking);
       // Automatically resume continuous listening when AI finishes speaking
       if (!speaking && listeningActiveRef.current && isOpen) {
-        resumeListening();
+        resumeListeningRef.current();
       }
     });
 
@@ -244,18 +250,22 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       unsubDialect();
       unsubSpeaking();
     };
-  }, [isOpen, resumeListening]);
+  }, [isOpen]);
 
   // Setup on modal open
+  const wasOpenRef = useRef(false);
   useEffect(() => {
     if (isOpen) {
+      wasOpenRef.current = true;
       listeningActiveRef.current = true;
-      resumeListening();
+      resumeListeningRef.current();
       const initialGreeting = dialect === 'isan'
         ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ เว้าสั่งงานได้เลยครับ'
         : 'โหมดช่างมือเลอะพร้อมแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
       speechService.speak(initialGreeting);
-    } else {
+    } else if (wasOpenRef.current) {
+      // เพิ่งปิดหน้าต่างนี้เท่านั้นถึงหยุดไมค์/เสียง — ไม่ไปยุ่งกับเสียงของหน้าอื่นตอนที่ไม่เคยเปิด
+      wasOpenRef.current = false;
       listeningActiveRef.current = false;
       speechService.stopListening();
       speechService.stopSpeaking();
@@ -266,15 +276,15 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       setPendingAction(null);
     }
     return () => {
-      speechService.stopListening();
+      if (wasOpenRef.current) speechService.stopListening();
     };
-  }, [isOpen, dialect, resumeListening]);
+  }, [isOpen, dialect]);
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/90 backdrop-blur-lg select-none">
-      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border-2 border-slate-700 rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
+      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border-2 border-slate-700 rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95dvh]">
         {/* Top Header Bar */}
         <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
           <div className="flex items-center gap-3">
