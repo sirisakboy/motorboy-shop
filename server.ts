@@ -100,7 +100,8 @@ function sanitizeInput(input: string): string {
 }
 
 // Initialize Google Gemini Client lazily or safely
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+let lastGeminiError: { model: string; status?: number | string; message: string; at: string } | null = null;
 if (!GEMINI_API_KEY) {
   console.warn("[CRITICAL] GEMINI_API_KEY is not set. AI chat will fallback to local mechanic mode.");
 }
@@ -500,10 +501,13 @@ app.get("/api/predict-restock", async (req, res) => {
 
 // รายการโมเดลแชท Gemini ตามลำดับที่จะลอง (ตัวแรก = ตัวหลัก)
 function getGeminiChatModels(): string[] {
-  return (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.8-flash,gemini-3.1-flash-lite")
+  const raw = process.env.GEMINI_FALLBACK_MODELS || "gemini-4-hydrogen,gemini-3.1-flash-lite";
+  const mapped = raw
     .split(",")
     .map((m) => m.trim())
+    .map((m) => (m === "gemini-3.8-flash" ? "gemini-4-hydrogen" : m))
     .filter(Boolean);
+  return Array.from(new Set(mapped));
 }
 
 // API route for Chat (Powered by Gemini API with Vision & Real-time Private Store Context)
@@ -855,6 +859,7 @@ async function streamGeminiWithFallback(
         }
 
         if (streamedAnyChunk) {
+          lastGeminiError = null;
           console.log(`[Gemini Success] Stream completed with model: ${model}`);
           return true;
         }
@@ -866,14 +871,30 @@ async function streamGeminiWithFallback(
           return true;
         }
         const errMsg = err?.message || String(err);
+        const errStatus = err?.status || '';
+        lastGeminiError = {
+          model,
+          status: errStatus || undefined,
+          message: errMsg.slice(0, 300),
+          at: new Date().toISOString(),
+        };
         const isTransient = errMsg.includes("503") ||
           errMsg.includes("high demand") ||
           errMsg.includes("UNAVAILABLE") ||
           errMsg.includes("429") ||
           errMsg.includes("RESOURCE_EXHAUSTED") ||
           errMsg.includes("Overloaded");
+        const isAuthError = errStatus === 403 ||
+          errMsg.includes("PERMISSION_DENIED") ||
+          errMsg.includes("API_KEY_INVALID");
 
-        console.log(`[Gemini Failover] Model ${model} returned ${isTransient ? 'temporary high demand (503)' : 'error'}, attempt ${attempt + 1}/${maxRetries}`);
+        console.warn(
+          `[Gemini Failover] Model ${model} failed (${isTransient ? 'transient 503/429' : 'error'}${errStatus ? ` ${errStatus}` : ''}), attempt ${attempt + 1}/${maxRetries}: ${errMsg.slice(0, 240)}`
+        );
+
+        if (isAuthError) {
+          throw err;
+        }
 
         if (isTransient && attempt < maxRetries - 1) {
           // Short backoff before retrying same model
@@ -899,7 +920,7 @@ async function streamGeminiWithFallback(
       throw new Error('GEMINI_API_KEY not set');
     }
     countQuota('chat');
-    const contents: any[] = [];
+    const parts: any[] = [];
 
     // Append previous dialogue context if available
     if (Array.isArray(history) && history.length > 0) {
@@ -907,9 +928,9 @@ async function streamGeminiWithFallback(
       const historyContext = recentHistory
         .map((h: any) => `${h?.role === 'user' ? 'ช่าง' : 'Racing MotorBoy (RCMB)'}: ${typeof h?.content === 'string' ? h.content.slice(0, 4000) : ''}`)
         .join('\n');
-      contents.push(`[บทสนทนาก่อนหน้า]:\n${historyContext}\n\n[ข้อความใหม่]:\n${finalMessage}`);
+      parts.push({ text: `[บทสนทนาก่อนหน้า]:\n${historyContext}\n\n[ข้อความใหม่]:\n${finalMessage}` });
     } else {
-      contents.push(finalMessage);
+      parts.push({ text: finalMessage });
     }
 
     if (images && Array.isArray(images)) {
@@ -917,7 +938,7 @@ async function streamGeminiWithFallback(
         if (typeof img !== 'string') continue;
         const match = img.match(/^data:(.+);base64,(.+)$/);
         if (match) {
-          contents.push({
+          parts.push({
             inlineData: {
               mimeType: match[1],
               data: match[2]
@@ -932,7 +953,7 @@ async function streamGeminiWithFallback(
         if (typeof aud !== 'string') continue;
         const match = aud.match(/^data:(.+);base64,(.+)$/);
         if (match) {
-          contents.push({
+          parts.push({
             inlineData: {
               mimeType: match[1],
               data: match[2]
@@ -941,6 +962,8 @@ async function streamGeminiWithFallback(
         }
       }
     }
+
+    const contents = [{ role: 'user', parts }];
 
     try {
       await streamGeminiWithFallback(ai, contents, systemInstruction, (chunkText) => {
@@ -1003,7 +1026,7 @@ async function streamGeminiWithFallback(
 });
 
 // --- Voice Notebook transcription (สมุดโน๊ตช่างมือเลอะ) ---
-// ถอดเสียงด้วย Gemini 3.8 Flash / Gemini 3.5 Transcribe
+// ถอดเสียงด้วย Gemini 3.5 Transcribe / Gemini 4 Hydrogen
 // client มี Web Speech API เป็น fallback ท้ายสุดเสมอ
 const NOTE_TRANSCRIBE_PROMPT =
   'ถอดเสียงภาษาไทยนี้เป็นข้อความตรงตัว ห้ามสรุป ห้ามเติม ห้ามแปล ' +
@@ -1013,16 +1036,20 @@ const NOTE_TRANSCRIBE_PROMPT =
 async function transcribeWithGemini(audioBase64: string, mimeType: string): Promise<{ text: string; model: string }> {
   if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not set');
   countQuota('transcribe');
-  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.5-transcribe,gemini-3.8-flash,gemini-3.1-flash-lite')
-    .split(',').map((m) => m.trim()).filter(Boolean);
+  const modelsToTry = Array.from(new Set(['gemini-3.5-transcribe', ...getGeminiChatModels()]));
   let lastError: any = null;
   for (const model of modelsToTry) {
     try {
       const response = await ai.models.generateContent({
         model,
         contents: [
-          { inlineData: { mimeType, data: audioBase64 } },
-          { text: NOTE_TRANSCRIBE_PROMPT },
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType, data: audioBase64 } },
+              { text: NOTE_TRANSCRIBE_PROMPT },
+            ],
+          },
         ],
       });
       const text = (response as any)?.text?.trim();
@@ -1566,6 +1593,7 @@ app.get("/api/health", (_req, res) => {
     ai: {
       geminiKeyConfigured: Boolean(GEMINI_API_KEY),
       chatModels: getGeminiChatModels(),
+      lastError: lastGeminiError,
     },
   });
 });

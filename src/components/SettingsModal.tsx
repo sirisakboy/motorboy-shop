@@ -138,14 +138,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       const ready = Boolean(data?.ai?.geminiKeyConfigured ?? data?.voiceNote?.geminiReady);
+      const lastErr = data?.ai?.lastError;
+      const lastErrMsg = String(lastErr?.message || '');
+      const isKeyError =
+        lastErrMsg.includes('API_KEY_INVALID') ||
+        lastErrMsg.includes('PERMISSION_DENIED') ||
+        lastErr?.status === 403 ||
+        (lastErr?.status === 400 && lastErrMsg.includes('API key'));
+
       if (Array.isArray(data?.ai?.chatModels)) setChatModels(data.ai.chatModels);
-      setConnState((s) => ({ ...s, gemini: ready ? 'ok' : 'nokey' }));
-      setConnNote((n) => ({
-        ...n,
-        gemini: ready
-          ? 'เซิร์ฟเวอร์ตอบสนอง และมีคีย์ Gemini ตั้งไว้แล้ว (ยังไม่ได้ยิงคำถามจริงไปที่ Gemini)'
-          : 'เซิร์ฟเวอร์ยังไม่มีคีย์ Gemini ให้ใส่ GEMINI_API_KEY ในไฟล์ .env ของเซิร์ฟเวอร์',
-      }));
+
+      if (!ready) {
+        setConnState((s) => ({ ...s, gemini: 'nokey' }));
+        setConnNote((n) => ({
+          ...n,
+          gemini: 'ยังไม่ได้ตั้งคีย์ GEMINI_API_KEY — กรุณาตั้งค่าคีย์ใน Settings > Secrets',
+        }));
+      } else if (isKeyError) {
+        setConnState((s) => ({ ...s, gemini: 'down' }));
+        setConnNote((n) => ({
+          ...n,
+          gemini: 'คีย์ GEMINI_API_KEY ไม่ถูกต้องหรือถูกปฏิเสธ (400/403) — กรุณาตรวจสอบคีย์ใน Settings > Secrets',
+        }));
+      } else {
+        setConnState((s) => ({ ...s, gemini: 'ok' }));
+        setConnNote((n) => ({
+          ...n,
+          gemini: 'เซิร์ฟเวอร์ตอบสนอง และพร้อมใช้งาน Gemini (' + ((data?.ai?.chatModels || [])[0] || 'gemini-4-hydrogen') + ')',
+        }));
+      }
     } catch {
       setConnState((s) => ({ ...s, gemini: 'down' }));
       setConnNote((n) => ({ ...n, gemini: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้' }));
