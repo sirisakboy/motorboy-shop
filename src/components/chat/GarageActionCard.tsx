@@ -353,7 +353,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
       {type === 'scan_low_stock' && (
         <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] flex items-center justify-between text-xs">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400" />
+            <AlertTriangle className="w-4 h-4 text-yellow-400" />
             <span className="text-slate-300 font-medium">สแกนพบอะไหล่ที่ต้องสั่งเติมเข้าคลัง</span>
           </div>
         </div>

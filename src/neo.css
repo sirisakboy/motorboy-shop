@@ -325,3 +325,6 @@ pre,
 /* เข้าหน้า: เฟดสั้น ๆ ครั้งเดียว */
 .neo-enter { animation: neo-fade var(--t-base) ease both; }
 @keyframes neo-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* หน้าต่างเด้งขึ้น: เฟดสั้น ๆ (คลาสนี้ถูกใช้อยู่แต่เดิมไม่มีนิยาม) */
+.animate-fadeIn { animation: neo-fade var(--t-base) ease both; }

@@ -187,7 +187,7 @@ export const AIMemoryModal: React.FC<AIMemoryModalProps> = ({ isOpen, onClose, o
               </div>
               <p className="text-xs text-[var(--color-text-secondary)] mt-0.5 flex items-center gap-1.5 flex-wrap">
                 <span>ฐานข้อมูลคลาวด์เจ้าของร้าน:</span>
-                <span className="font-mono text-sky-300 bg-sky-950/50 px-1.5 py-0.2 rounded border border-sky-500/30">
+                <span className="font-mono text-sky-300 bg-sky-950/50 px-1.5 py-px rounded border border-sky-500/30">
                   {ownerAccount}
                 </span>
               </p>
@@ -456,12 +456,12 @@ export const AIMemoryModal: React.FC<AIMemoryModalProps> = ({ isOpen, onClose, o
                   <div className="flex items-center justify-between text-[10px] text-[var(--color-text-secondary)] pt-1 border-t border-[var(--color-border)]/50 flex-wrap gap-2">
                     <div className="flex items-center gap-2">
                       {item.bikeModel && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                        <span className="px-1.5 py-px rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
                           🏍️ {item.bikeModel}
                         </span>
                       )}
                       {item.customerName && (
-                        <span className="px-1.5 py-0.2 rounded bg-sky-500/10 text-sky-300 border border-sky-500/20">
+                        <span className="px-1.5 py-px rounded bg-sky-500/10 text-sky-300 border border-sky-500/20">
                           👤 {item.customerName}
                         </span>
                       )}

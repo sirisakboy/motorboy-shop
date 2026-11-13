@@ -202,7 +202,7 @@ export const GoogleLoginAccessModal: React.FC<GoogleLoginAccessModalProps> = ({
           >
             <Users className="w-3.5 h-3.5" />
             <span>People and groups with access</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300 font-mono">
+            <span className="text-[10px] px-1.5 py-px rounded-full bg-slate-800 text-slate-300 font-mono">
               {members.length}
             </span>
           </button>
@@ -334,12 +334,12 @@ export const GoogleLoginAccessModal: React.FC<GoogleLoginAccessModalProps> = ({
                             <div className="flex items-center gap-2">
                               <span className="font-bold text-xs text-white">{member.name}</span>
                               {member.isOwner && (
-                                <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
+                                <span className="text-[10px] px-1.5 py-px rounded-md bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
                                   เจ้าของหลัก
                                 </span>
                               )}
                               {isSelf && (
-                                <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
+                                <span className="text-[10px] px-1.5 py-px rounded-md bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
                                   คุณ (กำลังใช้งาน)
                                 </span>
                               )}

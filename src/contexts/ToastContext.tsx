@@ -47,7 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             icon = <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />;
           } else if (toast.type === 'warning') {
             bg = 'bg-amber-950/95 border-amber-500/50 text-amber-100';
-            icon = <AlertCircle className="w-5 h-5 text-amber-400 shrink-0" />;
+            icon = <AlertCircle className="w-5 h-5 text-yellow-400 shrink-0" />;
           }
 
           return (

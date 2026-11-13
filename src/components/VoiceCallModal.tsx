@@ -401,7 +401,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5">
               <h3 className="font-bold text-base text-white">น้อง Racing MotorBoy</h3>
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-red-600/30 text-red-400 font-mono font-bold">RCMB</span>
+              <span className="text-[10px] px-1.5 py-px rounded bg-red-600/30 text-red-400 font-mono font-bold">RCMB</span>
             </div>
             <p className="text-[11px] text-amber-400 font-mono">Face ID: MB-33-MASTER-001 • Turbo Live Voice</p>
             {activeJob && (

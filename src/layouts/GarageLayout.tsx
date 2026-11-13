@@ -420,7 +420,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             )}
 
             {activeJob?.licensePlate && (
-              <span className="px-1.5 py-0.2 rounded bg-slate-800 border border-[var(--border)] text-[10px] font-mono text-slate-300 shrink-0">
+              <span className="px-1.5 py-px rounded bg-slate-800 border border-[var(--border)] text-[10px] font-mono text-slate-300 shrink-0">
                 {activeJob.licensePlate}
               </span>
             )}

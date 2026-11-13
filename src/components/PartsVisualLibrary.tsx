@@ -562,7 +562,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
             >
               <Camera className="w-3.5 h-3.5" />
               <span>📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-black/30 text-[10px] font-extrabold">
+              <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">
                 {fieldCases.length}
               </span>
             </button>
@@ -1788,7 +1788,7 @@ ${partsList}${manualText}`;
                   <Sparkles className="w-3.5 h-3.5 fill-current text-amber-400" />
                   <span className="hidden sm:inline">ถามช่าง AI</span>
                   {selectedMarker && (
-                    <span className="bg-amber-400 text-slate-950 px-1 py-0.2 rounded text-[9px] font-mono font-black">
+                    <span className="bg-amber-400 text-slate-950 px-1 py-px rounded text-[9px] font-mono font-black">
                       #{selectedMarker}
                     </span>
                   )}
@@ -1947,7 +1947,7 @@ ${partsList}${manualText}`;
                   <div className="font-bold text-xs text-white flex items-center gap-1.5">
                     <span>ถาม Racing MotorBoy (RCMB): ผัง {diagram.title}</span>
                     {selectedModel && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
+                      <span className="text-[10px] px-1.5 py-px rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-medium">
                         {selectedModel.name}
                       </span>
                     )}
@@ -2073,7 +2073,7 @@ ${partsList}${manualText}`;
                         <span>{topic.emoji}</span>
                         <span>{topic.title}</span>
                         {topic.badge && (
-                          <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-mono font-bold">
+                          <span className="px-1 py-px rounded bg-amber-500/20 text-amber-300 text-[9px] font-mono font-bold">
                             {topic.badge}
                           </span>
                         )}

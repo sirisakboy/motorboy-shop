@@ -420,7 +420,7 @@ export const GoogleContactsModal: React.FC<GoogleContactsModalProps> = ({
             }`}
           >
             <span>รายชื่อใน Google Contacts</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300 font-mono">
+            <span className="text-[10px] px-1.5 py-px rounded-full bg-slate-800 text-slate-300 font-mono">
               {contacts.length}
             </span>
           </button>
@@ -535,11 +535,11 @@ export const GoogleContactsModal: React.FC<GoogleContactsModalProps> = ({
                         <div className="flex items-center gap-2">
                           <h4 className="font-bold text-sm text-white">{name}</h4>
                           {isImported ? (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                            <span className="text-[9px] px-1.5 py-px rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                               <Check className="w-2.5 h-2.5" /> ในฐานข้อมูลอู่แล้ว
                             </span>
                           ) : (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                            <span className="text-[9px] px-1.5 py-px rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/30">
                               Google
                             </span>
                           )}
@@ -622,7 +622,7 @@ export const GoogleContactsModal: React.FC<GoogleContactsModalProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-white text-sm">{gc.name}</span>
                       {gc.licensePlate && (
-                        <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                        <span className="font-mono text-[10px] px-1.5 py-px rounded bg-slate-800 text-slate-300 border border-slate-700">
                           {gc.licensePlate}
                         </span>
                       )}

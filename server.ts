@@ -46,7 +46,11 @@ const PORT = Number(process.env.PORT) || 3000;
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
-app.use(express.json({ limit: "25mb" }));
+// รับ body ใหญ่ (รูป/เสียง base64) เฉพาะเส้นทางที่ต้องใช้ — ที่เหลือจำกัด 2MB กันยิงข้อมูลก้อนโตใส่เซิร์ฟเวอร์
+const largeJson = express.json({ limit: "25mb" });
+const smallJson = express.json({ limit: "2mb" });
+const LARGE_BODY_PATHS = ["/api/chat", "/api/voice-note/transcribe", "/api/cloud-sync/push"];
+app.use((req, res, next) => (LARGE_BODY_PATHS.includes(req.path) ? largeJson : smallJson)(req, res, next));
 
 // --- Rate Limiter (in-memory, per IP) ---
 // หมายเหตุโควต้า: Gemini free tier จำกัด ~10-30 RPM ต่อ project (ไม่ใช่ต่อ IP)
@@ -298,7 +302,7 @@ app.get("/api/agents", (_req, res) => {
     const states = getAgentStates();
     res.json({ status: "ok", configs, states });
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -315,7 +319,7 @@ app.get("/api/agents/:id", (req, res) => {
     }
     res.json({ status: "ok", config, state });
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -331,7 +335,7 @@ app.post("/api/agents/watch", (req, res) => {
     const jobCheck = Array.isArray(jobs) ? checkJobs(jobs) : null;
     res.json({ status: "ok", watched, stock, jobs: jobCheck });
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -342,7 +346,7 @@ app.post("/api/agents/:id/start", (req, res) => {
     const result = startAgent(id as any);
     res.json(result);
   } catch (err: any) {
-    res.json({ ok: false, message: err?.message });
+    res.status(500).json({ ok: false, message: err?.message });
   }
 });
 
@@ -353,7 +357,7 @@ app.post("/api/agents/:id/stop", (req, res) => {
     const result = stopAgent(id as any);
     res.json(result);
   } catch (err: any) {
-    res.json({ ok: false, message: err?.message });
+    res.status(500).json({ ok: false, message: err?.message });
   }
 });
 
@@ -364,7 +368,7 @@ app.post("/api/agents/:id/run", async (req, res) => {
     const result = await runAgent(id as any);
     res.json({ ok: true, result });
   } catch (err: any) {
-    res.json({ ok: false, message: err?.message });
+    res.status(500).json({ ok: false, message: err?.message });
   }
 });
 
@@ -398,7 +402,7 @@ app.post("/api/agents/stock-check", (req, res) => {
     const result = checkStock(inventory);
     res.json(result);
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -412,7 +416,7 @@ app.post("/api/agents/job-check", (req, res) => {
     const result = checkJobs(jobs);
     res.json(result);
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -426,7 +430,7 @@ app.post("/api/agents/analyze-symptoms", (req, res) => {
     const result = analyzeSymptoms(bikeModel, symptoms);
     res.json(result);
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -440,7 +444,7 @@ app.post("/api/agents/validate-invoice", (req, res) => {
     const result = validateInvoice(bill);
     res.json(result);
   } catch (err: any) {
-    res.json({ status: "error", message: err?.message });
+    res.status(500).json({ status: "error", message: err?.message });
   }
 });
 
@@ -485,16 +489,11 @@ app.get("/api/predict-restock", async (req, res) => {
     res.json({ suggestions, isFallback: false });
   } catch (error: any) {
     console.error("[PredictRestock] Error:", error);
-    // ค่าประมาณยาม Firestore ต่อไม่ได้ — ติดป้าย isFallback ให้ UI โชว์ว่าเป็นข้อมูลตัวอย่าง ไม่ใช่สต็อกจริง
-    const fallbackSuggestions = [
-      { id: "p1", name: "กรองน้ำมันเครื่อง Wave 110i / 125i", partNo: "15412-KSP-910", stock: 1, minThreshold: 3, usage: 8 },
-      { id: "p2", name: "ผ้าเบรกหน้า NMAX 155", partNo: "54B-W0045-00", stock: 2, minThreshold: 5, usage: 12 },
-      { id: "p3", name: "หัวเทียน NGK CPR7EA-9", partNo: "CPR7EA-9", stock: 2, minThreshold: 10, usage: 15 },
-    ];
-    res.json({
-      suggestions: fallbackSuggestions,
+    // ต่อฐานข้อมูลไม่ได้: ตอบตามจริงว่าไม่มีข้อมูล — ไม่ส่งรายการตัวอย่างที่อาจถูกเข้าใจว่าเป็นสต็อกจริง
+    res.status(503).json({
+      suggestions: [],
       isFallback: true,
-      note: "ต่อฐานข้อมูลไม่ได้ — แสดงรายการตัวอย่างยอดนิยม กรุณาเช็คสต็อกจริงหน้าร้าน",
+      note: "ต่อฐานข้อมูลไม่ได้ กรุณาเช็คสต็อกจริงหน้าร้าน",
     });
   }
 });

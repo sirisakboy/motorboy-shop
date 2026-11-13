@@ -359,7 +359,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             <Layers className="w-4 h-4" />
             <span>คิวรอซิงค์</span>
             {pendingCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/40">
+              <span className="px-1.5 py-px rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/40">
                 {pendingCount}
               </span>
             )}
@@ -489,7 +489,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-xs text-white">{table.name}</span>
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 font-mono">
+                          <span className="text-[9px] px-1.5 py-px rounded bg-slate-800 text-slate-400 font-mono">
                             {table.storageType}
                           </span>
                         </div>
@@ -663,7 +663,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                             </span>
                           )}
                           {item.bikeModel && (
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono">
+                            <span className="text-[10px] px-1.5 py-px rounded bg-slate-800 text-slate-300 font-mono">
                               {item.bikeModel}
                             </span>
                           )}

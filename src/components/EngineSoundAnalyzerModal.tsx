@@ -278,7 +278,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
             {/* Error Message if Mic Blocked */}
             {micError && (
               <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 text-left flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                <AlertCircle className="w-4 h-4 shrink-0 text-yellow-400 mt-0.5" />
                 <div>
                   <div className="font-bold">ไม่สามารถเปิดไมโครโฟนได้:</div>
                   <div>{micError}</div>
