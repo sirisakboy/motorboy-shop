@@ -169,17 +169,17 @@ export const SalesDashboard: React.FC<SalesDashboardProps> = ({ pendingItems = [
         <div className="h-64 sm:h-72 w-full pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={viewMode === 'daily' ? (dailyData as any[]) : (monthlyData as any[])}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.5} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#1B2230" />
                 <XAxis
                   dataKey={viewMode === 'daily' ? 'date' : 'month'}
-                  stroke="#94a3b8"
+                  stroke="#7E8794"
                   fontSize={11}
                 />
-                <YAxis stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#7E8794" fontSize={11} />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
+                    backgroundColor: '#11151D',
+                    borderColor: '#232A35',
                     borderRadius: '12px',
                     color: '#f8fafc',
                     fontSize: '12px',
@@ -190,7 +190,7 @@ export const SalesDashboard: React.FC<SalesDashboardProps> = ({ pendingItems = [
                 <Bar
                   dataKey="revenue"
                   name="ยอดขาย (บาท)"
-                  fill="#f59e0b"
+                  fill="#8A2BE2"
                   radius={[6, 6, 0, 0]}
                 />
               </BarChart>

@@ -292,7 +292,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   <div className="flex items-center gap-2">
                     <h4 className="font-bold text-sm text-white">{item.name}</h4>
                     {isLow && (
-                      <span className="flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                      <span className="flex items-center gap-1 px-2 py-px rounded-full text-[10px] font-bold bg-yellow-400/15 text-yellow-400 border border-yellow-400/30">
                         <AlertTriangle className="w-3 h-3" /> ใกล้หมด
                       </span>
                     )}

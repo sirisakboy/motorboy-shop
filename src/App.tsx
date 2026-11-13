@@ -20,10 +20,6 @@ import { aiService, stripHiddenTags } from './services/aiService';
 import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
 import { MascotOverlay } from './components/mascot/MascotOverlay';
 import { useMascotUi } from './components/mascot/useMascotUi';
-import { applyEffectiveTheme, useThemeMode } from './lib/themeMode';
-import { isFirstOpenOfDay } from './lib/turboSession';
-import { playTurboSound } from './lib/turboSound';
-import { ConfettiBurst } from './components/turbo/ConfettiBurst';
 import type { MascotAccent, MascotVisualState } from './components/mascot/mascot.types';
 import { buildScreenContext, buildSuggestions, type MascotScreenId, type MascotLiveData } from './services/mascotContext';
 import { speechService } from './services/speechService';
@@ -941,33 +937,6 @@ export default function App() {
     [aiChipsForScreen, mascotScreen, mascotData, suggestionSeed, lastUserText],
   );
 
-  // ---- โหมดซิ่ง (Turbo System) ----
-  // หน้าเงิน (บิล/ใบเสนอราคา) กลับ Calm อัตโนมัติ แล้วคืนโหมดซิ่งเมื่อปิดหน้า
-  const themeMode = useThemeMode();
-  const effectiveTheme = themeMode === 'turbo' && !isQuickInvoiceOpen ? 'turbo' : 'calm';
-  useEffect(() => applyEffectiveTheme(effectiveTheme), [effectiveTheme]);
-  // Confetti เบาๆ 1 ครั้ง ตอนเปิดครั้งแรกของวัน (เฉพาะโหมดซิ่ง)
-  const [showConfetti, setShowConfetti] = useState(false);
-  const confettiPlayed = useRef(false);
-  useEffect(() => {
-    if (themeMode !== 'turbo' || confettiPlayed.current || !isFirstOpenOfDay()) return;
-    const t = setTimeout(() => {
-      confettiPlayed.current = true;
-      setShowConfetti(true);
-      playTurboSound('celebration');
-    }, 900); // ต่อคิวหลัง Hero และการ์ดเด้งเสร็จ
-    return () => clearTimeout(t);
-  }, [themeMode]);
-  // เสียง Pop ตอนกดปุ่ม (เล่นเฉพาะเมื่อผู้ใช้เปิดเสียงเอฟเฟกต์เอง)
-  useEffect(() => {
-    if (effectiveTheme !== 'turbo') return;
-    const onClick = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.('button')) playTurboSound('pop');
-    };
-    document.addEventListener('click', onClick);
-    return () => document.removeEventListener('click', onClick);
-  }, [effectiveTheme]);
-
   // ---- ค่าที่ป้อนให้ตัวละครลอย (UI ล้วน) ----
   const mascotOverlayState: MascotVisualState =
     isVoiceCallOpen || isHandsFreeOpen || mascotMode !== 'closed'
@@ -1713,7 +1682,6 @@ export default function App() {
       />
       </Suspense>
       {/* มาสคอต AI ลอยอิสระ — อยู่เหนือทุกหน้าต่าง พับ/กาง/เต็มจอได้ */}
-      {showConfetti && effectiveTheme === 'turbo' && <ConfettiBurst onDone={() => setShowConfetti(false)} />}
 
       <MascotOverlay
         state={mascotOverlayState}

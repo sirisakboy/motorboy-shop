@@ -5,13 +5,10 @@ import {
   Volume2,
   Phone,
   MapPin,
-  Moon,
   WifiOff,
-  Sun,
   Languages,
   Zap,
   Link2,
-  Monitor,
   Store,
   Sparkles,
   Flower2,
@@ -24,7 +21,6 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
-import { useTheme } from '../contexts/ThemeContext';
 import { AIConfig, AIProvider, DialectMode } from '../types';
 import { speechService } from '../services/speechService';
 import { MOTORBOY_LOGO } from '../assets/logo';
@@ -42,7 +38,7 @@ interface SettingsModalProps {
   onSaveAIConfig?: (config: AIConfig) => void;
 }
 
-type TabId = 'ai' | 'voice' | 'display' | 'shop';
+type TabId = 'ai' | 'voice' | 'shop';
 type ConnId = 'gemini' | 'pollinations' | 'duckchat';
 type ConnState = 'unknown' | 'checking' | 'ok' | 'down' | 'nokey';
 
@@ -64,7 +60,7 @@ const CONNECTIONS: ConnDef[] = [
     name: 'Google Gemini',
     hint: 'ตัวหลัก: วิเคราะห์รูป + ถอดเสียง',
     Icon: Sparkles,
-    tile: 'bg-sky-500/15 text-sky-300 border-sky-400/30',
+    tile: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
     needsKey: true,
   },
   {
@@ -82,7 +78,7 @@ const CONNECTIONS: ConnDef[] = [
     name: 'DuckDuckGo AI',
     hint: 'สำรองฟรี ไม่ใช้คีย์',
     Icon: Globe,
-    tile: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+    tile: 'bg-pink-500/15 text-pink-300 border-pink-400/30',
     needsKey: false,
   },
 ];
@@ -90,8 +86,7 @@ const CONNECTIONS: ConnDef[] = [
 const TABS: Array<{ id: TabId; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'ai', label: 'เชื่อมต่อ AI', Icon: Link2 },
   { id: 'voice', label: 'เสียงและภาษา', Icon: Volume2 },
-  { id: 'display', label: 'หน้าจอ', Icon: Monitor },
-  { id: 'shop', label: 'ข้อมูลร้าน', Icon: Store },
+  { id: 'shop', label: 'ร้านและระบบ', Icon: Store },
 ];
 
 const DEFAULT_AI_CONFIG: AIConfig = { provider: 'gemini', dialect: 'auto' };
@@ -106,7 +101,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   aiConfig = DEFAULT_AI_CONFIG,
   onSaveAIConfig,
 }) => {
-  const { nightShiftEnabled, toggleNightShift, highContrastEnabled, toggleHighContrast } = useTheme();
   const provider: AIProvider = aiConfig.provider || 'gemini';
   const [selectedDialect, setSelectedDialect] = useState<DialectMode>(aiConfig.dialect || speechService.getDialect());
   const [tab, setTab] = useState<TabId>('ai');
@@ -246,11 +240,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       case 'ok':
         return { dot: 'bg-emerald-400', cls: 'text-emerald-400', text: 'เชื่อมต่อแล้ว', extra: model };
       case 'nokey':
-        return { dot: 'bg-amber-400', cls: 'text-amber-300', text: 'ยังไม่ได้ตั้งคีย์', extra: '' };
+        return { dot: 'bg-yellow-400', cls: 'text-yellow-300', text: 'ยังไม่ได้ตั้งคีย์', extra: '' };
       case 'down':
         return { dot: 'bg-rose-400', cls: 'text-rose-300', text: 'ติดต่อไม่ได้', extra: '' };
       case 'checking':
-        return { dot: 'bg-sky-400 animate-pulse', cls: 'text-sky-300', text: 'กำลังตรวจ…', extra: '' };
+        return { dot: 'bg-cyan-400 animate-pulse', cls: 'text-cyan-300', text: 'กำลังตรวจ…', extra: '' };
       default:
         return { dot: 'bg-slate-500', cls: 'text-slate-400', text: 'ยังไม่ได้ตรวจ', extra: '' };
     }
@@ -258,7 +252,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const editingDef = CONNECTIONS.find((c) => c.id === editing) || null;
   const fieldCls =
-    'w-full h-10 px-3 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)]/60 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400/40';
+    'w-full h-10 px-3 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)]/60 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40';
 
   return (
     <div id="settings-modal" className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
@@ -271,7 +265,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* แถบเมนูซ้าย (มือถือ = แถบแนวนอนด้านบน) */}
         <aside className="shrink-0 sm:w-48 border-b sm:border-b-0 sm:border-r border-[var(--color-border)] bg-[var(--color-surface)]/50 flex sm:flex-col">
           <div className="hidden sm:flex items-center gap-2 px-4 h-14 border-b border-[var(--color-border)]">
-            <Settings className="w-4 h-4 text-sky-400" />
+            <Settings className="w-4 h-4 text-cyan-400" />
             <span className="font-bold text-sm">การตั้งค่า</span>
           </div>
           <nav className="flex sm:flex-col gap-1 p-2 overflow-x-auto flex-1 min-w-0" aria-label="หมวดการตั้งค่า">
@@ -283,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 aria-current={tab === id ? 'page' : undefined}
                 className={`flex items-center gap-2.5 px-3 h-10 rounded-lg text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors border-l-2 ${
                   tab === id
-                    ? 'bg-sky-500/10 text-sky-300 border-sky-400'
+                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-400'
                     : 'text-[var(--color-text-secondary)] border-transparent hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text-primary)]'
                 }`}
               >
@@ -335,7 +329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={c.id}
                         className={`rounded-xl border p-3 flex flex-row items-center min-[520px]:flex-col min-[520px]:items-stretch gap-3 bg-[var(--color-surface-2)] transition-shadow ${
                           active
-                            ? 'border-sky-400 shadow-[0_0_0_1px_rgba(56,189,248,0.35),0_0_24px_-6px_rgba(56,189,248,0.45)]'
+                            ? 'border-cyan-400 shadow-[0_0_0_1px_rgba(0,229,255,0.35),0_0_24px_-6px_rgba(0,229,255,0.45)]'
                             : 'border-[var(--color-border)]'
                         }`}
                       >
@@ -360,8 +354,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onClick={() => openEditor(c)}
                           className={`h-10 px-4 shrink-0 rounded-lg border text-[13px] font-semibold cursor-pointer transition-colors ${
                             editing === c.id
-                              ? 'border-sky-400 bg-sky-500/10 text-sky-300'
-                              : 'border-[var(--color-border)] text-sky-300 hover:border-sky-400/60 hover:bg-sky-500/5'
+                              ? 'border-cyan-400 bg-cyan-500/10 text-cyan-300'
+                              : 'border-[var(--color-border)] text-cyan-300 hover:border-cyan-400/60 hover:bg-cyan-500/5'
                           }`}
                         >
                           {active ? 'ตั้งค่า' : 'เชื่อมต่อ'}
@@ -372,7 +366,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {editingDef && (
-                  <div ref={editorRef} className="scroll-mb-4 rounded-xl border border-sky-400/60 bg-[var(--color-surface-2)] p-4 sm:p-5 space-y-4 shadow-[0_0_28px_-10px_rgba(56,189,248,0.5)]">
+                  <div ref={editorRef} className="scroll-mb-4 rounded-xl border border-cyan-400/60 bg-[var(--color-surface-2)] p-4 sm:p-5 space-y-4 shadow-[0_0_28px_-10px_rgba(0,229,255,0.5)]">
                     <div className="flex items-center justify-between gap-3">
                       <h3 className="text-base font-bold">ตั้งค่าการเชื่อมต่อ {editingDef.name}</h3>
                       <button
@@ -463,7 +457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${
                           connState[editingDef.id] === 'ok'
                             ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                            : 'border-yellow-400/30 bg-yellow-400/10 text-yellow-300'
                         }`}
                       >
                         {connState[editingDef.id] === 'ok' ? (
@@ -492,7 +486,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSaveConnection(editingDef)}
-                        className="h-10 px-5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer"
+                        className="h-10 px-5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {savedTick && provider === editingDef.provider ? <CheckCircle2 className="w-4 h-4" /> : <Save className="w-4 h-4" />}
                         {savedTick && provider === editingDef.provider ? 'บันทึกแล้ว' : 'บันทึกและใช้งาน'}
@@ -521,7 +515,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={onToggleTTS}
               className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
                 ttsEnabled
-                  ? 'bg-[var(--color-accent)] text-white border-[var(--color-accent)] shadow-lg shadow-red-900/20'
+                  ? 'bg-[var(--color-accent)] text-white border-[var(--color-accent)] '
                   : 'bg-[var(--color-surface-3)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-4)]'
               }`}
             >
@@ -569,8 +563,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClick={() => handleSetDialect('central')}
                 className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
                   selectedDialect === 'central'
-                    ? 'bg-sky-500/20 border-sky-500 text-sky-300 shadow-md ring-1 ring-sky-500/40'
-                    : 'bg-[var(--color-surface-3)] border-[var(--color-border)] text-slate-300 hover:border-sky-500/40'
+                    ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300 shadow-md ring-1 ring-cyan-500/40'
+                    : 'bg-[var(--color-surface-3)] border-[var(--color-border)] text-slate-300 hover:border-cyan-500/40'
                 }`}
               >
                 <div className="text-xs font-black">ภาษาไทยกลาง</div>
@@ -604,88 +598,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            {tab === 'display' && (
-              <div className="space-y-4">
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">หน้าจอ</h2>
-          {/* Night Shift Mode Toggle */}
-          <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-3.5 flex items-center justify-between transition-all hover:border-[var(--color-border-hover)]">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-[var(--color-accent)]/10 text-[var(--color-accent)] border border-[var(--color-accent)]/20">
-                <Moon className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] block">Night Shift</span>
-                <span className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-60">ถนอมสายตาสำหรับงานซ่อมกะดึก</span>
-              </div>
-            </div>
-            <button
-              id="toggle-night-shift-btn"
-              onClick={toggleNightShift}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
-                nightShiftEnabled
-                  ? 'bg-[var(--color-accent)] text-white border-[var(--color-accent)] shadow-lg shadow-red-900/20'
-                  : 'bg-[var(--color-surface-3)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-4)]'
-              }`}
-            >
-              {nightShiftEnabled ? 'ON' : 'OFF'}
-            </button>
-          </div>
-
-          {/* High Contrast Mode Toggle (Outdoor Mode) */}
-          <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-3.5 flex items-center justify-between transition-all hover:border-[var(--color-border-hover)]">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-[var(--color-accent)]/10 text-[var(--color-accent)] border border-[var(--color-accent)]/20">
-                <Sun className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] block">High Contrast</span>
-                <span className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-60">สำหรับใช้งานกลางแดดจัด</span>
-              </div>
-            </div>
-            <button
-              id="toggle-high-contrast-btn"
-              onClick={toggleHighContrast}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
-                highContrastEnabled
-                  ? 'bg-white text-black border-white shadow-lg shadow-white/10'
-                  : 'bg-[var(--color-surface-3)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-4)]'
-              }`}
-            >
-              {highContrastEnabled ? 'ON' : 'OFF'}
-            </button>
-          </div>
-
-          {/* Offline Mode Status Simulation Toggle */}
-          {onToggleOnline && (
-            <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-3.5 flex items-center justify-between transition-all hover:border-[var(--color-border-hover)]">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-amber-500/10 text-amber-500 border border-amber-500/20">
-                  <WifiOff className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] block">Offline Simulator (สำหรับทดสอบ)</span>
-                  <span className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-60">ทดสอบสถานะออฟไลน์</span>
-                </div>
-              </div>
-              <button
-                onClick={onToggleOnline}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
-                  !isOnline
-                    ? 'bg-amber-600 text-white border-amber-600 shadow-lg shadow-amber-900/20'
-                    : 'bg-[var(--color-surface-3)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-4)]'
-                }`}
-              >
-                {!isOnline ? 'OFFLINE' : 'ONLINE'}
-              </button>
-            </div>
-          )}
-
-              </div>
-            )}
-
             {tab === 'shop' && (
               <div className="space-y-4">
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">ข้อมูลร้าน</h2>
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">ร้านและระบบ</h2>
           {/* Shop Information & Contact */}
           <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 flex items-center gap-3.5">
             <img
@@ -704,6 +619,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Offline Mode Status Simulation Toggle */}
+          {onToggleOnline && (
+            <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-3.5 flex items-center justify-between transition-all hover:border-[var(--color-border-hover)]">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-amber-500/10 text-amber-500 border border-amber-500/20">
+                  <WifiOff className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="font-black text-[var(--color-text-primary)] uppercase text-[11px] block">Offline Simulator (สำหรับทดสอบ)</span>
+                  <span className="text-[10px] text-[var(--color-text-secondary)] font-bold opacity-60">ทดสอบสถานะออฟไลน์</span>
+                </div>
+              </div>
+              <button
+                onClick={onToggleOnline}
+                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
+                  !isOnline
+                    ? 'bg-amber-600 text-white border-amber-600 '
+                    : 'bg-[var(--color-surface-3)] text-[var(--color-text-secondary)] border-[var(--color-border)] hover:bg-[var(--color-surface-4)]'
+                }`}
+              >
+                {!isOnline ? 'OFFLINE' : 'ONLINE'}
+              </button>
+            </div>
+          )}
 
               </div>
             )}

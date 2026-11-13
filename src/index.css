@@ -15,25 +15,11 @@
     --mb-midnight: #0F1117;
     --mb-face-id: "MB-33-MASTER-001";
 
-    /* Turbo System v1.0 Tokens */
-    --bg-top: #0A0A12;
-    --bg-bottom: #14101F;
-    --violet: #8B5CFF;
-    --violet-soft: #B79CFF;
-    --pink: #FF4D8D;
-    --lime: #C6FF4A;
-    --orange: #FF6B2C;
-    --cyan: #00E5FF;
-    --grad-turbo: linear-gradient(135deg, #8B5CFF, #FF4D8D 55%, #00E5FF);
-    --grad-hero: linear-gradient(160deg, rgba(139, 92, 255, 0.30), rgba(255, 77, 141, 0.12) 60%, transparent);
-    --glow-turbo: 0 0 32px rgba(139, 92, 255, 0.32);
-    --ease-turbo: cubic-bezier(.34, 1.4, .4, 1);
-
     /* Active theme variables (Default: Midnight Rust x Modern Racing) */
     --bg: #0F1117;
     --ink: #ECEAF4;
     --accent: #FF0033;
-    --accent-glow: rgba(255, 0, 51, 0.35);
+    --accent-glow: rgba(138, 43, 226, 0.35);
     --surface: rgba(255, 255, 255, 0.035);
     --glass: rgba(15, 17, 23, 0.85);
     --border: rgba(241, 245, 249, 0.09);
@@ -56,10 +42,6 @@
 
   body {
     background-color: var(--bg);
-    background-image: 
-      radial-gradient(circle at 10% 10%, rgba(255, 0, 51, 0.08) 0%, transparent 40%),
-      radial-gradient(circle at 90% 90%, rgba(0, 229, 255, 0.08) 0%, transparent 45%),
-      radial-gradient(circle at 50% 50%, rgba(139, 92, 255, 0.04) 0%, transparent 60%);
     color: var(--ink);
     font-family: 'Inter', 'Noto Sans Thai', 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -117,51 +99,17 @@
   cursor: pointer;
   font-size: 0.85rem;
   transition: all 0.2s cubic-bezier(.34, 1.4, .4, 1);
-  box-shadow: 0 4px 14px rgba(255, 0, 51, 0.35);
+  box-shadow: 0 4px 14px rgba(138, 43, 226, 0.35);
 }
 
 .pill-btn:hover {
   filter: brightness(1.1);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(255, 0, 51, 0.5);
+  box-shadow: 0 6px 18px rgba(138, 43, 226, 0.5);
 }
 
 .pill-btn:active {
   transform: scale(0.96);
-}
-
-.pill-btn-turbo {
-  background: linear-gradient(135deg, #8B5CFF, #FF4D8D 60%, #00E5FF);
-  color: #ffffff;
-  border-radius: 12px;
-  padding: 10px 20px;
-  font-weight: 700;
-  border: none;
-  cursor: pointer;
-  font-size: 0.85rem;
-  transition: all 0.2s cubic-bezier(.34, 1.4, .4, 1);
-  box-shadow: 0 4px 18px rgba(139, 92, 255, 0.45);
-}
-
-.pill-btn-turbo:hover {
-  filter: brightness(1.12);
-  transform: translateY(-1.5px) scale(1.02);
-  box-shadow: 0 8px 24px rgba(255, 77, 141, 0.55);
-}
-
-.pill-btn-turbo:active {
-  transform: scale(0.94);
-}
-
-.turbo-tag {
-  font-family: 'Geist Mono', monospace;
-  font-size: 10px;
-  background: linear-gradient(135deg, rgba(139, 92, 255, 0.2), rgba(255, 77, 141, 0.2));
-  color: #FF4D8D;
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 77, 141, 0.35);
-  font-weight: 700;
 }
 
 /* Custom smooth scrollbars */
@@ -193,11 +141,11 @@
 @keyframes subtle-pulse-rotate {
   0%, 100% {
     transform: scale(1) rotate(0deg);
-    filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.25));
+    filter: drop-shadow(0 0 3px rgba(138, 43, 226, 0.25));
   }
   50% {
     transform: scale(1.04) rotate(1.5deg);
-    filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.6));
+    filter: drop-shadow(0 0 8px rgba(138, 43, 226, 0.6));
   }
 }
 
@@ -209,7 +157,7 @@
 
 .animate-brand-logo:hover {
   transform: scale(1.08) rotate(3deg);
-  filter: drop-shadow(0 0 12px rgba(245, 158, 11, 0.85));
+  filter: drop-shadow(0 0 12px rgba(138, 43, 226, 0.85));
 }
 
 /* Audio wave animation for synchronized TTS buttons */
@@ -238,15 +186,15 @@
 
 /* Synchronized active audio button glow */
 .tts-synced-active {
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.28));
-  border-color: rgba(245, 158, 11, 0.65) !important;
+  background: linear-gradient(135deg, rgba(138, 43, 226, 0.22), rgba(217, 119, 6, 0.28));
+  border-color: rgba(138, 43, 226, 0.65) !important;
   color: #fef3c7 !important;
-  box-shadow: 0 0 14px rgba(245, 158, 11, 0.35), inset 0 0 8px rgba(245, 158, 11, 0.2);
+  box-shadow: 0 0 14px rgba(138, 43, 226, 0.35), inset 0 0 8px rgba(138, 43, 226, 0.2);
 }
 
 .tts-synced-idle-on {
-  background: rgba(245, 158, 11, 0.1);
-  border-color: rgba(245, 158, 11, 0.35) !important;
+  background: rgba(138, 43, 226, 0.1);
+  border-color: rgba(138, 43, 226, 0.35) !important;
   color: #fcd34d !important;
 }
 
@@ -285,7 +233,7 @@ code,
 
 /* โฟกัสด้วยคีย์บอร์ดต้องมองเห็น */
 :where(button, a, [role='button'], input, select, textarea):focus-visible {
-  outline: 2px solid #f59e0b;
+  outline: 2px solid #00e5ff;
   outline-offset: 2px;
 }
 
@@ -305,8 +253,8 @@ code,
   min-height: 0;
   font-size: 0.7rem;
   background: rgba(255, 255, 255, 0.05);
-  color: #fbbf24;
+  color: #c79bff;
   box-shadow: none;
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
-.mascot-chat .pill-btn:hover { background: rgba(245, 158, 11, 0.15); transform: none; }
+.mascot-chat .pill-btn:hover { background: rgba(138, 43, 226, 0.15); transform: none; }

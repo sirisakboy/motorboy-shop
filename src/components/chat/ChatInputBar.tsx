@@ -125,7 +125,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           onClick={() => setShowTools(!showTools)}
           className={`flex items-center gap-1.5 text-[10px] font-bold font-geist-mono transition cursor-pointer ${
             showTools
-              ? 'text-[var(--accent)]'
+              ? 'text-[var(--primary)]'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
