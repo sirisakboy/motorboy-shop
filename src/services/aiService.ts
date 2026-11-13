@@ -63,6 +63,7 @@ export const aiService = {
           partsCost,
           laborFee,
           provider: config?.provider || 'gemini',
+          model: config?.geminiModel || undefined,
           dialect: activeDialect,
           memories: promptMemories,
           storeContext,

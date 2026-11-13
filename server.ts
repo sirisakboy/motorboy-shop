@@ -499,6 +499,14 @@ app.get("/api/predict-restock", async (req, res) => {
   }
 });
 
+// รายการโมเดลแชท Gemini ตามลำดับที่จะลอง (ตัวแรก = ตัวหลัก)
+function getGeminiChatModels(): string[] {
+  return (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.8-flash,gemini-3.1-flash-lite")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+}
+
 // API route for Chat (Powered by Gemini API with Vision & Real-time Private Store Context)
 app.post("/api/chat", async (req, res) => {
   const {
@@ -812,13 +820,16 @@ async function streamGeminiWithFallback(
   aiClient: GoogleGenAI,
   contents: any[],
   systemInstruction: string,
-  onTextChunk: (text: string) => void
+  onTextChunk: (text: string) => void,
+  preferredModel?: string
 ): Promise<boolean> {
-  // ใช้รหัสเวอร์ชันที่รองรับตามมาตรฐาน: gemini-3.8-flash เป็นหลัก, gemini-3.1-flash-lite สำรอง
-  const modelsToTry = (process.env.GEMINI_FALLBACK_MODELS || "gemini-3.8-flash,gemini-3.1-flash-lite")
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
+  // ลำดับโมเดลมาจาก GEMINI_FALLBACK_MODELS — ถ้าร้านเลือกโมเดลในหน้า "เชื่อมต่อ AI" ให้ลองตัวนั้นก่อน
+  // (รับเฉพาะชื่อที่อยู่ในรายการของเซิร์ฟเวอร์ กันส่งชื่อโมเดลแปลกปลอมเข้ามา)
+  const baseModels = getGeminiChatModels();
+  const modelsToTry =
+    preferredModel && baseModels.includes(preferredModel)
+      ? [preferredModel, ...baseModels.filter((m) => m !== preferredModel)]
+      : baseModels;
 
   let lastError: any = null;
   // เคยส่งข้อความบางส่วนให้ลูกค้าแล้วหรือยัง — ถ้าส่งแล้วห้าม retry/สลับโมเดล (คำตอบจะซ้ำซ้อน)
@@ -939,7 +950,7 @@ async function streamGeminiWithFallback(
         // The client-side is expected to accumulate and then validate, 
         // but we can add a server-side hint or validation if needed.
         res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
-      });
+      }, typeof req.body?.model === 'string' ? req.body.model : undefined);
       res.write('data: [DONE]\n\n');
       res.end();
       return;
@@ -1552,6 +1563,10 @@ app.get("/api/health", (_req, res) => {
     voiceNote: {
       primary: 'gemini',
       geminiReady: Boolean(GEMINI_API_KEY),
+    },
+    ai: {
+      geminiKeyConfigured: Boolean(GEMINI_API_KEY),
+      chatModels: getGeminiChatModels(),
     },
   });
 });

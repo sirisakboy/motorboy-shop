@@ -50,6 +50,10 @@ export interface AIConfig {
   provider: AIProvider;
   geminiApiKey?: string;
   dialect?: DialectMode;
+  /** โมเดล Gemini ที่ร้านเลือกให้ลองก่อน (ต้องอยู่ในรายการของเซิร์ฟเวอร์) */
+  geminiModel?: string;
+  /** ชื่อเรียกการเชื่อมต่อ ตั้งเองได้ */
+  connectionNames?: Partial<Record<AIProvider, string>>;
 }
 
 export interface ChatMessage {
