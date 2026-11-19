@@ -261,6 +261,17 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     historyEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [callHistory, isAiProcessing]);
 
+  // เปิดหน้าต่างครั้งใหม่ = เริ่มสายใหม่เสมอ
+  // เดิมพอวางสาย isCalling ค้างเป็น false พอกดโทรอีกครั้งจะเจอหน้าจอ "สายตัดแล้ว" และประวัติคุยเก่าติดมาด้วย
+  const prevIsOpenRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !prevIsOpenRef.current) {
+      setIsCalling(true);
+      setCallDuration(0);
+    }
+    prevIsOpenRef.current = isOpen;
+  }, [isOpen]);
+
   // Initial call setup & timer
   useEffect(() => {
     let timer: any;

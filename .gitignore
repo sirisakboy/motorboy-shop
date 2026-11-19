@@ -7,6 +7,9 @@ coverage/
 .env*
 !.env.example
 
+# ข้อมูลที่เซิร์ฟเวอร์สร้างตอนทำงาน (แคชซิงค์ลงดิสก์) — ไม่ใช่ซอร์สโค้ด
+data/
+
 # Android / Gradle
 .gradle/
 local.properties
