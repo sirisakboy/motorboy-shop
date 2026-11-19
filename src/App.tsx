@@ -1309,7 +1309,15 @@ export default function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <MobileBottomNav
-        activeTab={mascotMode === 'closed' ? 'dashboard' : 'chat'}
+        activeTab={
+          isInventoryOpen
+            ? 'inventory'
+            : isSettingsOpen
+              ? 'settings'
+              : mascotMode === 'closed'
+                ? 'dashboard'
+                : 'chat'
+        }
         onNavigate={handleMobileNavigation}
         lowStockCount={lowStockCount}
         onOpenVoiceCall={() => setIsVoiceCallOpen(true)}

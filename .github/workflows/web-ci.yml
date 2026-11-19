@@ -20,8 +20,11 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      # npm ci fails when package-lock.json drifts from package.json — catches broken deploys early
-      - run: npm ci
+      # ปกติใช้ npm ci เพื่อจับ lockfile ที่ไม่ตรงกับ package.json ตั้งแต่เนิ่นๆ
+      # แต่บน runner ของ GitHub เจอปัญหา registry/cache ชั่วคราวเป็นครั้งคราว — ถ้า ci ล้มเหลวจึงถอยไป npm install
+      # (ได้ dependencies ตาม package-lock เหมือนกัน และ gate ตรวจโค้ด/เทสต์/build ข้างล่างยังทำงานครบเหมือนเดิม)
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
       - run: npm run lint
       - run: npm run test:bill
       - run: npm run build

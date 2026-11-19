@@ -1443,6 +1443,44 @@ const cloudSyncStore: CloudSyncStore = {
   bikeModels: [],
 };
 
+// --- บันทึกลงดิสก์ด้วย เผื่อ Firestore ไม่มี — เซิร์ฟเวอร์รีสตาร์ตแล้วเคสอาการที่ซิงก์ไว้ต้องไม่หาย ---
+const CLOUD_SYNC_DATA_FILE = process.env.CLOUD_SYNC_DATA_FILE || path.join(process.cwd(), 'data', 'cloud-sync.json');
+
+async function saveCloudSyncStore(): Promise<void> {
+  try {
+    const dir = path.dirname(CLOUD_SYNC_DATA_FILE);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const tmp = `${CLOUD_SYNC_DATA_FILE}.tmp`;
+    await fs.promises.writeFile(tmp, JSON.stringify(cloudSyncStore), 'utf-8');
+    await fs.promises.rename(tmp, CLOUD_SYNC_DATA_FILE); // เขียนทับแบบอะตอมมิก ไฟล์ไม่มีทางขาดครึ่ง
+  } catch (err: any) {
+    console.warn('[CloudSync] บันทึกข้อมูลลงดิสก์ไม่ได้ (ข้อมูลในหน่วยความจำยังถูกต้อง):', err?.message || err);
+  }
+}
+
+function loadCloudSyncStore(): void {
+  try {
+    const raw = fs.readFileSync(CLOUD_SYNC_DATA_FILE, 'utf-8');
+    const data = JSON.parse(raw);
+    if (data && typeof data === 'object') {
+      if (Number.isFinite(Number(data.revision))) cloudSyncStore.revision = Number(data.revision);
+      if (typeof data.syncHash === 'string') cloudSyncStore.syncHash = data.syncHash;
+      if (typeof data.updatedAt === 'string') cloudSyncStore.updatedAt = data.updatedAt;
+      if (data.partEdits && typeof data.partEdits === 'object' && !Array.isArray(data.partEdits)) {
+        cloudSyncStore.partEdits = data.partEdits;
+      }
+      if (Array.isArray(data.symptomCases)) cloudSyncStore.symptomCases = data.symptomCases.slice(0, 300);
+      if (Array.isArray(data.bikeModels)) cloudSyncStore.bikeModels = data.bikeModels.slice(0, 2000);
+      console.log(
+        `[CloudSync] โหลดข้อมูลซิงค์จากดิสก์แล้ว: เคสอาการ ${cloudSyncStore.symptomCases.length} รายการ, แก้ไขอะไหล่ ${Object.keys(cloudSyncStore.partEdits).length} รายการ (rev ${cloudSyncStore.revision})`
+      );
+    }
+  } catch (err: any) {
+    if (err?.code !== 'ENOENT') console.warn('[CloudSync] อ่านไฟล์ข้อมูลซิงค์ไม่ได้ เริ่มจากค่าว่าง:', err?.message || err);
+  }
+}
+loadCloudSyncStore();
+
 app.post("/api/cloud-sync/push", async (req, res) => {
   try {
     const body = req.body || {};
@@ -1510,6 +1548,9 @@ app.post("/api/cloud-sync/push", async (req, res) => {
     cloudSyncStore.syncHash = String(body.syncHash || '');
     cloudSyncStore.updatedAt = now;
 
+    // บันทึกลงดิสก์ทันทีที่ merge เสร็จ — รีสตาร์ตตอนไหนข้อมูลก็ไม่หาย
+    await saveCloudSyncStore();
+
     // Also persist to Firestore if available
     if (db) {
       try {
@@ -1552,6 +1593,7 @@ app.get("/api/cloud-sync/pull", async (_req, res) => {
           if (Array.isArray(data.bikeModels) && data.bikeModels.length > cloudSyncStore.bikeModels.length) {
             cloudSyncStore.bikeModels = data.bikeModels;
           }
+          await saveCloudSyncStore();
         }
       } catch {
         // ignore Firestore read error in offline/fallback mode
