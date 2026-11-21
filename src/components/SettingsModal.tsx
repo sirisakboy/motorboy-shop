@@ -103,6 +103,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const provider: AIProvider = aiConfig.provider || 'gemini';
   const [selectedDialect, setSelectedDialect] = useState<DialectMode>(aiConfig.dialect || speechService.getDialect());
+  const [speechRate, setSpeechRate] = useState<number>(speechService.getSpeechRate());
+  const [conciseVoice, setConciseVoice] = useState<boolean>(speechService.getConciseVoiceMode());
   const [tab, setTab] = useState<TabId>('ai');
 
   // ---- สถานะการเชื่อมต่อ (ถามจากเซิร์ฟเวอร์จริง) ----
@@ -128,7 +130,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [editing]);
 
   useEffect(() => {
-    if (isOpen) setSelectedDialect(aiConfig.dialect || speechService.getDialect());
+    if (isOpen) {
+      setSelectedDialect(aiConfig.dialect || speechService.getDialect());
+      setSpeechRate(speechService.getSpeechRate());
+      setConciseVoice(speechService.getConciseVoiceMode());
+    }
   }, [aiConfig.dialect, isOpen]);
 
   const checkGemini = useCallback(async () => {
@@ -140,11 +146,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const ready = Boolean(data?.ai?.geminiKeyConfigured ?? data?.voiceNote?.geminiReady);
       const lastErr = data?.ai?.lastError;
       const lastErrMsg = String(lastErr?.message || '');
+      const lastErrUpper = lastErrMsg.toUpperCase();
+      const lastStatusNum = Number(lastErr?.status);
+      const isAuthBlocked = Boolean(data?.ai?.geminiAuthBlocked);
+      const isServiceAccountError =
+        lastStatusNum === 401 ||
+        lastErrUpper.includes('UNAUTHENTICATED') ||
+        lastErrUpper.includes('SERVICE ACCOUNT');
       const isKeyError =
-        lastErrMsg.includes('API_KEY_INVALID') ||
-        lastErrMsg.includes('PERMISSION_DENIED') ||
-        lastErr?.status === 403 ||
-        (lastErr?.status === 400 && lastErrMsg.includes('API key'));
+        Boolean(lastErr?.isAuthError) ||
+        isAuthBlocked ||
+        isServiceAccountError ||
+        lastErrUpper.includes('API_KEY_INVALID') ||
+        lastErrUpper.includes('PERMISSION_DENIED') ||
+        lastStatusNum === 403 ||
+        (lastStatusNum === 400 && lastErrMsg.includes('API key'));
 
       if (Array.isArray(data?.ai?.chatModels)) setChatModels(data.ai.chatModels);
 
@@ -158,7 +174,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setConnState((s) => ({ ...s, gemini: 'down' }));
         setConnNote((n) => ({
           ...n,
-          gemini: 'คีย์ GEMINI_API_KEY ไม่ถูกต้องหรือถูกปฏิเสธ (400/403) — กรุณาตรวจสอบคีย์ใน Settings > Secrets',
+          gemini: isServiceAccountError
+            ? 'คีย์ GEMINI_API_KEY ไม่ผ่านการยืนยันตัวตน (401: Service Account ถูกลบหรือปิดใช้งาน) — ระบบสลับไปใช้ AI สำรองให้อัตโนมัติแล้ว'
+            : 'คีย์ GEMINI_API_KEY ไม่ถูกต้องหรือถูกปฏิเสธ (400/401/403) — กรุณาตรวจสอบคีย์ใน Settings > Secrets',
         }));
       } else {
         setConnState((s) => ({ ...s, gemini: 'ok' }));
@@ -606,12 +624,83 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
-            <div className="text-[10px] text-slate-400 leading-relaxed bg-[var(--color-surface-3)]/60 p-2.5 rounded-lg border border-[var(--color-border)] space-y-1">
+            <div className="pt-2 border-t border-[var(--color-border)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-[var(--color-text-primary)] text-xs block">
+                    ความเร็วเสียงพูดตอบกลับ (TTS Speech Rate)
+                  </span>
+                  <span className="text-[11px] text-[var(--color-text-secondary)]">
+                    ปรับความเร็วการอ่านเสียงให้งานหน้างานเดินไวไม่ช้า
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => speechService.speak('สวัสดีครับลูกพี่ ทดสอบความเร็วเสียงพูดของน้องเรซซิ่ง มอเตอร์บอยครับ')}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  ทดสอบฟังเสียง
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { rate: 0.9, label: '0.9x ปกติ', sub: 'ฟังชัด ช้าลง' },
+                  { rate: 1.15, label: '1.15x กระชับไว', sub: 'ค่าแนะนำประจำอู่' },
+                  { rate: 1.35, label: '1.35x เร่งด่วน', sub: 'อ่านสรุปรวดเร็ว' },
+                ].map((opt) => (
+                  <button
+                    key={opt.rate}
+                    type="button"
+                    onClick={() => {
+                      setSpeechRate(opt.rate);
+                      speechService.setSpeechRate(opt.rate);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      Math.abs(speechRate - opt.rate) < 0.05
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300 ring-1 ring-amber-500/40'
+                        : 'bg-[var(--color-surface-3)] border-[var(--color-border)] text-slate-300 hover:border-amber-500/40'
+                    }`}
+                  >
+                    <div className="text-xs font-bold font-mono tabular-nums">{opt.label}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{opt.sub}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
               <div>
-                <strong>ระบบเสียงสตรีมมิ่งตอบกลับไว (Zero-Delay Streaming TTS):</strong>
+                <span className="font-bold text-[var(--color-text-primary)] text-xs block">
+                  โหมดสรุปสั้นตอนอ่านเสียง (Concise Voice Mode)
+                </span>
+                <span className="text-[11px] text-[var(--color-text-secondary)]">
+                  ให้ AI ขึ้นต้นด้วยสรุป 1–2 ประโยคสำคัญเพื่อให้เสียงตอบกลับทันที
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !conciseVoice;
+                  setConciseVoice(next);
+                  speechService.setConciseVoiceMode(next);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 border ${
+                  conciseVoice
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-[var(--color-surface-3)] text-slate-400 border-[var(--color-border)]'
+                }`}
+              >
+                {conciseVoice ? 'เปิดใช้งาน' : 'ปิดไว้'}
+              </button>
+            </div>
+
+            <div className="text-[11px] text-slate-400 leading-relaxed bg-[var(--color-surface-3)]/60 p-2.5 rounded-lg border border-[var(--color-border)] space-y-1">
+              <div>
+                <strong>ระบบเสียงสตรีมมิ่งตอบกลับไว (Low-Latency Streaming TTS):</strong>
               </div>
               <p className="text-slate-400">
-                ระบบจะอ่านออกเสียงประโยคแรกทันทีที่ AI คิดคำตอบเสร็จ โดยไม่ต้องรอให้สร้างเนื้อหาจนจบ แก้ปัญหาเสียงดีเลย์ได้อย่างมีประสิทธิภาพ
+                ระบบจะเริ่มอ่านออกเสียงประโยคแรกทันทีที่ AI ส่งข้อมูลครบวลีโดยไม่ต้องรอจนจบข้อความทั้งหมด
               </p>
             </div>
           </div>

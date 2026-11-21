@@ -11,6 +11,7 @@ import { parseActionFromText } from './services/garageActionEngine';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { syncManager } from './lib/syncManager';
+import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
@@ -79,6 +80,14 @@ export default function App() {
   }, [input]);
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedAudio, setSelectedAudio] = useState<{ dataUrl: string; fileName: string; sizeMb: number } | null>(null);
+  const [selectedVideo, setSelectedVideo] = useState<ExtractedVideoResult | null>(null);
+  const [preliminaryEstimate, setPreliminaryEstimate] = useState<boolean>(false);
+  const [lastActionUndo, setLastActionUndo] = useState<{
+    actionId: string;
+    label: string;
+    restore: () => void;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeCase, setActiveCase] = useState<string>('');
   const [ttsEnabled, setTtsEnabled] = useLocalStorage<boolean>('motorboy:tts', true);
@@ -149,6 +158,7 @@ export default function App() {
   // Customers & Repair Workflow Integration
   const {
     customers,
+    setCustomers,
     addCustomer,
     recordCustomerTransaction,
   } = useCustomers();
@@ -230,6 +240,7 @@ export default function App() {
   // Inventory Hook
   const {
     items: inventoryItems,
+    setItems: setInventoryItems,
     updateStock: handleUpdateStock,
     updateItem,
     addItem: handleAddInventoryItem,
@@ -241,7 +252,7 @@ export default function App() {
 
   const { showToast } = useToast();
 
-  const handleSyncAll = async (customAccount?: { email: string; name: string; role: string }) => {
+  const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
     const ownerAccount = customAccount || {
       email: 'sirisakkhacha@gmail.com',
       name: 'ช่างบอย (บอย อะไหล่ยนต์)',
@@ -249,26 +260,37 @@ export default function App() {
     };
     syncManager.setSyncedByAccount(ownerAccount);
 
-    const pendingCount = pendingItems.filter(i => i.status === 'sync_pending').length;
+    const result = await syncManager.syncAllWithCloud({
+      customers,
+      inventoryItems,
+      pendingItems,
+      isOnline,
+    });
 
-    if (pendingCount > 0) {
-      await syncManager.processSyncQueue(pendingItems);
-      setPendingItems(prev => prev.map(i => i.status === 'sync_pending' ? { ...i, status: 'synced', syncedAt: new Date().toISOString() } : i));
+    setCustomers(result.mergedCustomers);
+    setInventoryItems(result.mergedInventory);
+    setPendingItems(result.mergedPendingItems);
+
+    if (result.cloudConnected) {
+      aiMemoryService.syncWithAdapters().catch(() => {});
     }
 
-    // Persist collections into Dexie IndexedDB
-    await syncManager.syncCollectionsToDexie(customers, inventoryItems);
-    syncManager.setLastSyncedAt(new Date().toISOString());
-    
     showToast(
-      <SyncNotification 
-        count={pendingCount > 0 ? pendingCount : 1}
+      <SyncNotification
+        count={result.syncedCount}
         syncedBy={ownerAccount.email}
         isOwner={ownerAccount.role === 'owner'}
+        cloudConnected={result.cloudConnected}
+        conflictsResolved={result.conflictsResolved}
+        strategyUsed={result.strategyUsed}
+        weeklyHygieneRan={result.weeklyHygieneRan}
+        centralKnowledgeCount={result.centralKnowledgeCount}
+        archivedCount={result.weeklyAnalysis?.staleArchivedCount || 0}
+        revision={result.pushedRevision}
       />,
       'success'
     );
-  };
+  }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, showToast]);
 
   const handleClearPendingItem = async (id: string) => {
     await syncManager.removeOfflineItem(id);
@@ -284,6 +306,66 @@ export default function App() {
     await syncManager.clearSyncedItems();
     setPendingItems(prev => prev.filter(i => i.status !== 'synced'));
   };
+
+  const handleRunWeeklyHygiene = useCallback(async () => {
+    const result = await syncManager.runWeeklyHygiene(pendingItems);
+    if (result.archivedCount > 0) {
+      setPendingItems(result.keptPendingItems);
+    }
+    if (isOnline) {
+      await syncManager.pushToCloud({
+        centralKnowledge: result.centralEntries,
+        force: true,
+      }).catch(() => {});
+    }
+    showToast(
+      `จัดระเบียบข้อมูลรายสัปดาห์: วิเคราะห์ ${result.analysis.totalAnalyzed} เคส · เก็บเก่า ${result.archivedCount} รายการ · อัปเดตความรู้กลาง ${result.centralKnowledgeCount} รูปแบบ`,
+      'success'
+    );
+  }, [pendingItems, setPendingItems, isOnline, showToast]);
+
+  // จัดระเบียบข้อมูลเก่า & สกัดความรู้กลางอัตโนมัติสัปดาห์ละครั้ง (ตรวจตอนเปิดแอป + ทุก 6 ชม. กรณีเปิดค้างไว้)
+  useEffect(() => {
+    const executeAutoWeeklyHygiene = () => {
+      if (!syncManager.shouldRunWeeklyHygiene()) return;
+      syncManager.runWeeklyHygiene(pendingItems).then((result) => {
+        if (result.archivedCount > 0) {
+          setPendingItems(result.keptPendingItems);
+        }
+        if (isOnline) {
+          syncManager.pushToCloud({
+            centralKnowledge: result.centralEntries,
+            force: true,
+          }).catch(() => {});
+        }
+        showToast(
+          `🧹 วิเคราะห์ข้อมูลเก่าและจัดระเบียบความรู้กลางรายสัปดาห์อัตโนมัติแล้ว (${result.centralKnowledgeCount} รูปแบบ)`,
+          'info'
+        );
+      }).catch(() => {});
+    };
+
+    const timer = setTimeout(executeAutoWeeklyHygiene, 2500);
+    const interval = setInterval(executeAutoWeeklyHygiene, 6 * 60 * 60 * 1000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ซิงค์อัตโนมัติพร้อมแจ้งเตือนทันทีเมื่อกลับมาเชื่อมต่ออินเทอร์เน็ตและมีคิวรอซิงค์
+  const prevOnlineRef = useRef<boolean>(isOnline);
+  useEffect(() => {
+    const wasOffline = !prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+    if (wasOffline && isOnline) {
+      const hasPending = pendingItems.some((i) => i.status === 'sync_pending');
+      if (hasPending || syncManager.shouldRunWeeklyHygiene()) {
+        handleSyncAll().catch(() => {});
+      }
+    }
+  }, [isOnline, pendingItems, handleSyncAll]);
 
   const speakText = useCallback((text: string, messageId?: string) => {
     speechService.speak(text, messageId);
@@ -509,6 +591,8 @@ export default function App() {
   const executeGarageAction = useCallback(async (action: GarageAction) => {
     switch (action.type) {
       case 'create_job': {
+        const prevJob = activeJob;
+        const prevCase = activeCase;
         const { bikeModel = 'รถจักรยานยนต์', customerName, licensePlate, symptoms, status = 'repairing' } = action.data;
         const job: ActiveJob = {
           id: `job-${Date.now()}`,
@@ -526,6 +610,14 @@ export default function App() {
         };
         setActiveJob(job);
         setActiveCase(bikeModel);
+        setLastActionUndo({
+          actionId: action.id,
+          label: `ยกเลิกเปิดเคส ${bikeModel}`,
+          restore: () => {
+            setActiveJob(prevJob);
+            setActiveCase(prevCase);
+          },
+        });
         
         // Add pending sync item
         await handleAddPendingItem({
@@ -646,12 +738,20 @@ export default function App() {
           inventoryItems.find(i => (i.name || '').toLowerCase().includes(needle) || (i.partNo || '').toLowerCase().includes(needle));
 
         if (targetItem) {
+          const prevStock = targetItem.stock;
+          const targetId = targetItem.id;
+          const targetName = targetItem.name;
           const newStock = operation === 'deduct' 
             ? Math.max(0, targetItem.stock - quantity) 
             : targetItem.stock + quantity;
           handleUpdateStock(targetItem.id, newStock);
+          setLastActionUndo({
+            actionId: action.id,
+            label: `คืนสต็อก ${targetName} เป็น ${prevStock}`,
+            restore: () => handleUpdateStock(targetId, prevStock),
+          });
           showToast(
-            `📦 AI ${operation === 'deduct' ? 'ตัดสต็อก' : 'เพิ่มสต็อก'} ${targetItem.name}: คงเหลือ ${newStock} ชิ้น`,
+            `📦 ${operation === 'deduct' ? 'ตัดสต็อก' : 'เพิ่มสต็อก'} ${targetItem.name}: คงเหลือ ${newStock} ชิ้น`,
             'success'
           );
         } else {
@@ -700,8 +800,14 @@ export default function App() {
       case 'update_job_status': {
         const { status, statusLabel } = action.data;
         if (status) {
+          const prevStatus = activeJob.status;
           setActiveJob(prev => ({ ...prev, status }));
-          showToast(`🔄 AI อัปเดตสถานะเคสเป็น "${statusLabel || status}" เรียบร้อยแล้ว`, 'success');
+          setLastActionUndo({
+            actionId: action.id,
+            label: `คืนสถานะงานเป็น ${prevStatus}`,
+            restore: () => setActiveJob(prev => ({ ...prev, status: prevStatus })),
+          });
+          showToast(`🔄 อัปเดตสถานะเคสเป็น "${statusLabel || status}" เรียบร้อยแล้ว`, 'success');
 
           // When job is completed, auto-suggest opening invoice with tracked data
           if (status === 'completed') {
@@ -834,6 +940,21 @@ export default function App() {
     });
   }, [executeGarageAction]);
 
+  const handleUndoAction = useCallback((actionId: string) => {
+    if (!lastActionUndo || lastActionUndo.actionId !== actionId) return;
+    lastActionUndo.restore();
+    const label = lastActionUndo.label;
+    setLastActionUndo(null);
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.action?.id === actionId
+          ? { ...msg, action: { ...msg.action, status: 'cancelled' as const } }
+          : msg
+      )
+    );
+    showToast(`↩️ ${label} เรียบร้อยแล้ว`, 'info');
+  }, [lastActionUndo, showToast]);
+
   const handleLogVoiceExchange = useCallback((userText: string, aiText: string, action?: GarageAction) => {
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const userMsg: ChatMessage = {
@@ -961,14 +1082,19 @@ export default function App() {
     return flat.length > 700 ? `${flat.slice(0, 700)}…` : flat;
   }, [mascotShowsReply, lastAssistantMsg, mascotScreen.hint]);
 
-  // Send Chat Message Handler (Unified with Gemini + BigGo)
-  const handleSendMessage = useCallback(async (content?: string, image?: string | null, audio?: string | null) => {
+  // Send Chat Message Handler (Unified with Gemini + BigGo + Multimodal Audio/Video)
+  const handleSendMessage = useCallback(async (
+    content?: string,
+    image?: string | null,
+    audio?: string | null,
+    videoOverride?: ExtractedVideoResult | null
+  ) => {
     const textToSend = (content !== undefined ? content : input).trim();
     const imageToSend = image !== undefined ? image : selectedImage;
-    if (!textToSend && !imageToSend && !audio) return;
+    const audioToSend = audio !== undefined ? audio : (selectedAudio?.dataUrl || null);
+    const videoToSend = videoOverride !== undefined ? videoOverride : selectedVideo;
+    if (!textToSend && !imageToSend && !audioToSend && !videoToSend) return;
 
-    // ไม่มีคำสั่งตายตัวดักไว้แล้ว (เดิมมี "ทดสอบ" / "ช่วยเหลือ" / "ซิงข้อมูล..." ตอบข้อความสำเร็จรูป)
-    // ทุกข้อความส่งให้ AI ตีความอิสระ — ถ้าต้องลงมือทำ AI จะส่ง garage_action กลับมาเอง
     // ถ้าแชทเต็มปิดอยู่ ให้ตอบในกล่องข้อความของมาสคอต (ไม่เด้งหน้าต่างใหญ่มาบังงาน)
     if (mascotMode === 'closed') openMascotBubble();
     setLastUserText(textToSend);
@@ -978,12 +1104,20 @@ export default function App() {
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `ai-${Date.now()}`;
 
+    const fallbackLabel = videoToSend
+      ? `🎬 [แนบวิดีโอ ${videoToSend.fileName} · ${videoToSend.frames.length} เฟรม]`
+      : audioToSend
+      ? '🎙️ [ส่งไฟล์/เสียงเครื่องยนต์ให้ AI วิเคราะห์]'
+      : '';
+
     const userMsg: ChatMessage = {
       id: userMsgId,
       role: 'user',
-      content: textToSend || (audio ? '🎙️ [ส่งเสียงเครื่องยนต์ให้ AI วิเคราะห์]' : ''),
+      content: textToSend || fallbackLabel,
       image: imageToSend || undefined,
-      audio: audio || undefined,
+      audio: audioToSend || undefined,
+      videoName: videoToSend?.fileName,
+      videoFrames: videoToSend?.frames,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
@@ -991,6 +1125,8 @@ export default function App() {
     setInput('');
     localStorage.removeItem('motorboy:draft_input');
     setSelectedImage(null);
+    setSelectedAudio(null);
+    setSelectedVideo(null);
     setLoading(true);
 
     const aiMsgPlaceholder: ChatMessage = {
@@ -1010,15 +1146,34 @@ export default function App() {
       }));
 
       const askedOnScreen = mascotScreen.id;
+      const centralKb = syncManager.getCentralKnowledge();
+      const syncContext = {
+        isOnline,
+        pendingCount: pendingItems.filter(i => i.status === 'sync_pending').length,
+        syncedCount: pendingItems.filter(i => i.status === 'synced').length,
+        snapshotsCount: syncManager.getSnapshotsSync().length,
+        conflictsCount: syncManager.getConflictsSync().length,
+        centralKnowledgeCount: centralKb.length,
+        lastWeeklyHygieneAt: syncManager.getLastWeeklyHygieneAt(),
+      };
+
       const { fullText, parts, learnedMemory, suggestions: nextSuggestions } = await aiService.sendMessage({
         screenContext: { id: mascotScreen.id, title: mascotScreen.title, focus: mascotScreen.focus, facts: mascotScreen.facts },
-        message: textToSend || 'กรุณาวิเคราะห์เสียงเครื่องยนต์ที่แนบมานี้',
+        message: textToSend || (videoToSend
+          ? 'ช่วยวิเคราะห์อาการเสียจากคลิปวิดีโอนี้ พร้อมประเมินราคาค่าอะไหล่และค่าแรงเบื้องต้นครับ'
+          : 'กรุณาวิเคราะห์เสียงเครื่องยนต์ที่แนบมานี้ พร้อมประเมินราคาค่าซ่อมเบื้องต้นครับ'),
         image: imageToSend,
-        audio: audio,
+        audio: audioToSend,
+        videoFrames: videoToSend?.frames,
+        videoClip: videoToSend?.inlineClip || null,
+        preliminaryEstimate,
+        conciseVoiceMode: speechService.getConciseVoiceMode(),
         history,
         partsCost,
         laborFee,
         config: aiConfig,
+        syncContext,
+        centralKnowledge: centralKb,
         storeContext: {
           activeJob: activeJob ? {
             bikeModel: activeJob.bikeModel,
@@ -1041,7 +1196,6 @@ export default function App() {
           customersCount: customers.length,
           inventoryStats: {
             totalItems: inventoryItems.length,
-            // จำกัดจำนวน — ร้านเปิดใหม่สต็อก 0 ทั้งคลัง จะยัดทั้ง 78 รายการเข้า prompt ทุกข้อความไม่ได้
             lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 30).map(i => ({
               name: i.name,
               partNo: i.partNo,
@@ -1080,10 +1234,7 @@ export default function App() {
       const { cleanText, action: parsedAction } = parseActionFromText(fullText);
       const finalAction = parsedAction;
 
-      // If user asked AI to open a tool ("เปิด...ให้หน่อย") and AI decided to open it, execute immediately
-      if (parsedAction && parsedAction.type === 'open_tool') {
-        executeGarageAction(parsedAction);
-      }
+      // ทุก action (รวมถึง open_tool) ให้รอผู้ใช้กดยืนยันด้วยตนเองบนการ์ดเพื่อความปลอดภัยของข้อมูลร้านและหน้างาน
 
       setMessages((prev) =>
         prev.map((msg) =>
@@ -1098,6 +1249,10 @@ export default function App() {
               content: learnedMemory.content,
               category: learnedMemory.category,
               source: learnedMemory.source,
+              bikeModel: learnedMemory.bikeModel,
+              tags: learnedMemory.tags,
+              styleSignature: learnedMemory.styleSignature,
+              isUpdated: learnedMemory.isUpdated,
             } : undefined,
           } : msg
         )
@@ -1108,7 +1263,10 @@ export default function App() {
       setSuggestionSeed((n) => n + 1);
 
       if (learnedMemory) {
-        showToast(`🧠 บันทึกลงความจำ Google Drive ของร้านแล้ว: "${learnedMemory.title}"`, 'success');
+        showToast(
+          `🧠 ${learnedMemory.isUpdated ? 'อัปเดตฐานความรู้ Local Memory' : 'จัดเก็บลงฐานความรู้ Local Memory'} แล้ว: "${learnedMemory.title}"`,
+          'success'
+        );
       }
 
       if (ttsEnabled) {
@@ -1128,7 +1286,7 @@ export default function App() {
       setChatFailed(true);
       showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, executeGarageAction, openInvoiceFromActiveJob, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -1539,6 +1697,7 @@ export default function App() {
         onUpdateItem={handleUpdatePendingItem}
         onClearSynced={handleClearSynced}
         onRestoreBackup={(items) => setPendingItems(items)}
+        onRunWeeklyHygiene={handleRunWeeklyHygiene}
         onSendToChat={(prompt) => {
           setIsSyncModalOpen(false);
           handleSendMessage(prompt);
@@ -1561,7 +1720,8 @@ export default function App() {
       <GoogleDriveModal
         isOpen={isDriveOpen}
         onClose={() => setIsDriveOpen(false)}
-        garageDataToBackup={{ pendingItems, inventoryItems }}
+        garageDataToBackup={{ pendingItems, inventoryItems, customers }}
+        onSyncWithCloud={() => handleSyncAll()}
       />
 
       <MaintenanceScheduleModal
@@ -1575,6 +1735,10 @@ export default function App() {
         onSendToChat={(prompt, image) => {
           openMascot();
           handleSendMessage(prompt, image);
+        }}
+        onSendVideoToChat={(prompt, video) => {
+          openMascot();
+          handleSendMessage(prompt, null, null, video);
         }}
       />
 
@@ -1802,6 +1966,8 @@ export default function App() {
                     )
                   );
                 }}
+                undoableActionId={lastActionUndo?.actionId ?? null}
+                onUndoAction={handleUndoAction}
                 onConfirmAndInvoice={handleConfirmAndInvoice}
                 onOpenInvoice={(data) => {
                   const aiLines = data && (Array.isArray(data.lineItems) ? data.lineItems : Array.isArray(data.items) ? data.items : undefined);
@@ -1818,6 +1984,27 @@ export default function App() {
                   setActiveJob(prev => ({ ...prev, status }));
                   showToast(`🔄 อัปเดตสถานะงานเรียบร้อยแล้ว`, 'success');
                 }}
+                onUpdateMemoryCategory={(memoryId, category) => {
+                  aiMemoryService.updateMemory(memoryId, { category });
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.learnedMemory?.id === memoryId
+                        ? { ...m, learnedMemory: { ...m.learnedMemory, category } }
+                        : m
+                    )
+                  );
+                  showToast('เปลี่ยนหมวดหมู่ในฐานความรู้แล้ว', 'success');
+                }}
+                onDeleteMemory={(memoryId) => {
+                  aiMemoryService.deleteMemory(memoryId);
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.learnedMemory?.id === memoryId ? { ...m, learnedMemory: undefined } : m
+                    )
+                  );
+                  showToast('ลบความจำดังกล่าวออกแล้ว', 'info');
+                }}
+                onOpenAIMemory={() => setIsAIMemoryOpen(true)}
               />
           )
         }
@@ -1828,6 +2015,12 @@ export default function App() {
             setInput={setInput}
             selectedImage={selectedImage}
             setSelectedImage={setSelectedImage}
+            selectedAudio={selectedAudio}
+            setSelectedAudio={setSelectedAudio}
+            selectedVideo={selectedVideo}
+            setSelectedVideo={setSelectedVideo}
+            preliminaryEstimate={preliminaryEstimate}
+            setPreliminaryEstimate={setPreliminaryEstimate}
             onSend={() => { if (!loading) handleSendMessage(); }}
             loading={loading}
             ttsEnabled={ttsEnabled}

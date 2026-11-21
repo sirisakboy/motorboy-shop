@@ -15,6 +15,7 @@ import {
   Sparkles,
   Clock,
   Receipt,
+  Undo2,
 } from 'lucide-react';
 
 interface InvoiceLinePreview {
@@ -67,6 +68,8 @@ interface GarageActionCardProps {
   action: GarageAction;
   onConfirm?: (action: GarageAction) => void;
   onCancel?: (actionId: string) => void;
+  onUndo?: (actionId: string) => void;
+  canUndo?: boolean;
   onConfirmAndInvoice?: (action: GarageAction) => void;
   onOpenInvoice?: (data?: any) => void;
   onOpenInventory?: () => void;
@@ -76,31 +79,46 @@ interface GarageActionCardProps {
   onUpdateJobStatus?: (status: 'pending' | 'repairing' | 'waiting_for_parts' | 'completed') => void;
 }
 
-const ACTION_LABELS: Record<string, string> = {
-  create_job: 'เปิดเคสรับรถ',
-  create_invoice: 'ออกบิลคิดเงิน',
-  update_stock: 'ปรับสต็อกอะไหล่',
-  add_customer: 'บันทึกลูกค้า',
-  update_job_status: 'เปลี่ยนสถานะงาน',
-  schedule_calendar: 'นัดหมาย',
-  sync_store: 'ซิงค์ข้อมูล',
-  scan_low_stock: 'สแกนสต็อก',
-  open_tool: 'เปิดเครื่องมือ/หน้าต่าง',
+const TOOL_LABELS: Record<string, string> = {
+  valve_specs: 'ตารางสเปกตั้งวาล์ว',
+  valve: 'ตารางสเปกตั้งวาล์ว',
+  parts_diagram: 'ผังระเบิดอะไหล่ (OEM Fiche)',
+  diagram: 'ผังระเบิดอะไหล่ (OEM Fiche)',
+  fiche: 'ผังระเบิดอะไหล่ (OEM Fiche)',
+  wiring: 'ไดอะแกรมวงจรสายไฟ',
+  sound_analyzer: 'เครื่องมือตรวจเสียงเครื่องยนต์',
+  sound: 'เครื่องมือตรวจเสียงเครื่องยนต์',
+  part_inspector: 'กล้องสแกนตรวจสภาพอะไหล่',
+  inspector: 'กล้องสแกนตรวจสภาพอะไหล่',
+  inventory: 'คลังอะไหล่และสต็อก',
+  stock: 'คลังอะไหล่และสต็อก',
+  customers: 'ฐานข้อมูลลูกค้า',
+  customer: 'ฐานข้อมูลลูกค้า',
+  history: 'ประวัติงานซ่อม',
+  invoice: 'ระบบออกบิลและใบเสนอราคา',
+  bill: 'ระบบออกบิลและใบเสนอราคา',
+  notebook: 'สมุดจดงานช่าง',
+  voice_call: 'สายด่วนเสียง AI',
+  call: 'สายด่วนเสียง AI',
+  hands_free: 'โหมดมือเลอะ (Hands-Free)',
+  drive: 'สำรองข้อมูล Google Drive',
+  backup: 'สำรองข้อมูล Google Drive',
+  tool_maintenance: 'การบำรุงรักษาเครื่องมือช่าง',
+  ai_memory: 'คลังความจำ AI',
+  memory: 'คลังความจำ AI',
 };
 
 export const GarageActionCard: React.FC<GarageActionCardProps> = ({
   action,
   onConfirm,
   onCancel,
+  onUndo,
+  canUndo = false,
   onConfirmAndInvoice,
-  onOpenInvoice,
-  onOpenInventory,
-  onOpenCustomers,
-  onOpenHistory,
-  onOpenCalendar,
-  onUpdateJobStatus,
 }) => {
-  const [decision, setDecision] = useState<'pending' | 'confirmed' | 'cancelled'>(action.status === 'executed' ? 'confirmed' : 'pending');
+  const [decision, setDecision] = useState<'pending' | 'confirmed' | 'cancelled'>(
+    action.status === 'executed' ? 'confirmed' : action.status === 'cancelled' ? 'cancelled' : 'pending'
+  );
   const { type, title, summary, data, timestamp } = action;
 
   const isPending = decision === 'pending';
@@ -257,19 +275,29 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
         </div>
       )}
 
+      {type === 'open_tool' && data?.tool && (
+        <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] flex items-center justify-between text-xs">
+          <div>
+            <span className="text-[10px] text-slate-400 block">เครื่องมือที่ AI ขอเปิดใช้งาน:</span>
+            <span className="font-bold text-amber-300">{TOOL_LABELS[String(data.tool)] || String(data.tool)}</span>
+          </div>
+          <span className="font-mono text-[10px] text-slate-400">{String(data.tool)}</span>
+        </div>
+      )}
+
       {type === 'create_invoice' && data && (
         <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] space-y-2 text-xs">
           <div className="flex items-center justify-between">
             <span className="text-slate-400">ลูกค้า: <strong className="text-slate-200">{data.customerName || 'ลูกค้าหน้าร้าน'}</strong></span>
             {(preview && preview.grandTotal > 0) || data.totalAmount ? (
-              <span className="font-mono font-bold text-amber-400 text-sm">
+              <span className="font-mono tabular-nums font-bold text-amber-400 text-sm">
                 ฿{Number(preview && preview.grandTotal > 0 ? preview.grandTotal : data.totalAmount || 0).toLocaleString()}
               </span>
             ) : null}
           </div>
           {data.billMode === 'own-parts' && (
             <div className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1">
-              🛍️ ลูกค้านำอะไหล่มาเอง • เรทนำมาเอง • รับประกันเฉพาะงานติดตั้ง
+              ลูกค้านำอะไหล่มาเอง · เรทนำมาเอง · รับประกันเฉพาะงานติดตั้ง
             </div>
           )}
           {hasDetailedLines && preview ? (
@@ -280,7 +308,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
                   {preview.parts.slice(0, 4).map((p, i) => (
                     <div key={i} className="flex justify-between text-[11px] text-slate-300">
                       <span className="truncate pr-2">• {p.name}{p.quantity > 1 ? ` x${p.quantity}` : ''}</span>
-                      <span className="font-mono font-bold text-slate-200 shrink-0">฿{(p.price * p.quantity).toLocaleString()}</span>
+                      <span className="font-mono tabular-nums font-bold text-slate-200 shrink-0">฿{(p.price * p.quantity).toLocaleString()}</span>
                     </div>
                   ))}
                   {preview.parts.length > 4 && (
@@ -294,7 +322,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
                   {preview.labors.slice(0, 4).map((l, i) => (
                     <div key={i} className="flex justify-between text-[11px] text-slate-300">
                       <span className="truncate pr-2">• {l.name}</span>
-                      <span className="font-mono font-bold text-slate-200 shrink-0">฿{(l.price * l.quantity).toLocaleString()}</span>
+                      <span className="font-mono tabular-nums font-bold text-slate-200 shrink-0">฿{(l.price * l.quantity).toLocaleString()}</span>
                     </div>
                   ))}
                   {preview.labors.length > 4 && (
@@ -305,11 +333,11 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
               <div className="pt-1.5 mt-1 border-t border-[var(--color-border)]/60 space-y-0.5 text-[11px]">
                 <div className="flex justify-between text-slate-400">
                   <span>รวมค่าอะไหล่</span>
-                  <span className="font-mono font-bold text-sky-300">฿{preview.partsTotal.toLocaleString()}</span>
+                  <span className="font-mono tabular-nums font-bold text-sky-300">฿{preview.partsTotal.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>รวมค่าแรง</span>
-                  <span className="font-mono font-bold text-amber-300">฿{preview.laborTotal.toLocaleString()}</span>
+                  <span className="font-mono tabular-nums font-bold text-amber-300">฿{preview.laborTotal.toLocaleString()}</span>
                 </div>
               </div>
             </div>
@@ -318,13 +346,13 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
               {data.laborFee !== undefined && (
                 <div className="text-[11px] text-slate-300 flex justify-between">
                   <span>ค่าบริการ/ค่าแรง:</span>
-                  <span className="font-mono font-bold text-slate-200">฿{Number(data.laborFee).toLocaleString()}</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-200">฿{Number(data.laborFee).toLocaleString()}</span>
                 </div>
               )}
               {data.partsTotal !== undefined && (
                 <div className="text-[11px] text-slate-300 flex justify-between">
                   <span>ค่าอะไหล่:</span>
-                  <span className="font-mono font-bold text-slate-200">฿{Number(data.partsTotal).toLocaleString()}</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-200">฿{Number(data.partsTotal).toLocaleString()}</span>
                 </div>
               )}
             </>
@@ -343,7 +371,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
           <div>
             <span className="text-[10px] text-slate-400 block">อะไหล่ที่จัดการ:</span>
             <span className="font-bold text-sky-300">{data.partName}</span>
-            <span className="ml-2 font-mono text-[11px] px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-200">
+            <span className="ml-2 font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-200">
               {data.operation === 'deduct' ? `-${data.quantity}` : `+${data.quantity}`} ชิ้น
             </span>
           </div>
@@ -377,9 +405,12 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
         </div>
       )}
 
-      {/* Confirmation Buttons - Only show when pending */}
+      {/* Confirmation Buttons - Always manual confirmation */}
       {isPending && (
         <div className="mt-3 pt-3 border-t border-[var(--color-border)]/60 space-y-2">
+          <div className="text-[11px] text-amber-300/90">
+            ต้องกดยืนยันด้วยมือก่อนระบบจะแก้ไขข้อมูลหรือเปิดหน้าต่างนี้
+          </div>
           {canInvoice && (
             <button
               onClick={handleConfirmAndInvoice}
@@ -389,7 +420,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
               <Receipt className="w-4 h-4" />
               ยืนยันและออกบิล
               {preview && preview.grandTotal > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-white/20 font-mono text-[11px]">
+                <span className="px-2 py-0.5 rounded-full bg-white/20 font-mono tabular-nums text-[11px]">
                   ฿{preview.grandTotal.toLocaleString()}
                 </span>
               )}
@@ -401,7 +432,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
               className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm transition cursor-pointer shadow-lg shadow-emerald-900/30 active:scale-95"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {canInvoice ? 'ยืนยันอย่างเดียว' : isOpenToolAction ? 'เปิดเครื่องมือนี้ (Sandbox)' : 'ยืนยันดำเนินการ'}
+              {canInvoice ? 'ยืนยันอย่างเดียว' : isOpenToolAction ? 'ยืนยันเปิดเครื่องมือนี้' : 'ยืนยันดำเนินการ'}
             </button>
             <button
               onClick={handleCancel}
@@ -411,6 +442,20 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
               ยกเลิก
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Undo Trigger for recent executed mutation */}
+      {!isPending && decision === 'confirmed' && canUndo && onUndo && (
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--color-border)]/60 flex justify-end">
+          <button
+            type="button"
+            onClick={() => onUndo(action.id)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-300 text-xs font-semibold transition cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span>ย้อนกลับรายการล่าสุด (Undo)</span>
+          </button>
         </div>
       )}
     </div>

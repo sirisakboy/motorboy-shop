@@ -47,6 +47,52 @@ function cleanAiText(text: unknown): string {
 }
 
 /**
+ * กรองคุณภาพคำตอบของ Public AI (Pollinations / DuckDuckGo):
+ * ป้องกันข้อความเพี้ยน ภาษาต่างดาวปน ไฟล์ HTML error หรือหลอนตอบผิดบริบทร้านอะไหล่มอเตอร์ไซค์
+ */
+export function validateThaiPublicAiResponse(text: string, userMessage: string): { valid: boolean; reason?: string } {
+  const cleaned = cleanAiText(text);
+  if (!cleaned || cleaned.length < 10) {
+    return { valid: false, reason: 'too_short' };
+  }
+
+  // Reject HTML / proxy / rate-limit error pages
+  if (/<(!doctype|html|head|body|script)\b/i.test(cleaned) || /cloudflare|502 bad gateway|429 too many requests|access denied|attention required/i.test(cleaned)) {
+    return { valid: false, reason: 'error_page' };
+  }
+
+  // Reject replacement chars / binary noise
+  if (cleaned.includes('\uFFFD') || /[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(cleaned)) {
+    return { valid: false, reason: 'garbled_encoding' };
+  }
+
+  // Check Thai coherence when prompt is Thai
+  const userHasThai = /[\u0E00-\u0E7F]/.test(userMessage);
+  if (userHasThai) {
+    const thaiCount = (cleaned.match(/[\u0E00-\u0E7F]/g) || []).length;
+    const cjkOrForeignCount = (cleaned.match(/[\u4E00-\u9FFF\u3040-\u30FF\u0400-\u04FF\u0600-\u06FF]/g) || []).length;
+    if (cjkOrForeignCount > 12 && cjkOrForeignCount > thaiCount * 0.4) {
+      return { valid: false, reason: 'mixed_foreign_script' };
+    }
+    if (thaiCount < 6 && cleaned.length > 40) {
+      return { valid: false, reason: 'missing_thai_response' };
+    }
+  }
+
+  // Check repetitive spam loops (same 8+ char substring repeated >= 5 times)
+  if (/(.{8,})\1{4,}/.test(cleaned)) {
+    return { valid: false, reason: 'repetitive_loop' };
+  }
+
+  // Reject blatant non-motorcycle retail hallucinations when asking about shop stock/inventory
+  if (/(สต็อก|คลัง|เปิดใหม่|อะไหล่|หมวดไหน)/.test(userMessage) && /(เสื้อผ้าแฟชั่น|เครื่องสำอาง|อาหารเสริม|ขนมขบเคี้ยว|ครีมบำรุง)/.test(cleaned)) {
+    return { valid: false, reason: 'off_domain_hallucination' };
+  }
+
+  return { valid: true };
+}
+
+/**
  * คีย์ Pollinations แบบสมัครฟรี (sk_ ฝั่ง server) — มีแล้วโควต้าสูงกว่า ไม่มีก็ใช้แบบนิรนามได้
  * อ่านจาก env ฝั่ง server เท่านั้น (ไฟล์นี้ถูก import โดย server.ts เท่านั้น)
  */
@@ -300,22 +346,30 @@ export async function tryPublicAiCascade(
   try {
     console.log('[PublicAI] Trying Pollinations (no key)...');
     const text = await fetchPollinationsChat(messages, timeoutMs);
-    console.log('[PublicAI] Pollinations success');
+    const check = validateThaiPublicAiResponse(text, userMessage);
+    if (!check.valid) {
+      throw new Error(`Pollinations failed quality filter: ${check.reason}`);
+    }
+    console.log('[PublicAI] Pollinations success (quality passed)');
     emitInChunks(text, onChunk);
     return { provider: 'pollinations', text };
   } catch (err) {
-    console.warn('[PublicAI] Pollinations failed:', (err as Error)?.message || err);
+    console.warn('[PublicAI] Pollinations rejected/failed:', (err as Error)?.message || err);
   }
 
   // 2) DuckDuckGo AI Chat
   try {
     console.log('[PublicAI] Trying DuckDuckGo Chat (no key)...');
     const text = await fetchDuckChat(messages, Math.min(timeoutMs, 30_000));
-    console.log('[PublicAI] DuckChat success');
+    const check = validateThaiPublicAiResponse(text, userMessage);
+    if (!check.valid) {
+      throw new Error(`DuckChat failed quality filter: ${check.reason}`);
+    }
+    console.log('[PublicAI] DuckChat success (quality passed)');
     emitInChunks(text, onChunk);
     return { provider: 'duckchat', text };
   } catch (err) {
-    console.warn('[PublicAI] DuckChat failed:', (err as Error)?.message || err);
+    console.warn('[PublicAI] DuckChat rejected/failed:', (err as Error)?.message || err);
   }
 
   // 3) DuckDuckGo ค้นหาความรู้

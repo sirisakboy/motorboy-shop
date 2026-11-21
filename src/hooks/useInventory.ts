@@ -63,6 +63,7 @@ export function useInventory() {
 
   return {
     items,
+    setItems,
     updateStock,
     updateItem,
     addItem,

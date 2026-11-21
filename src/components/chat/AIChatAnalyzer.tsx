@@ -5,14 +5,26 @@ import {
   ShoppingBag,
   Brain,
   Plus,
-  FileText
+  FileText,
+  Trash2,
+  ExternalLink
 } from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
 import { GarageActionCard } from './GarageActionCard';
 import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
+import type { MemoryCategory } from '../../services/aiMemoryService';
 const motorboyLogo = RCMB_MASCOT_AVATAR;
+
+const MEMORY_CATEGORY_LABELS: Record<string, string> = {
+  shop_rule: 'กฎ & นโยบายร้าน',
+  repair_style: 'สไตล์งานช่างบอย',
+  learned_solution: 'วิธีซ่อมแก้จบ',
+  customer_bike: 'สเปกรถลูกค้า',
+  part_pricing: 'ราคา & ค่าแรงร้าน',
+  technician_tip: 'ทริคช่างหน้างาน',
+};
 
 interface AIChatAnalyzerProps {
   messages: ChatMessage[];
@@ -23,6 +35,8 @@ interface AIChatAnalyzerProps {
   addedPartNames?: string[];
   onConfirmAction?: (action: any) => void;
   onCancelAction?: (actionId: string) => void;
+  onUndoAction?: (actionId: string) => void;
+  undoableActionId?: string | null;
   onConfirmAndInvoice?: (action: any) => void;
   onOpenInvoice?: (data?: any) => void;
   onOpenInventory?: () => void;
@@ -30,6 +44,9 @@ interface AIChatAnalyzerProps {
   onOpenHistory?: () => void;
   onOpenCalendar?: () => void;
   onUpdateJobStatus?: (status: 'pending' | 'repairing' | 'waiting_for_parts' | 'completed') => void;
+  onUpdateMemoryCategory?: (memoryId: string, category: MemoryCategory) => void;
+  onDeleteMemory?: (memoryId: string) => void;
+  onOpenAIMemory?: () => void;
 }
 
 export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
@@ -41,6 +58,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   addedPartNames = [],
   onConfirmAction,
   onCancelAction,
+  onUndoAction,
+  undoableActionId = null,
   onConfirmAndInvoice,
   onOpenInvoice,
   onOpenInventory,
@@ -48,6 +67,9 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   onOpenHistory,
   onOpenCalendar,
   onUpdateJobStatus,
+  onUpdateMemoryCategory,
+  onDeleteMemory,
+  onOpenAIMemory,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -206,8 +228,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           }`}
         >
           {msg.role === 'assistant' && (
-            <div className="bubble-header flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[var(--border)] font-geist-mono text-[0.7rem] text-amber-400">
-              <div className="flex items-center gap-2">
+            <div className="bubble-header flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[var(--border)] font-mono text-[11px] text-amber-400">
+              <div className="flex items-center gap-2 min-w-0">
                 <div className="w-6 h-6 rounded-full overflow-hidden border border-amber-400/50 shrink-0 shadow-sm">
                   <img
                     src={RCMB_MASCOT_AVATAR}
@@ -216,15 +238,16 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                     referrerPolicy="no-referrer"
                   />
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold tracking-wider text-amber-300">RACING_MOTORBOY_AI</span>
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 font-mono font-bold">RCMB</span>
-                </div>
-                <span className="opacity-40">•</span>
-                <span className="opacity-60 text-slate-400">{msg.timestamp || ''}</span>
+                <span className="font-semibold text-amber-300 truncate">Racing MotorBoy (RCMB)</span>
+                {msg.timestamp && (
+                  <>
+                    <span className="opacity-40" aria-hidden="true">·</span>
+                    <span className="opacity-60 text-slate-400 tabular-nums">{msg.timestamp}</span>
+                  </>
+                )}
               </div>
               {msg.provider && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.04] text-slate-400 border border-[var(--border)]">
+                <span className="text-[11px] font-mono text-slate-400 shrink-0">
                   {msg.provider === 'public' ? 'Public AI' : 'Gemini'}
                 </span>
               )}
@@ -234,8 +257,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {/* Diagnostic Image preview */}
           {msg.image && (
             <div className="mb-3 space-y-1">
-              <div className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-400 bg-amber-950/40 border border-amber-800/40 px-2 py-0.5 rounded-md">
-                <span>📸 รูปภาพวิเคราะห์อาการเสียหาย</span>
+              <div className="text-[11px] font-medium text-amber-300">
+                ภาพถ่ายวิเคราะห์อาการเสียหาย
               </div>
               <img
                 src={msg.image}
@@ -245,27 +268,112 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
             </div>
           )}
 
+          {/* Extracted Video Frames preview */}
+          {msg.videoFrames && msg.videoFrames.length > 0 && (
+            <div className="mb-3 space-y-1.5">
+              <div className="text-[11px] font-medium text-sky-300">
+                เฟรมจากวิดีโอ {msg.videoName ? `· ${msg.videoName}` : ''} ({msg.videoFrames.length} เฟรม)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-w-[360px]">
+                {msg.videoFrames.map((frame, fIdx) => (
+                  <img
+                    key={fIdx}
+                    src={frame}
+                    alt={`เฟรมวิดีโอ ${fIdx + 1}`}
+                    className="w-full h-16 rounded-lg border border-sky-500/30 object-cover"
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Attached Audio Player */}
+          {msg.audio && (
+            <div className="mb-3 space-y-1">
+              <div className="text-[11px] font-medium text-rose-300">ไฟล์เสียงวิเคราะห์อาการเครื่อง</div>
+              <audio controls src={msg.audio} className="h-8 max-w-full sm:w-72" />
+            </div>
+          )}
+
           {/* Main message text */}
           <div className="whitespace-pre-wrap break-words space-y-1.5 text-[var(--color-text-primary)]/90 leading-relaxed font-sans select-text">
             {renderContent(msg.content)}
           </div>
 
-          {/* AI Learned Memory Card */}
+          {/* AI Memory Mapping Card */}
           {msg.learnedMemory && (
-            <div className="mt-3 p-3 rounded-xl bg-purple-950/40 border border-purple-500/40 text-purple-200 text-xs flex items-start gap-2.5 animate-in fade-in slide-in-from-top-1 shadow-sm">
-              <div className="w-6 h-6 rounded-lg bg-purple-500/20 border border-purple-500/40 flex items-center justify-center shrink-0 text-purple-400">
-                <Brain className="w-3.5 h-3.5 animate-pulse" />
+            <div className="mt-3 p-3 rounded-xl bg-purple-950/35 border border-purple-500/35 text-purple-200 text-xs flex items-start gap-2.5 animate-in fade-in slide-in-from-top-1">
+              <div className="w-7 h-7 rounded-lg bg-purple-500/20 border border-purple-500/40 flex items-center justify-center shrink-0 text-purple-300 mt-0.5">
+                <Brain className="w-4 h-4" />
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-bold text-purple-300 flex items-center gap-1.5 flex-wrap">
-                  <span>🧠 AI บันทึกลงความจำ Google Drive ของร้านแล้ว!</span>
-                  <span className="px-1.5 py-px rounded bg-purple-500/30 text-[10px] text-purple-200 font-mono">
-                    {msg.learnedMemory.title}
-                  </span>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-bold text-purple-300">
+                      {msg.learnedMemory.isUpdated ? 'อัปเดตฐานความรู้แล้ว:' : 'จัดเก็บลง Local Memory แล้ว:'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-purple-500/20 border border-purple-400/30 text-[10px] font-bold text-purple-200">
+                      {MEMORY_CATEGORY_LABELS[msg.learnedMemory.category || 'learned_solution'] || 'ความรู้ร้าน'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {onUpdateMemoryCategory && (
+                      <select
+                        value={msg.learnedMemory.category || 'learned_solution'}
+                        onChange={(e) => onUpdateMemoryCategory(msg.learnedMemory!.id, e.target.value as MemoryCategory)}
+                        aria-label="เปลี่ยนหมวดหมู่ความจำ"
+                        className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-purple-500/30 text-[10px] text-purple-200 focus:outline-none cursor-pointer"
+                      >
+                        {Object.entries(MEMORY_CATEGORY_LABELS).map(([k, lbl]) => (
+                          <option key={k} value={k}>
+                            {lbl}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {onOpenAIMemory && (
+                      <button
+                        type="button"
+                        onClick={onOpenAIMemory}
+                        className="p-1 rounded text-purple-300 hover:text-white hover:bg-purple-500/20 transition cursor-pointer"
+                        title="เปิดดูคลัง AI Memory Mapping"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {onDeleteMemory && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMemory(msg.learnedMemory!.id)}
+                        className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                        title="ลบความจำนี้ออก"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <p className="text-[11px] text-purple-200/80 mt-1 leading-relaxed">
+                <div className="font-bold text-white text-xs">{msg.learnedMemory.title}</div>
+                <p className="text-[11px] text-purple-100/85 leading-relaxed">
                   {msg.learnedMemory.content}
                 </p>
+                {(msg.learnedMemory.bikeModel || (msg.learnedMemory.tags && msg.learnedMemory.tags.length > 0)) && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                    {msg.learnedMemory.bikeModel && (
+                      <span className="px-1.5 py-px rounded bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300">
+                        {msg.learnedMemory.bikeModel}
+                      </span>
+                    )}
+                    {msg.learnedMemory.tags?.slice(0, 4).map((tag, tIdx) => (
+                      <span
+                        key={tIdx}
+                        className="px-1.5 py-px rounded bg-slate-900/70 border border-slate-700 text-[10px] text-slate-300"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -276,6 +384,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
               action={msg.action}
               onConfirm={onConfirmAction}
               onCancel={onCancelAction}
+              onUndo={onUndoAction}
+              canUndo={Boolean(undoableActionId && msg.action.id === undoableActionId)}
               onConfirmAndInvoice={onConfirmAndInvoice}
               onOpenInvoice={onOpenInvoice}
               onOpenInventory={onOpenInventory}

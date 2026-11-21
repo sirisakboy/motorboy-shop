@@ -41,6 +41,7 @@ export function useCustomers() {
   }, [setCustomers]);
 
   const addCustomer = (customerData: Omit<Customer, 'id' | 'totalSpent' | 'repairCount' | 'lastVisit'> & { initialSpent?: number }) => {
+    const now = new Date().toISOString();
     const newCust: Customer = {
       id: `cust-${Date.now()}`,
       name: customerData.name.trim(),
@@ -49,16 +50,18 @@ export function useCustomers() {
       bikeModel: customerData.bikeModel.trim(),
       totalSpent: customerData.initialSpent || 0,
       repairCount: customerData.initialSpent ? 1 : 0,
-      lastVisit: new Date().toISOString().split('T')[0],
+      lastVisit: now.split('T')[0],
       notes: customerData.notes?.trim() || '',
+      updatedAt: now,
     };
     setCustomers((prev) => [newCust, ...prev]);
     return newCust;
   };
 
   const updateCustomer = (id: string, updates: Partial<Customer>) => {
+    const now = new Date().toISOString();
     setCustomers((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, ...updates } : c))
+      prev.map((c) => (c.id === id ? { ...c, ...updates, updatedAt: now } : c))
     );
   };
 
@@ -80,7 +83,8 @@ export function useCustomers() {
     const trimmedName = name.trim();
     if (!trimmedName) return;
 
-    const today = new Date().toISOString().split('T')[0];
+    const now = new Date().toISOString();
+    const today = now.split('T')[0];
 
     setCustomers((prev) => {
       // Find matching customer by exact name or license plate
@@ -104,6 +108,7 @@ export function useCustomers() {
           lastVisit: today,
           // กันโน้ตยาวไม่จบ (ออกบิลทีต่อท้ายที) — เก็บ 500 ตัวอักษรท้ายสุด
           notes: (notes ? (existing.notes ? `${existing.notes}; ${notes}` : notes) : existing.notes)?.slice(-500),
+          updatedAt: now,
         };
         const next = [...prev];
         next[index] = updated;
@@ -120,6 +125,7 @@ export function useCustomers() {
           repairCount: 1,
           lastVisit: today,
           notes: notes?.trim() || '',
+          updatedAt: now,
         };
         return [newCust, ...prev];
       }

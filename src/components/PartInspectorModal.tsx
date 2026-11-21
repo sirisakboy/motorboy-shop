@@ -1,33 +1,67 @@
 import React, { useState, useRef } from 'react';
-import { X, Camera, Upload, Sparkles } from 'lucide-react';
+import { X, Camera, Upload, Sparkles, Video, Loader2 } from 'lucide-react';
+import {
+  compressImageFile,
+  extractVideoKeyFrames,
+  type ExtractedVideoResult,
+} from '../lib/mediaExtractor';
 
 interface PartInspectorModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSendToChat: (prompt: string, image?: string | null) => void;
+  onSendVideoToChat?: (prompt: string, video: ExtractedVideoResult) => void;
 }
 
 export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
   isOpen,
   onClose,
   onSendToChat,
+  onSendVideoToChat,
 }) => {
   const [image, setImage] = useState<string | null>(null);
+  const [videoResult, setVideoResult] = useState<ExtractedVideoResult | null>(null);
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const [inspectFocus, setInspectFocus] = useState<string>('wear');
   const [customNote, setCustomNote] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    setMediaError(null);
+    setIsExtracting(true);
+    try {
+      const compressed = await compressImageFile(file);
+      setVideoResult(null);
+      setImage(compressed);
+    } catch (err: any) {
+      setMediaError(err?.message || 'ไม่สามารถอ่านไฟล์รูปภาพได้');
+    } finally {
+      setIsExtracting(false);
+    }
+  };
+
+  const handleVideoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setMediaError(null);
+    setIsExtracting(true);
+    try {
+      const extracted = await extractVideoKeyFrames(file, 4);
+      setImage(null);
+      setVideoResult(extracted);
+    } catch (err: any) {
+      setMediaError(err?.message || 'ไม่สามารถดึงภาพจากวิดีโอได้');
+    } finally {
+      setIsExtracting(false);
     }
   };
 
@@ -39,19 +73,28 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
   ];
 
   const handleAnalyze = () => {
-    if (!image) return;
+    if (!image && !videoResult) return;
     const focusLabel = focusOptions.find(f => f.id === inspectFocus)?.label || 'ตรวจความสึกหรอทั่วไป';
     const noteText = customNote.trim() ? `\n- ข้อมูลเพิ่มเติมจากหน้างาน: "${customNote.trim()}"` : '';
+    const mediaTypeLabel = videoResult
+      ? `วิดีโออาการชิ้นส่วน (${videoResult.fileName} ความยาว ~${videoResult.durationSec} วินาที, ดึงภาพสำคัญ ${videoResult.frames.length} เฟรม)`
+      : 'ภาพถ่ายชิ้นส่วนอะไหล่';
 
-    const promptText = `ช่วยวิเคราะห์ภาพอะไหล่ชิ้นส่วนนี้ด้วยระบบ AI Vision ช่างมอเตอร์ไซค์ (เน้นหัวข้อ: ${focusLabel}):${noteText}
+    const promptText = `ช่วยวิเคราะห์${mediaTypeLabel}นี้ด้วยระบบ AI Vision ช่างมอเตอร์ไซค์ (เน้นหัวข้อ: ${focusLabel}):${noteText}
 1) ชื่อชิ้นส่วนและตำแหน่งติดตั้งในระบบ
-2) สภาพความสึกหรอและจุดผิดปกติที่ตรวจพบในภาพ (เช่น คราบไหม้, รอยแตกร้าว, การกินข้าง, หรือคราบเขม่า)
+2) สภาพความสึกหรอและจุดผิดปกติที่ตรวจพบ (เช่น คราบไหม้, รอยแตกร้าว, การกินข้าง, การสั่นคลอน หรือคราบเขม่า)
 3) สาเหตุหลักที่ทำให้เกิดความเสียหายในลักษณะนี้ (Root Cause จากการใช้งานจริง)
 4) การตัดสินใจ: ควรฟื้นฟู/ล้างทำความสะอาด หรือจำเป็นต้องเปลี่ยนใหม่ทันที
 5) สเปกสำคัญและทริคการประกอบติดตั้ง (แรงขันปอนด์ N.m, จาระบี/น้ำยาที่ต้องใช้)
-6) หากแนะนำให้เปลี่ยนอะไหล่หรือเปิดผังดูชิ้นส่วนเกี่ยวเนื่อง กรุณาแนบกล่อง action \`\`\`garage_action (เช่น open_tool: 'parts_diagram' หรือ 'inventory' หรือ update_stock) ให้ด้วยครับ`;
+6) ประเมินราคาค่าอะไหล่และค่าแรงเบื้องต้นเป็นช่วง (฿ต่ำสุด–฿สูงสุด) พร้อมหมายเหตุ "เป็นการประเมินเบื้องต้น ต้องตรวจเช็คหน้างานจริงก่อนตกลงราคา" และแนบกล่อง action \`\`\`garage_action (เช่น open_tool: 'parts_diagram', 'inventory' หรือ create_invoice) ให้ช่างกดเปิดต่อได้ทันทีครับ`;
 
-    onSendToChat(promptText, image);
+    if (videoResult && onSendVideoToChat) {
+      onSendVideoToChat(promptText, videoResult);
+    } else if (videoResult) {
+      onSendToChat(promptText, videoResult.thumbnail);
+    } else {
+      onSendToChat(promptText, image);
+    }
     onClose();
   };
 
@@ -66,7 +109,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-base text-white">วิเคราะห์ชิ้นส่วนอะไหล่ด้วย AI Vision</h3>
-              <p className="text-xs text-slate-400">อัปโหลดหรือถ่ายภาพอะไหล่เพื่อตรวจเช็คความสึกหรอ</p>
+              <p className="text-xs text-slate-400">ถ่ายรูป อัปโหลดภาพ หรือคลิปวิดีโอเพื่อตรวจสภาพและประเมินราคาเบื้องต้น</p>
             </div>
           </div>
           <button
@@ -94,45 +137,104 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
             onChange={handleFileChange}
             className="hidden"
           />
+          <input
+            type="file"
+            accept="video/*"
+            ref={videoInputRef}
+            onChange={handleVideoChange}
+            className="hidden"
+          />
 
-          {image ? (
+          {mediaError && (
+            <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2">
+              <span>{mediaError}</span>
+              <button onClick={() => setMediaError(null)} className="text-rose-300 hover:text-white">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {isExtracting ? (
+            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-8 flex flex-col items-center justify-center gap-2 text-xs text-amber-300">
+              <Loader2 className="w-6 h-6 animate-spin" />
+              <span>กำลังเตรียมภาพและเฟรมวิดีโอสำหรับวิเคราะห์...</span>
+            </div>
+          ) : image ? (
             <div className="relative rounded-xl overflow-hidden border border-slate-700 bg-black max-h-64 flex items-center justify-center">
               <img src={image} alt="อะไหล่ที่ต้องการตรวจ" className="max-h-64 object-contain" />
               <button
                 onClick={() => setImage(null)}
-                className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-900/80 text-white hover:bg-rose-600 transition"
+                className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-900/80 text-white hover:bg-rose-600 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+          ) : videoResult ? (
+            <div className="relative rounded-xl overflow-hidden border border-amber-500/40 bg-slate-950 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-300 min-w-0">
+                  <Video className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{videoResult.fileName}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    {videoResult.durationSec}s · {videoResult.frames.length} เฟรม
+                  </span>
+                  <button
+                    onClick={() => setVideoResult(null)}
+                    className="p-1 rounded-full bg-slate-800 text-slate-300 hover:bg-rose-600 hover:text-white transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {videoResult.frames.map((frame, i) => (
+                  <img
+                    key={i}
+                    src={frame}
+                    alt={`เฟรมที่ ${i + 1}`}
+                    className="w-full h-16 object-cover rounded-lg border border-slate-800"
+                  />
+                ))}
+              </div>
+            </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-5 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
+                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
               >
-                <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
-                  <Camera className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
+                  <Camera className="w-4 h-4" />
                 </div>
-                <div className="font-bold text-xs text-slate-200">
-                  ถ่ายรูปทันที (กล้องมือถือ)
-                </div>
-                <span className="text-[10px] text-slate-500">จ่อถ่ายระยะใกล้</span>
+                <div className="font-bold text-xs text-slate-200">ถ่ายรูปทันที</div>
+                <span className="text-[10px] text-slate-500">กล้องมือถือ</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-5 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
+                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
               >
-                <div className="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center">
-                  <Upload className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center">
+                  <Upload className="w-4 h-4" />
                 </div>
-                <div className="font-bold text-xs text-slate-200">
-                  เลือกรูปจากเครื่อง/คลังภาพ
+                <div className="font-bold text-xs text-slate-200">เลือกรูปภาพ</div>
+                <span className="text-[10px] text-slate-500">หัวเทียน, สายพาน</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => videoInputRef.current?.click()}
+                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
+              >
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+                  <Video className="w-4 h-4" />
                 </div>
-                <span className="text-[10px] text-slate-500">หัวเทียน, ผ้าเบรก, สายพาน</span>
+                <div className="font-bold text-xs text-slate-200">อัปโหลดวิดีโอ</div>
+                <span className="text-[10px] text-slate-500">ดึง 4 เฟรม+เสียง</span>
               </button>
             </div>
           )}
@@ -171,18 +273,19 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
 
           <button
             onClick={handleAnalyze}
-            disabled={!image}
+            disabled={(!image && !videoResult) || isExtracting}
             className={`w-full py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition ${
-              image
+              (image || videoResult) && !isExtracting
                 ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md cursor-pointer'
                 : 'bg-slate-800 text-slate-500 cursor-not-allowed'
             }`}
           >
             <Sparkles className="w-4 h-4" />
-            <span>เริ่มการวิเคราะห์สภาพอะไหล่ด้วย AI</span>
+            <span>วิเคราะห์สภาพและประเมินราคาเบื้องต้นด้วย AI</span>
           </button>
         </div>
       </div>
     </div>
   );
 };
+

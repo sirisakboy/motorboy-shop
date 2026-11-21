@@ -44,6 +44,7 @@ export interface GarageAction {
   summary?: string;
   data: any;
   timestamp: string;
+  validated?: boolean;
 }
 
 export interface AIConfig {
@@ -62,6 +63,8 @@ export interface ChatMessage {
   content: string | React.ReactNode;
   image?: string;
   audio?: string;
+  videoName?: string;
+  videoFrames?: string[];
   timestamp: string;
   parts?: BigGoPart[];
   provider?: AIProvider;
@@ -72,6 +75,10 @@ export interface ChatMessage {
     content: string;
     category?: string;
     source?: string;
+    bikeModel?: string;
+    tags?: string[];
+    styleSignature?: string;
+    isUpdated?: boolean;
   };
 }
 

@@ -19,6 +19,12 @@ export class SpeechService {
   private currentDialect: DialectMode = 'auto';
   private dialectListeners: Set<DialectCallback> = new Set();
 
+  // Voice speed & concise mode
+  private speechRate: number = 1.15;
+  private conciseVoiceMode: boolean = false;
+  private rateListeners: Set<(rate: number) => void> = new Set();
+  private conciseListeners: Set<(concise: boolean) => void> = new Set();
+
   // Speech synthesis queue & state
   private isCurrentlySpeaking: boolean = false;
   private currentSpeakingMessageId: string | null = null;
@@ -42,6 +48,13 @@ export class SpeechService {
       if (savedDialect && ['auto', 'isan', 'central'].includes(savedDialect)) {
         this.currentDialect = savedDialect;
       }
+
+      // Load saved speech rate & concise mode
+      const savedRate = parseFloat(localStorage.getItem('motorboy:tts_rate') || '1.15');
+      if (Number.isFinite(savedRate) && savedRate >= 0.7 && savedRate <= 1.8) {
+        this.speechRate = savedRate;
+      }
+      this.conciseVoiceMode = localStorage.getItem('motorboy:tts_concise') === 'true';
 
       // Initialize Speech Recognition
       const SpeechRecognition =
@@ -138,6 +151,60 @@ export class SpeechService {
     callback(this.currentDialect);
     return () => {
       this.dialectListeners.delete(callback);
+    };
+  }
+
+  // --- SPEECH RATE & CONCISE MODE ---
+  public getSpeechRate(): number {
+    return this.speechRate;
+  }
+
+  public setSpeechRate(rate: number) {
+    const clamped = Math.min(1.8, Math.max(0.7, Number(rate) || 1.15));
+    this.speechRate = clamped;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('motorboy:tts_rate', String(clamped));
+    }
+    this.rateListeners.forEach((cb) => {
+      try {
+        cb(clamped);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  public subscribeSpeechRate(callback: (rate: number) => void): () => void {
+    this.rateListeners.add(callback);
+    callback(this.speechRate);
+    return () => {
+      this.rateListeners.delete(callback);
+    };
+  }
+
+  public getConciseVoiceMode(): boolean {
+    return this.conciseVoiceMode;
+  }
+
+  public setConciseVoiceMode(enabled: boolean) {
+    this.conciseVoiceMode = Boolean(enabled);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('motorboy:tts_concise', String(this.conciseVoiceMode));
+    }
+    this.conciseListeners.forEach((cb) => {
+      try {
+        cb(this.conciseVoiceMode);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  public subscribeConciseVoiceMode(callback: (concise: boolean) => void): () => void {
+    this.conciseListeners.add(callback);
+    callback(this.conciseVoiceMode);
+    return () => {
+      this.conciseListeners.delete(callback);
     };
   }
 
@@ -286,16 +353,16 @@ export class SpeechService {
       const boundary = match.index + match[0].length;
       const sentence = remaining.slice(0, boundary).trim();
 
-      if (sentence.length >= 8) {
+      if (sentence.length >= 6) {
         this.streamSpokenCharIndex += boundary;
         this.enqueueUtterance(sentence, messageId);
       }
-    } else if (remaining.length > 70) {
-      // Chunk exceeded 70 chars without punctuation - split at space or natural break
-      const spaceIdx = remaining.lastIndexOf(' ', 70);
-      const splitPoint = spaceIdx > 25 ? spaceIdx : 70;
+    } else if (remaining.length > 52) {
+      // Chunk exceeded 52 chars without punctuation - split earlier for crisp initial latency
+      const spaceIdx = remaining.lastIndexOf(' ', 52);
+      const splitPoint = spaceIdx > 20 ? spaceIdx : 52;
       const chunk = remaining.slice(0, splitPoint).trim();
-      if (chunk.length >= 8) {
+      if (chunk.length >= 6) {
         this.streamSpokenCharIndex += splitPoint;
         this.enqueueUtterance(chunk, messageId);
       }
@@ -369,9 +436,9 @@ export class SpeechService {
 
     const utterance = new SpeechSynthesisUtterance(nextText);
     utterance.lang = 'th-TH';
-    // Snappy, clear rate for garage mechanic communication
-    utterance.rate = 1.08;
-    utterance.pitch = 1.05;
+    // Configurable rate for garage mechanic communication
+    utterance.rate = this.speechRate;
+    utterance.pitch = 1.04;
 
     if (this.cachedThaiVoice) {
       utterance.voice = this.cachedThaiVoice;

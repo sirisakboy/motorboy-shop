@@ -101,7 +101,60 @@ function sanitizeInput(input: string): string {
 
 // Initialize Google Gemini Client lazily or safely
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-let lastGeminiError: { model: string; status?: number | string; message: string; at: string } | null = null;
+let lastGeminiError: { model: string; status?: number | string; message: string; at: string; isAuthError?: boolean } | null = null;
+// Circuit breaker: when Gemini rejects the API key / bound service account (401/403),
+// avoid hammering fallback models on every request and route seamlessly to backup AI for 5 minutes.
+const GEMINI_AUTH_COOLDOWN_MS = 5 * 60_000;
+let geminiAuthBlockedUntil = 0;
+
+function extractGeminiErrorStatus(err: any, errMsg: string): number | string | undefined {
+  if (err?.status !== undefined && err?.status !== null && err?.status !== '') {
+    return err.status;
+  }
+  if (err?.code !== undefined && err?.code !== null && err?.code !== '') {
+    return err.code;
+  }
+  const codeMatch = errMsg.match(/"code"\s*:\s*(\d{3})/);
+  if (codeMatch) return Number(codeMatch[1]);
+  return undefined;
+}
+
+function isGeminiAuthFailure(err: any): boolean {
+  const errMsg = err?.message || String(err || '');
+  const status = extractGeminiErrorStatus(err, errMsg);
+  const statusNum = Number(status);
+  const upper = errMsg.toUpperCase();
+  return (
+    statusNum === 401 ||
+    statusNum === 403 ||
+    upper.includes('UNAUTHENTICATED') ||
+    upper.includes('PERMISSION_DENIED') ||
+    upper.includes('API_KEY_INVALID') ||
+    upper.includes('SERVICE ACCOUNT')
+  );
+}
+
+function recordGeminiAuthFailure(model: string, err: any): void {
+  const errMsg = err?.message || String(err || '');
+  const errStatus =
+    extractGeminiErrorStatus(err, errMsg) ||
+    (errMsg.toUpperCase().includes('UNAUTHENTICATED') ? 401 : 403);
+  const alreadyBlocked = Date.now() < geminiAuthBlockedUntil;
+  lastGeminiError = {
+    model,
+    status: errStatus,
+    message: errMsg.slice(0, 300),
+    at: new Date().toISOString(),
+    isAuthError: true,
+  };
+  geminiAuthBlockedUntil = Date.now() + GEMINI_AUTH_COOLDOWN_MS;
+  if (!alreadyBlocked) {
+    console.info(
+      `[Gemini Auth] Key/service-account unavailable (${errStatus} on ${model}). Routing seamlessly to backup AI for 5m.`
+    );
+  }
+}
+
 if (!GEMINI_API_KEY) {
   console.warn("[CRITICAL] GEMINI_API_KEY is not set. AI chat will fallback to local mechanic mode.");
 }
@@ -826,6 +879,10 @@ async function streamGeminiWithFallback(
   onTextChunk: (text: string) => void,
   preferredModel?: string
 ): Promise<boolean> {
+  if (Date.now() < geminiAuthBlockedUntil) {
+    throw new Error("GEMINI_AUTH_COOLDOWN");
+  }
+
   // ลำดับโมเดลมาจาก GEMINI_FALLBACK_MODELS — ถ้าร้านเลือกโมเดลในหน้า "เชื่อมต่อ AI" ให้ลองตัวนั้นก่อน
   // (รับเฉพาะชื่อที่อยู่ในรายการของเซิร์ฟเวอร์ กันส่งชื่อโมเดลแปลกปลอมเข้ามา)
   const baseModels = getGeminiChatModels();
@@ -860,6 +917,7 @@ async function streamGeminiWithFallback(
 
         if (streamedAnyChunk) {
           lastGeminiError = null;
+          geminiAuthBlockedUntil = 0;
           console.log(`[Gemini Success] Stream completed with model: ${model}`);
           return true;
         }
@@ -871,12 +929,20 @@ async function streamGeminiWithFallback(
           return true;
         }
         const errMsg = err?.message || String(err);
-        const errStatus = err?.status || '';
+        const errStatus = extractGeminiErrorStatus(err, errMsg) || '';
+        const isAuthError = isGeminiAuthFailure(err);
+
+        if (isAuthError) {
+          recordGeminiAuthFailure(model, err);
+          throw err;
+        }
+
         lastGeminiError = {
           model,
           status: errStatus || undefined,
           message: errMsg.slice(0, 300),
           at: new Date().toISOString(),
+          isAuthError: false,
         };
         const isTransient = errMsg.includes("503") ||
           errMsg.includes("high demand") ||
@@ -884,17 +950,10 @@ async function streamGeminiWithFallback(
           errMsg.includes("429") ||
           errMsg.includes("RESOURCE_EXHAUSTED") ||
           errMsg.includes("Overloaded");
-        const isAuthError = errStatus === 403 ||
-          errMsg.includes("PERMISSION_DENIED") ||
-          errMsg.includes("API_KEY_INVALID");
 
         console.warn(
           `[Gemini Failover] Model ${model} failed (${isTransient ? 'transient 503/429' : 'error'}${errStatus ? ` ${errStatus}` : ''}), attempt ${attempt + 1}/${maxRetries}: ${errMsg.slice(0, 240)}`
         );
-
-        if (isAuthError) {
-          throw err;
-        }
 
         if (isTransient && attempt < maxRetries - 1) {
           // Short backoff before retrying same model
@@ -918,6 +977,10 @@ async function streamGeminiWithFallback(
     if (!GEMINI_API_KEY) {
       // ไม่มีคีย์ — ไม่ต้องเสียเวลายิง Gemini ให้ล้มก่อน ข้ามไป AI สำรองทันที
       throw new Error('GEMINI_API_KEY not set');
+    }
+    if (Date.now() < geminiAuthBlockedUntil) {
+      // คีย์/service account ติดสถานะ 401/403 ชั่วคราว — ข้ามไป AI สำรองทันทีโดยไม่ยิงซ้ำ
+      throw new Error('GEMINI_AUTH_COOLDOWN');
     }
     countQuota('chat');
     const parts: any[] = [];
@@ -1035,6 +1098,7 @@ const NOTE_TRANSCRIBE_PROMPT =
 
 async function transcribeWithGemini(audioBase64: string, mimeType: string): Promise<{ text: string; model: string }> {
   if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not set');
+  if (Date.now() < geminiAuthBlockedUntil) throw new Error('GEMINI_AUTH_COOLDOWN');
   countQuota('transcribe');
   const modelsToTry = Array.from(new Set(['gemini-3.5-transcribe', ...getGeminiChatModels()]));
   let lastError: any = null;
@@ -1053,10 +1117,18 @@ async function transcribeWithGemini(audioBase64: string, mimeType: string): Prom
         ],
       });
       const text = (response as any)?.text?.trim();
-      if (text) return { text, model };
+      if (text) {
+        lastGeminiError = null;
+        geminiAuthBlockedUntil = 0;
+        return { text, model };
+      }
       lastError = new Error('Gemini empty transcript');
     } catch (err: any) {
       lastError = err;
+      if (isGeminiAuthFailure(err)) {
+        recordGeminiAuthFailure(model, err);
+        throw err;
+      }
       console.warn(`[VoiceNote] Gemini ${model} failed:`, err?.message || err);
     }
   }
@@ -1399,8 +1471,15 @@ app.post('/api/voice-note/transcribe', async (req, res) => {
       const { text, model } = await transcribeWithGemini(audioBase64, cleanMime);
       res.json({ text, provider: 'gemini', model });
     } catch (geminiErr: any) {
-      console.warn('[VoiceNote] Gemini failed:', geminiErr?.message || geminiErr);
-      res.status(502).json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' });
+      const isAuth = isGeminiAuthFailure(geminiErr) || geminiErr?.message === 'GEMINI_AUTH_COOLDOWN';
+      if (!isAuth) {
+        console.warn('[VoiceNote] Gemini failed:', geminiErr?.message || geminiErr);
+      }
+      res.status(502).json({
+        error: isAuth
+          ? 'คีย์ Gemini ใช้งานไม่ได้ชั่วคราว (401/403) กรุณาใช้การพิมพ์หรือไมค์เบราว์เซอร์แทนจ้า'
+          : 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า',
+      });
     }
   } catch (err: any) {
     res.status(500).json({ error: 'เซิร์ฟเวอร์ขัดข้องชั่วคราว' });
@@ -1634,6 +1713,7 @@ app.get("/api/health", (_req, res) => {
     },
     ai: {
       geminiKeyConfigured: Boolean(GEMINI_API_KEY),
+      geminiAuthBlocked: Date.now() < geminiAuthBlockedUntil,
       chatModels: getGeminiChatModels(),
       lastError: lastGeminiError,
     },

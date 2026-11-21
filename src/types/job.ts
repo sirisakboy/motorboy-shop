@@ -64,6 +64,7 @@ export interface PendingSyncItem {
   symptoms?: string;
   amount?: number;
   createdAt: string;
+  updatedAt?: string;
   status: 'sync_pending' | 'synced' | 'failed';
   syncedAt?: string;
   error?: string;
