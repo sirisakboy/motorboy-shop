@@ -1,3 +1,4 @@
+import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResult } from '../services/invoiceMath';
 import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
@@ -61,11 +62,23 @@ export function useInventory() {
     setItems((prev) => [newItem, ...prev]);
   };
 
+  const deleteItem = (id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const adjustStockBatch = (requests: StockDeltaRequest[]): StockAdjustmentResult => {
+    const preview = applyStockAdjustments(items, requests);
+    setItems((prev) => applyStockAdjustments(prev, requests).nextItems);
+    return preview;
+  };
+
   return {
     items,
     setItems,
     updateStock,
     updateItem,
     addItem,
+    deleteItem,
+    adjustStockBatch,
   };
 }

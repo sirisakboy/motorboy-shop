@@ -23,7 +23,15 @@ interface NewCaseModalProps {
   onStartJobWithAI: (job: ActiveJob, promptText?: string) => void;
   onStartJobWithInvoice: (job: ActiveJob) => void;
   onAddPendingItem: (item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'>) => void;
-  onRecordCustomer: (name: string, amount: number, plate?: string, model?: string, phone?: string, notes?: string) => void;
+  onRecordCustomer: (
+    name: string,
+    amount: number,
+    plate?: string,
+    model?: string,
+    phone?: string,
+    notes?: string,
+    options?: { incrementCount?: boolean; customerId?: string },
+  ) => void;
   prefillCustomer?: Customer | null;
 }
 
@@ -183,7 +191,7 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
       requiredTools: suggestedTools,
     });
 
-    // 2. Ensure customer is in database or updated
+    // 2. Ensure customer profile exists/updated without double-counting repairCount (count increments when invoice is finalized)
     if (job.customerName && job.customerName !== 'ลูกค้าหน้าร้าน') {
       onRecordCustomer(
         job.customerName,
@@ -191,7 +199,8 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
         job.licensePlate,
         job.bikeModel,
         job.phone,
-        `รับรถตรวจเช็ค: ${job.symptoms}`
+        `รับรถตรวจเช็ค: ${job.symptoms}`,
+        { incrementCount: false, customerId: selectedCustomerId || undefined }
       );
     }
   };

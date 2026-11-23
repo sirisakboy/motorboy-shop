@@ -308,6 +308,24 @@ export class SyncManager {
   }
 
   /**
+   * Replace all offline jobs in Dexie when restoring from backup or snapshot
+   */
+  public async replacePendingItems(items: PendingSyncItem[]): Promise<boolean> {
+    try {
+      if (dexieDb && dexieDb.jobs) {
+        await dexieDb.jobs.clear();
+        if (items.length > 0) {
+          await dexieDb.jobs.bulkPut(items);
+        }
+      }
+      return true;
+    } catch (err) {
+      console.warn('Dexie replace pending items error', err);
+      return false;
+    }
+  }
+
+  /**
    * Process all pending items in sync queue
    */
   public async processSyncQueue(

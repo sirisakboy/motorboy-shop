@@ -18,8 +18,11 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
+  Pencil,
+  RotateCcw,
 } from 'lucide-react';
 import { PendingSyncItem } from '../types';
+import { PAYMENT_METHOD_LABELS } from '../services/invoiceMath';
 import { getSuggestedTools, summarizeBatchTools } from '../services/toolSuggestionEngine';
 
 export interface CustomerRepairSummary {
@@ -163,6 +166,8 @@ interface CustomerRepairHistoryModalProps {
   pendingItems: PendingSyncItem[];
   onUpdatePendingItem?: (id: string, updates: Partial<PendingSyncItem>) => void;
   onDeletePendingItem?: (id: string) => void;
+  onEditInvoice?: (item: PendingSyncItem) => void;
+  onVoidInvoice?: (item: PendingSyncItem) => void;
   onSendToChat: (prompt: string) => void;
   onSelectCaseToContinue?: (item: PendingSyncItem) => void;
   onSelectCaseToInvoice?: (item: PendingSyncItem) => void;
@@ -175,6 +180,8 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
   onClose,
   pendingItems,
   onDeletePendingItem,
+  onEditInvoice,
+  onVoidInvoice,
   onSendToChat,
   onSelectCaseToContinue,
   onSelectCaseToInvoice,
@@ -183,6 +190,8 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
   const [filterType, setFilterType] = useState<'all' | 'repair_note' | 'invoice' | 'pending' | 'synced'>('all');
   const [search, setSearch] = useState('');
   const [showBatchToolSummary, setShowBatchToolSummary] = useState(false);
+  const [confirmVoidId, setConfirmVoidId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [preparedTools, setPreparedTools] = useState<Record<string, boolean>>(() => {
     try {
       const saved = localStorage.getItem('motorboy:prepared_tools');
@@ -600,24 +609,52 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
               );
               const isToolsExpanded = expandedToolCards[item.id] !== false;
 
+              const isCancelled = item.paymentStatus === 'cancelled';
+              const isConfirmVoid = confirmVoidId === item.id;
+              const isConfirmDelete = confirmDeleteId === item.id;
+              const paymentLabel = item.paymentMethod ? PAYMENT_METHOD_LABELS[item.paymentMethod] : null;
+
               return (
                 <div
                   key={item.id}
-                  className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/40 transition space-y-2.5 shadow-xs"
+                  className={`p-4 rounded-xl border transition space-y-2.5 shadow-xs ${
+                    isCancelled
+                      ? 'bg-slate-950/40 border-rose-500/30 opacity-85'
+                      : 'bg-slate-950/70 border-slate-800 hover:border-indigo-500/40'
+                  }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span
                           className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
-                            item.type === 'invoice'
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            isCancelled
+                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                              : item.type === 'invoice'
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                           }`}
                         >
-                          {item.type === 'invoice' ? 'ใบเสร็จ/บิล' : 'เคสตรวจเช็ค'}
+                          {isCancelled ? 'บิลยกเลิกแล้ว' : item.type === 'invoice' ? 'ใบเสร็จ/บิล' : 'เคสตรวจเช็ค'}
                         </span>
-                        <h4 className="font-bold text-sm text-white">{item.title}</h4>
+                        {item.billNo && (
+                          <span className="text-[10px] font-mono text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
+                            #{item.billNo}
+                          </span>
+                        )}
+                        {paymentLabel && item.type === 'invoice' && !isCancelled && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                            {paymentLabel}
+                          </span>
+                        )}
+                        {item.type === 'invoice' && !isCancelled && (item.balanceDue ?? 0) > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 tabular-nums">
+                            ค้างชำระ ฿{item.balanceDue!.toLocaleString()}
+                          </span>
+                        )}
+                        <h4 className={`font-bold text-sm ${isCancelled ? 'text-slate-400 line-through' : 'text-white'}`}>
+                          {item.title}
+                        </h4>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400 mt-1.5">
@@ -641,12 +678,17 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
                       {item.amount !== undefined && item.amount > 0 && (
-                        <div className="text-right">
-                          <span className="text-xs font-extrabold text-emerald-400">
+                        <div className="text-right tabular-nums">
+                          <span className={`text-xs font-extrabold ${isCancelled ? 'text-slate-500 line-through' : 'text-emerald-400'}`}>
                             ฿{item.amount.toLocaleString()}
                           </span>
+                          {(item.discount ?? 0) > 0 && (
+                            <span className="block text-[10px] text-rose-300">
+                              ลด ฿{item.discount!.toLocaleString()}
+                            </span>
+                          )}
                         </div>
                       )}
 
@@ -661,13 +703,39 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                       )}
 
                       {onDeletePendingItem && (
-                        <button
-                          onClick={() => onDeletePendingItem(item.id)}
-                          className="p-1 text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                          title="ลบรายการนี้"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        isConfirmDelete ? (
+                          <div className="flex items-center gap-1 bg-rose-950/60 border border-rose-500/40 rounded-lg px-2 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeletePendingItem(item.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold cursor-pointer"
+                            >
+                              {item.type === 'invoice' && !isCancelled ? 'ลบ + คืนสต็อก' : 'ยืนยันลบ'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] cursor-pointer"
+                            >
+                              ยกเลิก
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmVoidId(null);
+                              setConfirmDeleteId(item.id);
+                            }}
+                            className="p-1 text-slate-500 hover:text-rose-400 transition cursor-pointer"
+                            title={item.type === 'invoice' && !isCancelled ? 'ลบบิลและคืนสต็อกอัตโนมัติ' : 'ลบรายการนี้'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
                       )}
                     </div>
                   </div>
@@ -785,7 +853,60 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                 <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-400 pt-1 gap-2">
                   <span>บันทึกเมื่อ: {new Date(item.createdAt).toLocaleString('th-TH')}</span>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {item.type === 'invoice' && !isCancelled && onEditInvoice && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onEditInvoice(item);
+                          onClose();
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 font-bold transition cursor-pointer"
+                        title="แก้ไขรายการ ส่วนลด มัดจำ หรือวิธีชำระเงินในบิลนี้ (ปรับสต็อกให้อัตโนมัติ)"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>แก้ไขบิล</span>
+                      </button>
+                    )}
+
+                    {item.type === 'invoice' && !isCancelled && onVoidInvoice && (
+                      isConfirmVoid ? (
+                        <div className="flex items-center gap-1 bg-rose-950/60 border border-rose-500/40 rounded-lg px-2 py-1">
+                          <span className="text-[10px] text-rose-200 font-bold">ยกเลิกบิลและคืนสต็อก?</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onVoidInvoice(item);
+                              setConfirmVoidId(null);
+                            }}
+                            className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold cursor-pointer"
+                          >
+                            ยืนยัน
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmVoidId(null)}
+                            className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] cursor-pointer"
+                          >
+                            ไม่
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            setConfirmVoidId(item.id);
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 font-bold transition cursor-pointer"
+                          title="ยกเลิกบิล คืนอะไหล่เข้าคลัง และหักยอดสะสมลูกค้าคืน"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>ยกเลิกบิล (คืนสต็อก)</span>
+                        </button>
+                      )
+                    )}
+
                     {onSelectCaseToContinue && (
                       <button
                         onClick={() => {

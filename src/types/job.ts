@@ -52,10 +52,33 @@ export interface ActiveJob {
   totalLaborCost?: number;
 }
 
+export type PaymentMethod = 'cash' | 'transfer' | 'credit' | 'card';
+export type PaymentStatus = 'paid' | 'partial' | 'unpaid' | 'cancelled';
+
+export interface InvoiceLineRecord {
+  id?: string;
+  name: string;
+  price: number;
+  quantity?: number;
+  cost?: number;
+  type?: 'part' | 'labor';
+  partId?: string;
+  partNo?: string;
+  note?: string;
+}
+
+export interface DeductedPartRecord {
+  id?: string;
+  partNo?: string;
+  name: string;
+  quantity: number;
+}
+
 export interface PendingSyncItem {
   id: string;
   type: 'repair_note' | 'invoice' | 'inventory_update' | 'customer';
   title: string;
+  customerId?: string;
   customerName?: string;
   phone?: string;
   licensePlate?: string;
@@ -63,6 +86,18 @@ export interface PendingSyncItem {
   details: string;
   symptoms?: string;
   amount?: number;
+  subtotal?: number;
+  discount?: number;
+  deposit?: number;
+  balanceDue?: number;
+  costTotal?: number;
+  netProfit?: number;
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentStatus;
+  billMode?: 'shop' | 'own-parts';
+  deductedParts?: DeductedPartRecord[];
+  cancelledAt?: string;
+  cancelReason?: string;
   createdAt: string;
   updatedAt?: string;
   status: 'sync_pending' | 'synced' | 'failed';
@@ -87,7 +122,7 @@ export interface PendingSyncItem {
   /** ชื่อผัง OEM ที่อ้างอิง */
   diagramTitle?: string;
   /** รายการสินค้า/ค่าแรงในบิล */
-  items?: Array<{ name: string; price: number; quantity?: number; type?: 'part' | 'labor' }>;
+  items?: InvoiceLineRecord[];
 }
 
 /** แคชราคาออนไลน์ (เทียบเท่า online_parts_cache) — เก็บ 3 ร้านถูกสุดจาก BigGo */

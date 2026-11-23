@@ -25,6 +25,7 @@ import {
 import { Customer, InventoryItem } from '../types';
 import { PendingSyncItem } from '../types/job';
 import { syncManager, SyncDiagnosticReport, SyncStrategy } from '../lib/syncManager';
+import { parseBackupPayload } from '../services/invoiceMath';
 import type { SyncSnapshotRecord, SyncConflictRecord, CentralKnowledgeRecord } from '../lib/db';
 import type { WeeklyOldDataAnalysis } from '../lib/centralKnowledgeService';
 import { MOTORBOY_LOGO } from '../assets/logo';
@@ -43,6 +44,8 @@ interface OfflineSyncModalProps {
   onUpdateItem?: (id: string, updates: Partial<PendingSyncItem>) => void;
   onClearSynced: () => void;
   onRestoreBackup?: (items: PendingSyncItem[]) => void;
+  onRestoreCustomers?: (customers: Customer[]) => void;
+  onRestoreInventory?: (items: InventoryItem[]) => void;
   onRunWeeklyHygiene?: () => Promise<void>;
   onSendToChat?: (prompt: string) => void;
 }
@@ -62,6 +65,8 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   onClearItem,
   onClearSynced,
   onRestoreBackup,
+  onRestoreCustomers,
+  onRestoreInventory,
   onRunWeeklyHygiene,
   onSendToChat,
 }) => {
@@ -124,9 +129,22 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
       setSyncStatusMsg('⚠️ ไม่พบข้อมูล Snapshot นี้');
       return;
     }
+    const restoredParts: string[] = [];
     if (Array.isArray(payload.pendingItems) && onRestoreBackup) {
       onRestoreBackup(payload.pendingItems);
-      setSyncStatusMsg(`⏪ ย้อนกลับคิวงานซ่อม ${payload.pendingItems.length} รายการจาก Snapshot สำเร็จ`);
+      await syncManager.replacePendingItems(payload.pendingItems);
+      restoredParts.push(`คิว/ประวัติ ${payload.pendingItems.length} รายการ`);
+    }
+    if (Array.isArray(payload.customers) && onRestoreCustomers) {
+      onRestoreCustomers(payload.customers);
+      restoredParts.push(`ลูกค้า ${payload.customers.length} คน`);
+    }
+    if (Array.isArray(payload.inventoryItems) && onRestoreInventory) {
+      onRestoreInventory(payload.inventoryItems);
+      restoredParts.push(`คลังอะไหล่ ${payload.inventoryItems.length} รายการ`);
+    }
+    if (restoredParts.length > 0) {
+      setSyncStatusMsg(`⏪ ย้อนกลับข้อมูลจาก Snapshot สำเร็จ: ${restoredParts.join(' · ')}`);
     } else {
       setSyncStatusMsg('ℹ️ Snapshot นี้สำรองข้อมูลหน้าอะไหล่/อาการ (ไม่มีรายการคิวงานให้ย้อน)');
     }
@@ -250,24 +268,51 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   };
 
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileReader = new FileReader();
-    if (!e.target.files || e.target.files.length === 0) return;
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
+    if (!file) return;
 
-    fileReader.readAsText(e.target.files[0], 'UTF-8');
-    fileReader.onload = (event) => {
+    const fileReader = new FileReader();
+    fileReader.onload = async (event) => {
       try {
-        const parsed = JSON.parse(event.target?.result as string);
-        if (parsed.pendingItems && Array.isArray(parsed.pendingItems)) {
-          onRestoreBackup?.(parsed.pendingItems);
-          setSyncStatusMsg(`📥 กู้คืนข้อมูลคิวซิงค์จำนวน ${parsed.pendingItems.length} รายการสำเร็จแล้ว`);
-          handleRunDiagnostics();
-        } else {
-          setSyncStatusMsg('⚠️ รูปแบบไฟล์สำรองข้อมูลไม่ถูกต้อง');
+        const parsedRaw = JSON.parse(event.target?.result as string);
+        const parsed = parseBackupPayload(parsedRaw);
+        if (!parsed.valid) {
+          setSyncStatusMsg('⚠️ รูปแบบไฟล์สำรองข้อมูลไม่ถูกต้อง (ไม่พบข้อมูลลูกค้า คลังอะไหล่ หรือประวัติงานซ่อม)');
+          return;
         }
-      } catch (err) {
+
+        // สร้าง Snapshot ก่อนทับข้อมูลเดิม กันพลาดย้อนกลับได้
+        await syncManager.createSnapshot(
+          'manual_checkpoint',
+          { pendingItems, customers, inventoryItems },
+          `สำรองอัตโนมัติก่อนกู้คืน Backup (${customers.length} ลูกค้า / ${inventoryItems.length} อะไหล่ / ${pendingItems.length} คิว)`
+        );
+
+        const summaryParts: string[] = [];
+        if (parsed.customers && onRestoreCustomers) {
+          onRestoreCustomers(parsed.customers);
+          summaryParts.push(`ลูกค้า ${parsed.counts.customers} ราย`);
+        }
+        if (parsed.inventory && onRestoreInventory) {
+          onRestoreInventory(parsed.inventory);
+          summaryParts.push(`คลังอะไหล่ ${parsed.counts.inventory} รายการ`);
+        }
+        if (parsed.pendingItems && onRestoreBackup) {
+          onRestoreBackup(parsed.pendingItems);
+          await syncManager.replacePendingItems(parsed.pendingItems);
+          summaryParts.push(`บิล/ประวัติงานซ่อม ${parsed.counts.pendingItems} รายการ`);
+        }
+
+        setSyncStatusMsg(`📥 กู้คืนข้อมูลสำเร็จแล้ว: ${summaryParts.join(' · ')}`);
+        await handleRunDiagnostics();
+      } catch {
         setSyncStatusMsg('⚠️ ไม่สามารถอ่านไฟล์ JSON ที่นำเข้าได้');
+      } finally {
+        inputEl.value = '';
       }
     };
+    fileReader.readAsText(file, 'UTF-8');
   };
 
   if (!isOpen) return null;
@@ -994,7 +1039,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                   <span>กู้คืนข้อมูลจากไฟล์สำรอง (Restore Backup)</span>
                 </div>
                 <p className="text-slate-400 text-xs leading-relaxed">
-                  เลือกไฟล์ JSON ที่เคยสำรองไว้เพื่อนำข้อมูลคิวงานซ่อมกลับเข้ามาสู่ระบบ
+                  เลือกไฟล์ JSON ที่เคยสำรองไว้เพื่อนำข้อมูลลูกค้า คลังอะไหล่ และคิวงานซ่อม/บิลกลับเข้ามาสู่ระบบ (สร้างจุดสำรองก่อนกู้คืนให้อัตโนมัติ)
                 </p>
                 <label className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold text-xs rounded-xl flex items-center justify-center gap-2 border border-sky-500/30 transition cursor-pointer">
                   <Upload className="w-4 h-4" />

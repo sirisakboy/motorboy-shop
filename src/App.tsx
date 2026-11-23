@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { ChatMessage, PendingSyncItem, InventoryItem, AIConfig, BigGoPart, ActiveJob, Customer, GarageAction } from './types';
+import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResult } from './services/invoiceMath';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useInventory } from './hooks/useInventory';
 import { useCustomers } from './hooks/useCustomers';
@@ -160,7 +161,10 @@ export default function App() {
     customers,
     setCustomers,
     addCustomer,
+    updateCustomer,
+    deleteCustomer,
     recordCustomerTransaction,
+    revertCustomerTransaction,
   } = useCustomers();
 
   // Active Job state (The currently active vehicle and customer being diagnosed)
@@ -195,6 +199,7 @@ export default function App() {
     billMode?: 'shop' | 'own-parts';
   } | null>(null);
   const [repairSummaryForInvoice, setRepairSummaryForInvoice] = useState<RepairSummary | null>(null);
+  const [editingInvoice, setEditingInvoice] = useState<PendingSyncItem | null>(null);
   const [historyFilterCustomer, setHistoryFilterCustomer] = useState<string | null>(null);
 
   // Connection status
@@ -244,6 +249,8 @@ export default function App() {
     updateStock: handleUpdateStock,
     updateItem,
     addItem: handleAddInventoryItem,
+    deleteItem: handleDeleteInventoryItem,
+    adjustStockBatch,
   } = useInventory();
 
   const lowStockCount = useMemo(() => {
@@ -300,6 +307,176 @@ export default function App() {
   const handleUpdatePendingItem = async (id: string, updates: Partial<PendingSyncItem>) => {
     await syncManager.updateOfflineItem(id, updates);
     setPendingItems(prev => prev.map(i => i.id === id ? { ...i, ...updates } : i));
+  };
+
+  const getInvoiceRestoreRequests = (invoice: PendingSyncItem): StockDeltaRequest[] => {
+    if (Array.isArray(invoice.deductedParts) && invoice.deductedParts.length > 0) {
+      return invoice.deductedParts
+        .filter((p) => p.quantity > 0)
+        .map((p) => ({ id: p.id, partNo: p.partNo, name: p.name, delta: p.quantity }));
+    }
+    if (invoice.billMode !== 'own-parts' && Array.isArray(invoice.items)) {
+      return invoice.items
+        .filter((i) => i.type !== 'labor' && (i.quantity || 1) > 0)
+        .map((i) => ({ id: i.partId, partNo: i.partNo, name: i.name, delta: i.quantity || 1 }));
+    }
+    return [];
+  };
+
+  const handleDeductInventoryStock = (
+    deductions: { id?: string; partNo?: string; name: string; quantity: number }[],
+  ): StockAdjustmentResult => {
+    const requests: StockDeltaRequest[] = deductions
+      .map((d) => ({
+        id: d.id,
+        partNo: d.partNo,
+        name: d.name,
+        delta: -Math.max(0, Math.floor(Number(d.quantity) || 0)),
+      }))
+      .filter((r) => r.delta < 0);
+    return adjustStockBatch(requests);
+  };
+
+  const handleVoidInvoice = async (invoice: PendingSyncItem) => {
+    if (invoice.type !== 'invoice' || invoice.paymentStatus === 'cancelled') return;
+
+    const restoreRequests = getInvoiceRestoreRequests(invoice);
+    let restoredQty = 0;
+    if (restoreRequests.length > 0) {
+      const res = adjustStockBatch(restoreRequests);
+      restoredQty = res.restored.reduce((sum, r) => sum + r.quantity, 0);
+    }
+
+    if (invoice.customerName && invoice.customerName !== 'ลูกค้าทั่วไป' && invoice.customerName !== 'ลูกค้าหน้าร้าน') {
+      revertCustomerTransaction({
+        customerId: invoice.customerId,
+        customerName: invoice.customerName,
+        licensePlate: invoice.licensePlate,
+        amount: invoice.amount || 0,
+        decrementCount: true,
+        note: `ยกเลิกบิล #${invoice.billNo || invoice.id}`,
+      });
+    }
+
+    await handleUpdatePendingItem(invoice.id, {
+      paymentStatus: 'cancelled',
+      cancelledAt: new Date().toISOString(),
+      status: 'sync_pending',
+      updatedAt: new Date().toISOString(),
+    });
+
+    showToast(
+      restoredQty > 0
+        ? `ยกเลิกบิล #${invoice.billNo || ''} และคืนอะไหล่เข้าคลัง ${restoredQty} ชิ้นเรียบร้อยแล้ว`
+        : `ยกเลิกบิล #${invoice.billNo || ''} และปรับยอดลูกค้าเรียบร้อยแล้ว`,
+      'info'
+    );
+  };
+
+  const handleDeleteHistoryItem = async (id: string) => {
+    const target = pendingItems.find((i) => i.id === id);
+    if (target && target.type === 'invoice' && target.paymentStatus !== 'cancelled') {
+      const restoreRequests = getInvoiceRestoreRequests(target);
+      if (restoreRequests.length > 0) {
+        adjustStockBatch(restoreRequests);
+      }
+      if (target.customerName && target.customerName !== 'ลูกค้าทั่วไป' && target.customerName !== 'ลูกค้าหน้าร้าน') {
+        revertCustomerTransaction({
+          customerId: target.customerId,
+          customerName: target.customerName,
+          licensePlate: target.licensePlate,
+          amount: target.amount || 0,
+          decrementCount: true,
+          note: `ลบบิล #${target.billNo || target.id}`,
+        });
+      }
+    }
+    await handleClearPendingItem(id);
+    showToast(
+      target?.type === 'invoice' && target.paymentStatus !== 'cancelled'
+        ? 'ลบบิลและคืนสต็อก/ยอดลูกค้าเรียบร้อยแล้ว'
+        : 'ลบรายการออกจากประวัติแล้ว',
+      'info'
+    );
+  };
+
+  const handleUpdateInvoice = (
+    invoiceId: string,
+    updates: Partial<PendingSyncItem>,
+    meta: {
+      previousInvoice: PendingSyncItem;
+      newDeductions: Array<{ id?: string; partNo?: string; name: string; quantity: number }>;
+      nextBillMode: 'shop' | 'own-parts';
+    },
+  ): StockAdjustmentResult => {
+    const prevInv = meta.previousInvoice;
+    const restoreRequests = getInvoiceRestoreRequests(prevInv);
+    const deductRequests: StockDeltaRequest[] =
+      meta.nextBillMode === 'shop'
+        ? meta.newDeductions
+            .map((d) => ({
+              id: d.id,
+              partNo: d.partNo,
+              name: d.name,
+              delta: -Math.max(0, Math.floor(Number(d.quantity) || 0)),
+            }))
+            .filter((r) => r.delta < 0)
+        : [];
+
+    // คืนสต็อกบิลเดิมก่อน แล้วตัดตามรายการใหม่ เพื่อให้ deductedParts เก็บจำนวนจริงของบิลฉบับล่าสุด
+    const afterRestore = applyStockAdjustments(inventoryItems, restoreRequests).nextItems;
+    const deductResult = applyStockAdjustments(afterRestore, deductRequests);
+    setInventoryItems(deductResult.nextItems);
+
+    const prevName = (prevInv.customerName || '').trim();
+    const nextName = (updates.customerName || '').trim();
+    const prevAmount = Number(prevInv.amount) || 0;
+    const nextAmount = Number(updates.amount ?? prevAmount) || 0;
+    const isRealCustomer = (n: string) => Boolean(n && n !== 'ลูกค้าทั่วไป' && n !== 'ลูกค้าหน้าร้าน');
+
+    if (isRealCustomer(prevName) && prevName.toLowerCase() === nextName.toLowerCase()) {
+      const amountDelta = nextAmount - prevAmount;
+      if (amountDelta !== 0 || updates.phone || updates.licensePlate || updates.bikeModel) {
+        recordCustomerTransaction(
+          nextName,
+          amountDelta,
+          updates.licensePlate,
+          updates.bikeModel,
+          updates.phone,
+          `แก้ไขบิล #${prevInv.billNo || ''} (ยอด ฿${nextAmount.toLocaleString()})`,
+          { incrementCount: false, customerId: prevInv.customerId },
+        );
+      }
+    } else {
+      if (isRealCustomer(prevName)) {
+        revertCustomerTransaction({
+          customerId: prevInv.customerId,
+          customerName: prevName,
+          licensePlate: prevInv.licensePlate,
+          amount: prevAmount,
+          decrementCount: true,
+        });
+      }
+      if (isRealCustomer(nextName)) {
+        recordCustomerTransaction(
+          nextName,
+          nextAmount,
+          updates.licensePlate,
+          updates.bikeModel,
+          updates.phone,
+          `ออกบิลยอด ฿${nextAmount.toLocaleString()}`,
+          { incrementCount: true },
+        );
+      }
+    }
+
+    void handleUpdatePendingItem(invoiceId, {
+      ...updates,
+      deductedParts: deductResult.deducted,
+      status: 'sync_pending',
+    });
+
+    return deductResult;
   };
 
   const handleClearSynced = async () => {
@@ -523,6 +700,7 @@ export default function App() {
   const openInvoiceFromActiveJob = useCallback((
     aiLineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string }>,
   ) => {
+    setEditingInvoice(null);
     const { notifyText } = generateRepairSummaryForInvoice(aiLineItems);
     setIsQuickInvoiceOpen(true);
     showToast(notifyText, 'success');
@@ -578,6 +756,7 @@ export default function App() {
           : msg
       )
     );
+    setEditingInvoice(null);
     setIsQuickInvoiceOpen(true);
     showToast(`✅ ยืนยันรายการแล้ว! ${result.notifyText}`, 'success');
   }, [generateRepairSummaryForInvoice, showToast, activeJob]);
@@ -694,6 +873,7 @@ export default function App() {
             });
             showToast(`🧾 AI ออกบิลและบันทึกลงระบบให้แล้ว ยอด ฿${finalTotal.toLocaleString()}`, 'success');
           } else {
+            setEditingInvoice(null);
             setIsQuickInvoiceOpen(true);
             showToast(`🧾 AI เตรียมบิลแยกค่าแรง-อะไหล่เรียบร้อย ยอด ฿${extra.grandTotal.toLocaleString()} — ตรวจแล้วกดบันทึกได้เลย!`, 'success');
           }
@@ -716,6 +896,7 @@ export default function App() {
           });
           showToast(`🧾 AI ออกบิลและบันทึกลงระบบให้แล้ว ยอด ฿${finalTotal.toLocaleString()}`, 'success');
         } else {
+          setEditingInvoice(null);
           setIsQuickInvoiceOpen(true);
           showToast(`🧾 AI เตรียมบิลแยกค่าแรง-อะไหล่เรียบร้อย ยอด ฿${summary.grandTotal.toLocaleString()} — ตรวจแล้วกดบันทึกได้เลย!`, 'success');
         }
@@ -823,6 +1004,7 @@ export default function App() {
               setInvoiceCustomer(repairSummaryToInvoiceCustomer(summary));
               // Short delay to let the toast show first
               setTimeout(() => {
+                setEditingInvoice(null);
                 setIsQuickInvoiceOpen(true);
                 showToast(`🧾 สรุปงานเสร็จ แปะบิลให้แล้ว: อะไหล่ ${summary.parts.length} รายการ, ค่าแรง ${summary.labors.length} รายการ ยอด ฿${summary.grandTotal.toLocaleString()}`, 'info');
               }, 800);
@@ -1303,28 +1485,18 @@ export default function App() {
     const custText = job.customerName ? ` ลูกค้า: คุณ ${job.customerName}` : '';
     const plateText = job.licensePlate ? ` (ทะเบียน: ${job.licensePlate})` : '';
 
-    // Auto record in pending offline history
-    handleAddPendingItem({
-      type: 'repair_note',
-      title: `เคสรับรถ ${job.bikeModel} - ${job.customerName || 'ลูกค้าหน้าร้าน'}`,
-      customerName: job.customerName,
-      bikeModel: job.bikeModel,
-      licensePlate: job.licensePlate,
-      phone: job.phone,
-      symptoms: job.symptoms,
-      details: `รับรถตรวจเช็ค:${custText}${plateText}\nอาการที่แจ้ง: ${symptomText}\nระยะทาง: ${job.mileage ? `${job.mileage.toLocaleString()} กม.` : 'ไม่ระบุ'}`,
-    });
-
+    // หมายเหตุ: NewCaseModal.saveJobIntake บันทึก repair_note และข้อมูลลูกค้าลงคิวแล้ว เพื่อกันบันทึกเบิ้ลจึงไม่ต้องซ้ำที่นี่
     handleSendMessage(
       `เปิดเคสรับรถใหม่เข้าสู่ระบบอู่:\n- รุ่นรถ: ${job.bikeModel}${custText}${plateText}\n- อาการที่แจ้ง: ${symptomText}\n- ระยะทาง: ${job.mileage ? `${job.mileage.toLocaleString()} กม.` : 'ไม่ระบุ'}\n\nกรุณาช่วยดำเนินการอย่างเป็นระบบ:\n1) วิเคราะห์สาเหตุหลักที่เป็นไปได้ตามหลักช่าง และรหัสโค้ดไฟเตือน FI ที่อาจเกี่ยวข้อง\n2) ลำดับขั้นตอนการรื้อตรวจเช็ค 1-2-3 และเครื่องมือจำเป็น\n3) รายการอะไหล่ที่คาดว่าจะต้องเปลี่ยน พร้อมสเปกสำคัญ (แรงขันปอนด์ N.m หรือเบอร์อะไหล่)\n4) แนบ action card \`\`\`garage_action สำหรับเครื่องมือที่เกี่ยวข้อง (เช่น open_tool: 'wiring' หรือ 'valve_specs' หรือ 'parts_diagram') หรือเตรียมเปิดบิล create_invoice ได้ทันทีครับ 🛠️`
     );
-  }, [handleSendMessage, handleAddPendingItem]);
+  }, [handleSendMessage, openMascot]);
 
   const handleStartJobWithInvoice = useCallback((job: ActiveJob) => {
     setActiveJob(job);
     setActiveCase(job.bikeModel);
     setIsNewCaseModalOpen(false);
     // ล้างสรุปบิลเก่า — ไม่งั้นโมดัลจะโชว์แพ็คเกจ/ยอดของเคสก่อนหน้าแทนเคสใหม่
+    setEditingInvoice(null);
     setRepairSummaryForInvoice(null);
     setInvoiceCustomer({
       name: job.customerName,
@@ -1346,6 +1518,7 @@ export default function App() {
 
   const handleAddPartToInvoice = (part: BigGoPart) => {
     // ล้างสรุปบิลเก่า — โมดัลจะได้สรุปใหม่จาก activeJob ที่เพิ่ง track อะไหล่นี้เพิ่ม
+    setEditingInvoice(null);
     setRepairSummaryForInvoice(null);
     setSelectedInvoicePart({
       name: part.name,
@@ -1523,7 +1696,15 @@ export default function App() {
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         pendingItems={pendingItems}
-        onDeletePendingItem={handleClearPendingItem}
+        onDeletePendingItem={handleDeleteHistoryItem}
+        onEditInvoice={(item) => {
+          setRepairSummaryForInvoice(null);
+          setInvoiceCustomer(null);
+          setSelectedInvoicePart(null);
+          setEditingInvoice(item);
+          setIsQuickInvoiceOpen(true);
+        }}
+        onVoidInvoice={handleVoidInvoice}
         onSendToChat={(prompt) => {
           setIsHistoryOpen(false);
           openMascot();
@@ -1545,14 +1726,27 @@ export default function App() {
           );
         }}
         onSelectCaseToInvoice={(item) => {
-          // ล้างสรุปบิลเก่า + เก็บยอดเดิมของเคสไว้เป็นค่าตั้งต้น (กันเปิดบิลว่าง)
+          // ล้างสรุปบิลเก่า + เก็บรายการ/ยอดเดิมของเคสไว้เป็นค่าตั้งต้น (กันเปิดบิลว่าง)
+          setEditingInvoice(null);
           setRepairSummaryForInvoice(null);
           setInvoiceCustomer({
             name: item.customerName,
             phone: item.phone,
             licensePlate: item.licensePlate,
             bikeModel: item.bikeModel || activeCase,
-            partsTotal: typeof item.amount === 'number' && item.amount > 0 ? item.amount : undefined,
+            billMode: item.billMode,
+            lineItems: Array.isArray(item.items) && item.items.length > 0
+              ? item.items.map((it) => ({
+                  name: it.name,
+                  price: it.price,
+                  quantity: it.quantity,
+                  cost: it.cost,
+                  type: it.type === 'labor' ? 'labor' : 'part',
+                  partNo: it.partNo,
+                  note: it.note,
+                }))
+              : undefined,
+            partsTotal: (!item.items || item.items.length === 0) && typeof item.amount === 'number' && item.amount > 0 ? item.amount : undefined,
           });
           setIsQuickInvoiceOpen(true);
         }}
@@ -1564,6 +1758,8 @@ export default function App() {
         onClose={() => setIsCustomerDatabaseOpen(false)}
         customers={customers}
         onAddCustomer={addCustomer}
+        onUpdateCustomer={updateCustomer}
+        onDeleteCustomer={deleteCustomer}
         onSelectCustomerForNewCase={(c) => {
           setPrefillCustomerForNewCase(c);
           handleSetActiveCase(c.bikeModel || activeCase);
@@ -1578,6 +1774,8 @@ export default function App() {
           setIsNewCaseModalOpen(true);
         }}
         onSelectCustomerForInvoice={(c) => {
+          setEditingInvoice(null);
+          setRepairSummaryForInvoice(null);
           setInvoiceCustomer({
             name: c.name,
             phone: c.phone,
@@ -1617,6 +1815,7 @@ export default function App() {
         }}
         onSelectCustomerForInvoice={(c) => {
           // ล้างสรุปบิลเก่า — เปิดบิลให้ลูกค้าคนละเคสต้องคำนวณใหม่จาก activeJob
+          setEditingInvoice(null);
           setRepairSummaryForInvoice(null);
           setInvoiceCustomer({
             name: c.name,
@@ -1634,13 +1833,17 @@ export default function App() {
         onClose={() => {
           setIsQuickInvoiceOpen(false);
           setSelectedInvoicePart(null);
+          setEditingInvoice(null);
         }}
         onSendToChat={(prompt) => {
           setIsQuickInvoiceOpen(false);
+          setEditingInvoice(null);
           openMascot();
           handleSendMessage(prompt);
         }}
         onSaveOffline={handleAddPendingItem}
+        editingInvoice={editingInvoice}
+        onUpdateInvoice={handleUpdateInvoice}
         initialItem={selectedInvoicePart}
         initialCustomer={invoiceCustomer || (activeJob ? {
           name: activeJob.customerName,
@@ -1651,8 +1854,6 @@ export default function App() {
         initialJob={activeJob}
         repairSummary={repairSummaryForInvoice}
         onRefreshSummary={() => {
-          // ส่งรายการปัจจุบันกลับเข้าไปด้วย — ไม่งั้นกดรีเฟรชแล้วแพ็คเกจ/ประกันที่ยืนยันไว้จะหาย
-          // (รายการพวกนี้อยู่ใน summary แต่ไม่ได้ถูก track ลง activeJob)
           const s = repairSummaryForInvoice;
           const lines = s
             ? [
@@ -1669,23 +1870,7 @@ export default function App() {
         customers={customers}
         inventoryItems={inventoryItems}
         onRecordCustomerTransaction={recordCustomerTransaction}
-        onDeductInventoryStock={(deductions) => {
-          // รวมยอดต่อ item ก่อนตัด — เดิมถ้าบิลมีอะไหล่ตัวเดียวกัน 2 บรรทัด จะตัดแค่บรรทัดสุดท้าย
-          // (แต่ละรอบคำนวณจากสต็อกค่าเดิมแล้วเขียนทับกัน)
-          const totals = new Map<string, number>();
-          deductions.forEach((d) => {
-            const qty = Math.max(0, Math.floor(Number(d.quantity) || 0));
-            if (!qty) return;
-            const item = d.id
-              ? inventoryItems.find((i) => i.id === d.id)
-              : inventoryItems.find((i) => i.name.trim().toLowerCase() === (d.name || '').trim().toLowerCase());
-            if (item) totals.set(item.id, (totals.get(item.id) || 0) + qty);
-          });
-          totals.forEach((qty, id) => {
-            const item = inventoryItems.find((i) => i.id === id);
-            if (item) handleUpdateStock(id, Math.max(0, item.stock - qty));
-          });
-        }}
+        onDeductInventoryStock={handleDeductInventoryStock}
         onOpenRepairHistory={(filterText) => {
           setHistoryFilterCustomer(filterText || null);
           setIsHistoryOpen(true);
@@ -1705,7 +1890,12 @@ export default function App() {
         onClearItem={handleClearPendingItem}
         onUpdateItem={handleUpdatePendingItem}
         onClearSynced={handleClearSynced}
-        onRestoreBackup={(items) => setPendingItems(items)}
+        onRestoreBackup={async (items) => {
+          setPendingItems(items);
+          await syncManager.replacePendingItems(items);
+        }}
+        onRestoreCustomers={(restored) => setCustomers(restored)}
+        onRestoreInventory={(restored) => setInventoryItems(restored)}
         onRunWeeklyHygiene={handleRunWeeklyHygiene}
         onSendToChat={(prompt) => {
           setIsSyncModalOpen(false);
@@ -1719,6 +1909,7 @@ export default function App() {
         items={inventoryItems}
         onUpdateStock={handleUpdateStock}
         onUpdateItem={updateItem}
+        onDeleteItem={handleDeleteInventoryItem}
         onAddItem={handleAddInventoryItem}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
@@ -1764,6 +1955,7 @@ export default function App() {
         isOpen={isPartsLibraryOpen}
         onClose={() => setIsPartsLibraryOpen(false)}
         onSelectPartForInvoice={(partName, price) => {
+          setEditingInvoice(null);
           setSelectedInvoicePart({ name: partName, price, type: 'part' });
           setIsQuickInvoiceOpen(true);
         }}
