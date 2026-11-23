@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Calendar as CalendarIcon, Loader2, AlertTriangle } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, Calendar as CalendarIcon, Loader2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { getAccessToken, signInWithGoogleCalendar } from '../services/authService';
 
 interface CalendarModalProps {
@@ -7,19 +7,22 @@ interface CalendarModalProps {
   onClose: () => void;
 }
 
+const CALENDAR_CACHE_TTL_MS = 2 * 60_000;
+let calendarEventsCache: { at: number; items: any[] } | null = null;
+
 export const CalendarModal: React.FC<CalendarModalProps> = ({ isOpen, onClose }) => {
   const [events, setEvents] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      fetchEvents();
+  const fetchEvents = useCallback(async (forceRefresh = false) => {
+    if (!forceRefresh && calendarEventsCache && Date.now() - calendarEventsCache.at < CALENDAR_CACHE_TTL_MS) {
+      setEvents(calendarEventsCache.items);
+      setError(null);
+      return;
     }
-  }, [isOpen]);
 
-  const fetchEvents = async () => {
     setIsLoading(true);
     setError(null);
     try {
@@ -28,32 +31,49 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({ isOpen, onClose })
         throw new Error('กรุณาเข้าสู่ระบบด้วย Google ก่อนใช้งานปฏิทิน');
       }
 
-      const response = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/primary/events?orderBy=startTime&singleEvents=true&timeMin=${new Date().toISOString()}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      const now = new Date();
+      const sixtyDaysLater = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+      const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+      url.searchParams.set('orderBy', 'startTime');
+      url.searchParams.set('singleEvents', 'true');
+      url.searchParams.set('maxResults', '30');
+      url.searchParams.set('timeMin', now.toISOString());
+      url.searchParams.set('timeMax', sixtyDaysLater.toISOString());
+
+      const response = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
       if (!response.ok) {
+        if (response.status === 429) {
+          throw new Error('เรียก Google Calendar ถี่เกินโควต้าฟรีชั่วคราว กรุณารอสักครู่');
+        }
         throw new Error('ไม่สามารถดึงข้อมูลปฏิทินได้');
       }
 
       const data = await response.json();
-      setEvents(data.items || []);
+      const items = data.items || [];
+      calendarEventsCache = { at: Date.now(), items };
+      setEvents(items);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      void fetchEvents(false);
+    }
+  }, [isOpen, fetchEvents]);
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setError(null);
     try {
       await signInWithGoogleCalendar();
-      fetchEvents();
+      void fetchEvents(true);
     } catch (err: any) {
       setError('ไม่สามารถลงชื่อเข้าใช้ได้');
     } finally {
@@ -71,7 +91,17 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({ isOpen, onClose })
             <CalendarIcon className="w-5 h-5 text-amber-400" />
             <h3 className="font-bold text-white">ตารางนัดหมายงานซ่อม (Google Calendar)</h3>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void fetchEvents(true)}
+              disabled={isLoading}
+              title="รีเฟรชตารางนัดหมาย"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-amber-400' : ''}`} />
+            </button>
+            <button onClick={onClose} className="text-slate-400 hover:text-white cursor-pointer"><X className="w-5 h-5" /></button>
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto p-4">
           {isLoading && <div className="flex justify-center p-4"><Loader2 className="w-6 h-6 animate-spin text-amber-400" /></div>}

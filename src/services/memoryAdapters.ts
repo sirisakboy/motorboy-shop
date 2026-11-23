@@ -52,6 +52,26 @@ export interface MemoryStorageAdapter {
 export const MEMORY_WEBHOOK_URL_KEY = 'motorboy:ai_memory_webhook_url';
 export const MEMORY_ACTIVE_CLOUD_KEY = 'motorboy:ai_memory_cloud_provider';
 const GOOGLE_DRIVE_FILE_ID_KEY = 'motorboy:ai_memory_drive_file_id';
+const GOOGLE_DRIVE_HASH_KEY = 'motorboy:ai_memory_drive_hash';
+let driveRateLimitUntil = 0;
+
+function computeMemoriesHash(memories: AIMemoryDbRecord[]): string {
+  const str = JSON.stringify(
+    memories.map((m) => ({
+      id: m.id,
+      c: m.category,
+      t: m.title,
+      v: m.content,
+      u: m.updatedAt || m.createdAt,
+    }))
+  );
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
 
 export const localDexieMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
@@ -148,8 +168,28 @@ export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
       };
     }
 
+    if (Date.now() < driveRateLimitUntil) {
+      return {
+        providerId: 'google_drive',
+        success: false,
+        detail: 'พักการอัปโหลด Google Drive ชั่วคราวตาม Free Rate-Limit (บันทึกสำรองในเครื่องแล้ว)',
+        syncedAt: now,
+      };
+    }
+
+    const contentHash = computeMemoriesHash(bundle.memories);
+    const prevHash = localStorage.getItem(GOOGLE_DRIVE_HASH_KEY);
+    const existingId = localStorage.getItem(GOOGLE_DRIVE_FILE_ID_KEY);
+    if (existingId && prevHash === contentHash) {
+      return {
+        providerId: 'google_drive',
+        success: true,
+        detail: `ข้อมูลบน Google Drive เป็นเวอร์ชันล่าสุดแล้ว (${bundle.totalMemories} รายการ — ข้ามการอัปโหลดซ้ำ)`,
+        syncedAt: now,
+      };
+    }
+
     try {
-      const existingId = localStorage.getItem(GOOGLE_DRIVE_FILE_ID_KEY);
       if (existingId) {
         const res = await fetch(
           `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`,
@@ -162,6 +202,10 @@ export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
             body: JSON.stringify(bundle),
           }
         );
+        if (res.status === 429 || res.status === 403) {
+          driveRateLimitUntil = Date.now() + 5 * 60_000;
+          throw new Error(`Drive rate/quota limit (${res.status})`);
+        }
         if (!res.ok) throw new Error(`Drive update ${res.status}`);
       } else {
         const boundary = 'motorboy-memory-boundary';
@@ -178,10 +222,15 @@ export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
           },
           body,
         });
+        if (res.status === 429 || res.status === 403) {
+          driveRateLimitUntil = Date.now() + 5 * 60_000;
+          throw new Error(`Drive rate/quota limit (${res.status})`);
+        }
         if (!res.ok) throw new Error(`Drive upload ${res.status}`);
         const created = (await res.json().catch(() => null)) as { id?: string } | null;
         if (created?.id) localStorage.setItem(GOOGLE_DRIVE_FILE_ID_KEY, created.id);
       }
+      localStorage.setItem(GOOGLE_DRIVE_HASH_KEY, contentHash);
       return {
         providerId: 'google_drive',
         success: true,

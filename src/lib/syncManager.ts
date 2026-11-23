@@ -1057,10 +1057,15 @@ export class SyncManager {
 
     if (online && typeof fetch !== 'undefined') {
       try {
-        // 3. Pull ข้อมูลจาก Cloud เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน
-        const pullRes = await fetch('/api/cloud-sync/pull');
+        // 3. Pull ข้อมูลจาก Cloud เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน (ส่ง sinceRev ลด payload ถ้าไม่มีการแก้ไขใหม่)
+        const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
+        const pullUrl = lastPullRev > 0 ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}` : '/api/cloud-sync/pull';
+        const pullRes = await fetch(pullUrl);
         if (pullRes.ok) {
           const remote = await pullRes.json();
+          if (Number(remote?.revision) > 0) {
+            localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
+          }
           const detectedConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
 
           // 3A. Customers conflict resolution
@@ -1327,13 +1332,18 @@ export class SyncManager {
     };
   }
 
+  private lastAutoPullAt = 0;
+  private readonly AUTO_PULL_COOLDOWN_MS = 60_000;
+
   /**
    * Loop-Free PULL: ดึงข้อมูลจากเซิร์ฟเวอร์และผสานแบบ Monotonic LWW + สร้าง Snapshot ก่อนเขียนทับ + บันทึก Conflict
+   * รองรับ sinceRev + cooldown 60 วิ ลดการยิง Cloud/Firestore ซ้ำตอนเปิด-ปิดหน้าต่างบ่อยๆ
    */
   public async pullFromCloud<TCase extends { id: string; updatedAt?: string }>(currentState: {
     partEdits: Record<string, any>;
     symptomCases: TCase[];
     bikeModels: CustomBikeModelRecord[];
+    force?: boolean;
   }): Promise<{
     hasChanges: boolean;
     partEdits: Record<string, any>;
@@ -1343,12 +1353,29 @@ export class SyncManager {
     pulledAt: string;
   }> {
     const now = new Date().toISOString();
+    const nowMs = Date.now();
+    if (!currentState.force && nowMs - this.lastAutoPullAt < this.AUTO_PULL_COOLDOWN_MS) {
+      return { hasChanges: false, ...currentState, pulledAt: now };
+    }
     try {
-      const res = await fetch('/api/cloud-sync/pull');
+      const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
+      const query = currentState.force
+        ? '/api/cloud-sync/pull?force=1'
+        : lastPullRev > 0
+        ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}`
+        : '/api/cloud-sync/pull';
+      const res = await fetch(query);
       if (!res.ok) {
         return { hasChanges: false, ...currentState, pulledAt: now };
       }
+      this.lastAutoPullAt = nowMs;
       const remote = await res.json();
+      if (Number(remote?.revision) > 0) {
+        localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
+      }
+      if (remote?.unchanged) {
+        return { hasChanges: false, ...currentState, pulledAt: now };
+      }
       let hasChanges = false;
       const pendingConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
 

@@ -1,10 +1,45 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { PhoneOff, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench } from 'lucide-react';
+import { PhoneOff, PhoneCall, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench, WifiOff } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { aiService } from '../services/aiService';
+import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { parseActionFromText } from '../services/garageActionEngine';
-import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR } from '../assets/logo';
+import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import { DialectMode, ActiveJob, GarageAction } from '../types';
+
+type CallConnectionStatus = 'connecting' | 'connected' | 'disconnected';
+
+function playCallConnectChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const playTone = (freq: number, start: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.06, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
+    };
+
+    playTone(587.33, now, 0.11); // D5
+    playTone(880, now + 0.11, 0.16); // A5
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 450);
+  } catch {
+    // Ignore autoplay / AudioContext restrictions
+  }
+}
 
 interface VoiceCallModalProps {
   isOpen: boolean;
@@ -13,6 +48,7 @@ interface VoiceCallModalProps {
   onExecuteAction?: (action: GarageAction) => void;
   onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
   storeContext?: any;
+  isOnline?: boolean;
 }
 
 interface CallExchange {
@@ -30,8 +66,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   onExecuteAction,
   onLogExchange,
   storeContext,
+  isOnline = true,
 }) => {
   const [isCalling, setIsCalling] = useState(true);
+  const [callStatus, setCallStatus] = useState<CallConnectionStatus>('connecting');
+  const [connectionNote, setConnectionNote] = useState<string>('กำลังเชื่อมต่อสายกับ Racing MotorBoy...');
   const [callDuration, setCallDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [transcript, setTranscript] = useState('');
@@ -46,6 +85,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   const historyEndRef = useRef<HTMLDivElement | null>(null);
   const processingLockRef = useRef(false);
+  const greetingSpokenRef = useRef(false);
+  const connectAttemptRef = useRef(0);
+  const dialectRef = useRef(dialect);
+  dialectRef.current = dialect;
 
   // Execute Action helper
   const handleExecuteAction = useCallback((actionToRun: GarageAction) => {
@@ -66,7 +109,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     const feedback = dialect === 'isan'
       ? 'จัดการให้เรียบร้อยแล้วเด้อครับลูกพี่ มีหยังให้เบิ่งต่อบ่ครับ'
       : 'ดำเนินการให้เรียบร้อยแล้วจ้าลูกพี่ มีอะไรให้หนูช่วยต่อไหมคะ';
-    speechService.speak(feedback);
+    speechService.speak(feedback, `act-${Date.now()}`);
   }, [dialect, onExecuteAction]);
 
   // Process User Speech or Question to AI
@@ -112,11 +155,13 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     ]);
 
     try {
+      const voiceCtx = analyzeVoiceForAI(cleanQuery, 'voice-call');
+
       // Prepend current active vehicle and job context so short questions don't get lost
       const bikeContext = activeJob?.bikeModel
         ? `[รถที่กำลังซ่อมหน้าร้าน: ${activeJob.bikeModel}${activeJob.licensePlate ? ` ทะเบียน ${activeJob.licensePlate}` : ''}${activeJob.customerName ? ` ลูกค้า ${activeJob.customerName}` : ''}${activeJob.symptoms ? ` อาการ ${activeJob.symptoms}` : ''}] `
         : '';
-      const promptToSend = `${bikeContext}${cleanQuery}`;
+      const promptToSend = `${bikeContext}${voiceCtx.normalizedText}`;
 
       // Build recent conversation history from call
       const recentHistory = callHistory.slice(-8).map((h) => ({
@@ -129,6 +174,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         message: promptToSend,
         history: recentHistory,
         dialect: dialect,
+        conciseVoiceMode: true,
+        voicePhoneticContext: voiceCtx,
         storeContext: {
           ...storeContext,
           activeJob: activeJob || null,
@@ -181,7 +228,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       }
 
       // Speak aloud in voice call
-      speechService.speak(voiceSpeech);
+      speechService.speak(voiceSpeech, `reply-${Date.now()}`);
     } catch (err: any) {
       console.warn('AI Voice call error:', err);
       const fallbackText = dialect === 'isan'
@@ -192,7 +239,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         ...prev,
         { id: `ai-${Date.now()}`, role: 'assistant', text: fallbackText, timestamp: nowTime },
       ]);
-      speechService.speak(fallbackText);
+      speechService.speak(fallbackText, `err-${Date.now()}`);
     } finally {
       setIsAiProcessing(false);
       processingLockRef.current = false;
@@ -201,7 +248,16 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   // Resume listening helper
   const resumeListening = useCallback(() => {
-    if (!isCalling || isMuted || processingLockRef.current || isAiSpeaking) return;
+    if (
+      !isCalling ||
+      callStatus !== 'connected' ||
+      isMuted ||
+      processingLockRef.current ||
+      isAiSpeaking ||
+      speechService.isSpeakingOrQueued()
+    ) {
+      return;
+    }
 
     if (!speechService.isSupported()) {
       setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
@@ -229,7 +285,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setMicError('ไม่สามารถเปิดไมโครโฟนได้ (อาจถูกบล็อกสิทธิ์ไมค์ใน iframe)');
       setMicActive(false);
     }
-  }, [isCalling, isMuted, isAiSpeaking, handleProcessUserQuery]);
+  }, [isCalling, callStatus, isMuted, isAiSpeaking, handleProcessUserQuery]);
 
   // ref ของ callback/ข้อมูลล่าสุด — กัน effect วิ่งซ้ำทุกครั้งที่ App เรนเดอร์ (ตัวฟังก์ชันเปลี่ยนทุกเรนเดอร์)
   // เดิมตอนปิดหน้าต่างอยู่ก็ยังสั่ง stopListening()/setState ทุกเรนเดอร์ของทั้งแอป
@@ -244,8 +300,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
     const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
       setIsAiSpeaking(speaking);
-      // When AI finishes speaking and call is still active and not muted, resume listening
-      if (!speaking && isCalling && !isMuted) {
+      // When AI finishes speaking and call is connected & not muted, resume listening
+      if (!speaking && isCalling && callStatus === 'connected' && !isMuted && !processingLockRef.current) {
         resumeListeningRef.current();
       }
     });
@@ -254,52 +310,130 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       unsubDialect();
       unsubSpeaking();
     };
-  }, [isOpen, isCalling, isMuted]);
+  }, [isOpen, isCalling, callStatus, isMuted]);
 
   // Scroll to bottom of call history
   useEffect(() => {
     historyEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [callHistory, isAiProcessing]);
 
-  // เปิดหน้าต่างครั้งใหม่ = เริ่มสายใหม่เสมอ
-  // เดิมพอวางสาย isCalling ค้างเป็น false พอกดโทรอีกครั้งจะเจอหน้าจอ "สายตัดแล้ว" และประวัติคุยเก่าติดมาด้วย
+  const buildConnectedGreeting = useCallback((mode: 'online' | 'offline' = 'online') => {
+    const job = activeJobRef.current;
+    const activeDialect = dialectRef.current;
+    const bikeModel = job?.bikeModel?.trim();
+
+    if (mode === 'offline') {
+      return activeDialect === 'isan'
+        ? 'ฮัลโหล ว่าไงลูกพี่ ตอนนี้บ่มีเน็ตแต่ผมยังซ่อยเช็คสเปกเบื้องต้นให้ได้เด้อ มีหยังให้ซ่อยมื้อนี้ครับ'
+        : 'ฮัลโหล ว่าไงลูกพี่ ตอนนี้เชื่อมต่อโหมดออฟไลน์อยู่ มีอะไรให้ผมช่วยดูเบื้องต้นวันนี้บอกได้เลยครับ';
+    }
+
+    if (activeDialect === 'isan') {
+      return bikeModel
+        ? `ฮัลโหล ว่าไงลูกพี่ มีหยังให้ผมซ่อยมื้อนี้ครับ เห็นกำลังเบิ่งคัน ${bikeModel} อยู่ เว้ามาได้เลยเด้อ`
+        : 'ฮัลโหล ว่าไงลูกพี่ มีหยังให้ผมซ่อยมื้อนี้ครับ';
+    }
+
+    return bikeModel
+      ? `ฮัลโหล ว่าไงลูกพี่ มีไรให้ผมช่วยวันนี้ เห็นกำลังเช็คคัน ${bikeModel} อยู่ มีอะไรให้ดูบอกมาได้เลยครับ`
+      : 'ฮัลโหล ว่าไงลูกพี่ มีไรให้ผมช่วยวันนี้';
+  }, []);
+
+  const announceConnectedGreeting = useCallback((mode: 'online' | 'offline' = 'online') => {
+    if (greetingSpokenRef.current) return;
+    greetingSpokenRef.current = true;
+
+    playCallConnectChime();
+    const greeting = buildConnectedGreeting(mode);
+    const greetId = `greet-${Date.now()}`;
+
+    setCallHistory([{
+      id: greetId,
+      role: 'assistant',
+      text: greeting,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    }]);
+
+    try {
+      speechService.primeSpeech();
+      speechService.speak(greeting, greetId);
+    } catch (e) {
+      console.warn('Speech synthesis autoplay blocked:', e);
+    }
+  }, [buildConnectedGreeting]);
+
+  const establishConnection = useCallback(async (allowOfflineFallback = false) => {
+    const attemptId = ++connectAttemptRef.current;
+    setCallStatus('connecting');
+    setConnectionNote('กำลังเชื่อมต่อสายกับ Racing MotorBoy...');
+    speechService.primeSpeech();
+
+    const startedAt = Date.now();
+    const networkOnline = isOnline && (typeof navigator === 'undefined' || navigator.onLine);
+
+    if (!networkOnline && !allowOfflineFallback) {
+      await new Promise((r) => setTimeout(r, 320));
+      if (attemptId !== connectAttemptRef.current) return;
+      setCallStatus('disconnected');
+      setConnectionNote('ยังไม่ได้เชื่อมต่ออินเทอร์เน็ต — รอสัญญาณกลับมา');
+      return;
+    }
+
+    let backendReachable = false;
+    if (networkOnline) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2200);
+        const res = await fetch('/api/health', { signal: controller.signal, cache: 'no-store' });
+        clearTimeout(timer);
+        if (res.ok) {
+          backendReachable = true;
+        }
+      } catch {
+        backendReachable = false;
+      }
+    }
+
+    // Brief natural pickup delay (~350ms total) so user perceives the call connecting
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 350) {
+      await new Promise((r) => setTimeout(r, 350 - elapsed));
+    }
+    if (attemptId !== connectAttemptRef.current) return;
+
+    if (backendReachable) {
+      setCallStatus('connected');
+      setConnectionNote('เชื่อมต่อสายแล้ว • พร้อมคุยกับ RCMB');
+      announceConnectedGreeting('online');
+    } else if (allowOfflineFallback) {
+      setCallStatus('connected');
+      setConnectionNote('เชื่อมต่อสาย (โหมดออฟไลน์)');
+      announceConnectedGreeting('offline');
+    } else {
+      setCallStatus('disconnected');
+      setConnectionNote('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ AI ได้ในขณะนี้');
+    }
+  }, [isOnline, announceConnectedGreeting]);
+
+  // เปิดหน้าต่างครั้งใหม่ = รีเซ็ตและเริ่มเชื่อมต่อสายใหม่เสมอ
   const prevIsOpenRef = useRef(false);
   useEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
       setIsCalling(true);
       setCallDuration(0);
-    }
-    prevIsOpenRef.current = isOpen;
-  }, [isOpen]);
-
-  // Initial call setup & timer
-  useEffect(() => {
-    let timer: any;
-    if (isOpen && isCalling) {
-      try {
-        // อ่านจาก ref: ถ้า AI เปิดเคส/แก้เคสกลางสาย ไม่ควรรีเซ็ตสายแล้วทักทายใหม่
-        const activeJob = activeJobRef.current;
-        const vehicleNote = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่เด้อ` : '';
-        const vehicleNoteCentral = activeJob?.bikeModel ? ` กำลังดูแลรถ ${activeJob.bikeModel} อยู่นะครับ` : '';
-        const greeting = dialect === 'isan'
-          ? `สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy อาร์ซีเอ็มบี ผู้ช่วยช่างบอยหนองตาไก้รับสายแล้วเด้อ${vehicleNote} เว้าสู่ฟังได้เลยครับ`
-          : `สวัสดีครับลูกพี่! น้อง Racing MotorBoy อาร์ซีเอ็มบี ผู้ช่วยส่วนตัวช่างบอยรับสายแล้วครับ${vehicleNoteCentral} มีปัญหาเรื่องรถอะไรปรึกษาผมได้เลยครับ`;
-        
-        setCallHistory([{
-          id: `greet-${Date.now()}`,
-          role: 'assistant',
-          text: greeting,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }]);
-
-        speechService.speak(greeting);
-      } catch (e) {
-        console.warn('Speech synthesis autoplay blocked:', e);
-      }
-      timer = setInterval(() => {
-        setCallDuration((prev) => prev + 1);
-      }, 1000);
-    } else {
+      setMicError(null);
+      setTranscript('');
+      setCallHistory([]);
+      setIsAiProcessing(false);
+      setIsAiSpeaking(false);
+      setPendingAction(null);
+      greetingSpokenRef.current = false;
+      establishConnection(false);
+    } else if (!isOpen && prevIsOpenRef.current) {
+      connectAttemptRef.current += 1;
+      greetingSpokenRef.current = false;
+      speechService.stopSpeaking();
+      speechService.stopListening();
       setCallDuration(0);
       setMicActive(false);
       setMicError(null);
@@ -309,14 +443,40 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setIsAiSpeaking(false);
       setPendingAction(null);
     }
-    return () => clearInterval(timer);
-  }, [isOpen, isCalling, dialect]);
+    prevIsOpenRef.current = isOpen;
+  }, [isOpen, establishConnection]);
 
-  // Start listening when call opens and user is not muted and AI is not speaking
+  // Auto-connect & greet if network comes back online while waiting in disconnected state
   useEffect(() => {
-    // ปิดอยู่ = ไม่แตะไมค์เลย (ไม่งั้นไปตัดไมค์ของปุ่มวอล์กกี้ทอล์กกี้/โหมดมือเลอะ)
+    if (!isOpen || !isCalling || callStatus !== 'disconnected') return;
+    const handleBackOnline = () => {
+      establishConnection(false);
+    };
+    window.addEventListener('online', handleBackOnline);
+    return () => window.removeEventListener('online', handleBackOnline);
+  }, [isOpen, isCalling, callStatus, establishConnection]);
+
+  // Call duration timer runs only while connected
+  useEffect(() => {
+    if (!isOpen || !isCalling || callStatus !== 'connected') return;
+    const timer = setInterval(() => {
+      setCallDuration((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, isCalling, callStatus]);
+
+  // Start listening when call is connected, user is not muted, and AI is not speaking
+  useEffect(() => {
+    // ปิดอยู่หรือยังไม่เชื่อมต่อหรือ AI กำลังพูด = ไม่เปิดไมค์ทับเสียงพูดของ AI
     if (!isOpen) return;
-    if (isCalling && !isMuted && !isAiSpeaking && !isAiProcessing) {
+    if (
+      isCalling &&
+      callStatus === 'connected' &&
+      !isMuted &&
+      !isAiSpeaking &&
+      !isAiProcessing &&
+      !speechService.isSpeakingOrQueued()
+    ) {
       resumeListeningRef.current();
     } else {
       speechService.stopListening();
@@ -325,7 +485,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     return () => {
       speechService.stopListening();
     };
-  }, [isOpen, isCalling, isMuted, isAiSpeaking, isAiProcessing]);
+  }, [isOpen, isCalling, callStatus, isMuted, isAiSpeaking, isAiProcessing]);
 
   if (!isOpen) return null;
 
@@ -343,13 +503,16 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   };
 
   const handleToggleDialect = () => {
+    speechService.primeSpeech();
     const next: DialectMode = dialect === 'isan' ? 'central' : 'isan';
     speechService.setDialect(next);
     setDialect(next);
-    if (next === 'isan') {
-      speechService.speak('เปลี่ยนเป็นภาษาอีสานแล้วเด้อครับลูกพี่');
-    } else {
-      speechService.speak('เปลี่ยนเป็นภาษาไทยกลางเรียบร้อยแล้วจ้า');
+    if (callStatus === 'connected') {
+      if (next === 'isan') {
+        speechService.speak('เปลี่ยนเป็นภาษาอีสานแล้วเด้อครับลูกพี่', `dialect-${Date.now()}`);
+      } else {
+        speechService.speak('เปลี่ยนเป็นภาษาไทยกลางเรียบร้อยแล้วครับ', `dialect-${Date.now()}`);
+      }
     }
   };
 
@@ -398,13 +561,17 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             </div>
             <span
               className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full ring-4 ring-slate-900 ${
-                isAiSpeaking
+                callStatus === 'connecting'
+                  ? 'bg-sky-400 animate-ping'
+                  : callStatus === 'disconnected'
+                  ? 'bg-rose-500'
+                  : isAiSpeaking
                   ? 'bg-amber-400 animate-ping'
                   : isAiProcessing
                   ? 'bg-sky-400 animate-pulse'
                   : micActive
                   ? 'bg-emerald-500 animate-ping'
-                  : 'bg-amber-500'
+                  : 'bg-emerald-500'
               }`}
             />
           </div>
@@ -414,14 +581,22 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               <h3 className="font-bold text-base text-white">น้อง Racing MotorBoy</h3>
               <span className="text-[10px] px-1.5 py-px rounded bg-red-600/30 text-red-400 font-mono font-bold">RCMB</span>
             </div>
-            <p className="text-[11px] text-amber-400 font-mono">Face ID: MB-33-MASTER-001 • Turbo Live Voice</p>
-            {activeJob && (
+            <p className="text-[11px] text-amber-400 font-mono">
+              {callStatus === 'connecting'
+                ? 'กำลังต่อสาย... • Turbo Live Voice'
+                : callStatus === 'disconnected'
+                ? 'รอการเชื่อมต่อสาย • Turbo Live Voice'
+                : 'เชื่อมต่อสายแล้ว • Turbo Live Voice'}
+            </p>
+            {activeJob && activeJob.bikeModel && (
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-amber-500/30 text-[10px] text-amber-300 font-medium">
                 <Wrench className="w-3 h-3 text-amber-400" />
                 <span>รถปัจจุบัน: {activeJob.bikeModel} {activeJob.licensePlate ? `(${activeJob.licensePlate})` : ''}</span>
               </div>
             )}
-            <p className="text-xs font-mono text-slate-400">{formatTime(callDuration)}</p>
+            <p className="text-xs font-mono text-slate-400">
+              {callStatus === 'connected' ? formatTime(callDuration) : callStatus === 'connecting' ? 'กำลังโทร...' : 'ไม่ได้เชื่อมต่อ'}
+            </p>
           </div>
 
           {/* Dialect Toggle */}
@@ -441,10 +616,20 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         {/* Live Call Status Indicator */}
         <div className="w-full py-2 px-3 rounded-2xl bg-slate-950/80 border border-slate-800 shrink-0">
           <div className="flex items-center justify-center gap-2 text-xs font-bold">
-            {isAiSpeaking ? (
+            {callStatus === 'connecting' ? (
+              <span className="text-sky-300 flex items-center gap-1.5">
+                <PhoneCall className="w-4 h-4 animate-bounce text-sky-400" />
+                <span>กำลังเชื่อมต่อสายกับ Racing MotorBoy...</span>
+              </span>
+            ) : callStatus === 'disconnected' ? (
+              <span className="text-rose-400 flex items-center gap-1.5">
+                <WifiOff className="w-4 h-4" />
+                <span>{connectionNote}</span>
+              </span>
+            ) : isAiSpeaking ? (
               <span className="text-amber-300 flex items-center gap-1.5">
                 <Volume2 className="w-4 h-4 animate-bounce text-amber-400" />
-                <span>Racing MotorBoy กำลังตอบด้วยเสียง...</span>
+                <span>Racing MotorBoy กำลังพูดตอบรับ...</span>
               </span>
             ) : isAiProcessing ? (
               <span className="text-sky-300 flex items-center gap-1.5">
@@ -454,7 +639,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             ) : micActive ? (
               <span className="text-emerald-400 flex items-center gap-1.5">
                 <Mic className="w-4 h-4 animate-pulse" />
-                <span>กำลังฟังเสียงท่านอยู่ (พูดได้เลยครับ)...</span>
+                <span>เชื่อมต่อแล้ว • กำลังฟังเสียงลูกพี่อยู่...</span>
               </span>
             ) : isMuted ? (
               <span className="text-rose-400 flex items-center gap-1.5">
@@ -462,12 +647,32 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 <span>ปิดไมค์อยู่ (แตะเปิดไมค์ด้านล่างเพื่อคุย)</span>
               </span>
             ) : (
-              <span className="text-slate-400 flex items-center gap-1.5">
+              <span className="text-emerald-300 flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-amber-400" />
-                <span>พร้อมสนทนา • แตะคำถามด่วนหรือพูดได้เลย</span>
+                <span>{connectionNote}</span>
               </span>
             )}
           </div>
+
+          {callStatus === 'disconnected' && (
+            <div className="mt-2 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => establishConnection(false)}
+                className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>เชื่อมต่อใหม่</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => establishConnection(true)}
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-medium cursor-pointer transition"
+              >
+                คุยโหมดออฟไลน์
+              </button>
+            </div>
+          )}
 
           {/* Sound wave visualizer */}
           <div className="flex justify-center items-center gap-1 h-5 mt-1">
@@ -551,7 +756,25 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                   </div>
                 )}
 
-                <span className="text-[9px] text-slate-500 mt-1 block text-right">{item.timestamp}</span>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  {item.role === 'assistant' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        speechService.primeSpeech();
+                        speechService.speak(item.text, `replay-${item.id}-${Date.now()}`);
+                      }}
+                      className="inline-flex items-center gap-1 text-[10px] text-amber-400/90 hover:text-amber-300 cursor-pointer transition"
+                      title="ฟังเสียงตอบรับซ้ำ"
+                    >
+                      <Volume2 className="w-3 h-3" />
+                      <span>ฟังเสียง</span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <span className="text-[9px] text-slate-500">{item.timestamp}</span>
+                </div>
               </div>
               {item.role === 'user' && (
                 <div className="w-6 h-6 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center shrink-0 mt-0.5">

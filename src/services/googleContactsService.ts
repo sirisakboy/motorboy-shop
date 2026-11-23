@@ -46,7 +46,18 @@ export interface GarageCustomerPayload {
   notes?: string;
 }
 
+const CONTACTS_CACHE_TTL_MS = 3 * 60_000; // 3 นาที ลดการเรียก Google People API ซ้ำ
+const PERSON_FIELDS = 'names,phoneNumbers,emailAddresses,organizations,biographies,photos,userDefined';
+
 class GoogleContactsService {
+  private listCache: { at: number; pageSize: number; data: { connections: GoogleContactPerson[]; totalPeople: number; nextPageToken?: string } } | null = null;
+  private searchCache = new Map<string, { at: number; data: GoogleContactPerson[] }>();
+
+  public invalidateCache(): void {
+    this.listCache = null;
+    this.searchCache.clear();
+  }
+
   private async getAuthHeader(): Promise<HeadersInit> {
     const token = await getAccessToken();
     if (!token) {
@@ -59,20 +70,29 @@ class GoogleContactsService {
   }
 
   /**
-   * List contacts from the user's Google account
+   * List contacts from the user's Google account (cached 3m unless forceRefresh=true)
    */
-  public async listContacts(pageSize = 100): Promise<{
+  public async listContacts(
+    pageSize = 60,
+    forceRefresh = false
+  ): Promise<{
     connections: GoogleContactPerson[];
     totalPeople: number;
     nextPageToken?: string;
   }> {
+    if (
+      !forceRefresh &&
+      this.listCache &&
+      this.listCache.pageSize === pageSize &&
+      Date.now() - this.listCache.at < CONTACTS_CACHE_TTL_MS
+    ) {
+      return this.listCache.data;
+    }
+
     const headers = await this.getAuthHeader();
     const url = new URL('https://people.googleapis.com/v1/people/me/connections');
     url.searchParams.set('pageSize', String(pageSize));
-    url.searchParams.set(
-      'personFields',
-      'names,phoneNumbers,emailAddresses,organizations,addresses,biographies,photos,userDefined'
-    );
+    url.searchParams.set('personFields', PERSON_FIELDS);
     url.searchParams.set('sortOrder', 'LAST_MODIFIED_DESCENDING');
 
     const res = await fetch(url.toString(), {
@@ -81,31 +101,41 @@ class GoogleContactsService {
     });
 
     if (!res.ok) {
+      if (res.status === 429) {
+        if (this.listCache) return this.listCache.data;
+        throw new Error('เรียก Google Contacts ถี่เกินโควต้าฟรีชั่วคราว กรุณารอสักครู่แล้วลองใหม่');
+      }
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData?.error?.message || `ดึงข้อมูล Contacts ล้มเหลว (HTTP ${res.status})`);
     }
 
     const data = await res.json();
-    return {
+    const out = {
       connections: data.connections || [],
       totalPeople: data.totalPeople || (data.connections ? data.connections.length : 0),
       nextPageToken: data.nextPageToken,
     };
+    this.listCache = { at: Date.now(), pageSize, data: out };
+    return out;
   }
 
   /**
-   * Search contacts by keyword
+   * Search contacts by keyword (cached 3m per query)
    */
   public async searchContacts(query: string, pageSize = 30): Promise<GoogleContactPerson[]> {
-    if (!query.trim()) return [];
+    const clean = query.trim();
+    if (!clean) return [];
+    const cacheKey = `${clean.toLowerCase()}:${pageSize}`;
+    const hit = this.searchCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < CONTACTS_CACHE_TTL_MS) {
+      return hit.data;
+    }
+
     const headers = await this.getAuthHeader();
     const url = new URL('https://people.googleapis.com/v1/people:searchContacts');
-    url.searchParams.set('query', query.trim());
+    url.searchParams.set('query', clean);
     url.searchParams.set('pageSize', String(pageSize));
-    url.searchParams.set(
-      'readMask',
-      'names,phoneNumbers,emailAddresses,organizations,addresses,biographies,photos,userDefined'
-    );
+    url.searchParams.set('readMask', PERSON_FIELDS);
 
     const res = await fetch(url.toString(), {
       method: 'GET',
@@ -113,12 +143,18 @@ class GoogleContactsService {
     });
 
     if (!res.ok) {
+      if (res.status === 429) {
+        throw new Error('ค้นหา Contacts ถี่เกินโควต้าฟรีชั่วคราว กรุณารอสักครู่');
+      }
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData?.error?.message || `ค้นหา Contacts ล้มเหลว (HTTP ${res.status})`);
     }
 
     const data = await res.json();
-    return (data.results || []).map((r: any) => r.person).filter(Boolean);
+    const results = (data.results || []).map((r: any) => r.person).filter(Boolean);
+    if (this.searchCache.size > 30) this.searchCache.clear();
+    this.searchCache.set(cacheKey, { at: Date.now(), data: results });
+    return results;
   }
 
   /**
@@ -196,6 +232,7 @@ class GoogleContactsService {
       throw new Error(errData?.error?.message || `สร้างรายชื่อใน Google Contacts ล้มเหลว (HTTP ${res.status})`);
     }
 
+    this.invalidateCache();
     return await res.json();
   }
 
@@ -214,6 +251,7 @@ class GoogleContactsService {
       throw new Error(errData?.error?.message || `ลบรายชื่อใน Google Contacts ล้มเหลว (HTTP ${res.status})`);
     }
 
+    this.invalidateCache();
     return true;
   }
 }

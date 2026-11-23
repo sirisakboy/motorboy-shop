@@ -2,6 +2,7 @@ import { AIConfig, ChatMessage, BigGoPart, DialectMode } from '../types';
 import { biggoService } from './biggoService';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
+import type { VoicePhoneticContext } from './voiceTranslationBridge';
 
 export interface SendMessageOptions {
   message: string;
@@ -21,6 +22,8 @@ export interface SendMessageOptions {
   centralKnowledge?: any[];
   /** หน้าจอ/ฟีเจอร์ที่ช่างเปิดอยู่ — ให้มาสคอตโฟกัสเรื่องนั้น (ไม่ล็อกหัวข้อ) */
   screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
+  /** บริบทถอดเสียง/พินอินเบื้องหลัง (ไม่แสดงใน UI) */
+  voicePhoneticContext?: VoicePhoneticContext | null;
   onChunk?: (chunk: string) => void;
 }
 
@@ -65,6 +68,7 @@ export const aiService = {
       syncContext,
       centralKnowledge,
       screenContext,
+      voicePhoneticContext,
       onChunk,
     } = options;
 
@@ -105,6 +109,7 @@ export const aiService = {
           syncContext,
           centralKnowledge: Array.isArray(centralKnowledge) ? centralKnowledge.slice(0, 12) : undefined,
           screenContext: screenContext || undefined,
+          voicePhoneticContext: voicePhoneticContext || undefined,
         })
       });
 

@@ -1140,10 +1140,13 @@ export default function App() {
     setMessages((prev) => [...prev, aiMsgPlaceholder]);
 
     try {
-      const history = messages.map(m => ({
-        role: m.role,
-        content: typeof m.content === 'string' ? m.content : 'สวัสดี Racing MotorBoy'
-      }));
+      const history = messages
+        .filter((m) => typeof m.content === 'string' && m.content.trim().length > 0)
+        .slice(-6)
+        .map(m => ({
+          role: m.role,
+          content: (m.content as string).slice(0, 1500)
+        }));
 
       const askedOnScreen = mascotScreen.id;
       const centralKb = syncManager.getCentralKnowledge();
@@ -1165,7 +1168,6 @@ export default function App() {
         image: imageToSend,
         audio: audioToSend,
         videoFrames: videoToSend?.frames,
-        videoClip: videoToSend?.inlineClip || null,
         preliminaryEstimate,
         conciseVoiceMode: speechService.getConciseVoiceMode(),
         history,
@@ -1173,7 +1175,6 @@ export default function App() {
         laborFee,
         config: aiConfig,
         syncContext,
-        centralKnowledge: centralKb,
         storeContext: {
           activeJob: activeJob ? {
             bikeModel: activeJob.bikeModel,
@@ -1186,24 +1187,23 @@ export default function App() {
             totalPartsCost: activeJob.totalPartsCost,
             totalLaborCost: activeJob.totalLaborCost,
           } : null,
-          customers: customers.slice(0, 25).map(c => ({
+          customers: customers.slice(0, 15).map(c => ({
             name: c.name,
             phone: c.phone,
             licensePlate: c.licensePlate,
             bikeModel: c.bikeModel,
-            notes: c.notes,
           })),
           customersCount: customers.length,
           inventoryStats: {
             totalItems: inventoryItems.length,
-            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 30).map(i => ({
+            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 20).map(i => ({
               name: i.name,
               partNo: i.partNo,
               stock: i.stock,
               minThreshold: i.minThreshold,
               sellPrice: i.sellPrice,
             })),
-            topItems: inventoryItems.slice(0, 15).map(i => ({
+            topItems: inventoryItems.slice(0, 12).map(i => ({
               name: i.name,
               partNo: i.partNo,
               stock: i.stock,
@@ -1417,7 +1417,10 @@ export default function App() {
       lowStockCount={lowStockCount}
       inventoryItems={inventoryItems}
       pendingItems={pendingItems}
-      onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
+      onOpenVoiceCall={() => {
+        speechService.primeSpeech();
+        setIsVoiceCallOpen(true);
+      }}
       onOpenHandsFree={() => setIsHandsFreeOpen(true)}
       onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
       onOpenValveSpecs={() => setIsValveSpecsOpen(true)}
@@ -1445,7 +1448,10 @@ export default function App() {
             onOpenPartInspector={() => setIsPartInspectorOpen(true)}
             onOpenSoundAnalyzer={() => setIsSoundAnalyzerOpen(true)}
             onOpenPartsLibrary={() => setIsPartsLibraryOpen(true)}
-            onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
+            onOpenVoiceCall={() => {
+              speechService.primeSpeech();
+              setIsVoiceCallOpen(true);
+            }}
             onOpenHandsFree={() => setIsHandsFreeOpen(true)}
             onOpenCalendar={() => setIsCalendarOpen(true)}
             onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
@@ -1478,7 +1484,10 @@ export default function App() {
         }
         onNavigate={handleMobileNavigation}
         lowStockCount={lowStockCount}
-        onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
+        onOpenVoiceCall={() => {
+          speechService.primeSpeech();
+          setIsVoiceCallOpen(true);
+        }}
         onOpenHandsFree={() => setIsHandsFreeOpen(true)}
       />
 
@@ -1772,12 +1781,14 @@ export default function App() {
         onExecuteAction={executeGarageAction}
         onLogExchange={handleLogVoiceExchange}
         storeContext={voiceStoreContext}
+        isOnline={isOnline}
       />
 
       <HandsFreeDashboardModal
         isOpen={isHandsFreeOpen}
         onClose={() => setIsHandsFreeOpen(false)}
         onOpenVoiceCall={() => {
+          speechService.primeSpeech();
           setIsHandsFreeOpen(false);
           setIsVoiceCallOpen(true);
         }}

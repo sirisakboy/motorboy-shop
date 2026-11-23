@@ -173,9 +173,20 @@ class AIMemoryService {
   private listeners: Set<Listener> = new Set();
   private lastSyncedAt: string | null = null;
   private isSyncing: boolean = false;
+  private backgroundSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.loadFromStorage();
+  }
+
+  private scheduleBackgroundDriveSync() {
+    if (this.backgroundSyncTimer) {
+      clearTimeout(this.backgroundSyncTimer);
+    }
+    this.backgroundSyncTimer = setTimeout(() => {
+      this.backgroundSyncTimer = null;
+      this.syncToGoogleDrive().catch(() => {});
+    }, 10_000);
   }
 
   private loadFromStorage() {
@@ -306,8 +317,8 @@ class AIMemoryService {
     this.memories.unshift(newItem);
     this.saveToStorage();
 
-    // Auto sync to configured adapters in background
-    this.syncToGoogleDrive().catch(() => {});
+    // Debounced auto-sync (10s) to avoid Drive API burst on bulk imports/edits
+    this.scheduleBackgroundDriveSync();
 
     return newItem;
   }
@@ -384,7 +395,7 @@ class AIMemoryService {
     this.memories = this.memories.filter((m) => m.id !== id);
     if (this.memories.length !== initialLen) {
       this.saveToStorage();
-      this.syncToGoogleDrive().catch(() => {});
+      this.scheduleBackgroundDriveSync();
       return true;
     }
     return false;
@@ -401,7 +412,7 @@ class AIMemoryService {
         syncedToGoogleDrive: false,
       };
       this.saveToStorage();
-      this.syncToGoogleDrive().catch(() => {});
+      this.scheduleBackgroundDriveSync();
       return true;
     }
     return false;

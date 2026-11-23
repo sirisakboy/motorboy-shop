@@ -9,7 +9,8 @@ import {
   Activity,
   Users,
   PlusCircle,
-  History
+  History,
+  Camera
 } from 'lucide-react';
 import { InventoryItem, PendingSyncItem, ActiveJob } from '../types';
 import { MOTORBOY_LOGO } from '../assets/logo';
@@ -71,9 +72,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <p className="nav-label">Dashboard</p>
           <h2 className="neo-heading text-2xl sm:text-3xl text-white leading-tight">ภาพรวมร้านวันนี้</h2>
         </div>
-        <span className="neo-num text-xs text-slate-400">
-          {new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-        </span>
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={onOpenPartInspector}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition cursor-pointer active:scale-95"
+          >
+            <Camera className="w-4 h-4" />
+            <span>สแกนอะไหล่ด่วน</span>
+          </button>
+          <span className="neo-num text-xs text-slate-400">
+            {new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          </span>
+        </div>
       </div>
 
       {/* Metrics */}
