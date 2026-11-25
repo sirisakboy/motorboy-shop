@@ -1,11 +1,13 @@
 import java.util.Properties
 import java.io.FileInputStream
 
+// MotorBoy Android = WebView shell (v2)
+// เวอร์ชัน native Compose เดิมพังเพราะ data layer ถูกลบ (509ccb9) และซ้ำซ้อนกับเว็บแอป
+// ตอนนี้ทั้งแอปคือ WebView เปิดเว็บ MotorBoy — ได้ฟีเจอร์ใหม่ทันทีโดยไม่ต้องออก APK ใหม่
+// และไม่มี dependency ภายนอกเลย (framework API ล้วน) ลดพื้นผิว build พัง
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.ksp)
 }
 
 val envFile = rootProject.file(".env")
@@ -14,8 +16,10 @@ if (envFile.exists()) {
     envProps.load(FileInputStream(envFile))
 }
 
-val geminiApiKey: String = System.getenv("GEMINI_API_KEY")
-    ?: envProps.getProperty("GEMINI_API_KEY")
+// ที่อยู่เว็บของร้าน — ตั้งตอน build ผ่าน env SHOP_WEB_URL หรือ .env ก็ได้
+// ถ้าไม่ตั้ง แอปจะเปิดหน้าจอให้พิมพ์ที่อยู่เองครั้งแรก (บันทึกในเครื่อง)
+val shopWebUrl: String = System.getenv("SHOP_WEB_URL")
+    ?: envProps.getProperty("SHOP_WEB_URL")
     ?: ""
 
 android {
@@ -26,11 +30,10 @@ android {
         applicationId = "com.aistudio.motorboy.rxmtkp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0-webview"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "SHOP_WEB_URL", "\"$shopWebUrl\"")
     }
 
     signingConfigs {
@@ -48,10 +51,6 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
         }
         debug {
             signingConfig = signingConfigs.getByName("debug")
@@ -65,41 +64,9 @@ android {
         jvmTarget = "21"
     }
     buildFeatures {
-        compose = true
         buildConfig = true
     }
 }
 
-dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.ui)
-    implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.androidx.material3)
-    implementation(libs.androidx.material.icons.extended)
-    implementation(libs.androidx.navigation.compose)
-
-    // Room Database
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
-
-    // Network & Utilities
-    implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.okhttp)
-    implementation(libs.gson)
-    implementation(libs.coil.compose)
-
-    debugImplementation(libs.androidx.ui.tooling)
-
-    // Unit Testing
-    testImplementation(libs.junit)
-    testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.test.ext.junit)
-    testImplementation(libs.robolectric)
-}
+// WebView shell ใช้แต่ framework API — ไม่ต้องการไลบรารีภายนอก
+dependencies {}
