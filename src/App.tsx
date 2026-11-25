@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { ChatMessage, PendingSyncItem, InventoryItem, AIConfig, BigGoPart, ActiveJob, Customer, GarageAction } from './types';
-import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResult } from './services/invoiceMath';
+import {
+  applyStockAdjustments,
+  calculateInvoiceTotals,
+  enrichInvoiceItemsWithInventoryCost,
+  PAYMENT_METHOD_LABELS,
+  type StockDeltaRequest,
+  type StockAdjustmentResult,
+} from './services/invoiceMath';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useInventory } from './hooks/useInventory';
 import { useCustomers } from './hooks/useCustomers';
@@ -33,6 +40,7 @@ import {
 } from './services/repairSummaryService';
 import { getCustomerRepairSummary } from './components/CustomerRepairHistoryModal';
 import { getAiDiagnosis } from './services/autoBillService';
+import { authService } from './services/authService';
 
 // หน้าต่างเครื่องมือ/โมดัลหนักๆ โหลดแยกไฟล์ (code-split) — หน้าแชทขึ้นก่อน ที่เหลือตามมาเบื้องหลัง
 // เดิมทุกอย่างรวมก้อนเดียว ~1.9 MB ต้องโหลดจบก่อนถึงจะเห็นหน้าแรก (ช้ามากบนเน็ตมือถือหน้าร้าน)
@@ -257,12 +265,17 @@ export default function App() {
   const { showToast } = useToast();
 
   const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
-    const ownerAccount = customAccount || {
-      email: 'sirisakkhacha@gmail.com',
-      name: 'ช่างบอย (บอย อะไหล่ยนต์)',
-      role: 'owner',
-    };
-    syncManager.setSyncedByAccount(ownerAccount);
+    const liveUser = authService.getCurrentUser();
+    const activeAccount = customAccount || (liveUser ? {
+      email: liveUser.email,
+      name: liveUser.name,
+      role: liveUser.role,
+    } : {
+      email: 'local-device',
+      name: 'ช่างประจำเครื่อง',
+      role: 'mechanic',
+    });
+    syncManager.setSyncedByAccount(activeAccount);
 
     const result = await syncManager.syncAllWithCloud({
       customers,
@@ -282,9 +295,10 @@ export default function App() {
     showToast(
       <SyncNotification
         count={result.syncedCount}
-        syncedBy={ownerAccount.email}
-        isOwner={ownerAccount.role === 'owner'}
+        syncedBy={result.authEmail || activeAccount.email}
+        isOwner={activeAccount.role === 'owner' && !result.requiresAuth}
         cloudConnected={result.cloudConnected}
+        requiresAuth={result.requiresAuth}
         conflictsResolved={result.conflictsResolved}
         strategyUsed={result.strategyUsed}
         weeklyHygieneRan={result.weeklyHygieneRan}
@@ -292,7 +306,7 @@ export default function App() {
         archivedCount={result.weeklyAnalysis?.staleArchivedCount || 0}
         revision={result.pushedRevision}
       />,
-      'success'
+      result.requiresAuth ? 'info' : 'success'
     );
   }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, showToast]);
 
@@ -839,6 +853,105 @@ export default function App() {
           toolsToPrepare: action.data.toolsToPrepare,
           billMode: billMode === 'own-parts' ? 'own-parts' : undefined,
         });
+        const persistAutoSavedSummary = async (sum: RepairSummary, overrideTotal?: unknown) => {
+          const rawItems: Array<{
+            id: string;
+            name: string;
+            price: number;
+            quantity: number;
+            cost: number;
+            type: 'part' | 'labor';
+            partId?: string;
+            partNo?: string;
+            note?: string;
+          }> = [
+            ...sum.parts.map((p, idx) => ({
+              id: `auto-part-${Date.now()}-${idx}`,
+              name: p.partNo ? `${p.name} (${p.partNo})` : p.name,
+              price: p.price || 0,
+              quantity: Math.max(1, p.quantity || 1),
+              cost: p.cost || 0,
+              type: 'part' as const,
+              partId: p.partId,
+              partNo: p.partNo,
+              note: p.note,
+            })),
+            ...sum.labors.map((l, idx) => ({
+              id: `auto-labor-${Date.now()}-${idx}`,
+              name: l.note ? `${l.name} (${l.note})` : l.name,
+              price: l.price || 0,
+              quantity: Math.max(1, l.quantity || 1),
+              cost: 0,
+              type: 'labor' as const,
+              note: l.note,
+            })),
+          ];
+          const enrichedItems = enrichInvoiceItemsWithInventoryCost(rawItems, inventoryItems);
+          const requestedMethod = action.data?.paymentMethod;
+          const validMethod =
+            requestedMethod === 'transfer' || requestedMethod === 'credit' || requestedMethod === 'card'
+              ? requestedMethod
+              : 'cash';
+          const calc = calculateInvoiceTotals({
+            items: enrichedItems,
+            discount: 0,
+            deposit: 0,
+            paymentMethod: validMethod,
+          });
+          const override = toNumSafe(overrideTotal);
+          const finalTotal = override > 0 ? override : calc.netTotal;
+          const netProfit = finalTotal - calc.costTotal;
+          const balanceDue = validMethod === 'credit' ? finalTotal : 0;
+          const paymentStatus = validMethod === 'credit' && finalTotal > 0 ? 'unpaid' : 'paid';
+
+          const partsToDeduct =
+            sum.billMode === 'shop'
+              ? enrichedItems
+                  .filter((i) => i.type === 'part' && i.quantity > 0)
+                  .map((i) => ({ id: i.partId, partNo: i.partNo, name: i.name, quantity: i.quantity }))
+              : [];
+          const stockRes = partsToDeduct.length > 0 ? handleDeductInventoryStock(partsToDeduct) : undefined;
+          const billNo = `OVH-${Date.now().toString().slice(-6)}`;
+
+          await handleAddPendingItem({
+            type: 'invoice',
+            title: sum.invoiceTitle,
+            customerName: sum.customerName,
+            phone: sum.phone,
+            licensePlate: sum.licensePlate,
+            bikeModel: sum.bikeModel,
+            symptoms: sum.symptoms,
+            amount: finalTotal,
+            subtotal: calc.subtotal > 0 ? calc.subtotal : finalTotal,
+            discount: 0,
+            deposit: 0,
+            balanceDue,
+            costTotal: calc.costTotal,
+            netProfit,
+            paymentMethod: validMethod,
+            paymentStatus,
+            billMode: sum.billMode,
+            deductedParts: stockRes?.deducted || [],
+            items: enrichedItems,
+            billNo,
+            aiSuggested: true,
+            source: 'auto-bill',
+            details: `${sum.invoiceDetails}\nชำระโดย: ${PAYMENT_METHOD_LABELS[validMethod]} • ต้นทุนประเมิน ฿${calc.costTotal.toLocaleString()} • กำไรสุทธิ ฿${netProfit.toLocaleString()}`,
+          });
+          if (sum.customerName && sum.customerName !== 'ลูกค้าหน้าร้าน' && sum.customerName !== 'ลูกค้าทั่วไป') {
+            recordCustomerTransaction(
+              sum.customerName,
+              finalTotal,
+              sum.licensePlate || undefined,
+              sum.bikeModel || undefined,
+              sum.phone || undefined,
+              `ออกบิลยอด ฿${finalTotal.toLocaleString()} (${PAYMENT_METHOD_LABELS[validMethod]})`,
+              { incrementCount: true },
+            );
+          }
+          return finalTotal;
+        };
+
         // เติมยอดรวมกรณี AI ส่งมาแค่ตัวเลขรวม ไม่มี line items และยังไม่มีของ track
         if (summary.grandTotal === 0 && (toNumSafe(laborFee) > 0 || toNumSafe(partsTotal) > 0)) {
           const extra = buildRepairSummary(
@@ -852,17 +965,7 @@ export default function App() {
           setRepairSummaryForInvoice(extra);
           setInvoiceCustomer(repairSummaryToInvoiceCustomer(extra));
           if (autoSave) {
-            const finalTotal = toNumSafe(totalAmount) > 0 ? toNumSafe(totalAmount) : extra.grandTotal;
-            await handleAddPendingItem({
-              type: 'invoice',
-              title: extra.invoiceTitle,
-              customerName: extra.customerName,
-              phone: extra.phone,
-              licensePlate: extra.licensePlate,
-              bikeModel: extra.bikeModel,
-              amount: finalTotal,
-              details: extra.invoiceDetails,
-            });
+            const finalTotal = await persistAutoSavedSummary(extra, totalAmount);
             showToast(`🧾 AI ออกบิลและบันทึกลงระบบให้แล้ว ยอด ฿${finalTotal.toLocaleString()}`, 'success');
           } else {
             setEditingInvoice(null);
@@ -875,17 +978,7 @@ export default function App() {
         setInvoiceCustomer(repairSummaryToInvoiceCustomer(summary));
 
         if (autoSave && summary.grandTotal > 0) {
-          const finalTotal = toNumSafe(totalAmount) > 0 ? toNumSafe(totalAmount) : summary.grandTotal;
-          await handleAddPendingItem({
-            type: 'invoice',
-            title: summary.invoiceTitle,
-            customerName: summary.customerName,
-            phone: summary.phone,
-            licensePlate: summary.licensePlate,
-            bikeModel: summary.bikeModel,
-            amount: finalTotal,
-            details: summary.invoiceDetails,
-          });
+          const finalTotal = await persistAutoSavedSummary(summary, totalAmount);
           showToast(`🧾 AI ออกบิลและบันทึกลงระบบให้แล้ว ยอด ฿${finalTotal.toLocaleString()}`, 'success');
         } else {
           setEditingInvoice(null);
@@ -1256,6 +1349,20 @@ export default function App() {
     return flat.length > 700 ? `${flat.slice(0, 700)}…` : flat;
   }, [mascotShowsReply, lastAssistantMsg, mascotScreen.hint]);
 
+  const mascotSourceNotice = useMemo(() => {
+    if (!mascotShowsReply || !lastAssistantMsg) return undefined;
+    if (lastAssistantMsg.mediaAnalyzed === false) {
+      return `⚠️ ยังไม่ได้สแกนรูป/เสียงอัตโนมัติ${lastAssistantMsg.aiNotice ? ` · ${lastAssistantMsg.aiNotice}` : ''}`;
+    }
+    if (lastAssistantMsg.aiSource === 'backup_ai') {
+      return `ใช้ AI สำรอง (${lastAssistantMsg.aiModel || 'ข้อความเท่านั้น'})`;
+    }
+    if (lastAssistantMsg.aiSource === 'offline_fallback') {
+      return 'โหมดออฟไลน์ · ตอบจากคู่มือช่างในเครื่อง';
+    }
+    return undefined;
+  }, [mascotShowsReply, lastAssistantMsg]);
+
   // Send Chat Message Handler (Unified with Gemini + BigGo + Multimodal Audio/Video)
   const handleSendMessage = useCallback(async (
     content?: string,
@@ -1334,7 +1441,16 @@ export default function App() {
         lastWeeklyHygieneAt: syncManager.getLastWeeklyHygieneAt(),
       };
 
-      const { fullText, parts, learnedMemory, suggestions: nextSuggestions } = await aiService.sendMessage({
+      const {
+        fullText,
+        parts,
+        learnedMemory,
+        suggestions: nextSuggestions,
+        aiSource,
+        aiModel,
+        mediaAnalyzed,
+        aiNotice,
+      } = await aiService.sendMessage({
         screenContext: { id: mascotScreen.id, title: mascotScreen.title, focus: mascotScreen.focus, facts: mascotScreen.facts },
         message: textToSend || (videoToSend
           ? 'ช่วยวิเคราะห์อาการเสียจากคลิปวิดีโอนี้ พร้อมประเมินราคาค่าอะไหล่และค่าแรงเบื้องต้นครับ'
@@ -1385,6 +1501,21 @@ export default function App() {
             })),
           },
         },
+        onMeta: (meta) => {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMsgId
+                ? {
+                    ...msg,
+                    aiSource: meta.source,
+                    aiModel: meta.model,
+                    mediaAnalyzed: meta.mediaAnalyzed,
+                    aiNotice: meta.reason,
+                  }
+                : msg
+            )
+          );
+        },
         onChunk: (chunkText) => {
           setLoading(false);
           const { cleanText } = parseActionFromText(chunkText);
@@ -1416,6 +1547,10 @@ export default function App() {
             ...msg,
             content: cleanText || fullText,
             parts: parts,
+            aiSource,
+            aiModel,
+            mediaAnalyzed,
+            aiNotice,
             action: finalAction || undefined,
             learnedMemory: learnedMemory ? {
               id: learnedMemory.id,
@@ -2059,6 +2194,7 @@ export default function App() {
         message={mascotBubbleMessage}
         accent={mascotAccent}
         accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : undefined}
+        sourceNotice={mascotSourceNotice}
         isBusy={loading || (mascotShowsReply && !!lastAssistantMsg && lastAssistantMsg.content === '')}
         isSpeaking={aiSpeaking}
         stats={mascotScreen.stats}

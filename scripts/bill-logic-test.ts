@@ -520,6 +520,178 @@ import { applyCustomerTransaction, applyCustomerRevert } from '../src/hooks/useC
   eq('backup supports inventoryItems key', good2.counts.inventory, 1);
 }
 
+// --- 22. Priority #2: Sales Dashboard Net Profit, Date Range & Payment Analytics ---
+import {
+  enrichInvoiceItemsWithInventoryCost,
+  computeSalesAnalytics,
+} from '../src/services/invoiceMath.ts';
+import type { PendingSyncItem } from '../src/types/job.ts';
+
+{
+  const inv = [
+    { id: 'inv-1', name: 'ผ้าเบรกหน้า Wave110i', partNo: '06455-KWB-601', category: 'เบรก', stock: 5, minThreshold: 2, costPrice: 45, sellPrice: 80, updatedAt: '' },
+    { id: 'inv-2', name: 'น้ำมันเครื่อง Honda 4T', partNo: '08234-M99', category: 'น้ำมัน', stock: 10, minThreshold: 2, costPrice: 75, sellPrice: 120, updatedAt: '' },
+  ];
+  const enriched = enrichInvoiceItemsWithInventoryCost(
+    [
+      { name: 'ผ้าเบรกหน้า Wave110i (06455-KWB-601)', cost: 0, type: 'part' as const },
+      { name: 'น้ำมันเครื่อง Honda 4T', cost: 80, type: 'part' as const }, // explicit cost preserved
+      { name: 'ค่าแรงเปลี่ยนผ้าเบรก', cost: 0, type: 'labor' as const },
+    ],
+    inv,
+  );
+  eq('enrich fills cost from inventory partNo', enriched[0].cost, 45);
+  eq('enrich preserves explicit non-zero cost', enriched[1].cost, 80);
+  eq('enrich keeps labor cost 0', enriched[2].cost, 0);
+}
+
+{
+  const refNow = new Date(2026, 10, 24, 14, 0, 0); // 2026-11-24 local
+  const bills: PendingSyncItem[] = [
+    {
+      id: 'b-today-cash',
+      type: 'invoice',
+      title: 'บิลวันนี้ เงินสด',
+      customerName: 'คุณก',
+      details: '',
+      amount: 500,
+      discount: 50,
+      costTotal: 200,
+      netProfit: 300,
+      balanceDue: 0,
+      paymentMethod: 'cash',
+      paymentStatus: 'paid',
+      createdAt: new Date(2026, 10, 24, 10, 0, 0).toISOString(),
+      status: 'synced',
+    },
+    {
+      id: 'b-5d-transfer',
+      type: 'invoice',
+      title: 'บิล 5 วันก่อน โอน',
+      customerName: 'คุณข',
+      details: '',
+      amount: 1000,
+      costTotal: 400,
+      netProfit: 600,
+      balanceDue: 0,
+      paymentMethod: 'transfer',
+      paymentStatus: 'paid',
+      createdAt: new Date(2026, 10, 19, 15, 0, 0).toISOString(),
+      status: 'synced',
+    },
+    {
+      id: 'b-lastmonth-credit',
+      type: 'invoice',
+      title: 'บิลเดือนก่อน ค้างจ่าย',
+      customerName: 'คุณค',
+      details: '',
+      amount: 800,
+      costTotal: 300,
+      netProfit: 500,
+      balanceDue: 500,
+      paymentMethod: 'credit',
+      paymentStatus: 'partial',
+      createdAt: new Date(2026, 9, 15, 11, 0, 0).toISOString(),
+      status: 'sync_pending',
+    },
+    {
+      id: 'b-today-cancelled',
+      type: 'invoice',
+      title: 'บิลยกเลิกวันนี้',
+      customerName: 'คุณง',
+      details: '',
+      amount: 9999,
+      costTotal: 1000,
+      netProfit: 8999,
+      paymentMethod: 'cash',
+      paymentStatus: 'cancelled',
+      cancelledAt: new Date(2026, 10, 24, 11, 0, 0).toISOString(),
+      createdAt: new Date(2026, 10, 24, 9, 0, 0).toISOString(),
+      status: 'synced',
+    },
+    {
+      id: 'note-1',
+      type: 'repair_note',
+      title: 'บันทึกรับรถ',
+      details: '',
+      createdAt: new Date(2026, 10, 24, 8, 0, 0).toISOString(),
+      status: 'synced',
+    },
+  ];
+
+  const todayRes = computeSalesAnalytics(bills, { preset: 'today', now: refNow });
+  eq('today revenue excludes cancelled & notes', todayRes.summary.revenue, 500);
+  eq('today costTotal', todayRes.summary.costTotal, 200);
+  eq('today netProfit', todayRes.summary.netProfit, 300);
+  eq('today marginPct 60%', todayRes.summary.profitMarginPct, 60);
+  eq('today cancelledCount 1', todayRes.summary.cancelledCount, 1);
+
+  const monthRes = computeSalesAnalytics(bills, { preset: 'this_month', now: refNow });
+  eq('this_month revenue 1500', monthRes.summary.revenue, 1500);
+  eq('this_month netProfit 900', monthRes.summary.netProfit, 900);
+  eq('this_month invoiceCount 2', monthRes.summary.invoiceCount, 2);
+  eq('this_month dailySeries length 2', monthRes.dailySeries.length, 2);
+
+  const lastMonthRes = computeSalesAnalytics(bills, { preset: 'last_month', now: refNow });
+  eq('last_month revenue 800', lastMonthRes.summary.revenue, 800);
+  eq('last_month collected 300', lastMonthRes.summary.collectedTotal, 300);
+  eq('last_month receivable 500', lastMonthRes.summary.receivableTotal, 500);
+
+  const allTransfer = computeSalesAnalytics(bills, { preset: 'all', paymentMethod: 'transfer', now: refNow });
+  eq('payment filter transfer count 1', allTransfer.summary.invoiceCount, 1);
+  eq('payment filter transfer revenue 1000', allTransfer.summary.revenue, 1000);
+
+  const customSwapped = computeSalesAnalytics(bills, {
+    preset: 'custom',
+    startDate: '2026-11-24',
+    endDate: '2026-11-19', // intentionally reversed to verify auto-swap
+    now: refNow,
+  });
+  eq('custom reversed dates handled', customSwapped.summary.revenue, 1500);
+}
+
+// --- 23. Priority #3 & #4: AI Output Validation, Voice Bridge & Sync LWW Resolution ---
+import { validateThaiPublicAiResponse } from '../src/services/publicAiService.ts';
+import { analyzeVoiceForAI, pickBestWorkshopTranscript } from '../src/services/voiceTranslationBridge.ts';
+import { SyncManager } from '../src/lib/syncManager.ts';
+
+{
+  // Public AI quality gate
+  eq('rejects too short text', validateThaiPublicAiResponse('โอเค', 'Wave 110i วาล์ว').valid, false);
+  eq('rejects html error page', validateThaiPublicAiResponse('<html><body>502 Bad Gateway Cloudflare</body></html>', 'Wave 110i').valid, false);
+  eq('rejects off-domain hallucination', validateThaiPublicAiResponse('แนะนำหมวดเสื้อผ้าแฟชั่นและครีมบำรุงผิวขายดีมากครับ', 'หมวดไหนอะไหล่ในสต็อกใกล้หมด').valid, false);
+  eq('accepts valid Thai mechanic answer', validateThaiPublicAiResponse('Wave 110i ระยะห่างวาล์วไอดี 0.10 มม. ไอเสีย 0.10 มม. แนะนำตั้งตอนเครื่องเย็นครับ', 'ขอสเปกวาล์ว Wave 110i').valid, true);
+
+  // Voice translation bridge (workshop normalization + background phonetic pinyin)
+  const v = analyzeVoiceForAI('เช็ค สเปก วาว เวฟ 110 ไอ ด้วย ฟิวเลอเกด');
+  eq('voice normalizes วาว & Wave 110i & ฟิลเลอร์เกจ', v.normalizedText, 'เช็ค สเปกวาล์ว Wave 110i ด้วย ฟิลเลอร์เกจ');
+  eq('voice generates non-empty phoneticPinyin', v.phoneticPinyin.length > 0, true);
+  eq('pickBestWorkshopTranscript favors mechanic vocabulary', pickBestWorkshopTranscript(['ขอ ซื้อ ปลา วาฬ', 'ขอ สเปก วาล์ว Wave 110i']), 'ขอ สเปก วาล์ว Wave 110i');
+
+  // SyncManager conflict resolution LWW / FIELD_MERGE
+  const sm = new SyncManager();
+  const lwwLocalNewer = sm.resolveConflict(
+    { id: 'c1', data: { name: 'ใหม่ในเครื่อง', phone: '081' }, updatedAt: '2026-11-24T12:00:00.000Z' },
+    { id: 'c1', data: { name: 'เก่าบนคลาวด์', phone: '080' }, updatedAt: '2026-11-24T10:00:00.000Z' },
+    'LAST_WRITE_WINS',
+  );
+  eq('LWW newer local wins', lwwLocalNewer.winner, 'local');
+  eq('LWW newer local value', lwwLocalNewer.resolvedData.name, 'ใหม่ในเครื่อง');
+
+  const lwwRemoteNewer = sm.resolveConflict(
+    { id: 'c2', data: { name: 'เก่าในเครื่อง' }, updatedAt: '2026-11-24T09:00:00.000Z' },
+    { id: 'c2', data: { name: 'ใหม่บนคลาวด์' }, updatedAt: '2026-11-24T11:00:00.000Z' },
+    'LAST_WRITE_WINS',
+  );
+  eq('LWW newer remote wins', lwwRemoteNewer.winner, 'remote');
+
+  const fieldMerged = sm.resolveConflict(
+    { id: 'c3', data: { name: 'สมชาย', note: null }, updatedAt: '2026-11-24T12:00:00.000Z' },
+    { id: 'c3', data: { name: 'เดิม', note: 'ลูกค้าประจำ' }, updatedAt: '2026-11-24T10:00:00.000Z' },
+    'FIELD_MERGE',
+  );
+  eq('FIELD_MERGE keeps newer non-null + older fallback', [fieldMerged.resolvedData.name, fieldMerged.resolvedData.note], ['สมชาย', 'ลูกค้าประจำ']);
+}
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
-

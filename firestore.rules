@@ -1,45 +1,233 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper: Check if user is authenticated
-    function isAuthenticated() {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    // Helper: Check if user is the owner or admin
-    function isOwner() {
-      return isAuthenticated() && request.auth.token.email == 'sirisakkhacha@gmail.com';
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // Helper: Check if user has valid motorboy domain or is owner
-    function isAuthorizedUser() {
-      return isAuthenticated() && (
+    function isOwner() {
+      return isVerifiedUser() && request.auth.token.email == 'sirisakkhacha@gmail.com';
+    }
+
+    function isAuthorizedShopUser() {
+      return isVerifiedUser() && (
         request.auth.token.email == 'sirisakkhacha@gmail.com' ||
         request.auth.token.email.matches('.*@boyparts\\.garage')
       );
     }
 
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidCustomer(data, customerId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'phone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'phone', 'bikeModel', 'licensePlate', 'createdAt', 'updatedAt'])
+        && data.id == customerId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyString(data.name, 160)
+        && data.phone is string && data.phone.size() <= 40
+        && isOptionalString(data, 'bikeModel', 120)
+        && isOptionalString(data, 'licensePlate', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRepairRecord(data, repairId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'title', 'details', 'bikeModel', 'partUsed', 'createdAt', 'updatedAt'])
+        && data.id == repairId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyString(data.title, 200)
+        && isOptionalString(data, 'details', 2000)
+        && isOptionalString(data, 'bikeModel', 120)
+        && isOptionalString(data, 'partUsed', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data, itemId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'partNo', 'stock', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'name', 'partNo', 'stock', 'minThreshold', 'sellPrice', 'costPrice', 'createdAt', 'updatedAt'])
+        && data.id == itemId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isNonEmptyString(data.name, 200)
+        && data.partNo is string && data.partNo.size() <= 80
+        && data.stock is number && data.stock >= 0 && data.stock <= 1000000
+        && (!('minThreshold' in data) || (data.minThreshold is number && data.minThreshold >= 0))
+        && (!('sellPrice' in data) || (data.sellPrice is number && data.sellPrice >= 0))
+        && (!('costPrice' in data) || (data.costPrice is number && data.costPrice >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoundedList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list
+        && data[field].size() <= maxLen
+        && (data[field].size() == 0 || data[field][0] is map)
+      );
+    }
+
+    function isValidShopSyncState(data, scopeId) {
+      return data.keys().hasAll(['scopeId', 'ownerUid', 'lastUpdatedByUid', 'ownerEmail', 'revision', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'scopeId',
+          'ownerUid',
+          'lastUpdatedByUid',
+          'ownerEmail',
+          'revision',
+          'syncHash',
+          'customers',
+          'inventoryItems',
+          'pendingItems',
+          'partEdits',
+          'bikeModels',
+          'centralKnowledge',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.scopeId == scopeId
+        && isValidId(data.scopeId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.lastUpdatedByUid)
+        && data.lastUpdatedByUid == request.auth.uid
+        && isNonEmptyString(data.ownerEmail, 160)
+        && data.revision is number && data.revision >= 1 && data.revision <= 100000000
+        && isOptionalString(data, 'syncHash', 64)
+        && isValidBoundedList(data, 'customers', 500)
+        && isValidBoundedList(data, 'inventoryItems', 1000)
+        && isValidBoundedList(data, 'pendingItems', 500)
+        && (!('partEdits' in data) || data.partEdits is map)
+        && isValidBoundedList(data, 'bikeModels', 500)
+        && isValidBoundedList(data, 'centralKnowledge', 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function canAccessSyncScope(scopeId) {
+      return (scopeId == 'main' && isAuthorizedShopUser())
+        || (isVerifiedUser() && scopeId == ('user_' + request.auth.uid));
+    }
+
     match /customers/{customerId} {
-      allow read: if isAuthorizedUser();
-      allow create: if isAuthorizedUser();
-      allow update: if isAuthorizedUser();
-      allow delete: if isOwner();
+      allow get: if isValidId(customerId) && isAuthorizedShopUser();
+      allow list: if isAuthorizedShopUser() && (resource.data.ownerUid == request.auth.uid || isOwner());
+      allow create: if isValidId(customerId)
+        && isAuthorizedShopUser()
+        && isValidCustomer(incoming(), customerId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId)
+        && isAuthorizedShopUser()
+        && isValidCustomer(incoming(), customerId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'bikeModel', 'licensePlate', 'updatedAt']);
+      allow delete: if isValidId(customerId) && isOwner();
     }
+
     match /repair_history/{repairId} {
-      allow read: if isAuthorizedUser();
-      allow create: if isAuthorizedUser();
-      allow update: if isAuthorizedUser();
-      allow delete: if isOwner();
+      allow get: if isValidId(repairId) && isAuthorizedShopUser();
+      allow list: if isAuthorizedShopUser() && (resource.data.ownerUid == request.auth.uid || isOwner());
+      allow create: if isValidId(repairId)
+        && isAuthorizedShopUser()
+        && isValidRepairRecord(incoming(), repairId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(repairId)
+        && isAuthorizedShopUser()
+        && isValidRepairRecord(incoming(), repairId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'details', 'bikeModel', 'partUsed', 'updatedAt']);
+      allow delete: if isValidId(repairId) && isOwner();
     }
+
     match /inventory/{itemId} {
-      allow read: if isAuthorizedUser();
-      allow create: if isAuthorizedUser();
-      allow update: if isAuthorizedUser();
-      allow delete: if isOwner();
+      allow get: if isValidId(itemId) && isAuthorizedShopUser();
+      allow list: if isAuthorizedShopUser() && (resource.data.ownerUid == request.auth.uid || isOwner());
+      allow create: if isValidId(itemId)
+        && isAuthorizedShopUser()
+        && isValidInventoryItem(incoming(), itemId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId)
+        && isAuthorizedShopUser()
+        && isValidInventoryItem(incoming(), itemId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partNo', 'stock', 'minThreshold', 'sellPrice', 'costPrice', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isOwner();
     }
-    // Default deny all other collections
-    match /{document=**} {
-      allow read, write: if false;
+
+    match /shop_sync_state/{scopeId} {
+      allow get: if isValidId(scopeId) && canAccessSyncScope(scopeId);
+      allow list: if false;
+      allow create: if isValidId(scopeId)
+        && canAccessSyncScope(scopeId)
+        && isValidShopSyncState(incoming(), scopeId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(scopeId)
+        && canAccessSyncScope(scopeId)
+        && isValidShopSyncState(incoming(), scopeId)
+        && (scopeId == 'main' || existing().ownerUid == request.auth.uid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastUpdatedByUid',
+          'ownerEmail',
+          'revision',
+          'syncHash',
+          'customers',
+          'inventoryItems',
+          'pendingItems',
+          'partEdits',
+          'bikeModels',
+          'centralKnowledge',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(scopeId) && (
+        (scopeId == 'main' && isOwner()) ||
+        (isVerifiedUser() && scopeId == ('user_' + request.auth.uid) && existing().ownerUid == request.auth.uid)
+      );
     }
   }
 }

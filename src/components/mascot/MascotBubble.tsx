@@ -13,6 +13,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   message,
   accent,
   accentLabel,
+  sourceNotice,
   isBusy,
   stats,
   suggestions,
@@ -71,6 +72,12 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
             </span>
             <AlertTriangle className="w-3 h-3" aria-hidden />
             <span>{accentLabel}</span>
+          </div>
+        )}
+
+        {sourceNotice && (
+          <div className="text-[11px] font-medium text-amber-300/95 border-l-2 border-amber-400/70 pl-2 py-0.5 leading-snug">
+            {sourceNotice}
           </div>
         )}
 

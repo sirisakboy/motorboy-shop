@@ -298,6 +298,7 @@ export interface PublicAiCascadeOptions {
   /** รองรับรูป/เสียงไหม — public AI เป็นข้อความล้วน จะเติมโน้ตเตือนให้ AI ตอบตามข้อความ */
   hasMedia?: boolean;
   timeoutMs?: number;
+  onBeforeEmit?: (provider: PublicAiProvider) => void;
   onChunk?: (text: string) => void;
 }
 
@@ -323,6 +324,7 @@ export async function tryPublicAiCascade(
     searchQuery,
     hasMedia = false,
     timeoutMs = 45_000,
+    onBeforeEmit,
     onChunk,
   } = options;
 
@@ -351,6 +353,7 @@ export async function tryPublicAiCascade(
       throw new Error(`Pollinations failed quality filter: ${check.reason}`);
     }
     console.log('[PublicAI] Pollinations success (quality passed)');
+    onBeforeEmit?.('pollinations');
     emitInChunks(text, onChunk);
     return { provider: 'pollinations', text };
   } catch (err) {
@@ -366,6 +369,7 @@ export async function tryPublicAiCascade(
       throw new Error(`DuckChat failed quality filter: ${check.reason}`);
     }
     console.log('[PublicAI] DuckChat success (quality passed)');
+    onBeforeEmit?.('duckchat');
     emitInChunks(text, onChunk);
     return { provider: 'duckchat', text };
   } catch (err) {
@@ -377,6 +381,7 @@ export async function tryPublicAiCascade(
     const text = await fetchDuckInstantAnswer(searchQuery || userMessage);
     if (text) {
       console.log('[PublicAI] DuckSearch success');
+      onBeforeEmit?.('ducksearch');
       emitInChunks(text, onChunk);
       return { provider: 'ducksearch', text };
     }

@@ -24,6 +24,8 @@ import {
   type WeeklyOldDataAnalysis,
 } from './centralKnowledgeService';
 import { Customer, InventoryItem, RepairRecord } from '../types';
+import { auth, getFirebaseIdToken } from './firebaseClient';
+import { pullShopSyncFromFirestore, pushShopSyncToFirestore } from './firestoreSync';
 
 export const CUSTOM_BIKE_MODELS_KEY = 'motorboy:custom_bike_models_v1';
 export const SYNC_HASH_REGISTRY_KEY = 'motorboy:sync_hash_registry_v1';
@@ -111,6 +113,7 @@ export interface SyncDiagnosticReport {
   centralKnowledgeCount: number;
   archivedCount: number;
   lastWeeklyHygieneAt: string | null;
+  isFirebaseVerified?: boolean;
 }
 
 export interface SnapshotPayload {
@@ -133,6 +136,9 @@ export interface WeeklyHygieneResult {
 
 export interface FullCloudSyncResult {
   cloudConnected: boolean;
+  requiresAuth: boolean;
+  authEmail?: string;
+  firestoreSynced?: boolean;
   syncedCount: number;
   pushedRevision: number;
   conflictsResolved: number;
@@ -615,6 +621,7 @@ export class SyncManager {
       centralKnowledgeCount: Math.max(dexieCentralCount, fallbackCentral),
       archivedCount: dexieArchivedCount,
       lastWeeklyHygieneAt: this.getLastWeeklyHygieneAt(),
+      isFirebaseVerified: Boolean(auth?.currentUser?.emailVerified),
     };
   }
 
@@ -1071,21 +1078,54 @@ export class SyncManager {
     let centralEntries = loadLocalCentralKnowledge();
     let conflictsResolved = 0;
     let cloudConnected = false;
+    let firestoreSynced = false;
     let pushedRevision = Number(localStorage.getItem('motorboy:sync_revision') || '1');
+
+    const idToken = online ? await getFirebaseIdToken() : null;
+    const isVerifiedSession = Boolean(idToken && auth?.currentUser?.emailVerified);
+    const requiresAuth = !isVerifiedSession;
+    const authEmail = auth?.currentUser?.email || undefined;
 
     if (online && typeof fetch !== 'undefined') {
       try {
-        // 3. Pull ข้อมูลจาก Cloud เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน (ส่ง sinceRev ลด payload ถ้าไม่มีการแก้ไขใหม่)
+        const authHeaders: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
+        // 3. Pull ข้อมูลจาก Cloud (+ Firestore ถ้าล็อกอิน Google แล้ว) เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน
         const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
         const pullUrl = lastPullRev > 0 ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}` : '/api/cloud-sync/pull';
-        const pullRes = await fetch(pullUrl);
+
+        const [pullRes, fsRemote] = await Promise.all([
+          fetch(pullUrl, { headers: authHeaders }),
+          isVerifiedSession
+            ? pullShopSyncFromFirestore().catch((fsErr) => {
+                console.warn('Firestore pull fallback:', fsErr);
+                return null;
+              })
+            : Promise.resolve(null),
+        ]);
+
+        const remoteDatasets: Array<{
+          customers?: Customer[];
+          inventoryItems?: InventoryItem[];
+          pendingItems?: PendingSyncItem[];
+          centralKnowledge?: CentralKnowledgeRecord[];
+          revision?: number;
+        }> = [];
+
         if (pullRes.ok) {
           const remote = await pullRes.json();
           if (Number(remote?.revision) > 0) {
             localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
           }
-          const detectedConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
+          remoteDatasets.push(remote);
+        }
 
+        if (fsRemote) {
+          remoteDatasets.push(fsRemote);
+        }
+
+        const detectedConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
+
+        for (const remote of remoteDatasets) {
           // 3A. Customers conflict resolution
           if (Array.isArray(remote.customers) && remote.customers.length > 0) {
             const cMap = new Map<string, Customer>();
@@ -1213,47 +1253,76 @@ export class SyncManager {
             centralEntries = Array.from(ckMap.values()).slice(0, 120);
             saveLocalCentralKnowledge(centralEntries);
           }
-
-          for (const conf of detectedConflicts.slice(0, 20)) {
-            await this.logConflict(conf);
-          }
         }
 
+        for (const conf of detectedConflicts.slice(0, 20)) {
+          await this.logConflict(conf);
+        }
+
+        const nextRevision = Math.max(1, pushedRevision + 1);
+        const nextHash = computeSyncHash({
+          customersCount: mergedCustomers.length,
+          inventoryCount: mergedInventory.length,
+          pendingCount: mergedPending.length,
+          centralCount: centralEntries.length,
+          updatedAt: now,
+        });
+        const customModels = this.getCustomBikeModels();
+
         // 4. Push ข้อมูลที่ผสานแล้วขึ้น Cloud
+        // - ถ้าล็อกอิน Google ยืนยันตัวตนแล้ว: ส่งข้อมูลลูกค้า/สต็อก/บิลเข้าขอบเขตของผู้ใช้ + Firestore
+        // - ถ้ายังไม่ล็อกอิน: ส่งเฉพาะองค์ความรู้กลางและรุ่นรถ (ไม่ส่งข้อมูลส่วนบุคคลเพื่อผ่าน security gate)
+        const pushPayload: Record<string, any> = {
+          strategy,
+          revision: nextRevision,
+          syncHash: nextHash,
+          updatedAt: now,
+          centralKnowledge: centralEntries,
+          bikeModels: customModels,
+          weeklyHygieneMeta: {
+            lastRanAt: this.getLastWeeklyHygieneAt(),
+            archivedCount: weeklyAnalysis?.staleArchivedCount || 0,
+            centralKnowledgeCount: centralEntries.length,
+            topSystems: (weeklyAnalysis?.topSystems || []).map((s) => s.label),
+          },
+        };
+        if (isVerifiedSession) {
+          pushPayload.customers = mergedCustomers;
+          pushPayload.inventoryItems = mergedInventory;
+          pushPayload.pendingItems = mergedPending;
+        }
+
         const pushRes = await fetch('/api/cloud-sync/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            strategy,
-            revision: pushedRevision + 1,
-            syncHash: computeSyncHash({
-              customersCount: mergedCustomers.length,
-              inventoryCount: mergedInventory.length,
-              pendingCount: mergedPending.length,
-              centralCount: centralEntries.length,
-              updatedAt: now,
-            }),
-            updatedAt: now,
-            customers: mergedCustomers,
-            inventoryItems: mergedInventory,
-            pendingItems: mergedPending,
-            centralKnowledge: centralEntries,
-            bikeModels: this.getCustomBikeModels(),
-            weeklyHygieneMeta: {
-              lastRanAt: this.getLastWeeklyHygieneAt(),
-              archivedCount: weeklyAnalysis?.staleArchivedCount || 0,
-              centralKnowledgeCount: centralEntries.length,
-              topSystems: (weeklyAnalysis?.topSystems || []).map((s) => s.label),
-            },
-          }),
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify(pushPayload),
         });
 
         if (pushRes.ok) {
           const pushedJson = await pushRes.json().catch(() => ({}));
           cloudConnected = true;
-          pushedRevision = Number(pushedJson.revision) || pushedRevision + 1;
+          pushedRevision = Number(pushedJson.revision) || nextRevision;
           localStorage.setItem('motorboy:sync_revision', String(pushedRevision));
           this.setLastSyncedAt(now);
+        }
+
+        if (isVerifiedSession) {
+          const fsRes = await pushShopSyncToFirestore({
+            revision: pushedRevision,
+            syncHash: nextHash,
+            customers: mergedCustomers,
+            inventoryItems: mergedInventory,
+            pendingItems: mergedPending,
+            bikeModels: customModels,
+            centralKnowledge: centralEntries,
+          }).catch((fsErr) => {
+            console.warn('Firestore push fallback:', fsErr);
+            return { synced: false };
+          });
+          if (fsRes.synced) {
+            firestoreSynced = true;
+            cloudConnected = true;
+          }
         }
       } catch (err) {
         console.warn('Cloud two-way sync fallback to local IndexedDB:', err);
@@ -1271,6 +1340,9 @@ export class SyncManager {
 
     return {
       cloudConnected,
+      requiresAuth,
+      authEmail,
+      firestoreSynced,
       syncedCount: Math.max(1, totalSyncedCount),
       pushedRevision,
       conflictsResolved,
@@ -1320,9 +1392,14 @@ export class SyncManager {
     const nextRevision = Number(localStorage.getItem('motorboy:sync_revision') || '0') + 1;
 
     try {
+      const idToken = await getFirebaseIdToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch('/api/cloud-sync/push', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           revision: nextRevision,
           syncHash: currentHash,
@@ -1376,13 +1453,15 @@ export class SyncManager {
       return { hasChanges: false, ...currentState, pulledAt: now };
     }
     try {
+      const idToken = await getFirebaseIdToken();
+      const headers: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
       const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
       const query = currentState.force
         ? '/api/cloud-sync/pull?force=1'
         : lastPullRev > 0
         ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}`
         : '/api/cloud-sync/pull';
-      const res = await fetch(query);
+      const res = await fetch(query, { headers });
       if (!res.ok) {
         return { hasChanges: false, ...currentState, pulledAt: now };
       }

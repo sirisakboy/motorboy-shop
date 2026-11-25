@@ -1,37 +1,28 @@
 import { AuthUser, AccessMember, GeneralAccessType, UserRole } from '../types/auth';
-import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User, signOut } from 'firebase/auth';
+import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
+import {
+  auth,
+  getFirebaseIdToken,
+  isAuthorizedShopEmail,
+  signInWithBasicGoogle,
+  signOutFromFirebase,
+  SHOP_OWNER_EMAIL,
+} from '../lib/firebaseClient';
 
-// Firebase config from JSON - properly typed with resolveJsonModule
-import firebaseConfig from '../../firebase-applet-config.json';
-const typedConfig = firebaseConfig as {
-  apiKey: string;
-  authDomain: string;
-  projectId: string;
-  storageBucket: string;
-  messagingSenderId: string;
-  appId: string;
-};
-
-const app = getApps().length === 0 ? initializeApp(typedConfig) : getApps()[0];
-const auth = getAuth(app);
-const provider = new GoogleAuthProvider();
-provider.addScope('https://www.googleapis.com/auth/calendar.events');
-provider.addScope('https://www.googleapis.com/auth/contacts');
-// ... other necessary scopes if needed. Or just add the missing one.
-// Let's add all workspace scopes to be safe.
-provider.addScope('https://www.googleapis.com/auth/contacts.other.readonly');
-provider.addScope('https://www.googleapis.com/auth/contacts.readonly');
-provider.addScope('https://www.googleapis.com/auth/directory.readonly');
-provider.addScope('https://www.googleapis.com/auth/user.addresses.read');
-provider.addScope('https://www.googleapis.com/auth/user.birthday.read');
-provider.addScope('https://www.googleapis.com/auth/user.emails.read');
-provider.addScope('https://www.googleapis.com/auth/user.gender.read');
-provider.addScope('https://www.googleapis.com/auth/user.organization.read');
-provider.addScope('https://www.googleapis.com/auth/user.phonenumbers.read');
+const calendarProvider = new GoogleAuthProvider();
+calendarProvider.addScope('https://www.googleapis.com/auth/calendar.events');
+calendarProvider.addScope('https://www.googleapis.com/auth/contacts');
+calendarProvider.addScope('https://www.googleapis.com/auth/contacts.other.readonly');
+calendarProvider.addScope('https://www.googleapis.com/auth/contacts.readonly');
+calendarProvider.addScope('https://www.googleapis.com/auth/directory.readonly');
+calendarProvider.addScope('https://www.googleapis.com/auth/user.addresses.read');
+calendarProvider.addScope('https://www.googleapis.com/auth/user.birthday.read');
+calendarProvider.addScope('https://www.googleapis.com/auth/user.emails.read');
+calendarProvider.addScope('https://www.googleapis.com/auth/user.gender.read');
+calendarProvider.addScope('https://www.googleapis.com/auth/user.organization.read');
+calendarProvider.addScope('https://www.googleapis.com/auth/user.phonenumbers.read');
 
 let cachedAccessToken: string | null = null;
-let isSigningIn = false;
 
 const STORAGE_KEY_USER = 'motorboy:auth_user';
 const STORAGE_KEY_MEMBERS = 'motorboy:access_members';
@@ -48,7 +39,7 @@ const DEFAULT_MEMBERS: AccessMember[] = [
   {
     id: 'mem-owner-1',
     name: 'ช่างบอย (บอย อะไหล่ยนต์)',
-    email: 'sirisakkhacha@gmail.com',
+    email: SHOP_OWNER_EMAIL,
     picture: 'https://lh3.googleusercontent.com/a/default-user=s96-c',
     type: 'person',
     role: 'owner',
@@ -78,15 +69,17 @@ const DEFAULT_MEMBERS: AccessMember[] = [
   },
 ];
 
-const DEFAULT_CURRENT_USER: AuthUser = {
-  id: 'user-sirisakkhacha',
+// โปรไฟล์ช่างประจำเครื่อง (Local-only — ยังไม่ยืนยัน Firebase Auth จึงซิงค์ข้ามเครื่องเฉพาะเมื่อล็อกอิน Google จริง)
+const DEFAULT_LOCAL_OPERATOR: AuthUser = {
+  id: 'local-operator',
   name: 'ช่างบอย (บอย อะไหล่ยนต์)',
-  email: 'sirisakkhacha@gmail.com',
+  email: SHOP_OWNER_EMAIL,
   picture: 'https://lh3.googleusercontent.com/a/default-user=s96-c',
   role: 'owner',
-  roleTitle: 'เจ้าของร้าน (Owner)',
-  isLoggedIn: true,
-  lastLogin: 'วันนี้, ออนไลน์',
+  roleTitle: 'เจ้าของร้าน (Owner · ในเครื่อง)',
+  isLoggedIn: false,
+  isFirebaseVerified: false,
+  lastLogin: 'โหมดใช้งานในเครื่อง',
 };
 
 type AuthListener = (user: AuthUser | null) => void;
@@ -95,6 +88,7 @@ type GeneralAccessListener = (access: GeneralAccessType) => void;
 
 class AuthService {
   private currentUser: AuthUser | null = null;
+  private firebaseUser: User | null = null;
   private members: AccessMember[] = [];
   private generalAccess: GeneralAccessType = 'restricted';
 
@@ -104,35 +98,122 @@ class AuthService {
 
   constructor() {
     this.loadState();
+    this.initFirebaseAuthListener();
   }
 
-  public async googleSignIn(): Promise<{ user: User; accessToken: string } | null> {
-    try {
-      isSigningIn = true;
-      const result = await signInWithPopup(auth, provider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      if (!credential?.accessToken) {
-        throw new Error('Failed to get access token');
+  private initFirebaseAuthListener() {
+    if (typeof window === 'undefined' || !auth) return;
+    onAuthStateChanged(auth, (fbUser) => {
+      this.firebaseUser = fbUser;
+      if (fbUser) {
+        const email = (fbUser.email || '').trim().toLowerCase();
+        const memberMatch = this.members.find((m) => m.email.toLowerCase() === email);
+        const isOwner = email === SHOP_OWNER_EMAIL;
+        const resolvedRole: UserRole = isOwner ? 'owner' : memberMatch?.role || 'mechanic';
+        const verifiedUser: AuthUser = {
+          id: fbUser.uid,
+          uid: fbUser.uid,
+          name: fbUser.displayName || memberMatch?.name || email.split('@')[0] || 'ผู้ใช้งาน Google',
+          email: fbUser.email || SHOP_OWNER_EMAIL,
+          picture: fbUser.photoURL || undefined,
+          role: resolvedRole,
+          roleTitle: isOwner ? 'เจ้าของร้าน (Owner)' : ROLE_LABELS[resolvedRole],
+          isLoggedIn: true,
+          isFirebaseVerified: Boolean(fbUser.emailVerified),
+          lastLogin:
+            new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' · ยืนยัน Google แล้ว',
+        };
+        this.currentUser = verifiedUser;
+        this.saveUser(verifiedUser);
+        this.notifyUser();
+      } else if (this.currentUser?.isFirebaseVerified) {
+        // Real Firebase session signed out -> fall back cleanly to local unverified state
+        cachedAccessToken = null;
+        this.currentUser = {
+          ...DEFAULT_LOCAL_OPERATOR,
+          isLoggedIn: false,
+          isFirebaseVerified: false,
+        };
+        this.saveUser(this.currentUser);
+        this.notifyUser();
       }
-      cachedAccessToken = credential.accessToken;
-      return { user: result.user, accessToken: cachedAccessToken };
-    } finally {
-      isSigningIn = false;
+    });
+  }
+
+  /**
+   * Sign in via real Firebase Auth (Google Sign-In) for multi-device Cloud Sync
+   */
+  public async signInWithGoogleCloud(): Promise<AuthUser> {
+    const fbUser = await signInWithBasicGoogle();
+    const email = (fbUser.email || '').trim().toLowerCase();
+    const memberMatch = this.members.find((m) => m.email.toLowerCase() === email);
+    const isOwner = email === SHOP_OWNER_EMAIL;
+    const resolvedRole: UserRole = isOwner ? 'owner' : memberMatch?.role || 'mechanic';
+    const verifiedUser: AuthUser = {
+      id: fbUser.uid,
+      uid: fbUser.uid,
+      name: fbUser.displayName || memberMatch?.name || email.split('@')[0] || 'ผู้ใช้งาน Google',
+      email: fbUser.email || SHOP_OWNER_EMAIL,
+      picture: fbUser.photoURL || undefined,
+      role: resolvedRole,
+      roleTitle: isOwner ? 'เจ้าของร้าน (Owner)' : ROLE_LABELS[resolvedRole],
+      isLoggedIn: true,
+      isFirebaseVerified: Boolean(fbUser.emailVerified),
+      lastLogin:
+        new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' · ยืนยัน Google แล้ว',
+    };
+    this.firebaseUser = fbUser;
+    this.currentUser = verifiedUser;
+    this.saveUser(verifiedUser);
+    this.notifyUser();
+
+    if (fbUser.email && !memberMatch && isAuthorizedShopEmail(fbUser.email)) {
+      this.addMember(fbUser.email, verifiedUser.name, resolvedRole, 'person');
     }
+    return verifiedUser;
+  }
+
+  /**
+   * Sign in with Google Workspace scopes (Calendar / Contacts)
+   */
+  public async googleSignIn(): Promise<{ user: User; accessToken: string } | null> {
+    if (!auth) {
+      throw new Error('Firebase Auth ไม่พร้อมใช้งานในสภาพแวดล้อมนี้');
+    }
+    const result = await signInWithPopup(auth, calendarProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Failed to get access token');
+    }
+    cachedAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: cachedAccessToken };
   }
 
   public getAccessToken(): string | null {
     return cachedAccessToken;
   }
 
+  public isFirebaseVerified(): boolean {
+    return Boolean(this.firebaseUser && this.firebaseUser.emailVerified);
+  }
+
+  public async getIdToken(forceRefresh = false): Promise<string | null> {
+    return getFirebaseIdToken(forceRefresh);
+  }
+
   private loadState() {
     try {
       const storedUser = localStorage.getItem(STORAGE_KEY_USER);
       if (storedUser) {
-        this.currentUser = JSON.parse(storedUser);
+        const parsed = JSON.parse(storedUser) as AuthUser;
+        // Never trust persisted isFirebaseVerified from localStorage — wait for onAuthStateChanged
+        this.currentUser = {
+          ...parsed,
+          isFirebaseVerified: false,
+          isLoggedIn: false,
+        };
       } else {
-        // By default, signed in as shop owner for immediate smooth experience
-        this.currentUser = DEFAULT_CURRENT_USER;
+        this.currentUser = DEFAULT_LOCAL_OPERATOR;
         this.saveUser(this.currentUser);
       }
 
@@ -152,7 +233,7 @@ class AuthService {
       }
     } catch (e) {
       console.warn('AuthService loadState error:', e);
-      this.currentUser = DEFAULT_CURRENT_USER;
+      this.currentUser = DEFAULT_LOCAL_OPERATOR;
       this.members = DEFAULT_MEMBERS;
     }
   }
@@ -227,35 +308,45 @@ class AuthService {
     this.generalListeners.forEach((l) => l(this.generalAccess));
   }
 
+  /**
+   * สลับโปรไฟล์ผู้ใช้งานภายในเครื่อง (สำหรับตั้งชื่อบนบิล/หัวกระดาษ — ไม่ใช่การยืนยันสิทธิ์ Cloud)
+   */
   public loginWithGoogle(
-    email: string = 'sirisakkhacha@gmail.com',
+    email: string = SHOP_OWNER_EMAIL,
     name: string = 'ช่างบอย (บอย อะไหล่ยนต์)',
     role: UserRole = 'owner'
   ) {
-    const isOwner = email.toLowerCase() === 'sirisakkhacha@gmail.com' || role === 'owner';
+    const isOwner = email.toLowerCase() === SHOP_OWNER_EMAIL || role === 'owner';
     const newUser: AuthUser = {
-      id: `google-${Date.now()}`,
+      id: `local-${Date.now()}`,
       name: name || email.split('@')[0],
       email,
       picture: `https://ui-avatars.com/api/?name=${encodeURIComponent(name || email)}&background=f59e0b&color=0f172a&bold=true`,
       role: isOwner ? 'owner' : role,
-      roleTitle: isOwner ? 'เจ้าของร้าน (Owner)' : ROLE_LABELS[role],
-      isLoggedIn: true,
-      lastLogin: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' วันนี้',
+      roleTitle: `${isOwner ? 'เจ้าของร้าน (Owner)' : ROLE_LABELS[role]} · เฉพาะเครื่องนี้`,
+      isLoggedIn: false,
+      isFirebaseVerified: false,
+      lastLogin: 'โปรไฟล์ในเครื่อง (ยังไม่ซิงค์บัญชี Google)',
     };
 
     this.currentUser = newUser;
     this.saveUser(newUser);
     this.notifyUser();
 
-    // If not in members, auto-add
     const existing = this.members.find((m) => m.email.toLowerCase() === email.toLowerCase());
     if (!existing) {
       this.addMember(email, name, newUser.role, 'person');
     }
   }
 
-  public logout() {
+  public async logout() {
+    cachedAccessToken = null;
+    this.firebaseUser = null;
+    try {
+      await signOutFromFirebase();
+    } catch (err) {
+      console.warn('Firebase signOut error:', err);
+    }
     this.currentUser = null;
     this.saveUser(null);
     this.notifyUser();
@@ -270,10 +361,8 @@ class AuthService {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) return false;
 
-    // Check if already exists
     const exists = this.members.find((m) => m.email.toLowerCase() === cleanEmail);
     if (exists) {
-      // update role
       return this.updateMemberRole(exists.id, role);
     }
 
@@ -315,7 +404,6 @@ class AuthService {
       return m;
     });
 
-    // If the updated member is current user, update current user role too
     if (this.currentUser && this.members.some((m) => m.id === id && m.email === this.currentUser?.email)) {
       this.currentUser = {
         ...this.currentUser,
@@ -335,7 +423,6 @@ class AuthService {
     const target = this.members.find((m) => m.id === id);
     if (!target) return false;
     if (target.isOwner && this.members.filter((m) => m.isOwner).length <= 1) {
-      alert('ไม่สามารถลบสิทธิ์เจ้าของหลักของร้านได้');
       return false;
     }
 

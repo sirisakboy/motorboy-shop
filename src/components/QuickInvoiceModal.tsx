@@ -27,6 +27,7 @@ import { generateRepairSummary, coerceInvoiceLineItems, type RepairSummary } fro
 import { checkStockAndSuggestOrder, createPurchaseOrdersForBill, createAutoBill } from '../services/autoBillService';
 import {
   calculateInvoiceTotals,
+  enrichInvoiceItemsWithInventoryCost,
   PAYMENT_METHOD_LABELS,
   type StockAdjustmentResult,
 } from '../services/invoiceMath';
@@ -170,24 +171,32 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
 
-  const summaryToItems = (summary: RepairSummary): InvoiceItem[] => [
-    ...summary.parts.map((p, idx) => ({
-      id: `item-part-${Date.now()}-${idx}`,
-      name: p.partNo ? `${p.name} (${p.partNo})` : p.name,
-      quantity: Math.max(1, p.quantity || 1),
-      cost: p.cost || 0,
-      price: p.price || 0,
-      type: 'part' as const,
-    })),
-    ...summary.labors.map((l, idx) => ({
-      id: `item-labor-${Date.now()}-${idx}`,
-      name: l.note ? `${l.name} (${l.note})` : l.name,
-      quantity: Math.max(1, l.quantity || 1),
-      cost: 0,
-      price: l.price || 0,
-      type: 'labor' as const,
-    })),
-  ];
+  const summaryToItems = (summary: RepairSummary): InvoiceItem[] =>
+    enrichInvoiceItemsWithInventoryCost(
+      [
+        ...summary.parts.map((p, idx) => ({
+          id: `item-part-${Date.now()}-${idx}`,
+          name: p.partNo ? `${p.name} (${p.partNo})` : p.name,
+          quantity: Math.max(1, p.quantity || 1),
+          cost: p.cost || 0,
+          price: p.price || 0,
+          type: 'part' as const,
+          partId: p.partId,
+          partNo: p.partNo,
+          note: p.note,
+        })),
+        ...summary.labors.map((l, idx) => ({
+          id: `item-labor-${Date.now()}-${idx}`,
+          name: l.note ? `${l.name} (${l.note})` : l.name,
+          quantity: Math.max(1, l.quantity || 1),
+          cost: 0,
+          price: l.price || 0,
+          type: 'labor' as const,
+          note: l.note,
+        })),
+      ],
+      inventoryItems,
+    );
 
   const applySummaryToForm = (summary: RepairSummary | null, cust?: typeof initialCustomer) => {
     setRepairSummaryState(summary);
@@ -204,14 +213,19 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         const query = [summary.symptoms, summary.bikeModel].filter(Boolean).join(' ') || 'ตรวจเช็คตามระยะ';
         const autoDraft = createAutoBill(query, 'motorcycle', summary.customerName, summary.bikeModel);
         if (autoDraft.items.length > 0) {
-          const autoItems: InvoiceItem[] = autoDraft.items.map((it, idx) => ({
-            id: `item-autobill-${Date.now()}-${idx}`,
-            name: it.partNo ? `${it.name} (${it.partNo})` : it.name,
-            quantity: Math.max(1, it.qty || 1),
-            cost: 0,
-            price: it.unitPrice || 0,
-            type: it.kind,
-          }));
+          const autoItems: InvoiceItem[] = enrichInvoiceItemsWithInventoryCost(
+            autoDraft.items.map((it, idx) => ({
+              id: `item-autobill-${Date.now()}-${idx}`,
+              name: it.partNo ? `${it.name} (${it.partNo})` : it.name,
+              quantity: Math.max(1, it.qty || 1),
+              cost: 0,
+              price: it.unitPrice || 0,
+              type: it.kind,
+              partNo: it.partNo,
+              note: it.note,
+            })),
+            inventoryItems,
+          );
           setItems(autoItems);
         }
       }
@@ -306,16 +320,19 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         // ใช้ coerce ตัวเดียวกับ repairSummaryService — ทน string/JSON เพี้ยนๆ จาก AI
         const coercedLines = coerceInvoiceLineItems(cust?.lineItems);
         if (coercedLines.length > 0) {
-          const autoItems: InvoiceItem[] = coercedLines.map((item, idx) => ({
-            id: `item-auto-${Date.now()}-${idx}`,
-            name: item.partNo ? `${item.name} (${item.partNo})` : item.name || 'รายการซ่อม',
-            quantity: Math.max(1, Number(item.quantity) || 1),
-            cost: Number(item.cost) || 0,
-            price: Number(item.price) || 0,
-            type: item.type === 'labor' ? 'labor' : 'part',
-            partNo: item.partNo,
-            note: item.note,
-          }));
+          const autoItems: InvoiceItem[] = enrichInvoiceItemsWithInventoryCost(
+            coercedLines.map((item, idx) => ({
+              id: `item-auto-${Date.now()}-${idx}`,
+              name: item.partNo ? `${item.name} (${item.partNo})` : item.name || 'รายการซ่อม',
+              quantity: Math.max(1, Number(item.quantity) || 1),
+              cost: Number(item.cost) || 0,
+              price: Number(item.price) || 0,
+              type: item.type === 'labor' ? 'labor' : 'part',
+              partNo: item.partNo,
+              note: item.note,
+            })),
+            inventoryItems,
+          );
           setItems(autoItems);
         } else if (cust?.laborFee || cust?.partsTotal) {
           const autoItems: InvoiceItem[] = [];

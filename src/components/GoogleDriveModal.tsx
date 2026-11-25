@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   HardDrive,
   Download,
   CheckCircle2,
   ShieldCheck,
-  Cloud
+  Cloud,
+  Lock,
+  Loader2,
 } from 'lucide-react';
 import { syncManager } from '../lib/syncManager';
 import { aiMemoryService } from '../services/aiMemoryService';
+import { authService } from '../services/authService';
+import { AuthUser } from '../types/auth';
 import { MOTORBOY_LOGO } from '../assets/logo';
 
 interface GoogleDriveModalProps {
@@ -26,9 +30,30 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
 }) => {
   const [isExporting, setIsExporting] = useState(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(authService.getCurrentUser());
+
+  useEffect(() => {
+    return authService.subscribeUser(setCurrentUser);
+  }, []);
 
   if (!isOpen) return null;
+
+  const isVerified = Boolean(currentUser?.isFirebaseVerified);
+
+  const handleGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    setStatus(null);
+    try {
+      const signed = await authService.signInWithGoogleCloud();
+      setStatus(`ยืนยันบัญชี Google (${signed.email}) เรียบร้อย พร้อมซิงค์ข้อมูลข้ามเครื่องแล้ว`);
+    } catch (err: any) {
+      setStatus(`ไม่สามารถเข้าสู่ระบบ Google ได้: ${err?.message || 'โปรดลองใหม่อีกครั้ง'}`);
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
 
   const handleExportJSON = () => {
     setIsExporting(true);
@@ -40,8 +65,8 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      setStatus('💾 ดาวน์โหลดไฟล์สำรองข้อมูล JSON สำหรับบัญชีเจ้าของร้านเรียบร้อยแล้ว');
-    } catch (e) {
+      setStatus('ดาวน์โหลดไฟล์สำรองข้อมูล JSON สำหรับเก็บลงเครื่องหรือ Google Drive เรียบร้อยแล้ว');
+    } catch {
       setStatus('เกิดข้อผิดพลาดในการสำรองข้อมูล');
     } finally {
       setIsExporting(false);
@@ -52,11 +77,15 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
     setIsCloudSyncing(true);
     setStatus(null);
     try {
+      const activeEmail = currentUser?.email || 'sirisakkhacha@gmail.com';
+      const activeName = currentUser?.name || 'ช่างบอย (บอย อะไหล่ยนต์)';
+      const activeRole = currentUser?.role || 'owner';
+
       syncManager.setSyncedByAccount({
-        email: 'sirisakkhacha@gmail.com',
-        name: 'ช่างบอย (บอย อะไหล่ยนต์)',
-        role: 'owner',
-        isOwner: true,
+        email: activeEmail,
+        name: activeName,
+        role: activeRole,
+        isOwner: activeRole === 'owner',
       });
 
       if (onSyncWithCloud) {
@@ -65,21 +94,25 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
         syncManager.setLastSyncedAt(new Date().toISOString());
       }
 
-      // Save a cloud backup checkpoint in localStorage as well
-      localStorage.setItem('motorboy:google_drive_owner_backup', JSON.stringify({
-        account: 'sirisakkhacha@gmail.com',
-        owner: 'ช่างบอย (บอย อะไหล่ยนต์)',
-        syncedAt: new Date().toISOString(),
-        customersCount: garageDataToBackup?.customers?.length || 0,
-        inventoryCount: garageDataToBackup?.inventoryItems?.length || garageDataToBackup?.inventory?.length || 0,
-      }));
+      if (isVerified) {
+        localStorage.setItem('motorboy:google_drive_owner_backup', JSON.stringify({
+          account: activeEmail,
+          owner: activeName,
+          syncedAt: new Date().toISOString(),
+          customersCount: garageDataToBackup?.customers?.length || 0,
+          inventoryCount: garageDataToBackup?.inventoryItems?.length || garageDataToBackup?.inventory?.length || 0,
+        }));
+      }
 
-      // Also sync AI memories and learning evolution
       const memRes = await aiMemoryService.syncToGoogleDrive();
 
-      setStatus(`☁️ ซิงค์ข้อมูลร้าน (ตรวจข้อมูลชนกัน + จัดระเบียบข้อมูลกลาง) และความจำ AI (${memRes.syncedCount} รายการ) เรียบร้อยแล้ว!`);
+      if (isVerified) {
+        setStatus(`ซิงค์ข้อมูลร้าน (ลูกค้า + สต็อก + คิวงาน) และความจำ AI (${memRes.syncedCount} รายการ) เรียบร้อยแล้ว`);
+      } else {
+        setStatus('บันทึกข้อมูลและไฟล์ความจำ AI ลงเครื่องเรียบร้อย (ต้องเข้าสู่ระบบ Google เพื่อซิงค์ข้อมูลลูกค้าข้ามเครื่อง)');
+      }
     } catch (err: any) {
-      setStatus('⚠️ ไม่สามารถซิงค์ขึ้น Cloud / Google Drive ได้: ' + (err?.message || 'ข้อผิดพลาดเครือข่าย'));
+      setStatus('ไม่สามารถซิงค์ขึ้น Cloud ได้: ' + (err?.message || 'ข้อผิดพลาดเครือข่าย'));
     } finally {
       setIsCloudSyncing(false);
     }
@@ -96,7 +129,7 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-base text-white">สำรองและซิงค์ข้อมูลร้าน</h3>
-              <p className="text-xs text-slate-400">Google Drive & Owner Cloud Storage</p>
+              <p className="text-xs text-slate-400">Cloud Sync &amp; JSON Backup</p>
             </div>
           </div>
           <button
@@ -108,42 +141,59 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4 text-xs text-slate-300">
-          {/* Owner Google Account Info */}
+          {/* Honest Google Account Status Card */}
           <div className="p-3.5 bg-gradient-to-r from-amber-950/40 to-slate-950/80 border border-amber-500/30 rounded-xl flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="relative">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative shrink-0">
                 <img
-                  src={MOTORBOY_LOGO}
-                  alt="Owner Google Account"
+                  src={currentUser?.picture || MOTORBOY_LOGO}
+                  alt="Account"
                   referrerPolicy="no-referrer"
                   className="w-10 h-10 rounded-full border border-amber-400/80 object-cover"
                 />
                 <span className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-slate-950 border border-amber-500/40">
-                  <ShieldCheck className="w-3 h-3 text-amber-400" />
+                  {isVerified ? (
+                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Lock className="w-3 h-3 text-amber-400" />
+                  )}
                 </span>
               </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-white text-xs">ช่างบอย (บอย อะไหล่ยนต์)</span>
-                  <span className="text-[9px] px-1.5 py-px rounded bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
-                    👑 Owner
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-bold text-white text-xs truncate">
+                    {currentUser?.name || 'ช่างบอย (บอย อะไหล่ยนต์)'}
                   </span>
                 </div>
-                <p className="text-sky-300 font-mono text-[11px]">sirisakkhacha@gmail.com</p>
+                <p className="text-sky-300 font-mono text-[11px] truncate">
+                  {currentUser?.email || 'ยังไม่ยืนยันบัญชี Google'}
+                </p>
               </div>
             </div>
-            <span className="text-[10px] px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold shrink-0">
-              เชื่อมต่อแล้ว
-            </span>
+            {isVerified ? (
+              <span className="text-[11px] text-emerald-400 font-semibold shrink-0 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>ยืนยันแล้ว</span>
+              </span>
+            ) : (
+              <button
+                onClick={handleGoogleSignIn}
+                disabled={isSigningIn}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 font-bold text-[11px] shrink-0 transition cursor-pointer flex items-center gap-1.5"
+              >
+                {isSigningIn && <Loader2 className="w-3 h-3 animate-spin" />}
+                <span>ล็อกอิน Google</span>
+              </button>
+            )}
           </div>
 
           <div className="p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
             <div className="flex items-center gap-2 text-emerald-400 font-bold">
               <ShieldCheck className="w-4 h-4" />
-              <span>ความปลอดภัยของข้อมูลในเครื่อง</span>
+              <span>ความปลอดภัยของข้อมูลร้าน</span>
             </div>
             <p className="text-slate-400 leading-relaxed text-[11px]">
-              ข้อมูลเคสซ่อม, คลังสต็อกอะไหล่ ({garageDataToBackup?.inventory?.length || 0} รายการ) และฐานข้อมูลลูกค้า ({garageDataToBackup?.customers?.length || 0} รายการ) ถูกจัดเก็บลง IndexedDB ของเครื่องท่าน และพร้อมซิงค์ขึ้น Google Drive ของเจ้าของร้าน
+              ข้อมูลคลังอะไหล่ (<span className="tabular-nums">{garageDataToBackup?.inventoryItems?.length ?? garageDataToBackup?.inventory?.length ?? 0}</span> รายการ) และฐานข้อมูลลูกค้า (<span className="tabular-nums">{garageDataToBackup?.customers?.length || 0}</span> รายการ) ถูกเก็บลง IndexedDB ของเครื่องนี้ และจะซิงค์ข้อมูลส่วนตัวข้ามเครื่องเมื่อยืนยันตัวตนผ่าน Google Auth แล้วเท่านั้น
             </p>
           </div>
 
@@ -161,7 +211,13 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
               className="w-full py-2.5 bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 text-white font-bold rounded-xl flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
             >
               <Cloud className={`w-4 h-4 ${isCloudSyncing ? 'animate-spin text-amber-300' : ''}`} />
-              <span>{isCloudSyncing ? 'กำลังซิงค์ขึ้น Google Drive...' : 'ซิงค์ข้อมูลขึ้น Google Drive เจ้าของร้าน'}</span>
+              <span>
+                {isCloudSyncing
+                  ? 'กำลังซิงค์ข้อมูล...'
+                  : isVerified
+                  ? 'ซิงค์ข้อมูลร้านขึ้น Cloud ข้ามเครื่อง'
+                  : 'ซิงค์ลงเครื่อง & ข้อมูลกลาง (ต้องล็อกอินเพื่อซิงค์ลูกค้า)'}
+              </span>
             </button>
 
             <button

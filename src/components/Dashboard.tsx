@@ -91,18 +91,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
           <div className="text-slate-400 text-xs font-medium mb-1">รายการอะไหล่</div>
-          <div className="text-xl font-bold text-white">{inventoryItems.length}</div>
+          <div className="text-xl font-bold text-white tabular-nums">{inventoryItems.length}</div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
           <div className="text-slate-400 text-xs font-medium mb-1">อะไหล่ใกล้หมด</div>
-          <div className={`text-xl font-bold ${lowStockItems.length > 0 ? 'text-yellow-400' : 'text-slate-100'}`}>
+          <div className={`text-xl font-bold tabular-nums ${lowStockItems.length > 0 ? 'text-amber-400' : 'text-slate-100'}`}>
             {lowStockItems.length}
+          </div>
+        </div>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <div className="text-slate-400 text-xs font-medium mb-1">มูลค่าสต็อกหน้าร้าน</div>
+          <div className="text-xl font-bold text-cyan-300 tabular-nums">฿{totalStockValue.toLocaleString()}</div>
+        </div>
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <div className="text-slate-400 text-xs font-medium mb-1">รอซิงค์ขึ้นคลาวด์</div>
+          <div className={`text-xl font-bold tabular-nums ${pendingSync.length > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>
+            {pendingSync.length}
           </div>
         </div>
       </div>
 
       {/* Recharts Sales Dashboard Section */}
-      <SalesDashboard pendingItems={pendingItems} />
+      <SalesDashboard pendingItems={pendingItems} onOpenInvoice={onOpenInvoice} />
 
       {/* Collapsible Action Grid */}
       <div className="space-y-3">

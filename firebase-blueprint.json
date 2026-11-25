@@ -5,39 +5,72 @@
       "description": "Historical repair data",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "title": { "type": "string" },
-        "details": { "type": "string" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "bikeModel": { "type": "string" },
-        "partUsed": { "type": "string" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "bikeModel": { "type": "string", "maxLength": 120 },
+        "partUsed": { "type": "string", "maxLength": 500 }
       },
-      "required": ["id", "title", "createdAt"]
+      "required": ["id", "ownerUid", "title", "createdAt", "updatedAt"]
     },
     "InventoryItem": {
       "title": "Inventory Item",
       "description": "Inventory data",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "partNo": { "type": "string" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "partNo": { "type": "string", "maxLength": 80 },
         "stock": { "type": "number" },
-        "minThreshold": { "type": "number" }
+        "minThreshold": { "type": "number" },
+        "sellPrice": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "partNo", "stock"]
+      "required": ["id", "ownerUid", "name", "partNo", "stock", "createdAt", "updatedAt"]
     },
     "Customer": {
       "title": "Customer",
       "description": "Customer database records",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "phone": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "bikeModel": { "type": "string", "maxLength": 120 },
+        "licensePlate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["name", "phone"]
+      "required": ["id", "ownerUid", "name", "phone", "createdAt", "updatedAt"]
+    },
+    "ShopSyncState": {
+      "title": "Shop Sync State",
+      "description": "Multi-device cloud sync document scoped per authorized shop or verified user",
+      "type": "object",
+      "properties": {
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastUpdatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "revision": { "type": "number" },
+        "syncHash": { "type": "string", "maxLength": 64 },
+        "customers": { "type": "array" },
+        "inventoryItems": { "type": "array" },
+        "pendingItems": { "type": "array" },
+        "partEdits": { "type": "object" },
+        "bikeModels": { "type": "array" },
+        "centralKnowledge": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scopeId", "ownerUid", "lastUpdatedByUid", "ownerEmail", "revision", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -52,6 +85,10 @@
     "/customers/{customerId}": {
       "schema": { "$ref": "Customer" },
       "description": "Customer database records"
+    },
+    "/shop_sync_state/{scopeId}": {
+      "schema": { "$ref": "ShopSyncState" },
+      "description": "Multi-device verified sync state scoped to shop owner/domain or individual user"
     }
   }
 }

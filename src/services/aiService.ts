@@ -1,8 +1,15 @@
-import { AIConfig, ChatMessage, BigGoPart, DialectMode } from '../types';
+import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../types';
 import { biggoService } from './biggoService';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
+
+export interface AIResponseMeta {
+  source: AISourceType;
+  model?: string;
+  mediaAnalyzed?: boolean;
+  reason?: string;
+}
 
 export interface SendMessageOptions {
   message: string;
@@ -24,6 +31,7 @@ export interface SendMessageOptions {
   screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
   /** บริบทถอดเสียง/พินอินเบื้องหลัง (ไม่แสดงใน UI) */
   voicePhoneticContext?: VoicePhoneticContext | null;
+  onMeta?: (meta: AIResponseMeta) => void;
   onChunk?: (chunk: string) => void;
 }
 
@@ -50,6 +58,10 @@ export const aiService = {
     learnedMemory: (AIMemoryItem & { isUpdated?: boolean }) | null;
     /** ทางลัดคำถามถัดไปที่ AI คิดให้เอง (ไม่ตายตัว) */
     suggestions: string[];
+    aiSource: AISourceType;
+    aiModel?: string;
+    mediaAnalyzed?: boolean;
+    aiNotice?: string;
   }> {
     const {
       message,
@@ -69,6 +81,7 @@ export const aiService = {
       centralKnowledge,
       screenContext,
       voicePhoneticContext,
+      onMeta,
       onChunk,
     } = options;
 
@@ -76,6 +89,17 @@ export const aiService = {
     const recommendedParts: BigGoPart[] = [];
     const activeDialect = dialect || config?.dialect || speechService.getDialect();
     const isConciseVoice = conciseVoiceMode ?? speechService.getConciseVoiceMode();
+    const hasAttachedMedia = Boolean(
+      image ||
+      audio ||
+      videoClip ||
+      (Array.isArray(videoFrames) && videoFrames.length > 0)
+    );
+    let resolvedMeta: AIResponseMeta = {
+      source: config?.provider === 'public' ? 'backup_ai' : 'gemini',
+      model: config?.provider === 'public' ? 'public-ai' : (config?.geminiModel || undefined),
+      mediaAnalyzed: hasAttachedMedia ? config?.provider !== 'public' : undefined,
+    };
 
     // Fetch relevant memories + Boy's shop repair style from Local Memory
     const activeBikeModel = storeContext?.activeJob?.bikeModel || '';
@@ -135,7 +159,15 @@ export const aiService = {
           } catch {
             return; // บรรทัดเสีย ข้ามไป
           }
-          if (parsed.response) {
+          if (parsed.meta && typeof parsed.meta === 'object') {
+            resolvedMeta = {
+              source: parsed.meta.source || resolvedMeta.source,
+              model: parsed.meta.model,
+              mediaAnalyzed: parsed.meta.mediaAnalyzed,
+              reason: parsed.meta.reason,
+            };
+            onMeta?.(resolvedMeta);
+          } else if (parsed.response) {
             fullText += parsed.response;
             onChunk?.(fullText);
           } else if (parsed.error) {
@@ -161,6 +193,16 @@ export const aiService = {
       }
     } catch (err: any) {
       console.warn('AI API stream error, using context-aware offline local fallback knowledge:', err);
+
+      resolvedMeta = {
+        source: 'offline_fallback',
+        model: hasAttachedMedia ? 'media-unavailable' : 'local-manual',
+        mediaAnalyzed: hasAttachedMedia ? false : undefined,
+        reason: hasAttachedMedia
+          ? 'ไม่สามารถเชื่อมต่อ Gemini Vision/Audio ได้ในขณะนี้ — จึงยังไม่ได้วิเคราะห์ไฟล์ภาพ/วิดีโอ/เสียงที่แนบมาโดยอัตโนมัติ'
+          : 'ตอบจากคู่มือช่างออฟไลน์ในเครื่อง',
+      };
+      onMeta?.(resolvedMeta);
 
       // Context-aware Offline Mechanics & Shop Fallback
       const lowerM = message.toLowerCase();
@@ -198,7 +240,11 @@ export const aiService = {
         fallback = `รับทราบจ้าลูกพี่! สำหรับข้อมูลที่ส่งมา "${message.slice(0, 45)}"\n\n🔍 **1. การวิเคราะห์อาการ & แนวทางตรวจเช็คเบื้องต้น:**\n- ตรวจเช็คจุดเชื่อมต่อและร่องรอยการสึกหรอหน้างาน\n- ตรวจสอบระยะฟรี ความตึง และแรงขันตามสเปกคู่มือศูนย์\n\n⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น:**\n${specLine}\n\n💰 **3. ประเมินราคาเบื้องต้น (ก่อนรื้อตรวจหน้างานจริง):**\n- ช่วงราคาประมาณการ: **${priceHint}**\n\n⚠️ *หมายเหตุ: เป็นการประเมินเบื้องต้นในโหมดออฟไลน์ ราคาจริงอาจปรับตามสภาพชิ้นส่วนเมื่อรื้อตรวจหน้างานครับ*`;
       }
 
-      fullText = fallback;
+      const mediaWarningPrefix = hasAttachedMedia
+        ? `⚠️ **ไม่สามารถวิเคราะห์ภาพถ่าย / วิดีโอ / เสียงที่แนบมาได้ในขณะนี้ (โหมดออฟไลน์)**\nระบบไม่ได้อ่านรายละเอียดจากไฟล์สื่อที่แนบมาโดยอัตโนมัติ ข้อมูลด้านล่างเป็นเพียงแนวทางตรวจเช็คทั่วไปจากข้อความครับ\n\n`
+        : '';
+
+      fullText = mediaWarningPrefix + fallback;
       onChunk?.(fullText);
     }
 
@@ -277,6 +323,10 @@ export const aiService = {
       parts: uniqueParts,
       learnedMemory,
       suggestions,
+      aiSource: resolvedMeta.source,
+      aiModel: resolvedMeta.model,
+      mediaAnalyzed: resolvedMeta.mediaAnalyzed,
+      aiNotice: resolvedMeta.reason,
     };
   },
 

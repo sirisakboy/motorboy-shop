@@ -13,6 +13,7 @@ type DialectCallback = (dialect: DialectMode) => void;
 export class SpeechService {
   private recognition: any = null;
   private isListening: boolean = false;
+  private latestTranscript: string = '';
   private onResultCallback: SpeechResultCallback | null = null;
   private onStateChangeCallback: SpeechStateCallback | null = null;
 
@@ -109,6 +110,9 @@ export class SpeechService {
             }
 
             const currentText = (finalTranscript || interimTranscript).trim();
+            if (currentText) {
+              this.latestTranscript = currentText;
+            }
             if (currentText && this.onResultCallback) {
               this.onResultCallback(currentText, Boolean(finalTranscript));
             }
@@ -239,7 +243,21 @@ export class SpeechService {
     return Boolean(this.recognition);
   }
 
-  public startListening(onResult: SpeechResultCallback, onStateChange?: SpeechStateCallback) {
+  public getLatestTranscript(): string {
+    return this.latestTranscript.trim();
+  }
+
+  public consumeLatestTranscript(): string {
+    const t = this.latestTranscript.trim();
+    this.latestTranscript = '';
+    return t;
+  }
+
+  public startListening(
+    onResult: SpeechResultCallback,
+    onStateChange?: SpeechStateCallback,
+    options?: { continuous?: boolean }
+  ) {
     this.onResultCallback = onResult;
     if (onStateChange) this.onStateChangeCallback = onStateChange;
 
@@ -251,6 +269,8 @@ export class SpeechService {
     try {
       // Cancel any ongoing speaking so it doesn't hear itself
       this.stopSpeaking();
+      this.latestTranscript = '';
+      this.recognition.continuous = options?.continuous ?? true;
       this.recognition.start();
       return true;
     } catch (e) {

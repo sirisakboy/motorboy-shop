@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { X, Activity, Mic, Square, Play, Pause, Sparkles, Send, Volume2, AlertCircle, RefreshCw, Upload } from 'lucide-react';
+import { X, Activity, Mic, Square, Play, Pause, Sparkles, Send, Volume2, AlertCircle, AlertTriangle, RefreshCw, Upload } from 'lucide-react';
 import { prepareAudioFile } from '../lib/mediaExtractor';
 
 interface EngineSoundAnalyzerModalProps {
@@ -20,6 +20,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+  const [audioAiWarning, setAudioAiWarning] = useState<string | null>(null);
   const [bikeModelNote, setBikeModelNote] = useState('');
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -51,8 +52,51 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       setIsPlaying(false);
       setMicError(null);
       setRecordSeconds(0);
+      return;
     }
-  }, [isOpen, stopRecording]);
+
+    let cancelled = false;
+    const checkAudioAiAvailability = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!cancelled) {
+          setAudioAiWarning(
+            'ขณะนี้เครื่องออฟไลน์ — การส่งไฟล์/เสียงอัดให้ AI ฟังอัตโนมัติใช้งานไม่ได้ชั่วคราว (ยังแตะเลือกเสียงอาการยอดนิยมด้านล่างได้)'
+          );
+        }
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/health');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (data?.ai?.geminiAuthBlocked || !data?.ai?.geminiKeyConfigured) {
+          setAudioAiWarning(
+            'ระบบ Gemini Multimodal ไม่พร้อมฟังไฟล์เสียงในขณะนี้ — ยังสามารถแตะเลือกเสียงอาการยอดนิยมด้านล่างเพื่อให้วิเคราะห์ตามอาการได้'
+          );
+        } else if (data?.freeTierOptimization?.geminiRateCooldownActive) {
+          setAudioAiWarning(
+            'โควต้า Gemini สำหรับวิเคราะห์ไฟล์เสียงเต็มชั่วคราว — รอสักครู่หรือเลือกเสียงอาการยอดนิยมด้านล่างแทน'
+          );
+        } else {
+          setAudioAiWarning(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setAudioAiWarning(
+            'ไม่สามารถตรวจสอบสถานะ AI ฟังเสียงได้ — หากส่งเสียงไม่ผ่าน แนะนำเลือกอาการยอดนิยมด้านล่างแทน'
+          );
+        }
+      }
+    };
+
+    checkAudioAiAvailability();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, stopRecording, audioUrl]);
 
   if (!isOpen) return null;
 
@@ -247,6 +291,13 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
               </div>
               <span className="text-[10px] text-slate-400 font-mono tabular-nums">อัด 5–8s / ไฟล์ ≤10MB</span>
             </div>
+
+            {audioAiWarning && (
+              <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-[11px] text-amber-200 text-left flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{audioAiWarning}</span>
+              </div>
+            )}
 
             {/* Recording Animation / Graphic */}
             <div className="py-2">

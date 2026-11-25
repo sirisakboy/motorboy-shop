@@ -23,6 +23,7 @@ export interface BigGoPart {
 }
 
 export type AIProvider = 'gemini' | 'public';
+export type AISourceType = 'gemini' | 'backup_ai' | 'offline_fallback';
 export type DialectMode = 'auto' | 'isan' | 'central';
 
 export type GarageActionType =
@@ -68,6 +69,10 @@ export interface ChatMessage {
   timestamp: string;
   parts?: BigGoPart[];
   provider?: AIProvider;
+  aiSource?: AISourceType;
+  aiModel?: string;
+  mediaAnalyzed?: boolean;
+  aiNotice?: string;
   action?: GarageAction;
   learnedMemory?: {
     id: string;

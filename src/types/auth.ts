@@ -2,12 +2,14 @@ export type UserRole = 'owner' | 'manager' | 'mechanic' | 'cashier';
 
 export interface AuthUser {
   id: string;
+  uid?: string;
   name: string;
   email: string;
   picture?: string;
   role: UserRole;
   roleTitle: string;
   isLoggedIn: boolean;
+  isFirebaseVerified?: boolean;
   lastLogin: string;
 }
 

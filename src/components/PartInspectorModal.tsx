@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { X, Camera, Upload, Sparkles, Video, Loader2 } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { X, Camera, Upload, Sparkles, Video, Loader2, AlertTriangle } from 'lucide-react';
 import {
   compressImageFile,
   extractVideoKeyFrames,
@@ -23,11 +23,54 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
   const [videoResult, setVideoResult] = useState<ExtractedVideoResult | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [visionWarning, setVisionWarning] = useState<string | null>(null);
   const [inspectFocus, setInspectFocus] = useState<string>('wear');
   const [customNote, setCustomNote] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    const checkVisionAvailability = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!cancelled) {
+          setVisionWarning('ขณะนี้เครื่องออฟไลน์ — AI Vision วิเคราะห์รูปภาพและวิดีโออัตโนมัติไม่ได้ชั่วคราว');
+        }
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/health');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (data?.ai?.geminiAuthBlocked || !data?.ai?.geminiKeyConfigured) {
+          setVisionWarning(
+            'ระบบ Gemini Vision ไม่พร้อมใช้งานในขณะนี้ (ยังไม่ได้ตั้งค่าคีย์หรือติดจำกัดสิทธิ์) — แนะนำส่งข้อความอธิบายอาการแทน'
+          );
+        } else if (data?.freeTierOptimization?.geminiRateCooldownActive) {
+          setVisionWarning(
+            'โควต้า Gemini Vision เต็มชั่วคราว — รอสักครู่หรือส่งข้อความอธิบายอาการแทน'
+          );
+        } else {
+          setVisionWarning(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setVisionWarning('ไม่สามารถตรวจสอบสถานะเซิร์ฟเวอร์ AI Vision ได้ — หากส่งภาพไม่ผ่าน แนะนำพิมพ์อธิบายอาการแทน');
+        }
+      }
+    };
+
+    checkVisionAvailability();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -144,6 +187,13 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
             onChange={handleVideoChange}
             className="hidden"
           />
+
+          {visionWarning && (
+            <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{visionWarning}</span>
+            </div>
+          )}
 
           {mediaError && (
             <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2">

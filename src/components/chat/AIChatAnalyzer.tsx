@@ -246,11 +246,34 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                   </>
                 )}
               </div>
-              {msg.provider && (
-                <span className="text-[11px] font-mono text-slate-400 shrink-0">
-                  {msg.provider === 'public' ? 'Public AI' : 'Gemini'}
-                </span>
-              )}
+              {(() => {
+                const source = msg.aiSource || (msg.provider === 'public' ? 'backup_ai' : 'gemini');
+                const modelLabel =
+                  source === 'gemini'
+                    ? msg.aiModel
+                      ? `Gemini (${msg.aiModel})`
+                      : 'Gemini'
+                    : source === 'backup_ai'
+                    ? `AI สำรอง${msg.aiModel ? ` (${msg.aiModel})` : ''} · ข้อความเท่านั้น`
+                    : 'โหมดออฟไลน์ · คู่มือในเครื่อง';
+                const colorClass =
+                  source === 'gemini'
+                    ? 'text-emerald-300'
+                    : source === 'backup_ai'
+                    ? 'text-sky-300'
+                    : 'text-amber-300';
+                return (
+                  <span className={`text-[11px] font-mono shrink-0 ${colorClass}`} title={msg.aiNotice || modelLabel}>
+                    {modelLabel}
+                  </span>
+                );
+              })()}
+            </div>
+          )}
+
+          {msg.role === 'assistant' && msg.mediaAnalyzed === false && (
+            <div className="mb-3 px-2.5 py-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-snug">
+              ⚠️ ยังไม่ได้วิเคราะห์รูปภาพ / วิดีโอ / เสียงที่แนบมาโดยอัตโนมัติ{msg.aiNotice ? ` (${msg.aiNotice})` : ''}
             </div>
           )}
 

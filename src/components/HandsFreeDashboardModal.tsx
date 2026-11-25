@@ -57,10 +57,24 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   const [aiAnswer, setAiAnswer] = useState<string>('');
   const [pendingAction, setPendingAction] = useState<GarageAction | null>(null);
 
+  const [micMode, setMicMode] = useState<'continuous' | 'push_to_talk'>(() => {
+    try {
+      return localStorage.getItem('motorboy:handsfree_mic_mode') === 'push_to_talk' ? 'push_to_talk' : 'continuous';
+    } catch {
+      return 'continuous';
+    }
+  });
+  const [isPttHolding, setIsPttHolding] = useState(false);
+
   const processingLockRef = useRef(false);
   const listeningActiveRef = useRef(false);
   const dialectRef = useRef(dialect);
   dialectRef.current = dialect;
+  const micModeRef = useRef(micMode);
+  micModeRef.current = micMode;
+  const pttActiveRef = useRef(false);
+  const pttSubmittedRef = useRef(false);
+  const pttFlushTimerRef = useRef<any>(null);
 
   // Execute Action Helper
   const handleExecuteAction = useCallback((actionToRun: GarageAction) => {
@@ -224,8 +238,110 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   const resumeListeningRef = useRef(resumeListening);
   resumeListeningRef.current = resumeListening;
 
+  // Push-to-Talk handlers (knuckle-friendly hold + release flush)
+  const handlePttStart = useCallback(() => {
+    if (!isOpen || micModeRef.current !== 'push_to_talk' || pttActiveRef.current || processingLockRef.current) return;
+    if (!speechService.isSupported()) {
+      setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
+      return;
+    }
+
+    speechService.primeSpeech();
+    speechService.stopSpeaking();
+    if (pttFlushTimerRef.current) {
+      clearTimeout(pttFlushTimerRef.current);
+      pttFlushTimerRef.current = null;
+    }
+
+    pttActiveRef.current = true;
+    pttSubmittedRef.current = false;
+    listeningActiveRef.current = false;
+    setIsPttHolding(true);
+    setMicError(null);
+
+    const started = speechService.startListening(
+      (text, isFinal) => {
+        setMicError(null);
+        if (isFinal && text.trim().length > 1 && !pttSubmittedRef.current && !processingLockRef.current) {
+          pttSubmittedRef.current = true;
+          if (pttFlushTimerRef.current) {
+            clearTimeout(pttFlushTimerRef.current);
+            pttFlushTimerRef.current = null;
+          }
+          pttActiveRef.current = false;
+          setIsPttHolding(false);
+          handleProcessCommand(text.trim());
+        }
+      },
+      (active) => {
+        setIsListening(active);
+      },
+      { continuous: true }
+    );
+
+    if (!started) {
+      pttActiveRef.current = false;
+      setIsPttHolding(false);
+      setMicError('ไม่สามารถเปิดไมโครโฟนได้');
+    }
+  }, [isOpen, handleProcessCommand]);
+
+  const handlePttEnd = useCallback(() => {
+    if (!pttActiveRef.current) return;
+    pttActiveRef.current = false;
+    setIsPttHolding(false);
+    speechService.stopListening();
+
+    if (pttFlushTimerRef.current) clearTimeout(pttFlushTimerRef.current);
+    pttFlushTimerRef.current = setTimeout(() => {
+      pttFlushTimerRef.current = null;
+      if (pttSubmittedRef.current || processingLockRef.current) return;
+      const pending = speechService.consumeLatestTranscript();
+      if (pending.length > 1) {
+        pttSubmittedRef.current = true;
+        handleProcessCommand(pending);
+      }
+    }, 180);
+  }, [handleProcessCommand]);
+
+  // Toggle mic mode (continuous <-> push_to_talk)
+  const handleToggleMicMode = () => {
+    speechService.primeSpeech();
+    const nextMode: 'continuous' | 'push_to_talk' = micMode === 'continuous' ? 'push_to_talk' : 'continuous';
+    setMicMode(nextMode);
+    micModeRef.current = nextMode;
+    try {
+      localStorage.setItem('motorboy:handsfree_mic_mode', nextMode);
+    } catch {
+      // ignore
+    }
+
+    if (nextMode === 'push_to_talk') {
+      listeningActiveRef.current = false;
+      pttActiveRef.current = false;
+      setIsPttHolding(false);
+      speechService.stopListening();
+      setIsListening(false);
+      const msg = dialect === 'isan'
+        ? 'เปลี่ยนเป็นโหมดกดค้างเพื่อพูดแล้วเด้อครับ เวลากดปุ่มใหญ่แล้วค่อยเว้า'
+        : 'เปลี่ยนเป็นโหมดกดค้างเพื่อพูดแล้วค่ะ กดค้างแล้วค่อยพูดได้เลย';
+      speechService.speak(msg, `hf-mode-${Date.now()}`);
+    } else {
+      listeningActiveRef.current = true;
+      const msg = dialect === 'isan'
+        ? 'เปลี่ยนเป็นโหมดฟังต่อเนื่องแล้วเด้อครับ'
+        : 'เปลี่ยนเป็นโหมดฟังต่อเนื่องแล้วค่ะ';
+      speechService.speak(msg, `hf-mode-${Date.now()}`);
+    }
+  };
+
   // Toggle listening button
   const toggleListening = () => {
+    if (micMode === 'push_to_talk') {
+      setMicError(null);
+      speechService.primeSpeech();
+      return;
+    }
     speechService.primeSpeech();
     if (isListening) {
       listeningActiveRef.current = false;
@@ -259,8 +375,14 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
     const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
       setIsAiSpeaking(speaking);
-      // Automatically resume continuous listening when AI finishes speaking
-      if (!speaking && listeningActiveRef.current && isOpen && !processingLockRef.current) {
+      // Automatically resume continuous listening ONLY in continuous mode
+      if (
+        !speaking &&
+        micModeRef.current === 'continuous' &&
+        listeningActiveRef.current &&
+        isOpen &&
+        !processingLockRef.current
+      ) {
         resumeListeningRef.current();
       }
     });
@@ -271,24 +393,62 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     };
   }, [isOpen]);
 
+  // Spacebar hold support in Push-to-Talk mode
+  useEffect(() => {
+    if (!isOpen || micMode !== 'push_to_talk') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      handlePttStart();
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      handlePttEnd();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [isOpen, micMode, handlePttStart, handlePttEnd]);
+
   // Setup on modal open (do not re-run/wipe state when dialect toggles mid-session)
   const wasOpenRef = useRef(false);
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       wasOpenRef.current = true;
-      listeningActiveRef.current = true;
+      listeningActiveRef.current = micModeRef.current === 'continuous';
+      pttActiveRef.current = false;
+      setIsPttHolding(false);
       setMicError(null);
       setAiAnswer('');
       setPendingAction(null);
       speechService.primeSpeech();
-      const initialGreeting = dialectRef.current === 'isan'
-        ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ เว้าสั่งงานได้เลยครับ'
-        : 'โหมดช่างมือเลอะพร้อมแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
+      const initialGreeting =
+        micModeRef.current === 'push_to_talk'
+          ? dialectRef.current === 'isan'
+            ? 'โหมดช่างมือเลอะแบบกดค้างพร้อมแล้วเด้อ กดปุ่มค้างไว้แล้วค่อยเว้าครับ'
+            : 'โหมดช่างมือเลอะแบบกดค้างพร้อมแล้วค่ะ กดปุ่มค้างไว้แล้วค่อยพูดนะคะ'
+          : dialectRef.current === 'isan'
+          ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ เว้าสั่งงานได้เลยครับ'
+          : 'โหมดช่างมือเลอะพร้อมแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
       speechService.speak(initialGreeting, `hf-init-${Date.now()}`);
     } else if (!isOpen && wasOpenRef.current) {
       // เพิ่งปิดหน้าต่างนี้เท่านั้นถึงหยุดไมค์/เสียง — ไม่ไปยุ่งกับเสียงของหน้าอื่นตอนที่ไม่เคยเปิด
       wasOpenRef.current = false;
       listeningActiveRef.current = false;
+      pttActiveRef.current = false;
+      setIsPttHolding(false);
+      if (pttFlushTimerRef.current) {
+        clearTimeout(pttFlushTimerRef.current);
+        pttFlushTimerRef.current = null;
+      }
       speechService.stopListening();
       speechService.stopSpeaking();
       setIsListening(false);
@@ -297,6 +457,10 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     }
     return () => {
       if (wasOpenRef.current) speechService.stopListening();
+      if (pttFlushTimerRef.current) {
+        clearTimeout(pttFlushTimerRef.current);
+        pttFlushTimerRef.current = null;
+      }
     };
   }, [isOpen]);
 
@@ -326,7 +490,22 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {/* Mic Mode Switch (Continuous vs Push-to-Talk) */}
+            <button
+              type="button"
+              onClick={handleToggleMicMode}
+              title="สลับระหว่างโหมดฟังต่อเนื่องกับกดค้างเพื่อพูด (ลดเสียงแทรกในอู่)"
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                micMode === 'push_to_talk'
+                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span>{micMode === 'push_to_talk' ? 'กดค้างเพื่อพูด (PTT)' : 'โหมดฟังต่อเนื่อง'}</span>
+            </button>
+
             {/* Dialect Switch */}
             <button
               onClick={handleToggleDialect}
@@ -365,42 +544,82 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
 
         {/* Main Content Area */}
         <div className="p-5 sm:p-6 flex-1 overflow-y-auto space-y-5 flex flex-col items-center text-center">
-          {/* Giant Mic Center Orb */}
-          <div className="relative my-2">
-            <button
-              onClick={toggleListening}
-              className={`w-32 h-32 sm:w-36 sm:h-36 rounded-full border-4 flex flex-col items-center justify-center transition-all duration-300 cursor-pointer shadow-2xl relative ${
-                isAiSpeaking
-                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 ring-12 ring-amber-500/20 scale-105'
-                  : isAiProcessing
-                  ? 'bg-sky-500/20 border-sky-400 text-sky-300 ring-12 ring-sky-500/20 animate-pulse'
-                  : isListening
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 ring-12 ring-emerald-500/20 scale-105 animate-pulse'
-                  : 'bg-slate-800 border-slate-700 text-slate-400 hover:border-slate-500'
-              }`}
-            >
-              {isAiSpeaking ? (
-                <>
-                  <Volume2 className="w-14 h-14 animate-bounce" />
-                  <span className="text-[11px] font-bold mt-1 text-amber-300">กำลังพูด...</span>
-                </>
-              ) : isAiProcessing ? (
-                <>
-                  <RefreshCw className="w-14 h-14 animate-spin" />
-                  <span className="text-[11px] font-bold mt-1 text-sky-300">กำลังคิด...</span>
-                </>
-              ) : isListening ? (
-                <>
-                  <Mic className="w-14 h-14 animate-pulse" />
-                  <span className="text-[11px] font-bold mt-1 text-emerald-300">กำลังฟัง...</span>
-                </>
-              ) : (
-                <>
-                  <MicOff className="w-14 h-14" />
-                  <span className="text-[11px] font-bold mt-1 text-slate-400">ไมค์ปิดอยู่</span>
-                </>
-              )}
-            </button>
+          {/* Giant Mic Center Orb / Push-to-Talk Hold Target */}
+          <div className="relative my-2 flex flex-col items-center gap-3 w-full">
+            {micMode === 'push_to_talk' ? (
+              <button
+                type="button"
+                onPointerDown={handlePttStart}
+                onPointerUp={handlePttEnd}
+                onPointerLeave={handlePttEnd}
+                onPointerCancel={handlePttEnd}
+                aria-label="กดค้างเพื่อพูด (หรือกดปุ่ม Spacebar ค้าง)"
+                className={`w-full max-w-md min-h-[72px] px-6 py-4 rounded-2xl border-2 flex items-center justify-center gap-3 transition-all duration-150 cursor-pointer shadow-2xl touch-none ${
+                  isAiSpeaking
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                    : isAiProcessing
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                    : isPttHolding || isListening
+                    ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 scale-[0.99] ring-4 ring-emerald-500/25'
+                    : 'bg-slate-800 hover:bg-slate-700 border-amber-500/50 text-white'
+                }`}
+              >
+                {isAiProcessing ? (
+                  <>
+                    <RefreshCw className="w-7 h-7 animate-spin text-sky-300 shrink-0" />
+                    <span className="text-base font-black text-sky-200">กำลังวิเคราะห์คำสั่ง...</span>
+                  </>
+                ) : isPttHolding || isListening ? (
+                  <>
+                    <Mic className="w-7 h-7 text-emerald-300 shrink-0" />
+                    <span className="text-base font-black text-emerald-200">กำลังฟัง... ปล่อยมือเพื่อส่งให้ AI</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-7 h-7 text-amber-400 shrink-0" />
+                    <div className="text-left">
+                      <div className="text-base font-black text-white">กดค้างเพื่อพูด (หรือกด Space ค้าง)</div>
+                      <div className="text-[11px] text-slate-300">กันเสียงปั๊มลม/เร่งเครื่องแทรก — ปล่อยปุ๊บส่ง AI ทันที</div>
+                    </div>
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                onClick={toggleListening}
+                className={`w-32 h-32 sm:w-36 sm:h-36 rounded-full border-4 flex flex-col items-center justify-center transition-all duration-300 cursor-pointer shadow-2xl relative ${
+                  isAiSpeaking
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-300 ring-12 ring-amber-500/20 scale-105'
+                    : isAiProcessing
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-300 ring-12 ring-sky-500/20 animate-pulse'
+                    : isListening
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 ring-12 ring-emerald-500/20 scale-105 animate-pulse'
+                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:border-slate-500'
+                }`}
+              >
+                {isAiSpeaking ? (
+                  <>
+                    <Volume2 className="w-14 h-14 animate-bounce" />
+                    <span className="text-[11px] font-bold mt-1 text-amber-300">กำลังพูด...</span>
+                  </>
+                ) : isAiProcessing ? (
+                  <>
+                    <RefreshCw className="w-14 h-14 animate-spin" />
+                    <span className="text-[11px] font-bold mt-1 text-sky-300">กำลังคิด...</span>
+                  </>
+                ) : isListening ? (
+                  <>
+                    <Mic className="w-14 h-14 animate-pulse" />
+                    <span className="text-[11px] font-bold mt-1 text-emerald-300">กำลังฟัง...</span>
+                  </>
+                ) : (
+                  <>
+                    <MicOff className="w-14 h-14" />
+                    <span className="text-[11px] font-bold mt-1 text-slate-400">ไมค์ปิดอยู่</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
 
           {/* Sound Waves Animation */}
@@ -423,7 +642,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
           {/* Status & Error Only (Do not show background voice translation/transcript in UI; show final result below) */}
           {!aiAnswer && !micError && (
             <div className="w-full p-3 text-slate-400 text-sm">
-              💡 <span className="text-slate-300 font-bold">พูดสั่งหรือถามได้เลย:</span> เช่น "เปิดผังให้หน่อย", "ขอสเปกวาล์ว Wave 110i", "เปิดสมุดจดงานให้ที" ระบบจะถอดเสียงเบื้องหลังและแสดงผลลัพธ์ทันที
+              💡 <span className="text-slate-300 font-bold">พูดสั่งหรือถามได้เลย:</span> เช่น "เปิดผังให้หน่อย", "ขอสเปกวาล์ว Wave 110i", "เปิดสมุดจดงานให้ที" {micMode === 'push_to_talk' ? '(กดปุ่มด้านบนค้างไว้ขณะพูด)' : 'ระบบจะถอดเสียงเบื้องหลังและแสดงผลลัพธ์ทันที'}
             </div>
           )}
 
@@ -560,19 +779,39 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
                 <span className="text-xs font-bold text-white">📦 เช็คสต็อก</span>
               </button>
 
-              <button
-                onClick={toggleListening}
-                className={`p-3.5 rounded-2xl active:scale-95 border-2 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px] ${
-                  isListening
-                    ? 'bg-rose-950/60 border-rose-500/50 text-rose-300'
-                    : 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
-                }`}
-              >
-                {isListening ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
-                <span className="text-xs font-bold">
-                  {isListening ? '🛑 หยุดฟัง' : '🎙️ เริ่มฟังใหม่'}
-                </span>
-              </button>
+              {micMode === 'push_to_talk' ? (
+                <button
+                  type="button"
+                  onPointerDown={handlePttStart}
+                  onPointerUp={handlePttEnd}
+                  onPointerLeave={handlePttEnd}
+                  onPointerCancel={handlePttEnd}
+                  className={`p-3.5 rounded-2xl active:scale-95 border-2 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px] touch-none ${
+                    isPttHolding || isListening
+                      ? 'bg-emerald-950/80 border-emerald-400 text-emerald-200'
+                      : 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+                  }`}
+                >
+                  <Mic className="w-6 h-6" />
+                  <span className="text-xs font-bold">
+                    {isPttHolding || isListening ? '🎙️ ปล่อยเพื่อส่ง' : '🎙️ กดค้างพูด (PTT)'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  onClick={toggleListening}
+                  className={`p-3.5 rounded-2xl active:scale-95 border-2 flex flex-col items-center justify-center gap-1.5 transition cursor-pointer shadow-md min-h-[72px] ${
+                    isListening
+                      ? 'bg-rose-950/60 border-rose-500/50 text-rose-300'
+                      : 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+                  }`}
+                >
+                  {isListening ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                  <span className="text-xs font-bold">
+                    {isListening ? '🛑 หยุดฟัง' : '🎙️ เริ่มฟังใหม่'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -580,8 +819,17 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         {/* Bottom Bar Info */}
         <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
           <div className="flex items-center gap-2">
-            <span className={`w-2.5 h-2.5 rounded-full ${isListening ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
-            <span>สถานะไมโครโฟน: {isListening ? 'เปิดรับเสียงตลอดเวลา' : 'หยุดชั่วคราว'}</span>
+            <span className={`w-2.5 h-2.5 rounded-full ${isListening ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+            <span>
+              สถานะไมโครโฟน:{' '}
+              {micMode === 'push_to_talk'
+                ? isListening
+                  ? 'กำลังรับเสียง (โหมดกดค้าง PTT)'
+                  : 'พร้อมกดค้างเพื่อพูด (PTT)'
+                : isListening
+                ? 'เปิดรับเสียงต่อเนื่อง'
+                : 'หยุดชั่วคราว'}
+            </span>
           </div>
           <button
             onClick={onClose}

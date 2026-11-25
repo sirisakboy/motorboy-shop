@@ -1,17 +1,13 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  getAuth,
   signInWithPopup,
   GoogleAuthProvider,
   onAuthStateChanged,
   signOut,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, SHOP_OWNER_EMAIL } from '../lib/firebaseClient';
 
-// Initialize Firebase App safely (singleton)
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+export { auth };
 
 export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/contacts',
@@ -28,30 +24,32 @@ export const GOOGLE_WORKSPACE_SCOPES = [
 ];
 
 const provider = new GoogleAuthProvider();
-// Request Google Workspace scopes
 GOOGLE_WORKSPACE_SCOPES.forEach((scope) => {
   provider.addScope(scope);
 });
 provider.setCustomParameters({
   prompt: 'consent',
-  login_hint: 'sirisakkhacha@gmail.com',
+  login_hint: SHOP_OWNER_EMAIL,
 });
 
 // Flag to indicate if we are in the middle of a sign-in flow
 let isSigningIn = false;
-// Cache the access token strictly in memory (NEVER in localStorage/sessionStorage)
+// Cache the Workspace access token strictly in memory (NEVER in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void
 ) => {
+  if (!auth) {
+    if (onAuthFailure) onAuthFailure();
+    return () => {};
+  }
   return onAuthStateChanged(auth, async (user: User | null) => {
     if (user) {
       if (cachedAccessToken) {
         if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
       } else if (!isSigningIn) {
-        // If there is a Firebase user but token expired or cleared, signal needsAuth
         if (onAuthFailure) onAuthFailure();
       }
     } else {
@@ -62,6 +60,9 @@ export const initAuth = (
 };
 
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
+  if (!auth) {
+    throw new Error('Firebase Auth ไม่พร้อมใช้งานในสภาพแวดล้อมนี้');
+  }
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -85,6 +86,8 @@ export const getAccessToken = async (): Promise<string | null> => {
 };
 
 export const logoutGoogle = async () => {
-  await signOut(auth);
+  if (auth) {
+    await signOut(auth);
+  }
   cachedAccessToken = null;
 };

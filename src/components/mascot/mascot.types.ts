@@ -44,6 +44,8 @@ export interface MascotBubbleProps {
   accent: MascotAccent;
   /** ข้อความกำกับระดับเตือน เช่น "ออฟไลน์" / "ส่งไม่สำเร็จ" */
   accentLabel?: string;
+  /** ป้ายบอกโหมด AI จริง (เช่น AI สำรอง / โหมดออฟไลน์ / อ่านไฟล์สื่อไม่ได้) */
+  sourceNotice?: string;
   isBusy: boolean;
   stats?: MascotStat[];
   /** ทางลัดคำถามของหน้านี้ (ไม่ตายตัว — ส่งมาจากภายนอก) */
