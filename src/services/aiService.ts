@@ -14,7 +14,8 @@ export interface SendMessageOptions {
   dialect?: DialectMode;
   storeContext?: any;
   /** หน้าจอ/ฟีเจอร์ที่ช่างเปิดอยู่ — ให้มาสคอตโฟกัสเรื่องนั้น (ไม่ล็อกหัวข้อ) */
-  screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
+  // ทุกฟิลด์เป็น optional — ฝั่งเซิร์ฟเวอร์ใช้เท่าที่มี (title จำเป็นสุด, ขาด focus/facts ก็ตอบได้ปกติ)
+  screenContext?: { id?: string; title?: string; focus?: string; facts?: string[] } | null;
   onChunk?: (chunk: string) => void;
 }
 

@@ -1446,16 +1446,23 @@ const cloudSyncStore: CloudSyncStore = {
 // --- บันทึกลงดิสก์ด้วย เผื่อ Firestore ไม่มี — เซิร์ฟเวอร์รีสตาร์ตแล้วเคสอาการที่ซิงก์ไว้ต้องไม่หาย ---
 const CLOUD_SYNC_DATA_FILE = process.env.CLOUD_SYNC_DATA_FILE || path.join(process.cwd(), 'data', 'cloud-sync.json');
 
-async function saveCloudSyncStore(): Promise<void> {
-  try {
-    const dir = path.dirname(CLOUD_SYNC_DATA_FILE);
-    await fs.promises.mkdir(dir, { recursive: true });
-    const tmp = `${CLOUD_SYNC_DATA_FILE}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify(cloudSyncStore), 'utf-8');
-    await fs.promises.rename(tmp, CLOUD_SYNC_DATA_FILE); // เขียนทับแบบอะตอมมิก ไฟล์ไม่มีทางขาดครึ่ง
-  } catch (err: any) {
-    console.warn('[CloudSync] บันทึกข้อมูลลงดิสก์ไม่ได้ (ข้อมูลในหน่วยความจำยังถูกต้อง):', err?.message || err);
-  }
+let cloudSyncSaveChain: Promise<void> = Promise.resolve();
+let cloudSyncSaveSeq = 0;
+function saveCloudSyncStore(): Promise<void> {
+  // ต่อคิวเขียนทีละรายการ + ชื่อไฟล์ tmp ไม่ซ้ำกัน —
+  // กัน push หลายตัวพร้อมกันเหยียบไฟล์ tmp เดียวกันจนข้อมูลในดิสก์พัง
+  cloudSyncSaveChain = cloudSyncSaveChain.then(async () => {
+    try {
+      const dir = path.dirname(CLOUD_SYNC_DATA_FILE);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const tmp = `${CLOUD_SYNC_DATA_FILE}.${process.pid}.${++cloudSyncSaveSeq}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify(cloudSyncStore), 'utf-8');
+      await fs.promises.rename(tmp, CLOUD_SYNC_DATA_FILE); // เขียนทับแบบอะตอมมิก ไฟล์ไม่มีทางขาดครึ่ง
+    } catch (err: any) {
+      console.warn('[CloudSync] บันทึกข้อมูลลงดิสก์ไม่ได้ (ข้อมูลในหน่วยความจำยังถูกต้อง):', err?.message || err);
+    }
+  });
+  return cloudSyncSaveChain;
 }
 
 function loadCloudSyncStore(): void {

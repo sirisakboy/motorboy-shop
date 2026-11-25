@@ -28,8 +28,6 @@ import { MOTORBOY_LOGO } from '../assets/logo';
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey?: string;
-  onSaveApiKey?: (key: string) => void;
   ttsEnabled: boolean;
   onToggleTTS: () => void;
   isOnline?: boolean;

@@ -47,6 +47,30 @@ const EngineSoundAnalyzerModal = lazy(() => import('./components/EngineSoundAnal
 const PartsVisualLibrary = lazy(() => import('./components/PartsVisualLibrary').then((m) => ({ default: m.PartsVisualLibrary })));
 const VoiceCallModal = lazy(() => import('./components/VoiceCallModal').then((m) => ({ default: m.VoiceCallModal })));
 const HandsFreeDashboardModal = lazy(() => import('./components/HandsFreeDashboardModal').then((m) => ({ default: m.HandsFreeDashboardModal })));
+
+// ชื่อหน้าจอภาษาไทยสำหรับป้อน AI ฝั่งเสียง (โหมดโทรคุย/โหมดมือเลอะ)
+// เดิมสองโหมดนี้ไม่รู้ว่าช่างกำลังดูหน้าไหนอยู่ คำตอบเลยไม่เกาะบริบทจอ
+const SCREEN_TITLES_TH: Record<string, string> = {
+  invoice: 'ออกบิลด่วน',
+  new_case: 'เปิดเคสซ่อมใหม่',
+  parts_library: 'ผังอะไหล่แท้',
+  valve: 'สเปคการตั้งวาล์ว',
+  wiring: 'ไดอะแกรมสายไฟ',
+  sound: 'วิเคราะห์เสียงเครื่องยนต์',
+  contacts: 'รายชื่อผู้ติดต่อ',
+  customers: 'ฐานข้อมูลลูกค้า',
+  inventory: 'คลังอะไหล่',
+  maintenance: 'งานบำรุงรักษารถ',
+  tool_maintenance: 'ดูแลเครื่องมือช่าง',
+  notebook: 'สมุดจดงานช่าง',
+  calendar: 'ปฏิทินงานร้าน',
+  sync: 'ซิงค์ข้อมูลร้าน',
+  drive: 'ไฟล์ใน Google Drive',
+  memory: 'ความจำ AI ของร้าน',
+  auth: 'เข้าสู่ระบบ/สิทธิ์ใช้งาน',
+  settings: 'ตั้งค่าระบบร้าน',
+  dashboard: 'หน้าร้าน/แดชบอร์ดหลัก',
+};
 const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) => ({ default: m.NotebookModal })));
 const CalendarModal = lazy(() => import('./components/CalendarModal').then((m) => ({ default: m.CalendarModal })));
 const ToolMaintenanceModal = lazy(() => import('./components/ToolMaintenanceModal').then((m) => ({ default: m.ToolMaintenanceModal })));
@@ -82,9 +106,6 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [activeCase, setActiveCase] = useState<string>('');
   const [ttsEnabled, setTtsEnabled] = useLocalStorage<boolean>('motorboy:tts', true);
-  const [customApiKey, setCustomApiKey] = useState<string>(() => {
-    return localStorage.getItem('motorboy:apiKey') || '';
-  });
 
   const [aiConfig, setAiConfig] = useLocalStorage<AIConfig>('motorboy:ai_config', {
     provider: 'gemini',
@@ -297,11 +318,6 @@ export default function App() {
     } else {
       speechService.stopSpeaking();
     }
-  };
-
-  const handleSaveApiKey = (key: string) => {
-    setCustomApiKey(key);
-    localStorage.setItem('motorboy:apiKey', key);
   };
 
   const handleSetActiveCase = useCallback((model: string) => {
@@ -1342,8 +1358,6 @@ export default function App() {
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        apiKey={customApiKey}
-        onSaveApiKey={handleSaveApiKey}
         ttsEnabled={ttsEnabled}
         onToggleTTS={handleToggleTTS}
         isOnline={isOnline}
@@ -1608,6 +1622,7 @@ export default function App() {
         onExecuteAction={executeGarageAction}
         onLogExchange={handleLogVoiceExchange}
         storeContext={voiceStoreContext}
+        screenContext={{ title: SCREEN_TITLES_TH[mascotScreenId] || 'หน้าร้าน' }}
       />
 
       <HandsFreeDashboardModal
@@ -1627,6 +1642,7 @@ export default function App() {
         onLogExchange={handleLogVoiceExchange}
         onOpenTool={handleOpenTool}
         storeContext={voiceStoreContext}
+        screenContext={{ title: SCREEN_TITLES_TH[mascotScreenId] || 'หน้าร้าน' }}
       />
 
       <NotebookModal

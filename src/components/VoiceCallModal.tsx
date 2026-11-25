@@ -13,6 +13,8 @@ interface VoiceCallModalProps {
   onExecuteAction?: (action: GarageAction) => void;
   onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
   storeContext?: any;
+  /** บอก AI ว่าช่างกำลังดูหน้าไหนอยู่ — เดิมโหมดโทรคุยไม่รู้บริบทจอเลย */
+  screenContext?: { title?: string; focus?: string; facts?: string[] };
 }
 
 interface CallExchange {
@@ -30,6 +32,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   onExecuteAction,
   onLogExchange,
   storeContext,
+  screenContext,
 }) => {
   const [isCalling, setIsCalling] = useState(true);
   const [callDuration, setCallDuration] = useState(0);
@@ -133,6 +136,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           ...storeContext,
           activeJob: activeJob || null,
         },
+        screenContext,
       });
 
       const rawAnswer = res.fullText || (dialect === 'isan' ? 'รับทราบเด้อครับลูกพี่ เดี๋ยวผมเบิ่งให้' : 'รับทราบจ้าลูกพี่');
@@ -197,7 +201,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setIsAiProcessing(false);
       processingLockRef.current = false;
     }
-  }, [dialect, activeJob, callHistory, storeContext, pendingAction, handleExecuteAction, onLogExchange]);
+  }, [dialect, activeJob, callHistory, storeContext, screenContext, pendingAction, handleExecuteAction, onLogExchange]);
 
   // Resume listening helper
   const resumeListening = useCallback(() => {
