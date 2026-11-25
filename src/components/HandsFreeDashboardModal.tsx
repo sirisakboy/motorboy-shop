@@ -156,12 +156,9 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       setAiAnswer(cleanText || rawAnswer);
 
       if (parsedAction) {
-        if (parsedAction.type === 'open_tool') {
-          // If user asked to open and AI decided to open it, execute immediately
-          handleExecuteAction(parsedAction);
-        } else {
-          setPendingAction(parsedAction);
-        }
+        // ไม่ auto-run แม้แต่ open_tool — ทุก action รอช่างพูดว่าตกลง/กดปุ่มยืนยันบนการ์ด
+        // (นโยบายเดียวกับแชทหลัก: Zero Auto-Execution กันเปิดหน้าต่างผิดจังหวะตอนมือเลอะ)
+        setPendingAction(parsedAction);
       }
 
       // Log clean exchange to main chat session (without raw pinyin tags)
@@ -174,8 +171,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       if (parsedAction) {
         if (parsedAction.type === 'open_tool') {
           voiceSpeech += dialect === 'isan'
-            ? ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วเด้อครับ`
-            : ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วจ้า`;
+            ? ` น้องสิเปิด${parsedAction.title ? ` ${parsedAction.title}` : 'เครื่องมือ'}ให้เด้อครับ เว้าว่า ตกลง หรือแตะปุ่มยืนยันก่อนเด้อ`
+            : ` น้อง Racing MotorBoy จะเปิด${parsedAction.title ? ` ${parsedAction.title}` : 'เครื่องมือ'}ให้ครับลูกพี่ พูดว่า ตกลง หรือแตะปุ่มยืนยันก่อนนะครับ`;
         } else if (parsedAction.type === 'create_invoice') {
           voiceSpeech += dialect === 'isan'
             ? ' น้อง Racing MotorBoy เตรียมบิลให้แล้วเด้อครับ แตะยืนยันหรือเว้าว่า ตกลง ได้เลยครับ'
