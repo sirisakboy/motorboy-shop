@@ -698,9 +698,12 @@ app.post("/api/chat", async (req, res) => {
     screenContext,
     conciseVoiceMode,
     voicePhoneticContext,
+    videos,
+    hasVideoFrames,
+    preliminaryEstimate,
   } = req.body;
 
-  if (!message && (!images || images.length === 0) && (!audios || audios.length === 0)) {
+  if (!message && (!images || images.length === 0) && (!audios || audios.length === 0) && (!videos || videos.length === 0)) {
     res.status(400).json({ error: "โปรดระบุข้อความหรือรูปภาพจ้า" });
     return;
   }
@@ -840,6 +843,16 @@ app.post("/api/chat", async (req, res) => {
     finalMessage += `\n\n[Profit/Loss Estimator info]: ต้นทุนอะไหล่ ${partsCost || 0} บาท, ค่าแรงที่ตั้งไว้ ${laborFee || 0} บาท`;
   }
 
+  // วิดีโอ: เฟรมต่อเนื่อง/คลิปที่สกัดจากฝั่งหน้าเว็บ — บอก AI ให้ตีความตามลำดับเวลา ไม่ใช่ภาพนิ่งเดี่ยวๆ
+  if (hasVideoFrames === true || (Array.isArray(videos) && videos.length > 0)) {
+    finalMessage += `\n\n[สื่อแนบเป็นวิดีโอ]: ภาพที่แนบมาคือเฟรมต่อเนื่องที่สกัดจากคลิปวิดีโอของรถลูกค้า (อาจมีคลิปตัวเต็ม/เสียงแนบด้วย) ให้ตีความตามลำดับเวลา เช่น อาการสั่น เสียงแปลก จุดรั่ว ควัน หรือประกายไฟที่เปลี่ยนไประหว่างเฟรม`;
+  }
+
+  // โหมดประเมินราคาซ่อมเบื้องต้น (Preliminary Repair Estimator) — ฟอร์แมตมาตรฐาน 4 ส่วน
+  if (preliminaryEstimate === true) {
+    finalMessage += `\n\n[โหมดประเมินราคาซ่อมเบื้องต้น]: สรุปเป็น 4 ส่วนตามลำดับ — (1) อาการที่ตรวจพบจากสื่อที่แนบ (2) สาเหตุที่น่าจะเป็นและความเร่งด่วน (3) รายการอะไหล่ที่คาดว่าต้องเปลี่ยนพร้อมราคาโดยประมาณ แยกจากค่าแรงมาตรฐานให้ชัดเจน (4) ช่วงราคาประเมินรวมแบบ ต่ำสุด–สูงสุด และปิดท้ายด้วยข้อความเตือนเสมอว่า "เป็นราคาประเมินเบื้องต้น ต้องถอดเช็คหน้างานจริงเพื่อยืนยัน" พร้อมแนบ garage_action create_invoice หรือ create_job แบบรอยืนยันให้ช่างกดเอง ห้ามรันเอง`;
+  }
+
   // Helper สำหรับ AI สาธารณะ (ไม่ใช้คีย์): ประวัติแชท + ตรวจไฟล์แนบ
   const buildPublicHistory = () => Array.isArray(history)
     ? history.slice(-6).map((h: any) => ({
@@ -849,7 +862,8 @@ app.post("/api/chat", async (req, res) => {
     : [];
   const hasPublicMedia =
     (Array.isArray(images) && images.length > 0) ||
-    (Array.isArray(audios) && audios.length > 0);
+    (Array.isArray(audios) && audios.length > 0) ||
+    (Array.isArray(videos) && videos.length > 0);
   const writePublicChunk = (chunkText: string) => {
     res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
   };
@@ -1195,6 +1209,26 @@ async function streamGeminiWithFallback(
             }
           });
         }
+      }
+    }
+
+    if (videos && Array.isArray(videos)) {
+      // รับคลิปสั้น 1 คลิป ต้องเป็น data URL ของวิดีโอจริง และไม่ใหญ่เกิน ~13.5MB (base64 18M ตัวอักษร)
+      // เพราะ body รวมของ /api/chat จำกัด 25MB — เกินกว่านั้นข้ามไปใช้เฟรมที่สกัดมาแล้วแทน
+      for (const vid of videos.slice(0, 1)) {
+        if (typeof vid !== 'string') continue;
+        const match = vid.match(/^data:(video\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (!match) continue;
+        if (match[2].length > 18_000_000) {
+          console.warn('[Chat] คลิปวิดีโอใหญ่เกินไป ข้ามการแนบคลิป (ใช้เฟรมที่สกัดมาแล้วแทน)');
+          continue;
+        }
+        parts.push({
+          inlineData: {
+            mimeType: match[1],
+            data: match[2]
+          }
+        });
       }
     }
 

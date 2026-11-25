@@ -193,11 +193,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       const spokenText = speechService.cleanTextForSpeech(cleanText || rawAnswer);
 
       if (parsedAction) {
-        if (parsedAction.type === 'open_tool') {
-          handleExecuteAction(parsedAction);
-        } else {
-          setPendingAction(parsedAction);
-        }
+        // ไม่ auto-run แม้แต่ open_tool — ทุก action รอช่างพูดว่าตกลง/กดปุ่มยืนยันบนการ์ด
+        // (นโยบายเดียวกับแชทหลัก: Zero Auto-Execution กันเปิดหน้าต่างผิดจังหวะตอนมือเลอะ)
+        setPendingAction(parsedAction);
       }
 
       // Add assistant response to call history
@@ -222,8 +220,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       if (parsedAction) {
         if (parsedAction.type === 'open_tool') {
           voiceSpeech += dialect === 'isan'
-            ? ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วเด้อครับ`
-            : ` ${parsedAction.title || 'เปิดเครื่องมือให้'}เรียบร้อยแล้วจ้า`;
+            ? ` น้องสิเปิด${parsedAction.title ? ` ${parsedAction.title}` : 'เครื่องมือ'}ให้เด้อครับ เว้าว่า ตกลง หรือแตะปุ่มยืนยันก่อนเด้อ`
+            : ` หนูจะเปิด${parsedAction.title ? ` ${parsedAction.title}` : 'เครื่องมือ'}ให้นะคะ พูดว่า ตกลง หรือแตะปุ่มยืนยันก่อนจ้า`;
         } else if (parsedAction.type === 'create_invoice') {
           voiceSpeech += dialect === 'isan'
             ? ' หนูเตรียมบิลให้แล้วเด้อครับ แตะยืนยันหรือเว้าว่า ตกลง ได้เลยครับ'
