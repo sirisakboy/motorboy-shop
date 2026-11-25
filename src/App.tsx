@@ -92,9 +92,6 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [activeCase, setActiveCase] = useState<string>('');
   const [ttsEnabled, setTtsEnabled] = useLocalStorage<boolean>('motorboy:tts', true);
-  const [customApiKey, setCustomApiKey] = useState<string>(() => {
-    return localStorage.getItem('motorboy:apiKey') || '';
-  });
 
   const [aiConfig, setAiConfig] = useLocalStorage<AIConfig>('motorboy:ai_config', {
     provider: 'gemini',
@@ -556,11 +553,6 @@ export default function App() {
     } else {
       speechService.stopSpeaking();
     }
-  };
-
-  const handleSaveApiKey = (key: string) => {
-    setCustomApiKey(key);
-    localStorage.setItem('motorboy:apiKey', key);
   };
 
   const handleSetActiveCase = useCallback((model: string) => {
@@ -1682,8 +1674,6 @@ export default function App() {
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        apiKey={customApiKey}
-        onSaveApiKey={handleSaveApiKey}
         ttsEnabled={ttsEnabled}
         onToggleTTS={handleToggleTTS}
         isOnline={isOnline}
@@ -1973,6 +1963,7 @@ export default function App() {
         onExecuteAction={executeGarageAction}
         onLogExchange={handleLogVoiceExchange}
         storeContext={voiceStoreContext}
+        screenContext={mascotScreen}
         isOnline={isOnline}
       />
 
@@ -1994,6 +1985,7 @@ export default function App() {
         onLogExchange={handleLogVoiceExchange}
         onOpenTool={handleOpenTool}
         storeContext={voiceStoreContext}
+        screenContext={mascotScreen}
       />
 
       <NotebookModal

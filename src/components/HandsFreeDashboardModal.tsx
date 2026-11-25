@@ -33,6 +33,8 @@ interface HandsFreeDashboardModalProps {
   onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
   onOpenTool?: (toolName: string) => void;
   storeContext?: any;
+  /** บอก AI ว่าช่างกำลังดูหน้าไหนอยู่ (ระบบเดียวกับมาสคอต: id/title/focus/facts) */
+  screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
 }
 
 export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = ({
@@ -45,6 +47,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   onLogExchange,
   onOpenTool,
   storeContext,
+  screenContext,
 }) => {
   const [isListening, setIsListening] = useState(false);
   const [isAiProcessing, setIsAiProcessing] = useState(false);
@@ -129,6 +132,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
           ...storeContext,
           activeJob: activeJob || null,
         },
+        screenContext,
       });
 
       const rawAnswer = res.fullText || (dialect === 'isan' ? 'รับทราบเด้อครับลูกพี่' : 'รับทราบจ้าลูกพี่');
@@ -177,7 +181,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       setIsAiProcessing(false);
       processingLockRef.current = false;
     }
-  }, [dialect, activeJob, storeContext, pendingAction, handleExecuteAction, onClose, onLogExchange]);
+  }, [dialect, activeJob, storeContext, screenContext, pendingAction, handleExecuteAction, onClose, onLogExchange]);
 
   // Continuous listening trigger
   const resumeListening = useCallback(() => {
