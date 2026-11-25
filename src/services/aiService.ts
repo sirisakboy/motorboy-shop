@@ -2,20 +2,28 @@ import { AIConfig, ChatMessage, BigGoPart, DialectMode } from '../types';
 import { biggoService } from './biggoService';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
+import type { VoicePhoneticContext } from './voiceTranslationBridge';
 
 export interface SendMessageOptions {
   message: string;
   image?: string | null;
   audio?: string | null;
+  videoFrames?: string[];
+  videoClip?: string | null;
+  preliminaryEstimate?: boolean;
+  conciseVoiceMode?: boolean;
   history?: { role: string; content: string }[];
   partsCost?: string;
   laborFee?: string;
   config?: AIConfig;
   dialect?: DialectMode;
   storeContext?: any;
+  syncContext?: any;
+  centralKnowledge?: any[];
   /** หน้าจอ/ฟีเจอร์ที่ช่างเปิดอยู่ — ให้มาสคอตโฟกัสเรื่องนั้น (ไม่ล็อกหัวข้อ) */
-  // ทุกฟิลด์เป็น optional — ฝั่งเซิร์ฟเวอร์ใช้เท่าที่มี (title จำเป็นสุด, ขาด focus/facts ก็ตอบได้ปกติ)
-  screenContext?: { id?: string; title?: string; focus?: string; facts?: string[] } | null;
+  screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
+  /** บริบทถอดเสียง/พินอินเบื้องหลัง (ไม่แสดงใน UI) */
+  voicePhoneticContext?: VoicePhoneticContext | null;
   onChunk?: (chunk: string) => void;
 }
 
@@ -39,27 +47,57 @@ export const aiService = {
   async sendMessage(options: SendMessageOptions): Promise<{
     fullText: string;
     parts: BigGoPart[];
-    learnedMemory: AIMemoryItem | null;
+    learnedMemory: (AIMemoryItem & { isUpdated?: boolean }) | null;
     /** ทางลัดคำถามถัดไปที่ AI คิดให้เอง (ไม่ตายตัว) */
     suggestions: string[];
   }> {
-    const { message, image, audio, history, partsCost, laborFee, config, dialect, storeContext, screenContext, onChunk } = options;
+    const {
+      message,
+      image,
+      audio,
+      videoFrames,
+      videoClip,
+      preliminaryEstimate,
+      conciseVoiceMode,
+      history,
+      partsCost,
+      laborFee,
+      config,
+      dialect,
+      storeContext,
+      syncContext,
+      centralKnowledge,
+      screenContext,
+      voicePhoneticContext,
+      onChunk,
+    } = options;
 
     let fullText = '';
     const recommendedParts: BigGoPart[] = [];
     const activeDialect = dialect || config?.dialect || speechService.getDialect();
+    const isConciseVoice = conciseVoiceMode ?? speechService.getConciseVoiceMode();
 
-    // Fetch relevant memories from Google Drive AI memory store
-    const promptMemories = aiMemoryService.getMemoriesForPrompt(message);
+    // Fetch relevant memories + Boy's shop repair style from Local Memory
+    const activeBikeModel = storeContext?.activeJob?.bikeModel || '';
+    const promptMemories = aiMemoryService.getMemoriesForPrompt(message, activeBikeModel);
 
     try {
+      const mergedImages = [
+        ...(image ? [image] : []),
+        ...(Array.isArray(videoFrames) ? videoFrames.slice(0, 4) : []),
+      ];
+
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message,
-          images: image ? [image] : [],
+          images: mergedImages.slice(0, 5),
           audios: audio ? [audio] : [],
+          videos: videoClip ? [videoClip] : [],
+          hasVideoFrames: Boolean(videoFrames && videoFrames.length > 0),
+          preliminaryEstimate: Boolean(preliminaryEstimate),
+          conciseVoiceMode: isConciseVoice,
           history: history || [],
           partsCost,
           laborFee,
@@ -68,7 +106,10 @@ export const aiService = {
           dialect: activeDialect,
           memories: promptMemories,
           storeContext,
+          syncContext,
+          centralKnowledge: Array.isArray(centralKnowledge) ? centralKnowledge.slice(0, 12) : undefined,
           screenContext: screenContext || undefined,
+          voicePhoneticContext: voicePhoneticContext || undefined,
         })
       });
 
@@ -119,22 +160,43 @@ export const aiService = {
         throw new Error('Empty AI response');
       }
     } catch (err: any) {
-      console.warn('AI API stream error, using offline local fallback knowledge:', err);
+      console.warn('AI API stream error, using context-aware offline local fallback knowledge:', err);
 
-      // Offline Intelligent Mechanics Diagnostics Fallback
+      // Context-aware Offline Mechanics & Shop Fallback
       const lowerM = message.toLowerCase();
-      let specLine = '- น้ำมันเครื่อง: 10W-40 4T มาตรฐาน JASO MA/MB\n- หัวเทียน: NGK CPR6EA-9 / CPR7EA-9';
-      if (lowerM.includes('วาล์ว') || lowerM.includes('ฝาสูบ') || lowerM.includes('แคม')) {
-        specLine = '- สเปกระยะห่างวาล์วมาตรฐาน: ไอดี 0.10 mm, ไอเสีย 0.10 mm (เครื่องเย็น)\n- แรงขันน็อตล็อกกระเดื่องวาล์ว: 10 - 14 N.m\n- แรงขันน็อตฝาสูบ: 24 - 28 N.m';
-      } else if (lowerM.includes('เบรก')) {
-        specLine = '- เกรดน้ำมันเบรก: DOT 3 / DOT 4\n- ความหนาผ้าเบรกขั้นต่ำ: 1.5 - 2.0 mm\n- แรงขันน็อตคาลิปเปอร์: 22 - 26 N.m';
-      } else if (lowerM.includes('โซ่') || lowerM.includes('สเตอร์') || lowerM.includes('สายพาน')) {
-        specLine = '- ระยะฟรีโซ่ขับเคลื่อน: 25 - 35 mm\n- แรงขันน็อตเพลาล้อหลัง: 59 N.m (Wave) / 88 N.m';
-      } else if (lowerM.includes('ไฟ') || lowerM.includes('แบต') || lowerM.includes('ชาร์จ')) {
-        specLine = '- แรงดันไฟแบตเตอรี่ปกติ: 12.4 - 12.8 VDC\n- แรงดันไฟชาร์จขณะเร่งรอบ: 14.0 - 14.8 VDC';
-      }
+      let fallback = '';
 
-      const fallback = `รับทราบจ้าลูกพี่! สำหรับคำถามหรืออาการ "${message.slice(0, 45)}"\n\n🔍 **1. การวิเคราะห์อาการ & แนวทางตรวจเช็ค:**\n- ตรวจเช็คจุดเชื่อมต่อและร่องรอยการสึกหรอหน้างาน\n- ตรวจสอบความตึง ระยะฟรี และแรงขันตามสเปกคู่มือศูนย์\n- หากมีรหัสไฟกระพริบ MIL สามารถกด "ถอดโค้ด PGM-FI" ตรวจเช็คได้ทันที\n\n⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น (Technical Specs):**\n${specLine}\n\n🛠️ **3. การจัดการในระบบร้าน:**\n- สามารถกดสั่ง "เปิดเคสรับรถ", "เบิกอะไหล่", หรือ "ออกบิล" ได้ตลอดเวลาครับลูกพี่!`;
+      if (/(ตั้งค่าเสียง|เสียงตอบ|พูดช้า|พูดเร็ว|ความเร็วเสียง|tts)/.test(lowerM)) {
+        const rate = speechService.getSpeechRate();
+        fallback = `ตั้งค่าความเร็วเสียงตอบกลับได้ทันทีครับลูกพี่:\n\n1. กดที่เมนู **ตั้งค่า** -> แท็บ **เสียงและภาษา**\n2. ปรับตัวเลือก **ความเร็วเสียงพูด (TTS Rate)** เป็น \`1.15x (กระชับไว)\` หรือ \`1.35x (เร่งด่วน)\` (ค่าปัจจุบัน ${rate}x)\n3. เปิดสวิตช์ **สรุปสั้นตอนอ่านเสียง** เพื่อให้ระบบนำด้วยใจความสำคัญ 1-2 ประโยคแรกทันทีครับ`;
+      } else if (/(ภาษาอีสาน|ไทยกลาง|ต่างกันยังไง|สำเนียง)/.test(lowerM)) {
+        fallback = `ความแตกต่างระหว่างโหมดภาษาในแอปครับลูกพี่:\n\n- **ภาษาอีสาน:** น้อง RCMB จะตอบด้วยสำเนียงช่างอีสานเป็นกันเอง (เช่น เด้อครับลูกพี่, เบิ่งให้) แต่อะไหล่ รหัสพาร์ท และหน่วยสเปก N.m/mm ยังคงมาตรฐานตรงรุ่น 100%\n- **ภาษาไทยกลาง:** ใช้ภาษาไทยกลางสุภาพ อ่านง่าย เหมาะเวลาเปิดจอให้ลูกค้าดูด้วย\n- **อัตโนมัติ (แนะนำ):** ระบบสลับภาษาตามคำถามที่ช่างพิมพ์หรือพูดครับ`;
+      } else if (/(sync|ซิงค์|คลาวด์|dexie|indexeddb|ข้อมูลชนกัน|ออฟไลน์)/.test(lowerM)) {
+        const sc = syncContext || {};
+        fallback = `สรุปสถานะซิงค์และข้อมูลในเครื่องตอนนี้ครับลูกพี่:\n\n- **สถานะเครือข่าย:** ${sc.isOnline === false ? 'ออฟไลน์ (เก็บลง IndexedDB)' : 'ออนไลน์'}\n- **คิวซิงค์:** รอซิงค์ ${sc.pendingCount ?? 0} รายการ • ซิงค์แล้ว ${sc.syncedCount ?? 0} รายการ • ประวัติเก่าที่จัดเก็บ ${sc.archivedCount ?? 0} รายการ\n- **ความปลอดภัยก่อนเขียนทับ:** มี Snapshot ย้อนกลับ ${sc.snapshotCount ?? 0} จุด และบันทึกประวัติข้อมูลชนกัน ${sc.conflictCount ?? 0} รายการ\n- **ข้อมูลกลางไร้ชื่อร้าน (จัดระเบียบทุกสัปดาห์):** ${sc.centralKnowledgeCount ?? 6} หมวดหมู่ความรู้มาตรฐาน`;
+      } else if (/(เปิดใหม่|สต็อกอะไร|หมวดไหน|ควรสต็อก|วางแผนรับของ)/.test(lowerM)) {
+        const totalInv = storeContext?.inventoryStats?.totalItems ?? 0;
+        const lowCount = storeContext?.inventoryStats?.lowStock?.length ?? 0;
+        fallback = `แนวทางจัดสต็อกร้านซ่อมมอเตอร์ไซค์ (คลังในเครื่องตอนนี้ ${totalInv} รายการ, ใกล้หมด ${lowCount} รายการ):\n\n📦 **หมวดที่ควรสต็อกเยอะสุด (หมุนไว 80% ของงานหน้าร้าน):**\n1. **น้ำมันเครื่อง 4T (0.8L / 1.0L) + น้ำมันเฟืองท้าย**\n2. **ผ้าเบรกดิสก์หน้า / ผ้าเบรกดั้ม** (รุ่น Wave, Click, PCX)\n3. **ยางนอก-ยางใน ขอบ 17 และขอบ 14**\n4. **สายพานขับ + เม็ดตุ้ม CVT และชุดโซ่-สเตอร์ 428**\n5. **หัวเทียน NGK + ไส้กรองอากาศ + แบตเตอรี่ 12V 5Ah**`;
+      } else {
+        let specLine = '- น้ำมันเครื่อง: 10W-40 4T มาตรฐาน JASO MA/MB\n- หัวเทียน: NGK CPR6EA-9 / CPR7EA-9';
+        let priceHint = '฿150 – ฿450 (ขึ้นกับหน้างานจริง)';
+        if (lowerM.includes('วาล์ว') || lowerM.includes('ฝาสูบ') || lowerM.includes('แคม')) {
+          specLine = '- สเปกระยะห่างวาล์วมาตรฐาน: ไอดี 0.10 mm, ไอเสีย 0.10 mm (เครื่องเย็น)\n- แรงขันน็อตล็อกกระเดื่องวาล์ว: 10 - 14 N.m';
+          priceHint = '฿100 – ฿350 (ค่าแรงตั้งวาล์ว + ประเก็น/ซีลถ้าเปลี่ยน)';
+        } else if (lowerM.includes('เบรก')) {
+          specLine = '- เกรดน้ำมันเบรก: DOT 3 / DOT 4\n- ความหนาผ้าเบรกขั้นต่ำ: 1.5 - 2.0 mm';
+          priceHint = '฿75 – ฿250 (ผ้าเบรก + ค่าแรงเปลี่ยน 30 บาท)';
+        } else if (lowerM.includes('โซ่') || lowerM.includes('สเตอร์') || lowerM.includes('สายพาน')) {
+          specLine = '- ระยะฟรีโซ่ขับเคลื่อน: 25 - 35 mm\n- แรงขันน็อตเพลาล้อหลัง: 59 N.m (Wave) / 88 N.m';
+          priceHint = '฿420 – ฿1,150 (ชุดโซ่สเตอร์ หรือสายพาน+เม็ดตุ้ม)';
+        } else if (lowerM.includes('ไฟ') || lowerM.includes('แบต') || lowerM.includes('ชาร์จ')) {
+          specLine = '- แรงดันไฟแบตเตอรี่ปกติ: 12.4 - 12.8 VDC\n- แรงดันไฟชาร์จขณะเร่งรอบ: 14.0 - 14.8 VDC';
+          priceHint = '฿250 – ฿750 (เช็คระบบไฟ/แบตเตอรี่/แผ่นชาร์จ)';
+        }
+
+        fallback = `รับทราบจ้าลูกพี่! สำหรับข้อมูลที่ส่งมา "${message.slice(0, 45)}"\n\n🔍 **1. การวิเคราะห์อาการ & แนวทางตรวจเช็คเบื้องต้น:**\n- ตรวจเช็คจุดเชื่อมต่อและร่องรอยการสึกหรอหน้างาน\n- ตรวจสอบระยะฟรี ความตึง และแรงขันตามสเปกคู่มือศูนย์\n\n⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น:**\n${specLine}\n\n💰 **3. ประเมินราคาเบื้องต้น (ก่อนรื้อตรวจหน้างานจริง):**\n- ช่วงราคาประมาณการ: **${priceHint}**\n\n⚠️ *หมายเหตุ: เป็นการประเมินเบื้องต้นในโหมดออฟไลน์ ราคาจริงอาจปรับตามสภาพชิ้นส่วนเมื่อรื้อตรวจหน้างานครับ*`;
+      }
 
       fullText = fallback;
       onChunk?.(fullText);
@@ -182,9 +244,12 @@ export const aiService = {
       }
     }
 
-    // --- Persistent Memory & Learning via Google Drive ---
-    // Auto-detect and learn new memory from chat
-    const learnedMemory = aiMemoryService.detectAndLearnFromChat(message, fullText);
+    // --- Persistent Local AI Memory Mapping (+ Pluggable Cloud Adapters) ---
+    // Auto-detect, categorize, and map reusable shop/mechanic knowledge from chat
+    const learnedMemory = aiMemoryService.detectAndLearnFromChat(message, fullText, {
+      bikeModel: storeContext?.activeJob?.bikeModel,
+      customerName: storeContext?.activeJob?.customerName,
+    });
 
     // ทางลัดคำถามถัดไปจาก AI: <!--SUGGESTIONS:["..",".."]-->
     const suggestions: string[] = [];

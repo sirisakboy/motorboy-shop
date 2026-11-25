@@ -5,11 +5,32 @@
  */
 
 import { PendingSyncItem } from '../types/job';
-import { db as dexieDb, type OfflineSymptomPhotoRecord, type CustomBikeModelRecord } from './db';
+import {
+  db as dexieDb,
+  type OfflineSymptomPhotoRecord,
+  type CustomBikeModelRecord,
+  type SyncSnapshotRecord,
+  type SyncConflictRecord,
+  type CentralKnowledgeRecord,
+  type ArchivedJobRecord,
+} from './db';
+import {
+  extractNeutralKnowledge,
+  loadLocalCentralKnowledge,
+  saveLocalCentralKnowledge,
+  buildWeeklyOldDataAnalysis,
+  loadWeeklyAnalysis,
+  saveWeeklyAnalysis,
+  type WeeklyOldDataAnalysis,
+} from './centralKnowledgeService';
 import { Customer, InventoryItem, RepairRecord } from '../types';
 
 export const CUSTOM_BIKE_MODELS_KEY = 'motorboy:custom_bike_models_v1';
 export const SYNC_HASH_REGISTRY_KEY = 'motorboy:sync_hash_registry_v1';
+export const SYNC_SNAPSHOTS_KEY = 'motorboy:sync_snapshots_v1';
+export const SYNC_CONFLICTS_KEY = 'motorboy:sync_conflicts_v1';
+export const WEEKLY_HYGIENE_LAST_KEY = 'motorboy:weekly_hygiene_last_at';
+export const WEEKLY_ARCHIVE_DAYS = 7;
 
 /**
  * Compute deterministic content hash for anti-loop Push/Pull comparison
@@ -85,6 +106,45 @@ export interface SyncDiagnosticReport {
   storageEstimateMb?: number;
   overallHealth: 'excellent' | 'good' | 'needs_sync' | 'offline';
   strategy: SyncStrategy;
+  snapshotCount: number;
+  conflictCount: number;
+  centralKnowledgeCount: number;
+  archivedCount: number;
+  lastWeeklyHygieneAt: string | null;
+}
+
+export interface SnapshotPayload {
+  pendingItems?: PendingSyncItem[];
+  customers?: Customer[];
+  inventoryItems?: InventoryItem[];
+  partEdits?: Record<string, any>;
+  symptomCases?: any[];
+  bikeModels?: CustomBikeModelRecord[];
+}
+
+export interface WeeklyHygieneResult {
+  ranAt: string;
+  archivedCount: number;
+  keptPendingItems: PendingSyncItem[];
+  centralKnowledgeCount: number;
+  centralEntries: CentralKnowledgeRecord[];
+  analysis: WeeklyOldDataAnalysis;
+}
+
+export interface FullCloudSyncResult {
+  cloudConnected: boolean;
+  syncedCount: number;
+  pushedRevision: number;
+  conflictsResolved: number;
+  strategyUsed: SyncStrategy;
+  mergedCustomers: Customer[];
+  mergedInventory: InventoryItem[];
+  mergedPendingItems: PendingSyncItem[];
+  centralKnowledgeCount: number;
+  weeklyHygieneRan: boolean;
+  weeklyAnalysis?: WeeklyOldDataAnalysis;
+  syncedAt: string;
+  skippedNoChange?: boolean;
 }
 
 export class SyncManager {
@@ -243,6 +303,24 @@ export class SyncManager {
       return true;
     } catch (err) {
       console.warn('Dexie clear synced error', err);
+      return false;
+    }
+  }
+
+  /**
+   * Replace all offline jobs in Dexie when restoring from backup or snapshot
+   */
+  public async replacePendingItems(items: PendingSyncItem[]): Promise<boolean> {
+    try {
+      if (dexieDb && dexieDb.jobs) {
+        await dexieDb.jobs.clear();
+        if (items.length > 0) {
+          await dexieDb.jobs.bulkPut(items);
+        }
+      }
+      return true;
+    } catch (err) {
+      console.warn('Dexie replace pending items error', err);
       return false;
     }
   }
@@ -424,6 +502,11 @@ export class SyncManager {
     let dexieRepairCount = 0;
     let dexieSymptomCount = 0;
 
+    let dexieSnapshotCount = 0;
+    let dexieConflictCount = 0;
+    let dexieCentralCount = 0;
+    let dexieArchivedCount = 0;
+
     try {
       if (dexieDb) {
         if (!dexieDb.isOpen()) {
@@ -437,11 +520,19 @@ export class SyncManager {
         if (dexieDb.symptomLogs) {
           dexieSymptomCount = await dexieDb.symptomLogs.count();
         }
+        if (dexieDb.syncSnapshots) dexieSnapshotCount = await dexieDb.syncSnapshots.count();
+        if (dexieDb.syncConflicts) dexieConflictCount = await dexieDb.syncConflicts.count();
+        if (dexieDb.centralKnowledge) dexieCentralCount = await dexieDb.centralKnowledge.count();
+        if (dexieDb.archivedJobs) dexieArchivedCount = await dexieDb.archivedJobs.count();
       }
     } catch (e) {
       console.warn('IndexedDB diagnostics probe warning:', e);
       indexedDbReady = false;
     }
+
+    const fallbackSnapshots = this.getSnapshotsSync().length;
+    const fallbackConflicts = this.getConflictsSync().length;
+    const fallbackCentral = loadLocalCentralKnowledge().length;
 
     // Storage estimate
     let storageEstimateMb: number | undefined;
@@ -482,18 +573,18 @@ export class SyncManager {
         description: 'ภาพถ่ายจุดที่ชำรุด สาเหตุจริง และคู่มือปฏิบัติที่เชื่อมประวัติลูกค้า',
       },
       {
-        name: 'ประวัติงานซ่อม (Repairs)',
-        count: dexieRepairCount,
-        status: dexieRepairCount > 0 ? 'healthy' : 'empty',
+        name: 'คลังความรู้กลางไร้ชื่อร้าน (Central KB)',
+        count: Math.max(dexieCentralCount, fallbackCentral),
+        status: Math.max(dexieCentralCount, fallbackCentral) > 0 ? 'healthy' : 'empty',
         storageType: indexedDbReady ? 'IndexedDB' : 'LocalStorage',
-        description: 'บันทึกรายการซ่อม อาการเสีย และค่าบริการ',
+        description: 'ข้อมูลกลางอาการเสีย-ราคาประเมินมาตรฐาน (จัดระเบียบทุกสัปดาห์)',
       },
       {
         name: 'คิวงานออฟไลน์ (Sync Queue)',
         count: pendingItems.length,
         status: pendingCount > 0 ? 'warning' : 'healthy',
         storageType: indexedDbReady ? 'IndexedDB' : 'LocalStorage',
-        description: `${pendingCount} รายการรอซิงค์ • ${syncedCount} รายการซิงค์แล้ว`,
+        description: `${pendingCount} รายการรอซิงค์ • ${syncedCount} รายการซิงค์แล้ว • เก็บประวัติเก่า ${dexieArchivedCount}`,
       },
     ];
 
@@ -519,6 +610,11 @@ export class SyncManager {
       storageEstimateMb,
       overallHealth,
       strategy: this.getStrategy(),
+      snapshotCount: Math.max(dexieSnapshotCount, fallbackSnapshots),
+      conflictCount: Math.max(dexieConflictCount, fallbackConflicts),
+      centralKnowledgeCount: Math.max(dexieCentralCount, fallbackCentral),
+      archivedCount: dexieArchivedCount,
+      lastWeeklyHygieneAt: this.getLastWeeklyHygieneAt(),
     };
   }
 
@@ -676,6 +772,519 @@ export class SyncManager {
     return { added: [], all: current };
   }
 
+  // ============================================================
+  // Snapshot Before Overwrite + Conflict Log + Weekly Central Hygiene
+  // ============================================================
+
+  public getSnapshotsSync(): SyncSnapshotRecord[] {
+    try {
+      const raw = localStorage.getItem(SYNC_SNAPSHOTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  public async getSnapshots(): Promise<SyncSnapshotRecord[]> {
+    try {
+      if (dexieDb && dexieDb.syncSnapshots) {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        const rows = await dexieDb.syncSnapshots.orderBy('createdAt').reverse().toArray();
+        if (rows.length > 0) return rows;
+      }
+    } catch {
+      // fallback
+    }
+    return this.getSnapshotsSync();
+  }
+
+  public async createSnapshot(
+    reason: SyncSnapshotRecord['reason'],
+    payload: SnapshotPayload,
+    summary?: string
+  ): Promise<SyncSnapshotRecord> {
+    const now = new Date().toISOString();
+    const snap: SyncSnapshotRecord = {
+      id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      reason,
+      createdAt: now,
+      summary:
+        summary ||
+        `จุดสำรองอัตโนมัติ (${reason === 'pre_pull_auto' ? 'ก่อนดึงข้อมูลคลาวด์' : reason === 'pre_restore' ? 'ก่อนนำเข้าไฟล์' : 'บันทึกด้วยมือ'})`,
+      payloadJson: JSON.stringify(payload),
+    };
+
+    const nextList = [snap, ...this.getSnapshotsSync()].slice(0, 5);
+    try {
+      localStorage.setItem(SYNC_SNAPSHOTS_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore quota
+    }
+    try {
+      if (dexieDb && dexieDb.syncSnapshots) {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        await dexieDb.syncSnapshots.put(snap);
+        const all = await dexieDb.syncSnapshots.orderBy('createdAt').reverse().toArray();
+        if (all.length > 5) {
+          const toDelete = all.slice(5).map((s) => s.id);
+          await dexieDb.syncSnapshots.bulkDelete(toDelete);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return snap;
+  }
+
+  public async parseSnapshotPayload(snapshotId: string): Promise<SnapshotPayload | null> {
+    const list = await this.getSnapshots();
+    const target = list.find((s) => s.id === snapshotId);
+    if (!target) return null;
+    try {
+      return JSON.parse(target.payloadJson) as SnapshotPayload;
+    } catch {
+      return null;
+    }
+  }
+
+  public getConflictsSync(): SyncConflictRecord[] {
+    try {
+      const raw = localStorage.getItem(SYNC_CONFLICTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  public async getConflicts(): Promise<SyncConflictRecord[]> {
+    try {
+      if (dexieDb && dexieDb.syncConflicts) {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        const rows = await dexieDb.syncConflicts.orderBy('resolvedAt').reverse().limit(40).toArray();
+        if (rows.length > 0) return rows;
+      }
+    } catch {
+      // fallback
+    }
+    return this.getConflictsSync();
+  }
+
+  public async logConflict(entry: Omit<SyncConflictRecord, 'id'>): Promise<void> {
+    const record: SyncConflictRecord = {
+      id: `conf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      ...entry,
+    };
+    const nextList = [record, ...this.getConflictsSync()].slice(0, 40);
+    try {
+      localStorage.setItem(SYNC_CONFLICTS_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    try {
+      if (dexieDb && dexieDb.syncConflicts) {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        await dexieDb.syncConflicts.put(record);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public async clearConflicts(): Promise<void> {
+    try {
+      localStorage.removeItem(SYNC_CONFLICTS_KEY);
+      if (dexieDb && dexieDb.syncConflicts) {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        await dexieDb.syncConflicts.clear();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public getLastWeeklyHygieneAt(): string | null {
+    try {
+      return localStorage.getItem(WEEKLY_HYGIENE_LAST_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  public shouldRunWeeklyHygiene(): boolean {
+    const last = this.getLastWeeklyHygieneAt();
+    if (!last) return true;
+    const elapsedMs = Date.now() - new Date(last).getTime();
+    return elapsedMs >= WEEKLY_ARCHIVE_DAYS * 24 * 60 * 60 * 1000;
+  }
+
+  public getCentralKnowledge(): CentralKnowledgeRecord[] {
+    return loadLocalCentralKnowledge();
+  }
+
+  public getWeeklyAnalysis(): WeeklyOldDataAnalysis | null {
+    return loadWeeklyAnalysis();
+  }
+
+  /**
+   * วิเคราะห์ข้อมูลเก่า + จัดระเบียบข้อมูลใหม่ทุกสัปดาห์ + สกัดข้อมูลกลางที่ไม่ระบุร้าน
+   */
+  public async runWeeklyHygiene(
+    pendingItems: PendingSyncItem[],
+    symptomCases: any[] = []
+  ): Promise<WeeklyHygieneResult> {
+    const now = new Date();
+    const cutoffMs = now.getTime() - WEEKLY_ARCHIVE_DAYS * 24 * 60 * 60 * 1000;
+
+    const toArchive: ArchivedJobRecord[] = [];
+    const keptPendingItems: PendingSyncItem[] = [];
+
+    for (const item of pendingItems) {
+      const refTime = new Date(item.syncedAt || item.createdAt).getTime() || now.getTime();
+      if (item.status === 'synced' && refTime < cutoffMs) {
+        toArchive.push({ ...item, archivedAt: now.toISOString() });
+      } else {
+        keptPendingItems.push(item);
+      }
+    }
+
+    // ดึงข้อมูลเก่าและเคสอาการจาก IndexedDB ร่วมวิเคราะห์ด้วย (ไม่เก็บข้อมูลส่วนตัว)
+    let archivedHistory: ArchivedJobRecord[] = [];
+    let dbSymptomCases: any[] = [...symptomCases];
+    try {
+      if (dexieDb) {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        if (toArchive.length > 0 && dexieDb.archivedJobs) {
+          await dexieDb.archivedJobs.bulkPut(toArchive);
+          await dexieDb.jobs.bulkDelete(toArchive.map((a) => a.id));
+        }
+        if (dexieDb.archivedJobs) {
+          archivedHistory = await dexieDb.archivedJobs.toArray();
+        }
+        if (dbSymptomCases.length === 0 && dexieDb.symptomLogs) {
+          dbSymptomCases = await dexieDb.symptomLogs.toArray();
+        }
+      }
+    } catch (err) {
+      console.warn('Weekly archive Dexie error:', err);
+    }
+
+    // รวมงานเก่า + งานปัจจุบันเพื่อสกัดองค์ความรู้กลางที่ไม่ระบุร้าน (deduped)
+    const combinedItemsForAnalysis = [...pendingItems, ...archivedHistory];
+    const existingCentral = loadLocalCentralKnowledge();
+    const centralEntries = extractNeutralKnowledge(
+      combinedItemsForAnalysis,
+      dbSymptomCases,
+      existingCentral
+    );
+    saveLocalCentralKnowledge(centralEntries);
+
+    if (dexieDb && dexieDb.centralKnowledge) {
+      try {
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        await dexieDb.centralKnowledge.clear();
+        await dexieDb.centralKnowledge.bulkPut(centralEntries);
+      } catch (err) {
+        console.warn('Weekly central KB Dexie error:', err);
+      }
+    }
+
+    const ranAt = now.toISOString();
+    const analysis = buildWeeklyOldDataAnalysis({
+      ranAt,
+      totalAnalyzed: combinedItemsForAnalysis.length + dbSymptomCases.length,
+      staleArchivedCount: toArchive.length,
+      activeKeptCount: keptPendingItems.length,
+      centralEntries,
+    });
+    saveWeeklyAnalysis(analysis);
+
+    try {
+      localStorage.setItem(WEEKLY_HYGIENE_LAST_KEY, ranAt);
+    } catch {
+      // ignore
+    }
+
+    return {
+      ranAt,
+      archivedCount: toArchive.length,
+      keptPendingItems,
+      centralKnowledgeCount: centralEntries.length,
+      centralEntries,
+      analysis,
+    };
+  }
+
+  /**
+   * Two-Way Local ↔ Cloud Sync เต็มรูปแบบ:
+   * 1. ตรวจรอบรายสัปดาห์ -> วิเคราะห์ข้อมูลเก่าและจัดระเบียบข้อมูลกลางอัตโนมัติ (ถ้าครบ 7 วัน)
+   * 2. สร้าง Pre-Sync Snapshot ป้องกันข้อมูลสูญหาย
+   * 3. Pull จาก Cloud + ตรวจจับ/แก้ข้อมูลชนกันตามกลยุทธ์ที่เลือก (Last-Write-Wins / Field-Merge ฯลฯ) พร้อมบันทึก Conflict Log
+   * 4. อัปเดต IndexedDB + Push ข้อมูลที่ผสานแล้วและข้อมูลกลางขึ้น Cloud
+   */
+  public async syncAllWithCloud(params: {
+    customers: Customer[];
+    inventoryItems: InventoryItem[];
+    pendingItems: PendingSyncItem[];
+    isOnline?: boolean;
+    forceHygiene?: boolean;
+  }): Promise<FullCloudSyncResult> {
+    const now = new Date().toISOString();
+    const strategy = this.getStrategy();
+    const online = params.isOnline !== undefined ? params.isOnline : (typeof navigator !== 'undefined' ? navigator.onLine : true);
+
+    let workingPending = [...params.pendingItems];
+    let weeklyHygieneRan = false;
+    let weeklyAnalysis: WeeklyOldDataAnalysis | undefined;
+
+    // 1. วิเคราะห์ข้อมูลเก่า & จัดระเบียบข้อมูลกลางอัตโนมัติทุกสัปดาห์
+    if (params.forceHygiene || this.shouldRunWeeklyHygiene()) {
+      const hygieneRes = await this.runWeeklyHygiene(workingPending);
+      workingPending = hygieneRes.keptPendingItems;
+      weeklyHygieneRan = true;
+      weeklyAnalysis = hygieneRes.analysis;
+    }
+
+    // 2. สร้าง Snapshot ก่อนเขียนทับข้อมูลในเครื่อง
+    await this.createSnapshot(
+      'pre_pull_auto',
+      {
+        pendingItems: workingPending,
+        customers: params.customers,
+        inventoryItems: params.inventoryItems,
+      },
+      `สำรองอัตโนมัติก่อนซิงค์เครื่อง ↔ Cloud (${workingPending.length} คิวงาน, ${params.customers.length} ลูกค้า)`
+    );
+
+    let mergedCustomers = [...params.customers];
+    let mergedInventory = [...params.inventoryItems];
+    let mergedPending = workingPending.map((item) =>
+      item.status === 'sync_pending' ? { ...item, status: 'synced' as const, syncedAt: now, updatedAt: now } : item
+    );
+    let centralEntries = loadLocalCentralKnowledge();
+    let conflictsResolved = 0;
+    let cloudConnected = false;
+    let pushedRevision = Number(localStorage.getItem('motorboy:sync_revision') || '1');
+
+    if (online && typeof fetch !== 'undefined') {
+      try {
+        // 3. Pull ข้อมูลจาก Cloud เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน (ส่ง sinceRev ลด payload ถ้าไม่มีการแก้ไขใหม่)
+        const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
+        const pullUrl = lastPullRev > 0 ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}` : '/api/cloud-sync/pull';
+        const pullRes = await fetch(pullUrl);
+        if (pullRes.ok) {
+          const remote = await pullRes.json();
+          if (Number(remote?.revision) > 0) {
+            localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
+          }
+          const detectedConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
+
+          // 3A. Customers conflict resolution
+          if (Array.isArray(remote.customers) && remote.customers.length > 0) {
+            const cMap = new Map<string, Customer>();
+            for (const rc of remote.customers as Customer[]) {
+              if (rc?.id) cMap.set(rc.id, rc);
+            }
+            for (const lc of mergedCustomers) {
+              const rc = cMap.get(lc.id);
+              if (!rc) {
+                cMap.set(lc.id, lc);
+              } else if (computeSyncHash(lc) !== computeSyncHash(rc)) {
+                const res = this.resolveConflict(
+                  { id: lc.id, data: lc, updatedAt: lc.updatedAt || lc.lastVisit || now },
+                  { id: rc.id, data: rc, updatedAt: rc.updatedAt || rc.lastVisit || now },
+                  strategy
+                );
+                if (res.hasConflict) {
+                  conflictsResolved++;
+                  detectedConflicts.push({
+                    entityType: 'customers',
+                    recordId: lc.id,
+                    recordLabel: lc.name || rc.name || lc.id,
+                    winner: res.winner,
+                    strategy,
+                    localUpdatedAt: lc.updatedAt || lc.lastVisit,
+                    remoteUpdatedAt: rc.updatedAt || rc.lastVisit,
+                    localSummary: `${lc.bikeModel || '-'} · ยอด ฿${lc.totalSpent || 0}`,
+                    remoteSummary: `${rc.bikeModel || '-'} · ยอด ฿${rc.totalSpent || 0}`,
+                    resolvedAt: now,
+                  });
+                }
+                cMap.set(lc.id, res.resolvedData);
+              }
+            }
+            mergedCustomers = Array.from(cMap.values());
+          }
+
+          // 3B. Inventory conflict resolution
+          if (Array.isArray(remote.inventoryItems) && remote.inventoryItems.length > 0) {
+            const iMap = new Map<string, InventoryItem>();
+            for (const ri of remote.inventoryItems as InventoryItem[]) {
+              if (ri?.id) iMap.set(ri.id, ri);
+            }
+            for (const li of mergedInventory) {
+              const ri = iMap.get(li.id);
+              if (!ri) {
+                iMap.set(li.id, li);
+              } else if (computeSyncHash(li) !== computeSyncHash(ri)) {
+                const res = this.resolveConflict(
+                  { id: li.id, data: li, updatedAt: li.updatedAt || 0 },
+                  { id: ri.id, data: ri, updatedAt: ri.updatedAt || 0 },
+                  strategy
+                );
+                if (res.hasConflict) {
+                  conflictsResolved++;
+                  detectedConflicts.push({
+                    entityType: 'inventoryItems',
+                    recordId: li.id,
+                    recordLabel: li.name || ri.name || li.partNo,
+                    winner: res.winner,
+                    strategy,
+                    localUpdatedAt: li.updatedAt,
+                    remoteUpdatedAt: ri.updatedAt,
+                    localSummary: `คงเหลือ ${li.stock} · ขาย ฿${li.sellPrice}`,
+                    remoteSummary: `คงเหลือ ${ri.stock} · ขาย ฿${ri.sellPrice}`,
+                    resolvedAt: now,
+                  });
+                }
+                iMap.set(li.id, res.resolvedData);
+              }
+            }
+            mergedInventory = Array.from(iMap.values());
+          }
+
+          // 3C. PendingSyncItems conflict resolution
+          if (Array.isArray(remote.pendingItems) && remote.pendingItems.length > 0) {
+            const pMap = new Map<string, PendingSyncItem>();
+            for (const rp of remote.pendingItems as PendingSyncItem[]) {
+              if (rp?.id) pMap.set(rp.id, rp);
+            }
+            for (const lp of mergedPending) {
+              const rp = pMap.get(lp.id);
+              if (!rp) {
+                pMap.set(lp.id, lp);
+              } else if (computeSyncHash(lp) !== computeSyncHash(rp)) {
+                const res = this.resolveConflict(
+                  { id: lp.id, data: lp, updatedAt: lp.updatedAt || lp.syncedAt || lp.createdAt },
+                  { id: rp.id, data: rp, updatedAt: rp.updatedAt || rp.syncedAt || rp.createdAt },
+                  strategy
+                );
+                if (res.hasConflict) {
+                  conflictsResolved++;
+                  detectedConflicts.push({
+                    entityType: 'pendingItems',
+                    recordId: lp.id,
+                    recordLabel: lp.title || rp.title || lp.id,
+                    winner: res.winner,
+                    strategy,
+                    localUpdatedAt: lp.updatedAt || lp.syncedAt || lp.createdAt,
+                    remoteUpdatedAt: rp.updatedAt || rp.syncedAt || rp.createdAt,
+                    localSummary: `${lp.status} · ฿${lp.amount || 0}`,
+                    remoteSummary: `${rp.status} · ฿${rp.amount || 0}`,
+                    resolvedAt: now,
+                  });
+                }
+                pMap.set(lp.id, res.resolvedData);
+              }
+            }
+            mergedPending = Array.from(pMap.values()).sort((a, b) =>
+              String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+            );
+          }
+
+          // 3D. Merge anonymized neutral centralKnowledge
+          if (Array.isArray(remote.centralKnowledge) && remote.centralKnowledge.length > 0) {
+            const ckMap = new Map<string, CentralKnowledgeRecord>();
+            for (const item of centralEntries) ckMap.set(item.id, item);
+            for (const rck of remote.centralKnowledge as CentralKnowledgeRecord[]) {
+              if (!rck?.id) continue;
+              const existing = ckMap.get(rck.id);
+              if (!existing || new Date(rck.updatedAt || 0).getTime() > new Date(existing.updatedAt || 0).getTime()) {
+                ckMap.set(rck.id, rck);
+              }
+            }
+            centralEntries = Array.from(ckMap.values()).slice(0, 120);
+            saveLocalCentralKnowledge(centralEntries);
+          }
+
+          for (const conf of detectedConflicts.slice(0, 20)) {
+            await this.logConflict(conf);
+          }
+        }
+
+        // 4. Push ข้อมูลที่ผสานแล้วขึ้น Cloud
+        const pushRes = await fetch('/api/cloud-sync/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            strategy,
+            revision: pushedRevision + 1,
+            syncHash: computeSyncHash({
+              customersCount: mergedCustomers.length,
+              inventoryCount: mergedInventory.length,
+              pendingCount: mergedPending.length,
+              centralCount: centralEntries.length,
+              updatedAt: now,
+            }),
+            updatedAt: now,
+            customers: mergedCustomers,
+            inventoryItems: mergedInventory,
+            pendingItems: mergedPending,
+            centralKnowledge: centralEntries,
+            bikeModels: this.getCustomBikeModels(),
+            weeklyHygieneMeta: {
+              lastRanAt: this.getLastWeeklyHygieneAt(),
+              archivedCount: weeklyAnalysis?.staleArchivedCount || 0,
+              centralKnowledgeCount: centralEntries.length,
+              topSystems: (weeklyAnalysis?.topSystems || []).map((s) => s.label),
+            },
+          }),
+        });
+
+        if (pushRes.ok) {
+          const pushedJson = await pushRes.json().catch(() => ({}));
+          cloudConnected = true;
+          pushedRevision = Number(pushedJson.revision) || pushedRevision + 1;
+          localStorage.setItem('motorboy:sync_revision', String(pushedRevision));
+          this.setLastSyncedAt(now);
+        }
+      } catch (err) {
+        console.warn('Cloud two-way sync fallback to local IndexedDB:', err);
+      }
+    }
+
+    // 5. Persist merged collections into Dexie IndexedDB
+    if (cloudConnected) {
+      await this.processSyncQueue(mergedPending);
+    }
+    await this.syncCollectionsToDexie(mergedCustomers, mergedInventory);
+
+    const syncedQueueItemsCount = params.pendingItems.filter((i) => i.status === 'sync_pending').length;
+    const totalSyncedCount = syncedQueueItemsCount > 0 ? syncedQueueItemsCount : mergedPending.length + mergedCustomers.length;
+
+    return {
+      cloudConnected,
+      syncedCount: Math.max(1, totalSyncedCount),
+      pushedRevision,
+      conflictsResolved,
+      strategyUsed: strategy,
+      mergedCustomers,
+      mergedInventory,
+      mergedPendingItems: mergedPending,
+      centralKnowledgeCount: centralEntries.length,
+      weeklyHygieneRan,
+      weeklyAnalysis: weeklyAnalysis || this.getWeeklyAnalysis() || undefined,
+      syncedAt: now,
+    };
+  }
+
   /**
    * Loop-Free PUSH: ส่งเฉพาะข้อมูลที่มีการเปลี่ยนแปลงจริง (Dirty Hash Check) ขึ้นเซิร์ฟเวอร์
    */
@@ -683,15 +1292,19 @@ export class SyncManager {
     partEdits?: Record<string, any>;
     symptomCases?: any[];
     bikeModels?: CustomBikeModelRecord[];
+    centralKnowledge?: CentralKnowledgeRecord[];
     pendingItems?: PendingSyncItem[];
     customers?: Customer[];
+    inventoryItems?: InventoryItem[];
     force?: boolean;
   }): Promise<{ pushed: boolean; pushedAt: string; skippedNoChange: boolean; revision: number }> {
     const now = new Date().toISOString();
+    const centralKnowledge = payload.centralKnowledge || loadLocalCentralKnowledge();
     const currentHash = computeSyncHash({
       partEdits: payload.partEdits || {},
       symptomCases: payload.symptomCases || [],
       bikeModels: payload.bikeModels || [],
+      centralCount: centralKnowledge.length,
     });
 
     const lastHash = localStorage.getItem(SYNC_HASH_REGISTRY_KEY);
@@ -715,6 +1328,7 @@ export class SyncManager {
           syncHash: currentHash,
           updatedAt: now,
           ...payload,
+          centralKnowledge,
         }),
       });
       if (res.ok) {
@@ -736,31 +1350,56 @@ export class SyncManager {
     };
   }
 
+  private lastAutoPullAt = 0;
+  private readonly AUTO_PULL_COOLDOWN_MS = 60_000;
+
   /**
-   * Loop-Free PULL: ดึงข้อมูลจากเซิร์ฟเวอร์และผสานแบบ Monotonic LWW
-   * ข้อมูลที่ช่างแก้ไขในเครื่อง (updatedAt ใหม่กว่า หรือ revision สูงกว่า) จะไม่ถูกเขียนทับกลับไปค่าเดิมเด็ดขาด
+   * Loop-Free PULL: ดึงข้อมูลจากเซิร์ฟเวอร์และผสานแบบ Monotonic LWW + สร้าง Snapshot ก่อนเขียนทับ + บันทึก Conflict
+   * รองรับ sinceRev + cooldown 60 วิ ลดการยิง Cloud/Firestore ซ้ำตอนเปิด-ปิดหน้าต่างบ่อยๆ
    */
   public async pullFromCloud<TCase extends { id: string; updatedAt?: string }>(currentState: {
     partEdits: Record<string, any>;
     symptomCases: TCase[];
     bikeModels: CustomBikeModelRecord[];
+    force?: boolean;
   }): Promise<{
     hasChanges: boolean;
     partEdits: Record<string, any>;
     symptomCases: TCase[];
     bikeModels: CustomBikeModelRecord[];
+    centralKnowledge?: CentralKnowledgeRecord[];
     pulledAt: string;
   }> {
     const now = new Date().toISOString();
+    const nowMs = Date.now();
+    if (!currentState.force && nowMs - this.lastAutoPullAt < this.AUTO_PULL_COOLDOWN_MS) {
+      return { hasChanges: false, ...currentState, pulledAt: now };
+    }
     try {
-      const res = await fetch('/api/cloud-sync/pull');
+      const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
+      const query = currentState.force
+        ? '/api/cloud-sync/pull?force=1'
+        : lastPullRev > 0
+        ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}`
+        : '/api/cloud-sync/pull';
+      const res = await fetch(query);
       if (!res.ok) {
         return { hasChanges: false, ...currentState, pulledAt: now };
       }
+      this.lastAutoPullAt = nowMs;
       const remote = await res.json();
+      if (Number(remote?.revision) > 0) {
+        localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
+      }
+      if (remote?.unchanged) {
+        return { hasChanges: false, ...currentState, pulledAt: now };
+      }
       let hasChanges = false;
+      const pendingConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
 
-      // 1. Merge partEdits by per-part updatedAt timestamp so edited parts never revert
+      const strategy = this.getStrategy();
+
+      // 1. Merge partEdits using active SyncStrategy so edited parts resolve cleanly
       const mergedPartEdits: Record<string, any> = { ...currentState.partEdits };
       if (remote.partEdits && typeof remote.partEdits === 'object') {
         for (const [partId, remoteEdit] of Object.entries<any>(remote.partEdits)) {
@@ -769,18 +1408,31 @@ export class SyncManager {
           if (!localEdit) {
             mergedPartEdits[partId] = remoteEdit;
             hasChanges = true;
-          } else {
-            const localTime = new Date(localEdit.updatedAt || 0).getTime();
-            const remoteTime = new Date(remoteEdit.updatedAt || 0).getTime();
-            if (remoteTime > localTime && computeSyncHash(remoteEdit) !== computeSyncHash(localEdit)) {
-              mergedPartEdits[partId] = remoteEdit;
-              hasChanges = true;
+          } else if (computeSyncHash(remoteEdit) !== computeSyncHash(localEdit)) {
+            const result = this.resolveConflict(
+              { id: partId, data: localEdit, updatedAt: localEdit.updatedAt || 0 },
+              { id: partId, data: remoteEdit, updatedAt: remoteEdit.updatedAt || 0 },
+              strategy
+            );
+            if (result.hasConflict) {
+              mergedPartEdits[partId] = result.resolvedData;
+              if (result.winner !== 'local') hasChanges = true;
+              pendingConflicts.push({
+                entityType: 'partEdits',
+                recordId: partId,
+                recordLabel: remoteEdit.name || localEdit.name || partId,
+                winner: result.winner,
+                strategy,
+                localUpdatedAt: localEdit.updatedAt,
+                remoteUpdatedAt: remoteEdit.updatedAt,
+                resolvedAt: now,
+              });
             }
           }
         }
       }
 
-      // 2. Merge symptomCases by id + updatedAt
+      // 2. Merge symptomCases by id + updatedAt + strategy
       const caseMap = new Map<string, TCase>();
       for (const localCase of currentState.symptomCases) {
         caseMap.set(localCase.id, localCase);
@@ -792,12 +1444,25 @@ export class SyncManager {
           if (!localCase) {
             caseMap.set(remoteCase.id, remoteCase);
             hasChanges = true;
-          } else {
-            const localTime = new Date(localCase.updatedAt || 0).getTime();
-            const remoteTime = new Date(remoteCase.updatedAt || 0).getTime();
-            if (remoteTime > localTime && computeSyncHash(remoteCase) !== computeSyncHash(localCase)) {
-              caseMap.set(remoteCase.id, remoteCase);
-              hasChanges = true;
+          } else if (computeSyncHash(remoteCase) !== computeSyncHash(localCase)) {
+            const result = this.resolveConflict(
+              { id: localCase.id, data: localCase, updatedAt: localCase.updatedAt || 0 },
+              { id: remoteCase.id, data: remoteCase, updatedAt: remoteCase.updatedAt || 0 },
+              strategy
+            );
+            if (result.hasConflict) {
+              caseMap.set(remoteCase.id, result.resolvedData);
+              if (result.winner !== 'local') hasChanges = true;
+              pendingConflicts.push({
+                entityType: 'symptomCases',
+                recordId: remoteCase.id,
+                recordLabel: (remoteCase as any).symptomTitle || (localCase as any).symptomTitle || remoteCase.id,
+                winner: result.winner,
+                strategy,
+                localUpdatedAt: localCase.updatedAt,
+                remoteUpdatedAt: remoteCase.updatedAt,
+                resolvedAt: now,
+              });
             }
           }
         }
@@ -823,14 +1488,43 @@ export class SyncManager {
       }
       const mergedModels = Array.from(modelMap.values());
 
+      // 4. Merge anonymized central knowledge
+      let mergedCentral: CentralKnowledgeRecord[] | undefined;
+      if (Array.isArray(remote.centralKnowledge) && remote.centralKnowledge.length > 0) {
+        const localCentral = loadLocalCentralKnowledge();
+        const ckMap = new Map<string, CentralKnowledgeRecord>();
+        for (const item of localCentral) ckMap.set(item.id, item);
+        for (const remoteItem of remote.centralKnowledge as CentralKnowledgeRecord[]) {
+          if (!remoteItem?.id) continue;
+          const existing = ckMap.get(remoteItem.id);
+          if (!existing || new Date(remoteItem.updatedAt || 0).getTime() > new Date(existing.updatedAt || 0).getTime()) {
+            ckMap.set(remoteItem.id, remoteItem);
+            hasChanges = true;
+          }
+        }
+        mergedCentral = Array.from(ckMap.values()).slice(0, 120);
+        saveLocalCentralKnowledge(mergedCentral);
+      }
+
       if (hasChanges) {
+        // Save pre-overwrite snapshot BEFORE committing changes locally
+        await this.createSnapshot(
+          'pre_pull_auto',
+          currentState,
+          `สำรองอัตโนมัติก่อนดึงข้อมูลจากคลาวด์ (${pendingConflicts.length} จุดต่าง)`
+        );
         const newHash = computeSyncHash({
           partEdits: mergedPartEdits,
           symptomCases: mergedCases,
           bikeModels: mergedModels,
+          centralCount: mergedCentral?.length || loadLocalCentralKnowledge().length,
         });
         localStorage.setItem(SYNC_HASH_REGISTRY_KEY, newHash);
         this.setLastSyncedAt(now);
+      }
+
+      for (const conf of pendingConflicts.slice(0, 15)) {
+        await this.logConflict(conf);
       }
 
       return {
@@ -838,6 +1532,7 @@ export class SyncManager {
         partEdits: mergedPartEdits,
         symptomCases: mergedCases,
         bikeModels: mergedModels,
+        centralKnowledge: mergedCentral,
         pulledAt: now,
       };
     } catch {

@@ -388,5 +388,138 @@ eq('noParts keeps price', ownPartsLaborPrice(80, true), 80);
   eq('ดั้มใหญ่ 90', drum.items.find((i) => i.kind === 'part')?.unitPrice, 90);
 }
 
+// --- 21. Priority #1: Discount, Deposit, Stock Return, Customer Double-Count Fix, Backup Parse ---
+import { calculateInvoiceTotals, applyStockAdjustments, parseBackupPayload } from '../src/services/invoiceMath.ts';
+import { applyCustomerTransaction, applyCustomerRevert } from '../src/hooks/useCustomers.ts';
+
+{
+  // Discount & Deposit & Payment Status
+  const cashFull = calculateInvoiceTotals({
+    items: [{ price: 300, cost: 180, quantity: 1, type: 'part' }, { price: 100, cost: 0, quantity: 1, type: 'labor' }],
+    discount: 50,
+    deposit: 0,
+    paymentMethod: 'cash',
+  });
+  eq('calc subtotal', cashFull.subtotal, 400);
+  eq('calc discount', cashFull.discount, 50);
+  eq('calc netTotal', cashFull.netTotal, 350);
+  eq('calc costTotal', cashFull.costTotal, 180);
+  eq('calc netProfit', cashFull.netProfit, 170);
+  eq('calc cashFull status', cashFull.paymentStatus, 'paid');
+  eq('calc cashFull balanceDue', cashFull.balanceDue, 0);
+
+  const clampedDiscount = calculateInvoiceTotals({
+    items: [{ price: 200, cost: 100, quantity: 1, type: 'part' }],
+    discount: 999,
+    deposit: 0,
+    paymentMethod: 'transfer',
+  });
+  eq('discount clamped to subtotal', clampedDiscount.discount, 200);
+  eq('netTotal clamped at 0', clampedDiscount.netTotal, 0);
+  eq('zero netTotal is paid', clampedDiscount.paymentStatus, 'paid');
+
+  const partialDeposit = calculateInvoiceTotals({
+    items: [{ price: 1000, cost: 600, quantity: 1, type: 'part' }],
+    discount: 100,
+    deposit: 300,
+    paymentMethod: 'cash',
+  });
+  eq('partial deposit balanceDue', partialDeposit.balanceDue, 600);
+  eq('partial deposit status', partialDeposit.paymentStatus, 'partial');
+
+  const creditUnpaid = calculateInvoiceTotals({
+    items: [{ price: 500, cost: 200, quantity: 1, type: 'part' }],
+    discount: 0,
+    deposit: 0,
+    paymentMethod: 'credit',
+  });
+  eq('credit zero deposit unpaid', creditUnpaid.paymentStatus, 'unpaid');
+  eq('credit zero deposit balanceDue', creditUnpaid.balanceDue, 500);
+
+  const creditPartial = calculateInvoiceTotals({
+    items: [{ price: 500, cost: 200, quantity: 1, type: 'part' }],
+    discount: 0,
+    deposit: 150,
+    paymentMethod: 'credit',
+  });
+  eq('credit partial status', creditPartial.paymentStatus, 'partial');
+  eq('credit partial balanceDue', creditPartial.balanceDue, 350);
+}
+
+{
+  // Stock deduction & return by id, partNo, base name
+  const inv = [
+    { id: 'inv-1', name: 'ผ้าเบรกหน้า Wave110i', partNo: '06455-KWB-601', category: 'เบรก', stock: 3, minThreshold: 2, costPrice: 45, sellPrice: 80, updatedAt: '' },
+    { id: 'inv-2', name: 'หัวเทียน NGK C7HSA (แท้)', partNo: 'NGK-C7', category: 'เครื่องยนต์', stock: 1, minThreshold: 2, costPrice: 35, sellPrice: 60, updatedAt: '' },
+  ];
+  const ded = applyStockAdjustments(inv, [
+    { name: 'ผ้าเบรกหน้า Wave110i (06455-KWB-601)', delta: -2 },
+    { name: 'หัวเทียน NGK C7HSA', delta: -3 }, // stock 1 -> shortfall 2
+  ], '2026-01-01T00:00:00Z');
+  eq('stock matched & deducted inv-1', ded.nextItems[0].stock, 1);
+  eq('stock clamped at 0 inv-2', ded.nextItems[1].stock, 0);
+  eq('deducted records qty actual', ded.deducted.map((d) => d.quantity), [2, 1]);
+  eq('shortfall reported', ded.shortfalls.length, 1);
+  eq('shortfall details', [ded.shortfalls[0].requested, ded.shortfalls[0].available], [3, 1]);
+
+  const ret = applyStockAdjustments(ded.nextItems, ded.deducted.map((d) => ({ id: d.id, partNo: d.partNo, name: d.name, delta: d.quantity })));
+  eq('stock restored inv-1', ret.nextItems[0].stock, 3);
+  eq('stock restored inv-2', ret.nextItems[1].stock, 1);
+}
+
+{
+  // Customer double-count fix + revert
+  const afterIntake = applyCustomerTransaction([], {
+    name: 'คุณสมศักดิ์',
+    amount: 0,
+    licensePlate: '1กข 9999',
+    bikeModel: 'Honda Wave 110i',
+    notes: 'รับรถ: สตาร์ทไม่ติด',
+    incrementCount: false,
+  });
+  eq('intake creates customer with 0 repairCount', afterIntake[0].repairCount, 0);
+  eq('intake totalSpent 0', afterIntake[0].totalSpent, 0);
+
+  const afterInvoice = applyCustomerTransaction(afterIntake, {
+    name: 'คุณสมศักดิ์',
+    amount: 450,
+    licensePlate: '1กข 9999',
+    notes: 'บิล #INV-1: เปลี่ยนหัวเทียน',
+    incrementCount: true,
+  });
+  eq('invoice increments repairCount to 1 (no double count)', afterInvoice[0].repairCount, 1);
+  eq('invoice updates totalSpent 450', afterInvoice[0].totalSpent, 450);
+
+  const afterRevert = applyCustomerRevert(afterInvoice, {
+    customerId: afterInvoice[0].id,
+    amount: 450,
+    decrementCount: true,
+    note: 'ยกเลิกบิล',
+  });
+  eq('revert restores repairCount to 0', afterRevert[0].repairCount, 0);
+  eq('revert restores totalSpent to 0', afterRevert[0].totalSpent, 0);
+}
+
+{
+  // Backup JSON parse (supports both inventory & inventoryItems)
+  const bad = parseBackupPayload('not json');
+  eq('invalid backup rejected', bad.valid, false);
+
+  const good1 = parseBackupPayload({
+    customers: [{ id: 'c1' }],
+    inventory: [{ id: 'i1' }, { id: 'i2' }],
+    pendingItems: [{ id: 'p1' }],
+  });
+  eq('backup valid with inventory', good1.valid, true);
+  eq('backup counts 1/2/1', [good1.counts.customers, good1.counts.inventory, good1.counts.pendingItems], [1, 2, 1]);
+
+  const good2 = parseBackupPayload({
+    customers: [],
+    inventoryItems: [{ id: 'i1' }],
+  });
+  eq('backup supports inventoryItems key', good2.counts.inventory, 1);
+}
+
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
+

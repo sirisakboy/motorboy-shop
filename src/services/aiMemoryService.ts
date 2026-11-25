@@ -1,12 +1,31 @@
 import { syncManager } from '../lib/syncManager';
-import { getAccessToken } from './googleAuthService';
+import {
+  MEMORY_STORAGE_ADAPTERS,
+  MEMORY_WEBHOOK_URL_KEY,
+  MEMORY_ACTIVE_CLOUD_KEY,
+  localDexieMemoryAdapter,
+  type CloudStorageProviderId,
+  type MemoryExportBundle,
+  type AdapterSyncResult,
+  type AdapterDescriptor,
+} from './memoryAdapters';
 
 export type MemoryCategory =
   | 'shop_rule'
+  | 'repair_style'
   | 'learned_solution'
   | 'customer_bike'
   | 'part_pricing'
   | 'technician_tip';
+
+export const VALID_MEMORY_CATEGORIES: readonly MemoryCategory[] = [
+  'shop_rule',
+  'repair_style',
+  'learned_solution',
+  'customer_bike',
+  'part_pricing',
+  'technician_tip',
+];
 
 export interface AIMemoryItem {
   id: string;
@@ -19,6 +38,11 @@ export interface AIMemoryItem {
   realCause?: string;
   imageUrl?: string;
   isFieldManual?: boolean;
+  tags?: string[];
+  styleSignature?: string;
+  triggerKeywords?: string[];
+  usageCount?: number;
+  lastUsedAt?: string;
   source: 'auto_learned' | 'owner_taught' | 'repair_case';
   createdAt: string;
   updatedAt?: string;
@@ -35,8 +59,21 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     category: 'shop_rule',
     title: 'นโยบายน้ำมันเครื่องร้านบอย อะไหล่ยนต์',
     content: 'น้ำมันเครื่อง 4 จังหวะของร้าน แนะนำเกรด 10W-30 หรือ 10W-40 กึ่งสังเคราะห์/สังเคราะห์แท้ บริการเปลี่ยนถ่ายฟรีค่าแรงเมื่อซื้อน้ำมันที่ร้าน',
+    tags: ['น้ำมันเครื่อง', '4T', 'ฟรีค่าแรง'],
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 10).toISOString(),
+    confidence: 1.0,
+    syncedToGoogleDrive: true,
+  },
+  {
+    id: 'mem-style-1',
+    category: 'repair_style',
+    title: 'สไตล์การซ่อมและให้คำแนะนำประจำร้านบอย',
+    content: 'เน้นซ่อมให้จบจริง ไม่ยัดเยียดเปลี่ยนมั่ว: แจ้งจุดเสียจริงหน้างานให้ลูกค้าเห็นก่อนเสนอเปลี่ยน ใช้ของแท้ศูนย์หรือเทียบเกรดคุณภาพ ประกอบน็อตสำคัญตามค่าแรงขันปอนด์ และแจ้งช่วงราคาเบื้องต้นอย่างโปร่งใสเสมอ',
+    tags: ['สไตล์ร้านบอย', 'งานคุณภาพ', 'โปร่งใส'],
+    styleSignature: 'แก้จบตรงจุด • อะไหล่แท้/เทียบคุณภาพ • แจ้งหน้างานก่อนเปลี่ยน',
+    source: 'owner_taught',
+    createdAt: new Date(Date.now() - 86400000 * 9).toISOString(),
     confidence: 1.0,
     syncedToGoogleDrive: true,
   },
@@ -46,6 +83,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     title: 'Wave 110i สตาร์ทติดยากตอนเช้า เบาดับ',
     content: 'Wave 110i (ปี 2012-2019) อาการสตาร์ทติดยากตอนเช้า เบาดับ ให้ตรวจเช็ควาล์วยันเป็นอันดับแรก ตั้งระยะวาล์วไอดี 0.10mm และไอเสีย 0.10mm อาการจะหายขาด',
     bikeModel: 'Honda Wave 110i',
+    tags: ['Wave 110i', 'วาล์วยัน', 'เบาดับ'],
     source: 'repair_case',
     createdAt: new Date(Date.now() - 86400000 * 7).toISOString(),
     confidence: 0.98,
@@ -56,6 +94,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     category: 'part_pricing',
     title: 'อัตราค่าแรงช่างกลางประจำร้าน',
     content: 'เปลี่ยนชุดโซ่สเตอร์ Wave/Dream คิด 30 บาท, รถออโตเมติกเปลี่ยนสายพาน+เม็ดชาม คิด 120 บาท, ล้างลิ้นเร่งรีเซ็ตกล่อง ECU คิด 150 บาท',
+    tags: ['ค่าแรง', 'โซ่สเตอร์', 'สายพาน', 'ลิ้นเร่ง'],
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
     confidence: 1.0,
@@ -68,6 +107,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     content: 'คุณสมเกียรติ Wave 125i สีขาว เครื่องโมดิฟายลูกสูบ 53mm แคมแต่ง ห้ามใช้น้ำมันเครื่องเกรดแร่ ให้ใช้สังเคราะห์แท้ 10W-40 เท่านั้น',
     bikeModel: 'Honda Wave 125i ปลาวาฬ',
     customerName: 'คุณสมเกียรติ',
+    tags: ['Wave 125i', 'สังเคราะห์แท้'],
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
     confidence: 0.95,
@@ -79,6 +119,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     title: 'ข้อควรระวังชามหน้า PCX 160 / Click 160',
     content: 'น็อตยึดชามหน้าเบอร์ 22 ขันปอนด์ 108 N·m ให้หยอดน้ำยากันคลายสีน้ำเงิน (Medium Strength) เสมอ ห้ามยิงบล็อกลมเกินรอบ',
     bikeModel: 'Honda PCX 160',
+    tags: ['PCX 160', 'Click 160', 'ชามหน้า', '108Nm'],
     source: 'repair_case',
     createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
     confidence: 0.99,
@@ -89,12 +130,41 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     category: 'shop_rule',
     title: 'เงื่อนไขลูกค้านำอะไหล่มาเอง',
     content: 'หากลูกค้านำอะไหล่มาเอง งานยางและงานโซ่สเตอร์คิดค่าแรง 60 บาท (สูตรค่าแรงร้านคูณ 2 รวมค่าเครื่องมือสึกหรอแล้ว) งานอื่นคิดค่าแรงเพิ่ม 20% จากราคาปกติ และแจ้งลูกค้าว่าร้านไม่รับประกันตัวอะไหล่ รับประกันเฉพาะงานติดตั้ง',
+    tags: ['อะไหล่มาเอง', 'ค่าแรงคูณ2', 'ประกันงาน'],
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000).toISOString(),
     confidence: 1.0,
     syncedToGoogleDrive: true,
   },
 ];
+
+const KNOWN_BIKE_REGEX = /\b(wave\s*110i?|wave\s*125i?|click\s*125i?|click\s*160|pcx\s*150|pcx\s*160|adv\s*160|lead\s*125|giorno|scoopy\s*i?|dream|super\s*cub|fino|mio|aerox|nmax|xmax|grand\s*filano|fazzio|finn|msx|cbr|r15|mt15|exciter)\b/i;
+
+function normalizeCategory(raw: unknown): MemoryCategory {
+  if (typeof raw === 'string' && (VALID_MEMORY_CATEGORIES as readonly string[]).includes(raw)) {
+    return raw as MemoryCategory;
+  }
+  return 'learned_solution';
+}
+
+function extractAutoTags(text: string, extra: Array<string | undefined> = []): string[] {
+  const tags = new Set<string>();
+  for (const e of extra) {
+    if (e && e.trim().length >= 2) tags.add(e.trim().slice(0, 28));
+  }
+  const keywordList = [
+    'วาล์ว', 'สายพาน', 'เม็ดตุ้ม', 'ชามหน้า', 'คลัตช์', 'โซ่สเตอร์', 'ผ้าเบรก',
+    'น้ำมันเครื่อง', 'หัวเทียน', 'ปั๊มติ๊ก', 'หัวฉีด', 'ลิ้นเร่ง', 'แบตเตอรี่',
+    'แผ่นชาร์จ', 'ลูกปืน', 'ซีลโช้ค', 'ค่าแรง', 'อะไหล่แท้', 'อะไหล่เทียบ', 'ขันปอนด์',
+  ];
+  const lower = text.toLowerCase();
+  for (const kw of keywordList) {
+    if (lower.includes(kw.toLowerCase())) tags.add(kw);
+  }
+  const bikeMatch = text.match(KNOWN_BIKE_REGEX);
+  if (bikeMatch?.[1]) tags.add(bikeMatch[1].trim());
+  return Array.from(tags).slice(0, 6);
+}
 
 type Listener = (memories: AIMemoryItem[]) => void;
 
@@ -103,9 +173,20 @@ class AIMemoryService {
   private listeners: Set<Listener> = new Set();
   private lastSyncedAt: string | null = null;
   private isSyncing: boolean = false;
+  private backgroundSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.loadFromStorage();
+  }
+
+  private scheduleBackgroundDriveSync() {
+    if (this.backgroundSyncTimer) {
+      clearTimeout(this.backgroundSyncTimer);
+    }
+    this.backgroundSyncTimer = setTimeout(() => {
+      this.backgroundSyncTimer = null;
+      this.syncToGoogleDrive().catch(() => {});
+    }, 10_000);
   }
 
   private loadFromStorage() {
@@ -115,12 +196,18 @@ class AIMemoryService {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
           this.memories = parsed;
+          // Ensure core repair_style baseline exists if upgrading from older storage
+          if (!this.memories.some((m) => m.id === 'mem-style-1')) {
+            const styleSeed = INITIAL_MEMORIES.find((m) => m.id === 'mem-style-1');
+            if (styleSeed) this.memories.splice(1, 0, styleSeed);
+          }
+          localDexieMemoryAdapter.pushBundle(this.buildBundle()).catch(() => {});
           return;
         }
       }
       this.memories = [...INITIAL_MEMORIES];
       this.saveToStorage();
-    } catch (e) {
+    } catch {
       this.memories = [...INITIAL_MEMORIES];
     }
   }
@@ -131,6 +218,7 @@ class AIMemoryService {
     } catch (e) {
       console.warn('Failed to save AI memories to localStorage', e);
     }
+    localDexieMemoryAdapter.pushBundle(this.buildBundle()).catch(() => {});
     this.notify();
   }
 
@@ -161,6 +249,22 @@ class AIMemoryService {
     return this.lastSyncedAt || localStorage.getItem('motorboy:ai_memory_last_sync');
   }
 
+  public getCategoryCounts(): Record<MemoryCategory, number> {
+    const counts: Record<MemoryCategory, number> = {
+      shop_rule: 0,
+      repair_style: 0,
+      learned_solution: 0,
+      customer_bike: 0,
+      part_pricing: 0,
+      technician_tip: 0,
+    };
+    for (const m of this.memories) {
+      const cat = normalizeCategory(m.category);
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }
+
   public getLearningLevel(): { level: number; label: string; progress: number } {
     const count = this.memories.length;
     if (count >= 30) return { level: 5, label: 'ปรมาจารย์ช่าง AI (Master Brain)', progress: 100 };
@@ -180,19 +284,30 @@ class AIMemoryService {
     realCause?: string;
     imageUrl?: string;
     isFieldManual?: boolean;
+    tags?: string[];
+    styleSignature?: string;
+    triggerKeywords?: string[];
     source?: 'auto_learned' | 'owner_taught' | 'repair_case';
   }): AIMemoryItem {
+    const autoTags = data.tags && data.tags.length > 0
+      ? data.tags.slice(0, 6)
+      : extractAutoTags(`${data.title} ${data.content}`, [data.bikeModel, data.partNo]);
+
     const newItem: AIMemoryItem = {
-      id: `mem-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      category: data.category,
+      id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      category: normalizeCategory(data.category),
       title: data.title.trim(),
       content: data.content.trim(),
-      bikeModel: data.bikeModel?.trim(),
-      customerName: data.customerName?.trim(),
-      partNo: data.partNo?.trim(),
-      realCause: data.realCause?.trim(),
+      bikeModel: data.bikeModel?.trim() || undefined,
+      customerName: data.customerName?.trim() || undefined,
+      partNo: data.partNo?.trim() || undefined,
+      realCause: data.realCause?.trim() || undefined,
       imageUrl: data.imageUrl,
       isFieldManual: data.isFieldManual ?? false,
+      tags: autoTags,
+      styleSignature: data.styleSignature?.trim() || undefined,
+      triggerKeywords: data.triggerKeywords,
+      usageCount: 0,
       source: data.source || 'owner_taught',
       createdAt: new Date().toISOString(),
       confidence: 1.0,
@@ -202,10 +317,77 @@ class AIMemoryService {
     this.memories.unshift(newItem);
     this.saveToStorage();
 
-    // Auto sync to Google Drive in background
-    this.syncToGoogleDrive().catch(console.warn);
+    // Debounced auto-sync (10s) to avoid Drive API burst on bulk imports/edits
+    this.scheduleBackgroundDriveSync();
 
     return newItem;
+  }
+
+  /**
+   * Smart Upsert / Merge: ถ้ามีความจำในหมวดเดียวกัน + รุ่นรถ/หัวข้อตรงกันอยู่แล้ว ให้อัปเดตแทนการสร้างซ้ำ
+   */
+  public upsertOrMergeMemory(data: {
+    category: MemoryCategory;
+    title: string;
+    content: string;
+    bikeModel?: string;
+    customerName?: string;
+    partNo?: string;
+    realCause?: string;
+    tags?: string[];
+    styleSignature?: string;
+    source?: 'auto_learned' | 'owner_taught' | 'repair_case';
+  }): { item: AIMemoryItem; isUpdated: boolean } {
+    const normCategory = normalizeCategory(data.category);
+    const normTitle = data.title.trim().toLowerCase();
+    const normBike = (data.bikeModel || '').trim().toLowerCase();
+    const normContent = data.content.trim().toLowerCase();
+
+    const existing = this.memories.find((m) => {
+      if (m.category !== normCategory) return false;
+      const mTitle = m.title.toLowerCase();
+      const mBike = (m.bikeModel || '').toLowerCase();
+      if (m.content.trim().toLowerCase() === normContent) return true;
+      if (mTitle === normTitle && (!normBike || mBike === normBike)) return true;
+      if (normBike && mBike === normBike && (mTitle.includes(normTitle.slice(0, 12)) || normTitle.includes(mTitle.slice(0, 12)))) {
+        return true;
+      }
+      return false;
+    });
+
+    if (existing) {
+      const mergedTags = Array.from(
+        new Set([
+          ...(existing.tags || []),
+          ...(data.tags || []),
+          ...extractAutoTags(`${data.title} ${data.content}`, [data.bikeModel]),
+        ])
+      ).slice(0, 6);
+
+      const mergedContent =
+        existing.content.includes(data.content.trim())
+          ? existing.content
+          : data.content.trim().length >= existing.content.length
+          ? data.content.trim()
+          : `${existing.content} | อัปเดต: ${data.content.trim()}`;
+
+      this.updateMemory(existing.id, {
+        title: data.title.trim() || existing.title,
+        content: mergedContent,
+        bikeModel: data.bikeModel?.trim() || existing.bikeModel,
+        customerName: data.customerName?.trim() || existing.customerName,
+        partNo: data.partNo?.trim() || existing.partNo,
+        realCause: data.realCause?.trim() || existing.realCause,
+        styleSignature: data.styleSignature?.trim() || existing.styleSignature,
+        tags: mergedTags,
+        confidence: Math.min(1, Number((existing.confidence + 0.02).toFixed(2))),
+      });
+      const updated = this.memories.find((m) => m.id === existing.id) || existing;
+      return { item: updated, isUpdated: true };
+    }
+
+    const created = this.addMemory(data);
+    return { item: created, isUpdated: false };
   }
 
   public deleteMemory(id: string): boolean {
@@ -213,7 +395,7 @@ class AIMemoryService {
     this.memories = this.memories.filter((m) => m.id !== id);
     if (this.memories.length !== initialLen) {
       this.saveToStorage();
-      this.syncToGoogleDrive().catch(console.warn);
+      this.scheduleBackgroundDriveSync();
       return true;
     }
     return false;
@@ -225,24 +407,155 @@ class AIMemoryService {
       this.memories[idx] = {
         ...this.memories[idx],
         ...updates,
+        category: updates.category ? normalizeCategory(updates.category) : this.memories[idx].category,
         updatedAt: new Date().toISOString(),
         syncedToGoogleDrive: false,
       };
       this.saveToStorage();
-      this.syncToGoogleDrive().catch(console.warn);
+      this.scheduleBackgroundDriveSync();
       return true;
     }
     return false;
   }
 
+  public buildBundle(): MemoryExportBundle {
+    return {
+      schemaVersion: '2.0',
+      app: 'MotorBoy Smart Mechanic Garage',
+      fileType: 'ai_memory_mapping_db',
+      shopName: 'บอย อะไหล่ยนต์',
+      ownerAccount: GOOGLE_DRIVE_OWNER_ACCOUNT,
+      exportedAt: new Date().toISOString(),
+      totalMemories: this.memories.length,
+      categoryCounts: this.getCategoryCounts(),
+      memories: this.memories.map((m) => ({
+        id: m.id,
+        category: m.category,
+        title: m.title,
+        content: m.content,
+        bikeModel: m.bikeModel,
+        customerName: m.customerName,
+        partNo: m.partNo,
+        realCause: m.realCause,
+        tags: m.tags,
+        styleSignature: m.styleSignature,
+        source: m.source,
+        createdAt: m.createdAt,
+        updatedAt: m.updatedAt,
+        usageCount: m.usageCount,
+        syncedToGoogleDrive: m.syncedToGoogleDrive,
+      })),
+    };
+  }
+
+  public exportBundleJson(): string {
+    return JSON.stringify(this.buildBundle(), null, 2);
+  }
+
+  public importBundleJson(rawJson: string): { added: number; updated: number; total: number } {
+    const parsed = JSON.parse(rawJson);
+    const list: any[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.memories)
+      ? parsed.memories
+      : [];
+    if (list.length === 0) {
+      throw new Error('ไม่พบข้อมูลความจำในไฟล์ JSON นี้');
+    }
+    let added = 0;
+    let updated = 0;
+    for (const entry of list) {
+      if (!entry || !entry.title || !entry.content) continue;
+      const res = this.upsertOrMergeMemory({
+        category: normalizeCategory(entry.category),
+        title: String(entry.title),
+        content: String(entry.content),
+        bikeModel: entry.bikeModel ? String(entry.bikeModel) : undefined,
+        customerName: entry.customerName ? String(entry.customerName) : undefined,
+        partNo: entry.partNo ? String(entry.partNo) : undefined,
+        realCause: entry.realCause ? String(entry.realCause) : undefined,
+        tags: Array.isArray(entry.tags) ? entry.tags.map(String) : undefined,
+        styleSignature: entry.styleSignature ? String(entry.styleSignature) : undefined,
+        source: entry.source === 'repair_case' || entry.source === 'auto_learned' ? entry.source : 'owner_taught',
+      });
+      if (res.isUpdated) updated++;
+      else added++;
+    }
+    return { added, updated, total: this.memories.length };
+  }
+
+  public getAdaptersStatus(): AdapterDescriptor[] {
+    return Object.values(MEMORY_STORAGE_ADAPTERS).map((a) => a.descriptor);
+  }
+
+  public getActiveCloudProvider(): CloudStorageProviderId {
+    const saved = localStorage.getItem(MEMORY_ACTIVE_CLOUD_KEY) as CloudStorageProviderId | null;
+    return saved && MEMORY_STORAGE_ADAPTERS[saved] ? saved : 'google_drive';
+  }
+
+  public setActiveCloudProvider(providerId: CloudStorageProviderId): void {
+    localStorage.setItem(MEMORY_ACTIVE_CLOUD_KEY, providerId);
+  }
+
+  public getCustomWebhookUrl(): string {
+    return localStorage.getItem(MEMORY_WEBHOOK_URL_KEY) || '';
+  }
+
+  public setCustomWebhookUrl(url: string): void {
+    localStorage.setItem(MEMORY_WEBHOOK_URL_KEY, url.trim());
+  }
+
   /**
-   * Sync all AI memories to Google Drive under owner account (sirisakkhacha@gmail.com)
+   * Sync Local Memory via extensible adapter layer (Local IndexedDB + Google Drive / Cloud Webhook)
+   */
+  public async syncWithAdapters(providers?: CloudStorageProviderId[]): Promise<{
+    results: AdapterSyncResult[];
+    syncedAt: string;
+    totalCount: number;
+  }> {
+    const bundle = this.buildBundle();
+    const targetList: CloudStorageProviderId[] = providers && providers.length > 0
+      ? providers
+      : Array.from(new Set<CloudStorageProviderId>(['local_dexie', this.getActiveCloudProvider()]));
+
+    const results: AdapterSyncResult[] = [];
+    for (const pid of targetList) {
+      const adapter = MEMORY_STORAGE_ADAPTERS[pid];
+      if (!adapter) continue;
+      results.push(await adapter.pushBundle(bundle));
+    }
+
+    const now = new Date().toISOString();
+    this.lastSyncedAt = now;
+    try {
+      localStorage.setItem('motorboy:ai_memory_last_sync', now);
+    } catch {
+      // ignore
+    }
+
+    const remoteSucceeded = results.some((r) => r.providerId !== 'local_dexie' && r.success);
+    if (remoteSucceeded) {
+      this.memories = this.memories.map((m) => ({ ...m, syncedToGoogleDrive: true }));
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.memories));
+      } catch {
+        // ignore
+      }
+      this.notify();
+    }
+
+    return { results, syncedAt: now, totalCount: this.memories.length };
+  }
+
+  /**
+   * Backward-compatible Google Drive + Local Sync wrapper
    */
   public async syncToGoogleDrive(): Promise<{
     success: boolean;
     syncedCount: number;
     timestamp: string;
     account: string;
+    adapterResults?: AdapterSyncResult[];
   }> {
     if (this.isSyncing) {
       return {
@@ -255,71 +568,21 @@ class AIMemoryService {
 
     this.isSyncing = true;
     try {
-      const token = await getAccessToken();
-
-      // Backup payload formatted for Google Drive
-      const drivePayload = {
-        app: 'MotorBoy Smart Mechanic Garage',
-        fileType: 'ai_memory_database',
-        ownerAccount: GOOGLE_DRIVE_OWNER_ACCOUNT,
-        ownerName: 'ช่างบอย (บอย อะไหล่ยนต์ หนองตาไก้)',
-        syncedAt: new Date().toISOString(),
-        totalMemories: this.memories.length,
-        memories: this.memories,
-      };
-
-      if (token) {
-        try {
-          // อัปเดตไฟล์เดิมถ้าเคยสร้างไว้ (กันไฟล์ Untitled งอกทุกครั้งที่ซิงค์)
-          // สร้างครั้งแรกแบบ multipart พร้อมชื่อไฟล์
-          const existingId = localStorage.getItem('motorboy:ai_memory_drive_file_id');
-          if (existingId) {
-            const res = await fetch(
-              `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`,
-              {
-                method: 'PATCH',
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(drivePayload),
-              }
-            );
-            if (!res.ok) throw new Error(`drive update ${res.status}`);
-          } else {
-            const boundary = 'motorboy-memory-boundary';
-            const metadata = { name: 'MotorBoy-AI-Memory-Backup.json', mimeType: 'application/json' };
-            const body =
-              `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
-              `${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
-              `${JSON.stringify(drivePayload)}\r\n--${boundary}--`;
-            const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': `multipart/related; boundary="${boundary}"`,
-              },
-              body,
-            });
-            if (!res.ok) throw new Error(`drive upload ${res.status}`);
-            const created = (await res.json().catch(() => null)) as { id?: string } | null;
-            if (created?.id) localStorage.setItem('motorboy:ai_memory_drive_file_id', created.id);
-          }
-        } catch (apiErr) {
-          console.warn('Direct Google Drive API upload fallback to stored sync manager', apiErr);
-        }
+      const activeCloud = this.getActiveCloudProvider();
+      const targets: CloudStorageProviderId[] = ['local_dexie', 'google_drive'];
+      if (activeCloud === 'custom_webhook' && this.getCustomWebhookUrl()) {
+        targets.push('custom_webhook');
       }
 
-      // Record in local Google Drive backup storage checkpoint
-      localStorage.setItem('motorboy:google_drive_ai_memory_backup', JSON.stringify(drivePayload));
+      const { results, syncedAt } = await this.syncWithAdapters(targets);
 
-      const now = new Date().toISOString();
-      this.lastSyncedAt = now;
-      localStorage.setItem('motorboy:ai_memory_last_sync', now);
-
-      // Mark all current memories as synced
       this.memories = this.memories.map((m) => ({ ...m, syncedToGoogleDrive: true }));
-      this.saveToStorage();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.memories));
+      } catch {
+        // ignore
+      }
+      this.notify();
 
       syncManager.setSyncedByAccount({
         email: GOOGLE_DRIVE_OWNER_ACCOUNT,
@@ -331,8 +594,9 @@ class AIMemoryService {
       return {
         success: true,
         syncedCount: this.memories.length,
-        timestamp: now,
+        timestamp: syncedAt,
         account: GOOGLE_DRIVE_OWNER_ACCOUNT,
+        adapterResults: results,
       };
     } finally {
       this.isSyncing = false;
@@ -340,108 +604,173 @@ class AIMemoryService {
   }
 
   /**
-   * Automatically detect if user taught a rule or if a fix was confirmed,
-   * then learn and store into Google Drive database!
+   * AI Memory Mapping Engine:
+   * 1) อ่านแท็ก <!--LEARN_MEMORY:...--> ที่ Gemini จัดหมวดหมู่มาให้ (รองรับทั้ง object และ array)
+   * 2) Fallback Heuristic Mapper เมื่อผู้ใช้สอนตรงๆ ในแชท (เช่น "จำไว้ว่า", "สไตล์ร้านเรา", "แก้จบแล้ว")
    */
-  public detectAndLearnFromChat(userText: string, aiResponse: string): AIMemoryItem | null {
-    if (!userText) return null;
-    const lowerUser = userText.toLowerCase().trim();
+  public detectAndLearnFromChat(
+    userText: string,
+    aiResponse: string,
+    context?: { bikeModel?: string; customerName?: string }
+  ): (AIMemoryItem & { isUpdated?: boolean }) | null {
+    if (!userText && !aiResponse) return null;
 
-    // 1. Explicit teaching triggers
-    // e.g. "จำไว้ว่า...", "จำด้วยว่า...", "สอน AI ว่า...", "ต่อไปนี้ให้...", "ร้านเราคิดค่า..."
-    const teachPrefixes = ['จำไว้ว่า', 'จำด้วยว่า', 'สอนว่า', 'บันทึกว่า', 'ต่อไปนี้ให้', 'ร้านเราคิด', 'ร้านเราใช้'];
-    const matchedPrefix = teachPrefixes.find((p) => lowerUser.includes(p));
-
-    if (matchedPrefix) {
-      let content = userText;
-      const idx = userText.indexOf(matchedPrefix);
-      if (idx !== -1) {
-        content = userText.slice(idx).trim();
-      }
-
-      let category: MemoryCategory = 'shop_rule';
-      let title = 'กฎและคำสั่งจากช่างบอย';
-
-      if (lowerUser.includes('ค่าแรง') || lowerUser.includes('ราคา') || lowerUser.includes('บาท')) {
-        category = 'part_pricing';
-        title = 'ราคาและค่าแรงที่เจ้าของร้านกำหนด';
-      } else if (lowerUser.includes('ลูกค้า') || lowerUser.includes('คุณ')) {
-        category = 'customer_bike';
-        title = 'ข้อมูลรถลูกค้าประจำ';
-      } else if (lowerUser.includes('ซ่อม') || lowerUser.includes('อาการ') || lowerUser.includes('แก้อาการ')) {
-        category = 'learned_solution';
-        title = 'วิธีแก้ปัญหาที่ช่างบอยสั่งจำ';
-      }
-
-      return this.addMemory({
-        category,
-        title,
-        content,
-        source: 'owner_taught',
-      });
-    }
-
-    // 2. Check for embedded <!--LEARN_MEMORY:{...}--> tag in AI response
+    // 1. Check for embedded <!--LEARN_MEMORY:{...}--> (or array) in AI response
     const memoryTagRegex = /<!--LEARN_MEMORY:([\s\S]*?)-->/;
-    const tagMatch = aiResponse.match(memoryTagRegex);
+    const tagMatch = aiResponse?.match(memoryTagRegex);
     if (tagMatch) {
       try {
-        const data = JSON.parse(tagMatch[1]);
-        if (data && data.title && data.content) {
-          return this.addMemory({
-            category: data.category || 'learned_solution',
-            title: data.title,
-            content: data.content,
-            bikeModel: data.bikeModel,
-            customerName: data.customerName,
+        const parsed = JSON.parse(tagMatch[1].trim());
+        const candidates = Array.isArray(parsed) ? parsed : [parsed];
+        let latestMapped: (AIMemoryItem & { isUpdated?: boolean }) | null = null;
+
+        for (const data of candidates) {
+          if (!data || !data.title || !data.content) continue;
+          const mapped = this.upsertOrMergeMemory({
+            category: normalizeCategory(data.category),
+            title: String(data.title),
+            content: String(data.content),
+            bikeModel: data.bikeModel ? String(data.bikeModel) : context?.bikeModel || undefined,
+            customerName: data.customerName ? String(data.customerName) : context?.customerName || undefined,
+            partNo: data.partNo ? String(data.partNo) : undefined,
+            realCause: data.realCause ? String(data.realCause) : undefined,
+            tags: Array.isArray(data.tags) ? data.tags.map(String) : undefined,
+            styleSignature: data.styleSignature ? String(data.styleSignature) : undefined,
             source: 'auto_learned',
           });
+          latestMapped = { ...mapped.item, isUpdated: mapped.isUpdated };
         }
-      } catch (e) {
-        // ignore parse error
+        if (latestMapped) return latestMapped;
+      } catch {
+        // ignore invalid JSON tag and fallback to explicit teaching parser
       }
     }
 
-    return null;
+    // 2. Explicit Thai teaching / repair-style / confirmed-fix triggers (works even offline!)
+    const lowerUser = (userText || '').toLowerCase().trim();
+    const teachPrefixes = [
+      'จำไว้ว่า',
+      'จำด้วยว่า',
+      'สอนว่า',
+      'บันทึกว่า',
+      'ต่อไปนี้ให้',
+      'ร้านเราคิด',
+      'ร้านเราใช้',
+      'สไตล์ร้าน',
+      'ปกติร้านบอย',
+      'ปกติร้านเรา',
+      'ทำแบบนี้หาย',
+      'แก้จบแล้ว',
+    ];
+    const matchedPrefix = teachPrefixes.find((p) => lowerUser.includes(p));
+    if (!matchedPrefix) return null;
+
+    const idx = userText.indexOf(matchedPrefix);
+    const content = idx !== -1 ? userText.slice(idx).trim() : userText.trim();
+    if (content.length < 10) return null;
+
+    const bikeMatch = userText.match(KNOWN_BIKE_REGEX);
+    const detectedBike = bikeMatch?.[1]?.trim() || context?.bikeModel || undefined;
+
+    let category: MemoryCategory = 'shop_rule';
+    let titlePrefix = 'นโยบายร้าน';
+
+    if (/(ค่าแรง|ราคา|บาท|คิดเพิ่ม|เหมา)/.test(lowerUser)) {
+      category = 'part_pricing';
+      titlePrefix = 'สูตรค่าแรง/ราคา';
+    } else if (/(สไตล์|ปกติร้าน|เน้นแท้|เน้นคุณภาพ|มาตรฐานร้าน|แนวทางร้าน)/.test(lowerUser)) {
+      category = 'repair_style';
+      titlePrefix = 'สไตล์งานช่างบอย';
+    } else if (/(ลูกค้าประจำ|รถคุณ|ของคุณ|ทะเบียน)/.test(lowerUser)) {
+      category = 'customer_bike';
+      titlePrefix = 'สเปกรถลูกค้า';
+    } else if (/(ข้อควรระวัง|ห้าม|อย่า|เทคนิค|ทริค|ขันปอนด์)/.test(lowerUser)) {
+      category = 'technician_tip';
+      titlePrefix = 'ทริคช่างหน้างาน';
+    } else if (/(ซ่อม|อาการ|แก้อาการ|ทำแบบนี้หาย|แก้จบ|ตั้งวาล์ว|เปลี่ยน.*หาย)/.test(lowerUser)) {
+      category = 'learned_solution';
+      titlePrefix = 'วิธีซ่อมที่แก้จบ';
+    }
+
+    const cleanSnippet = content
+      .replace(matchedPrefix, '')
+      .replace(/^[:\s-]+/, '')
+      .slice(0, 42)
+      .trim();
+    const title = detectedBike
+      ? `${titlePrefix} (${detectedBike})`
+      : cleanSnippet
+      ? `${titlePrefix}: ${cleanSnippet}`
+      : `${titlePrefix}จากแชท`;
+
+    const mapped = this.upsertOrMergeMemory({
+      category,
+      title,
+      content,
+      bikeModel: detectedBike,
+      customerName: context?.customerName,
+      tags: extractAutoTags(userText, [detectedBike]),
+      source: 'owner_taught',
+    });
+    return { ...mapped.item, isUpdated: mapped.isUpdated };
   }
 
   /**
-   * Format all memories into a clean prompt context for Gemini
+   * Relevance-scored retrieval:
+   * - ยึดกฎร้าน + สไตล์ร้านบอยเป็นฐานหลักเสมอ
+   * - ดึงวิธีซ่อม สเปกรถลูกค้า และราคาที่ตรงกับคำถามหรือรุ่นรถที่เปิดอยู่ขึ้นมาก่อน
    */
-  public getMemoriesForPrompt(currentQuery?: string): string {
+  public getMemoriesForPrompt(currentQuery?: string, bikeModelHint?: string): string {
     if (this.memories.length === 0) return '';
 
-    let selectedMemories = this.memories;
+    const q = `${currentQuery || ''} ${bikeModelHint || ''}`.toLowerCase().trim();
+    const tokens = q
+      .split(/[\s,./()\-]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
 
-    // If query mentions a specific model, part, or symptom, prioritize relevant memories and field manuals
-    if (currentQuery) {
-      const q = currentQuery.toLowerCase();
-      const relevant = this.memories.filter((m) => {
-        if (m.isFieldManual) return true;
-        if (m.bikeModel && q.includes(m.bikeModel.toLowerCase())) return true;
-        if (m.partNo && q.includes(m.partNo.toLowerCase())) return true;
-        if (m.customerName && q.includes(m.customerName.toLowerCase())) return true;
-        if (m.title && q.includes(m.title.toLowerCase())) return true;
-        return false;
-      });
+    const scored = this.memories.map((m) => {
+      let score = 0;
+      if (m.category === 'repair_style') score += 18;
+      if (m.category === 'shop_rule') score += 14;
+      if (m.isFieldManual) score += 15;
 
-      if (relevant.length > 0) {
-        // combine relevant first, then general rules
-        const general = this.memories.filter((m) => !relevant.includes(m)).slice(0, 4);
-        selectedMemories = [...relevant, ...general];
-      } else {
-        selectedMemories = this.memories.slice(0, 10);
+      const hay = [
+        m.title,
+        m.content,
+        m.bikeModel || '',
+        m.customerName || '',
+        m.partNo || '',
+        m.realCause || '',
+        m.styleSignature || '',
+        ...(m.tags || []),
+        ...(m.triggerKeywords || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      if (m.bikeModel && q.includes(m.bikeModel.toLowerCase())) score += 35;
+      if (m.partNo && q.includes(m.partNo.toLowerCase())) score += 40;
+      if (m.customerName && q.includes(m.customerName.toLowerCase())) score += 30;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) score += 8;
       }
-    }
+      return { m, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    const selectedMemories = scored.slice(0, 12).map((x) => x.m);
 
     return selectedMemories
       .map(
         (m, idx) =>
-          `${idx + 1}. [${m.isFieldManual ? 'คู่มือจากการปฏิบัติจริงหน้างาน (ยึดตามนี้เหนือทฤษฎี)' : m.category.toUpperCase()}] ${m.title}: ${m.content}${
-            m.realCause ? ` | สาเหตุจริงหน้างาน: ${m.realCause}` : ''
-          }${m.partNo ? ` (พาร์ท: ${m.partNo})` : ''}${
-            m.bikeModel ? ` (รุ่น: ${m.bikeModel})` : ''
-          }${m.customerName ? ` (ลูกค้า: ${m.customerName})` : ''}`
+          `${idx + 1}. [${m.isFieldManual ? 'คู่มือหน้างานจริง' : m.category.toUpperCase()}] ${m.title}: ${m.content}${
+            m.styleSignature ? ` | สไตล์ร้าน: ${m.styleSignature}` : ''
+          }${m.realCause ? ` | สาเหตุจริง: ${m.realCause}` : ''}${
+            m.partNo ? ` (พาร์ท: ${m.partNo})` : ''
+          }${m.bikeModel ? ` (รุ่น: ${m.bikeModel})` : ''}${
+            m.customerName ? ` (ลูกค้า: ${m.customerName})` : ''
+          }`
       )
       .join('\n');
   }

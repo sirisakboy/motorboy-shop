@@ -225,6 +225,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
         partEdits: getCurrentSavedPartEdits(),
         symptomCases: fieldCases,
         bikeModels: customBikeModels,
+        force: true,
       });
       if (res.hasChanges) {
         if (res.symptomCases) setFieldCases(res.symptomCases as any);

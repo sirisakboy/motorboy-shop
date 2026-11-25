@@ -26,6 +26,7 @@ export interface Customer {
   repairCount: number;
   lastVisit: string;
   notes?: string;
+  updatedAt?: string;
 }
 
 export interface RepairRecord {

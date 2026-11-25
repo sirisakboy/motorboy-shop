@@ -9,17 +9,20 @@ import {
 } from 'lucide-react';
 import { syncManager } from '../lib/syncManager';
 import { aiMemoryService } from '../services/aiMemoryService';
+import { MOTORBOY_LOGO } from '../assets/logo';
 
 interface GoogleDriveModalProps {
   isOpen: boolean;
   onClose: () => void;
   garageDataToBackup: any;
+  onSyncWithCloud?: () => Promise<void>;
 }
 
 export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
   isOpen,
   onClose,
   garageDataToBackup,
+  onSyncWithCloud,
 }) => {
   const [isExporting, setIsExporting] = useState(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
@@ -55,7 +58,12 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
         role: 'owner',
         isOwner: true,
       });
-      syncManager.setLastSyncedAt(new Date().toISOString());
+
+      if (onSyncWithCloud) {
+        await onSyncWithCloud();
+      } else {
+        syncManager.setLastSyncedAt(new Date().toISOString());
+      }
 
       // Save a cloud backup checkpoint in localStorage as well
       localStorage.setItem('motorboy:google_drive_owner_backup', JSON.stringify({
@@ -63,18 +71,15 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
         owner: 'ช่างบอย (บอย อะไหล่ยนต์)',
         syncedAt: new Date().toISOString(),
         customersCount: garageDataToBackup?.customers?.length || 0,
-        inventoryCount: garageDataToBackup?.inventory?.length || 0,
+        inventoryCount: garageDataToBackup?.inventoryItems?.length || garageDataToBackup?.inventory?.length || 0,
       }));
 
       // Also sync AI memories and learning evolution
       const memRes = await aiMemoryService.syncToGoogleDrive();
 
-      // Short delay for realistic sync animation
-      await new Promise(resolve => setTimeout(resolve, 600));
-
-      setStatus(`☁️ ซิงค์ข้อมูลร้านและคลังความจำ AI (${memRes.syncedCount} รายการ) ขึ้น Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com) เรียบร้อยแล้ว!`);
+      setStatus(`☁️ ซิงค์ข้อมูลร้าน (ตรวจข้อมูลชนกัน + จัดระเบียบข้อมูลกลาง) และความจำ AI (${memRes.syncedCount} รายการ) เรียบร้อยแล้ว!`);
     } catch (err: any) {
-      setStatus('⚠️ ไม่สามารถซิงค์ขึ้น Google Drive ได้: ' + (err?.message || 'ข้อผิดพลาดเครือข่าย'));
+      setStatus('⚠️ ไม่สามารถซิงค์ขึ้น Cloud / Google Drive ได้: ' + (err?.message || 'ข้อผิดพลาดเครือข่าย'));
     } finally {
       setIsCloudSyncing(false);
     }
@@ -108,9 +113,10 @@ export const GoogleDriveModal: React.FC<GoogleDriveModalProps> = ({
             <div className="flex items-center gap-3">
               <div className="relative">
                 <img
-                  src="https://ui-avatars.com/api/?name=Boy+Garage&background=f59e0b&color=0f172a&bold=true"
+                  src={MOTORBOY_LOGO}
                   alt="Owner Google Account"
-                  className="w-10 h-10 rounded-full border border-amber-400/80"
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 rounded-full border border-amber-400/80 object-cover"
                 />
                 <span className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-slate-950 border border-amber-500/40">
                   <ShieldCheck className="w-3 h-3 text-amber-400" />

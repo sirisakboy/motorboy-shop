@@ -16,11 +16,19 @@ import {
   Clock,
   Sparkles,
   Wifi,
-  WifiOff
+  WifiOff,
+  History,
+  AlertTriangle,
+  BookOpen,
+  RotateCcw
 } from 'lucide-react';
 import { Customer, InventoryItem } from '../types';
 import { PendingSyncItem } from '../types/job';
 import { syncManager, SyncDiagnosticReport, SyncStrategy } from '../lib/syncManager';
+import { parseBackupPayload } from '../services/invoiceMath';
+import type { SyncSnapshotRecord, SyncConflictRecord, CentralKnowledgeRecord } from '../lib/db';
+import type { WeeklyOldDataAnalysis } from '../lib/centralKnowledgeService';
+import { MOTORBOY_LOGO } from '../assets/logo';
 
 interface OfflineSyncModalProps {
   isOpen: boolean;
@@ -36,10 +44,13 @@ interface OfflineSyncModalProps {
   onUpdateItem?: (id: string, updates: Partial<PendingSyncItem>) => void;
   onClearSynced: () => void;
   onRestoreBackup?: (items: PendingSyncItem[]) => void;
+  onRestoreCustomers?: (customers: Customer[]) => void;
+  onRestoreInventory?: (items: InventoryItem[]) => void;
+  onRunWeeklyHygiene?: () => Promise<void>;
   onSendToChat?: (prompt: string) => void;
 }
 
-type TabType = 'diagnostics' | 'queue' | 'tools';
+type TabType = 'diagnostics' | 'queue' | 'hygiene' | 'tools';
 
 export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   isOpen,
@@ -54,11 +65,19 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   onClearItem,
   onClearSynced,
   onRestoreBackup,
+  onRestoreCustomers,
+  onRestoreInventory,
+  onRunWeeklyHygiene,
   onSendToChat,
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('diagnostics');
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isRunningHygiene, setIsRunningHygiene] = useState(false);
   const [diagnostics, setDiagnostics] = useState<SyncDiagnosticReport | null>(null);
+  const [snapshots, setSnapshots] = useState<SyncSnapshotRecord[]>([]);
+  const [conflicts, setConflicts] = useState<SyncConflictRecord[]>([]);
+  const [centralEntries, setCentralEntries] = useState<CentralKnowledgeRecord[]>([]);
+  const [weeklyAnalysis, setWeeklyAnalysis] = useState<WeeklyOldDataAnalysis | null>(null);
   const [isCheckingDiagnostics, setIsCheckingDiagnostics] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [strategy, setStrategy] = useState<SyncStrategy>(syncManager.getStrategy());
@@ -77,16 +96,84 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   const handleRunDiagnostics = async () => {
     setIsCheckingDiagnostics(true);
     try {
-      const report = await syncManager.runDiagnostics(
-        pendingItems,
-        customers.length,
-        inventoryItems.length
-      );
+      const [report, snaps, confs] = await Promise.all([
+        syncManager.runDiagnostics(pendingItems, customers.length, inventoryItems.length),
+        syncManager.getSnapshots(),
+        syncManager.getConflicts(),
+      ]);
       setDiagnostics(report);
+      setSnapshots(snaps);
+      setConflicts(confs);
+      setCentralEntries(syncManager.getCentralKnowledge());
+      setWeeklyAnalysis(syncManager.getWeeklyAnalysis());
     } catch (e) {
       console.warn('Diagnostics error', e);
     } finally {
       setIsCheckingDiagnostics(false);
+    }
+  };
+
+  const handleCreateManualSnapshot = async () => {
+    await syncManager.createSnapshot(
+      'manual_checkpoint',
+      { pendingItems },
+      `จุดสำรองด้วยมือ (${pendingItems.length} งานในคิว)`
+    );
+    await handleRunDiagnostics();
+    setSyncStatusMsg('✅ สร้าง Snapshot จุดย้อนกลับก่อนซิงค์เรียบร้อยแล้ว');
+  };
+
+  const handleRollbackSnapshot = async (snapshotId: string) => {
+    const payload = await syncManager.parseSnapshotPayload(snapshotId);
+    if (!payload) {
+      setSyncStatusMsg('⚠️ ไม่พบข้อมูล Snapshot นี้');
+      return;
+    }
+    const restoredParts: string[] = [];
+    if (Array.isArray(payload.pendingItems) && onRestoreBackup) {
+      onRestoreBackup(payload.pendingItems);
+      await syncManager.replacePendingItems(payload.pendingItems);
+      restoredParts.push(`คิว/ประวัติ ${payload.pendingItems.length} รายการ`);
+    }
+    if (Array.isArray(payload.customers) && onRestoreCustomers) {
+      onRestoreCustomers(payload.customers);
+      restoredParts.push(`ลูกค้า ${payload.customers.length} คน`);
+    }
+    if (Array.isArray(payload.inventoryItems) && onRestoreInventory) {
+      onRestoreInventory(payload.inventoryItems);
+      restoredParts.push(`คลังอะไหล่ ${payload.inventoryItems.length} รายการ`);
+    }
+    if (restoredParts.length > 0) {
+      setSyncStatusMsg(`⏪ ย้อนกลับข้อมูลจาก Snapshot สำเร็จ: ${restoredParts.join(' · ')}`);
+    } else {
+      setSyncStatusMsg('ℹ️ Snapshot นี้สำรองข้อมูลหน้าอะไหล่/อาการ (ไม่มีรายการคิวงานให้ย้อน)');
+    }
+    await handleRunDiagnostics();
+  };
+
+  const handleClearConflictLogs = async () => {
+    await syncManager.clearConflicts();
+    await handleRunDiagnostics();
+    setSyncStatusMsg('🧹 ล้างประวัติข้อมูลชนกันเรียบร้อยแล้ว');
+  };
+
+  const handleTriggerWeeklyHygiene = async () => {
+    setIsRunningHygiene(true);
+    try {
+      if (onRunWeeklyHygiene) {
+        await onRunWeeklyHygiene();
+      } else {
+        const res = await syncManager.runWeeklyHygiene(pendingItems);
+        if (res.archivedCount > 0 && onRestoreBackup) {
+          onRestoreBackup(res.keptPendingItems);
+        }
+      }
+      await handleRunDiagnostics();
+      setSyncStatusMsg('✅ วิเคราะห์ข้อมูลเก่า เก็บประวัติ >7 วัน และอัปเดตความรู้กลางเรียบร้อยแล้ว');
+    } catch (err: any) {
+      setSyncStatusMsg(`⚠️ จัดระเบียบข้อมูลไม่สำเร็จ: ${err?.message || 'ลองใหม่อีกครั้ง'}`);
+    } finally {
+      setIsRunningHygiene(false);
     }
   };
 
@@ -95,14 +182,12 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
     setSyncStatusMsg(null);
     try {
       await onSyncAll();
-      // Also persist collections into Dexie
-      await syncManager.syncCollectionsToDexie(customers, inventoryItems);
-      const nowIso = new Date().toISOString();
-      syncManager.setLastSyncedAt(nowIso);
-
-      // Re-run diagnostics to reflect updated counts
       await handleRunDiagnostics();
-      setSyncStatusMsg('✅ ซิงค์ข้อมูลทั้งหมดและปรับปรุงฐานข้อมูลในเครื่องสำเร็จแล้ว');
+      setSyncStatusMsg(
+        isOnline
+          ? '✅ ซิงค์ข้อมูลเครื่อง ↔ Cloud ตรวจข้อมูลชนกัน และอัปเดตฐานข้อมูลสำเร็จแล้ว'
+          : '✅ บันทึกข้อมูลลง IndexedDB ในเครื่องเรียบร้อย (โหมดออฟไลน์ — พร้อมซิงค์ขึ้น Cloud ทันทีเมื่อมีเน็ต)'
+      );
     } catch (err: any) {
       setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาดในการซิงค์: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
     } finally {
@@ -121,10 +206,8 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         isOwner: true,
       });
       await onSyncAll();
-      await syncManager.syncCollectionsToDexie(customers, inventoryItems);
-      syncManager.setLastSyncedAt(new Date().toISOString());
       await handleRunDiagnostics();
-      setSyncStatusMsg('✅ ซิงค์ข้อมูลด้วยบัญชีเจ้าของร้าน (sirisakkhacha@gmail.com) เรียบร้อยแล้วจ้า');
+      setSyncStatusMsg('✅ ซิงค์ข้อมูลสองทางด้วยบัญชีเจ้าของร้าน (sirisakkhacha@gmail.com) เรียบร้อยแล้วจ้า');
     } catch (err: any) {
       setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาด: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
     } finally {
@@ -185,24 +268,51 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   };
 
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileReader = new FileReader();
-    if (!e.target.files || e.target.files.length === 0) return;
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
+    if (!file) return;
 
-    fileReader.readAsText(e.target.files[0], 'UTF-8');
-    fileReader.onload = (event) => {
+    const fileReader = new FileReader();
+    fileReader.onload = async (event) => {
       try {
-        const parsed = JSON.parse(event.target?.result as string);
-        if (parsed.pendingItems && Array.isArray(parsed.pendingItems)) {
-          onRestoreBackup?.(parsed.pendingItems);
-          setSyncStatusMsg(`📥 กู้คืนข้อมูลคิวซิงค์จำนวน ${parsed.pendingItems.length} รายการสำเร็จแล้ว`);
-          handleRunDiagnostics();
-        } else {
-          setSyncStatusMsg('⚠️ รูปแบบไฟล์สำรองข้อมูลไม่ถูกต้อง');
+        const parsedRaw = JSON.parse(event.target?.result as string);
+        const parsed = parseBackupPayload(parsedRaw);
+        if (!parsed.valid) {
+          setSyncStatusMsg('⚠️ รูปแบบไฟล์สำรองข้อมูลไม่ถูกต้อง (ไม่พบข้อมูลลูกค้า คลังอะไหล่ หรือประวัติงานซ่อม)');
+          return;
         }
-      } catch (err) {
+
+        // สร้าง Snapshot ก่อนทับข้อมูลเดิม กันพลาดย้อนกลับได้
+        await syncManager.createSnapshot(
+          'manual_checkpoint',
+          { pendingItems, customers, inventoryItems },
+          `สำรองอัตโนมัติก่อนกู้คืน Backup (${customers.length} ลูกค้า / ${inventoryItems.length} อะไหล่ / ${pendingItems.length} คิว)`
+        );
+
+        const summaryParts: string[] = [];
+        if (parsed.customers && onRestoreCustomers) {
+          onRestoreCustomers(parsed.customers);
+          summaryParts.push(`ลูกค้า ${parsed.counts.customers} ราย`);
+        }
+        if (parsed.inventory && onRestoreInventory) {
+          onRestoreInventory(parsed.inventory);
+          summaryParts.push(`คลังอะไหล่ ${parsed.counts.inventory} รายการ`);
+        }
+        if (parsed.pendingItems && onRestoreBackup) {
+          onRestoreBackup(parsed.pendingItems);
+          await syncManager.replacePendingItems(parsed.pendingItems);
+          summaryParts.push(`บิล/ประวัติงานซ่อม ${parsed.counts.pendingItems} รายการ`);
+        }
+
+        setSyncStatusMsg(`📥 กู้คืนข้อมูลสำเร็จแล้ว: ${summaryParts.join(' · ')}`);
+        await handleRunDiagnostics();
+      } catch {
         setSyncStatusMsg('⚠️ ไม่สามารถอ่านไฟล์ JSON ที่นำเข้าได้');
+      } finally {
+        inputEl.value = '';
       }
     };
+    fileReader.readAsText(file, 'UTF-8');
   };
 
   if (!isOpen) return null;
@@ -335,22 +445,22 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         )}
 
         {/* Navigation Tabs */}
-        <div className="px-4 sm:px-5 pt-3 flex border-b border-slate-800 gap-2">
+        <div className="px-4 sm:px-5 pt-3 flex border-b border-slate-800 gap-2 overflow-x-auto">
           <button
             onClick={() => setActiveTab('diagnostics')}
-            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer ${
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
               activeTab === 'diagnostics'
                 ? 'border-amber-400 text-amber-400'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <Activity className="w-4 h-4" />
-            <span>ตรวจเช็คสถานะระบบ ({diagnostics?.overallHealth === 'excellent' ? 'สมบูรณ์ 100%' : 'พร้อมซิงค์'})</span>
+            <span>สถานะระบบ ({diagnostics?.overallHealth === 'excellent' ? 'สมบูรณ์' : 'พร้อมซิงค์'})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('queue')}
-            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer ${
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
               activeTab === 'queue'
                 ? 'border-amber-400 text-amber-400'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -359,22 +469,39 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             <Layers className="w-4 h-4" />
             <span>คิวรอซิงค์</span>
             {pendingCount > 0 && (
-              <span className="px-1.5 py-px rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold border border-amber-500/40">
+              <span className="px-1.5 py-px rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold tabular-nums border border-amber-500/40">
                 {pendingCount}
               </span>
             )}
           </button>
 
           <button
+            onClick={() => setActiveTab('hygiene')}
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
+              activeTab === 'hygiene'
+                ? 'border-amber-400 text-amber-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <History className="w-4 h-4" />
+            <span>ย้อนหลัง & ความรู้กลาง</span>
+            {conflicts.length > 0 && (
+              <span className="px-1.5 py-px rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-bold tabular-nums border border-rose-500/30">
+                {conflicts.length}
+              </span>
+            )}
+          </button>
+
+          <button
             onClick={() => setActiveTab('tools')}
-            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer ${
+            className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
               activeTab === 'tools'
                 ? 'border-amber-400 text-amber-400'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <Server className="w-4 h-4" />
-            <span>เครื่องมือ & สำรองข้อมูล</span>
+            <span>สำรองข้อมูล</span>
           </button>
         </div>
 
@@ -388,8 +515,9 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                 <div className="flex items-center gap-3.5">
                   <div className="relative shrink-0">
                     <img
-                      src="https://ui-avatars.com/api/?name=Boy+Garage&background=f59e0b&color=0f172a&bold=true"
-                      alt="Owner Avatar"
+                      src={MOTORBOY_LOGO}
+                      alt="MotorBoy Garage"
+                      referrerPolicy="no-referrer"
                       className="w-11 h-11 rounded-full border-2 border-amber-400/80 object-cover shadow-sm"
                     />
                     <span className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-slate-950 border border-amber-500/40 text-amber-400">
@@ -697,7 +825,192 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: TOOLS & BACKUP */}
+          {/* TAB 3: HYGIENE, SNAPSHOTS, CONFLICTS & CENTRAL KB */}
+          {activeTab === 'hygiene' && (
+            <div className="space-y-4">
+              {/* Weekly Reorganization & Central KB */}
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 text-white font-bold text-xs sm:text-sm">
+                    <BookOpen className="w-4 h-4 text-amber-400" />
+                    <span>จัดระเบียบข้อมูลรายสัปดาห์ & ความรู้กลาง (ไม่ระบุร้าน)</span>
+                  </div>
+                  <button
+                    onClick={handleTriggerWeeklyHygiene}
+                    disabled={isRunningHygiene}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <RotateCw className={`w-3.5 h-3.5 ${isRunningHygiene ? 'animate-spin' : ''}`} />
+                    <span>{isRunningHygiene ? 'กำลังจัดระเบียบ...' : 'จัดระเบียบตอนนี้'}</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">ความรู้กลาง (รายการ)</div>
+                    <div className="text-base font-bold text-amber-400 font-mono tabular-nums">
+                      {centralEntries.length}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">เก็บเข้าคลังเก่า (&gt;7 วัน)</div>
+                    <div className="text-base font-bold text-emerald-400 font-mono tabular-nums">
+                      {diagnostics?.archivedCount ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">จัดระเบียบล่าสุด</div>
+                    <div className="text-[11px] font-bold text-slate-200 mt-1 tabular-nums">
+                      {diagnostics?.lastWeeklyHygieneAt
+                        ? new Date(diagnostics.lastWeeklyHygieneAt).toLocaleDateString('th-TH')
+                        : 'ยังไม่เคยรัน'}
+                    </div>
+                  </div>
+                </div>
+                {weeklyAnalysis && (
+                  <div className="p-3 rounded-lg bg-slate-900/90 border border-amber-500/20 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-bold text-amber-300">
+                        ผลวิเคราะห์ข้อมูลเก่าอัตโนมัติ (วิเคราะห์แล้ว {weeklyAnalysis.totalAnalyzed} เคส)
+                      </span>
+                      <span className="text-[10px] text-slate-400 tabular-nums">
+                        รอบถัดไป: {new Date(weeklyAnalysis.nextScheduledAt).toLocaleDateString('th-TH')}
+                      </span>
+                    </div>
+                    {weeklyAnalysis.topSystems.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-slate-400">ระบบงานพบบ่อย:</span>
+                        {weeklyAnalysis.topSystems.slice(0, 4).map((sys) => (
+                          <span
+                            key={sys.system}
+                            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 tabular-nums"
+                          >
+                            {sys.label} ({sys.count})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {centralEntries.length > 0 && (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                    {centralEntries.slice(0, 12).map((kb) => (
+                      <div
+                        key={kb.id}
+                        className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">
+                            {kb.bikeModel} • {kb.system}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">{kb.symptomPattern}</div>
+                        </div>
+                        <div className="text-right shrink-0 font-mono tabular-nums">
+                          <div className="text-amber-300 font-bold text-[11px]">
+                            อะไหล่ ฿{kb.estimatedPartsMin.toLocaleString()}–{kb.estimatedPartsMax.toLocaleString()}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            แรง ฿{kb.estimatedLaborMin.toLocaleString()}–{kb.estimatedLaborMax.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Snapshots Rollback Section */}
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 text-white font-bold text-xs sm:text-sm">
+                    <RotateCcw className="w-4 h-4 text-sky-400" />
+                    <span>จุดย้อนกลับก่อนซิงค์ (Snapshots สูงสุด 5 จุด)</span>
+                  </div>
+                  <button
+                    onClick={handleCreateManualSnapshot}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold text-xs border border-slate-700 transition cursor-pointer"
+                  >
+                    + สร้างจุดสำรองตอนนี้
+                  </button>
+                </div>
+                {snapshots.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-3 text-center border border-dashed border-slate-800 rounded-lg">
+                    ยังไม่มี Snapshot (ระบบจะสร้างอัตโนมัติก่อนดึงข้อมูลคลาวด์มาทับ หรือกดสร้างด้วยมือ)
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {snapshots.map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-200 truncate">{snap.summary}</div>
+                          <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                            {new Date(snap.createdAt).toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => handleRollbackSnapshot(snap.id)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-[11px] font-bold shrink-0 transition cursor-pointer"
+                        >
+                          ย้อนกลับจุดนี้
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Conflict Log Section */}
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 text-white font-bold text-xs sm:text-sm">
+                    <AlertTriangle className="w-4 h-4 text-rose-400" />
+                    <span>ประวัติข้อมูลชนกันระหว่างเครื่อง (Conflict Log)</span>
+                  </div>
+                  {conflicts.length > 0 && (
+                    <button
+                      onClick={handleClearConflictLogs}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] transition cursor-pointer"
+                    >
+                      ล้างประวัติ
+                    </button>
+                  )}
+                </div>
+                {conflicts.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-3 text-center border border-dashed border-slate-800 rounded-lg">
+                    ไม่พบประวัติข้อมูลชนกันในรอบนี้
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto custom-scrollbar">
+                    {conflicts.map((conf) => (
+                      <div
+                        key={conf.id}
+                        className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-slate-200 font-semibold truncate block">{conf.recordLabel}</span>
+                          <span className="text-slate-400 block">
+                            {conf.entityType} · ยึดฝั่ง {conf.winner} ({conf.strategy})
+                          </span>
+                          {(conf.localSummary || conf.remoteSummary) && (
+                            <span className="text-[10px] text-slate-500 block truncate">
+                              เครื่อง: {conf.localSummary || '-'} vs Cloud: {conf.remoteSummary || '-'}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-500 font-mono tabular-nums shrink-0">
+                          {new Date(conf.resolvedAt).toLocaleTimeString('th-TH')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: TOOLS & BACKUP */}
           {activeTab === 'tools' && (
             <div className="space-y-4">
               {/* Local Storage & Export */}
@@ -726,7 +1039,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                   <span>กู้คืนข้อมูลจากไฟล์สำรอง (Restore Backup)</span>
                 </div>
                 <p className="text-slate-400 text-xs leading-relaxed">
-                  เลือกไฟล์ JSON ที่เคยสำรองไว้เพื่อนำข้อมูลคิวงานซ่อมกลับเข้ามาสู่ระบบ
+                  เลือกไฟล์ JSON ที่เคยสำรองไว้เพื่อนำข้อมูลลูกค้า คลังอะไหล่ และคิวงานซ่อม/บิลกลับเข้ามาสู่ระบบ (สร้างจุดสำรองก่อนกู้คืนให้อัตโนมัติ)
                 </p>
                 <label className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold text-xs rounded-xl flex items-center justify-center gap-2 border border-sky-500/30 transition cursor-pointer">
                   <Upload className="w-4 h-4" />

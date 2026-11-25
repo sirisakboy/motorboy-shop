@@ -36,6 +36,72 @@ export interface CustomBikeModelRecord {
   revision: number;
 }
 
+export interface SyncSnapshotRecord {
+  id: string;
+  reason: 'pre_pull_auto' | 'pre_restore' | 'manual_checkpoint';
+  createdAt: string;
+  summary: string;
+  payloadJson: string;
+}
+
+export interface SyncConflictRecord {
+  id: string;
+  entityType:
+    | 'partEdits'
+    | 'symptomCases'
+    | 'bikeModels'
+    | 'pendingItems'
+    | 'customers'
+    | 'inventoryItems'
+    | 'centralKnowledge';
+  recordId: string;
+  recordLabel: string;
+  winner: 'local' | 'remote' | 'merged';
+  strategy: string;
+  localUpdatedAt?: string;
+  remoteUpdatedAt?: string;
+  localSummary?: string;
+  remoteSummary?: string;
+  resolvedAt: string;
+}
+
+export interface CentralKnowledgeRecord {
+  id: string;
+  bikeModel: string;
+  system: string;
+  symptomPattern: string;
+  recommendedParts: string[];
+  estimatedPartsMin: number;
+  estimatedPartsMax: number;
+  estimatedLaborMin: number;
+  estimatedLaborMax: number;
+  frequency: number;
+  source: 'baseline' | 'weekly_distilled';
+  updatedAt: string;
+}
+
+export interface ArchivedJobRecord extends PendingSyncItem {
+  archivedAt: string;
+}
+
+export interface AIMemoryDbRecord {
+  id: string;
+  category: string;
+  title: string;
+  content: string;
+  bikeModel?: string;
+  customerName?: string;
+  partNo?: string;
+  realCause?: string;
+  tags?: string[];
+  styleSignature?: string;
+  source: string;
+  createdAt: string;
+  updatedAt?: string;
+  usageCount?: number;
+  syncedToGoogleDrive: boolean;
+}
+
 export class MotorBoyDatabase extends Dexie {
   jobs!: Table<PendingSyncItem, string>;
   inventory!: Table<InventoryItem, string>;
@@ -45,6 +111,11 @@ export class MotorBoyDatabase extends Dexie {
   purchaseOrders!: Table<PurchaseOrder, number>;
   symptomLogs!: Table<OfflineSymptomPhotoRecord, string>;
   bikeModels!: Table<CustomBikeModelRecord, string>;
+  syncSnapshots!: Table<SyncSnapshotRecord, string>;
+  syncConflicts!: Table<SyncConflictRecord, string>;
+  centralKnowledge!: Table<CentralKnowledgeRecord, string>;
+  archivedJobs!: Table<ArchivedJobRecord, string>;
+  aiMemories!: Table<AIMemoryDbRecord, string>;
 
   constructor() {
     super('MotorBoyDB');
@@ -73,6 +144,37 @@ export class MotorBoyDatabase extends Dexie {
       purchaseOrders: '++id, billId, status, createdAt',
       symptomLogs: 'id, customerName, licensePlate, bikeModel, partNo, createdAt, updatedAt',
       bikeModels: 'id, name, updatedAt',
+    });
+    // v4: Snapshot ย้อนกลับก่อนซิงค์ + ประวัติข้อมูลชนกัน + คลังความรู้กลางไร้ชื่อร้าน + คลังเก็บประวัติเก่า
+    this.version(4).stores({
+      jobs: 'id, type, status, customerName, licensePlate, createdAt',
+      inventory: 'id, name, partNo, category, stock',
+      customers: 'id, name, phone, licensePlate',
+      repairs: 'id, customerName, bikeModel, status, createdAt',
+      onlineCache: 'query, updatedAt',
+      purchaseOrders: '++id, billId, status, createdAt',
+      symptomLogs: 'id, customerName, licensePlate, bikeModel, partNo, createdAt, updatedAt',
+      bikeModels: 'id, name, updatedAt',
+      syncSnapshots: 'id, reason, createdAt',
+      syncConflicts: 'id, entityType, recordId, winner, resolvedAt',
+      centralKnowledge: 'id, bikeModel, system, updatedAt',
+      archivedJobs: 'id, type, status, archivedAt, createdAt',
+    });
+    // v5: ตารางฐานความรู้ส่วนตัว AI Memory Mapping (Local Memory IndexedDB)
+    this.version(5).stores({
+      jobs: 'id, type, status, customerName, licensePlate, createdAt',
+      inventory: 'id, name, partNo, category, stock',
+      customers: 'id, name, phone, licensePlate',
+      repairs: 'id, customerName, bikeModel, status, createdAt',
+      onlineCache: 'query, updatedAt',
+      purchaseOrders: '++id, billId, status, createdAt',
+      symptomLogs: 'id, customerName, licensePlate, bikeModel, partNo, createdAt, updatedAt',
+      bikeModels: 'id, name, updatedAt',
+      syncSnapshots: 'id, reason, createdAt',
+      syncConflicts: 'id, entityType, recordId, winner, resolvedAt',
+      centralKnowledge: 'id, bikeModel, system, updatedAt',
+      archivedJobs: 'id, type, status, archivedAt, createdAt',
+      aiMemories: 'id, category, bikeModel, customerName, updatedAt, createdAt',
     });
   }
 }

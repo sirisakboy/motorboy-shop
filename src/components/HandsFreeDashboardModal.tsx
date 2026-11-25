@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { aiService } from '../services/aiService';
+import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { parseActionFromText } from '../services/garageActionEngine';
 import { ActiveJob, GarageAction, DialectMode } from '../types';
 
@@ -32,8 +33,8 @@ interface HandsFreeDashboardModalProps {
   onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
   onOpenTool?: (toolName: string) => void;
   storeContext?: any;
-  /** บอก AI ว่าช่างกำลังดูหน้าไหนอยู่ (เดิมโหมดมือเลอะไม่รู้บริบทจอ) */
-  screenContext?: { title?: string; focus?: string; facts?: string[] };
+  /** บอก AI ว่าช่างกำลังดูหน้าไหนอยู่ (ระบบเดียวกับมาสคอต: id/title/focus/facts) */
+  screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
 }
 
 export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = ({
@@ -49,17 +50,17 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   screenContext,
 }) => {
   const [isListening, setIsListening] = useState(false);
-  const [transcript, setTranscript] = useState('');
   const [isAiProcessing, setIsAiProcessing] = useState(false);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
   const [micError, setMicError] = useState<string | null>(null);
-  const [lastSpokenCommand, setLastSpokenCommand] = useState<string>('');
   const [aiAnswer, setAiAnswer] = useState<string>('');
   const [pendingAction, setPendingAction] = useState<GarageAction | null>(null);
 
   const processingLockRef = useRef(false);
   const listeningActiveRef = useRef(false);
+  const dialectRef = useRef(dialect);
+  dialectRef.current = dialect;
 
   // Execute Action Helper
   const handleExecuteAction = useCallback((actionToRun: GarageAction) => {
@@ -71,28 +72,28 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     const feedback = dialect === 'isan'
       ? 'จัดการให้เรียบร้อยแล้วเด้อครับลูกพี่ มีหยังให้เบิ่งต่อบ่ครับ'
       : 'ดำเนินการให้เรียบร้อยแล้วจ้าลูกพี่ มีอะไรให้หนูช่วยต่อไหมคะ';
-    speechService.speak(feedback);
+    speechService.speak(feedback, `hf-act-${Date.now()}`);
   }, [dialect, onExecuteAction]);
 
-  // Handle local keyword dispatch or AI question
+  // Handle spoken command via silent background phonetic/pinyin bridge (show result only in UI)
   const handleProcessCommand = useCallback(async (rawText: string) => {
     const text = rawText.trim();
     if (!text || processingLockRef.current) return;
 
-    const lower = text.toLowerCase();
-    setLastSpokenCommand(text);
-    setTranscript('');
+    // Silent background normalization & phonetic pinyin analysis (never displayed in UI)
+    const voiceCtx = analyzeVoiceForAI(text, 'hands-free');
+    const lowerCombined = `${text} ${voiceCtx.normalizedText}`.toLowerCase();
 
     // 1. Check Voice Confirmation for Pending Action
     const isAffirmative =
-      lower.includes('ตกลง') ||
-      lower.includes('โอเค') ||
-      lower.includes('ยืนยัน') ||
-      lower.includes('เอาเลย') ||
-      lower.includes('เปิดเลย') ||
-      lower.includes('จัดไป') ||
-      lower.includes('แม่นแล้ว') ||
-      lower.includes('ตามนั้น');
+      lowerCombined.includes('ตกลง') ||
+      lowerCombined.includes('โอเค') ||
+      lowerCombined.includes('ยืนยัน') ||
+      lowerCombined.includes('เอาเลย') ||
+      lowerCombined.includes('เปิดเลย') ||
+      lowerCombined.includes('จัดไป') ||
+      lowerCombined.includes('แม่นแล้ว') ||
+      lowerCombined.includes('ตามนั้น');
 
     if (pendingAction && isAffirmative && pendingAction.status !== 'executed') {
       handleExecuteAction(pendingAction);
@@ -100,13 +101,18 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     }
 
     // If user explicitly asks to close hands-free mode
-    if (lower.includes('ปิดโหมดมือเลอะ') || lower.includes('ปิดหน้านี้') || lower.includes('พอแล้ว') || lower === 'ออก') {
-      speechService.speak('ปิดโหมดมือเลอะแล้วจ้า');
+    if (
+      lowerCombined.includes('ปิดโหมดมือเลอะ') ||
+      lowerCombined.includes('ปิดหน้านี้') ||
+      lowerCombined.includes('พอแล้ว') ||
+      text === 'ออก'
+    ) {
+      speechService.speak('ปิดโหมดมือเลอะแล้วจ้า', `hf-close-${Date.now()}`);
       onClose();
       return;
     }
 
-    // 2. Pure AI Autonomous Mechanics Analysis (No rigid keyword locks)
+    // 2. Pure AI Autonomous Mechanics Analysis with hidden voicePhoneticContext
     processingLockRef.current = true;
     setIsAiProcessing(true);
     speechService.stopListening();
@@ -115,11 +121,13 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       const bikeContext = activeJob?.bikeModel
         ? `[ช่างกำลังซ่อมหน้าร้าน: รถ ${activeJob.bikeModel}${activeJob.licensePlate ? ` ทะเบียน ${activeJob.licensePlate}` : ''}${activeJob.symptoms ? ` อาการ ${activeJob.symptoms}` : ''}] `
         : '';
-      const promptToSend = `${bikeContext}${text}`;
+      const promptToSend = `${bikeContext}${voiceCtx.normalizedText}`;
 
       const res = await aiService.sendMessage({
         message: promptToSend,
         dialect: dialect,
+        conciseVoiceMode: true,
+        voicePhoneticContext: voiceCtx,
         storeContext: {
           ...storeContext,
           activeJob: activeJob || null,
@@ -142,9 +150,9 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         }
       }
 
-      // Log to chat session
+      // Log clean exchange to main chat session (without raw pinyin tags)
       if (onLogExchange) {
-        onLogExchange(text, spokenText, parsedAction || undefined);
+        onLogExchange(voiceCtx.normalizedText, spokenText, parsedAction || undefined);
       }
 
       // Voice output
@@ -161,23 +169,31 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         }
       }
 
-      speechService.speak(voiceSpeech);
+      speechService.speak(voiceSpeech, `hf-reply-${Date.now()}`);
     } catch (err) {
       console.warn('Hands-free AI query error:', err);
       const fallback = dialect === 'isan'
         ? 'ขออภัยเด้อครับ สัญญาณมีปัญหา ลองเว้าใหม่อีกเทื่อเด้อ'
         : 'ขออภัยค่ะ สัญญาณขัดข้อง ลองพูดใหม่อีกครั้งนะคะ';
       setAiAnswer(fallback);
-      speechService.speak(fallback);
+      speechService.speak(fallback, `hf-err-${Date.now()}`);
     } finally {
       setIsAiProcessing(false);
       processingLockRef.current = false;
     }
-  }, [dialect, activeJob, storeContext, screenContext, pendingAction, handleExecuteAction, onOpenNotebook, onOpenVoiceCall, onOpenTool, onClose, onLogExchange]);
+  }, [dialect, activeJob, storeContext, screenContext, pendingAction, handleExecuteAction, onClose, onLogExchange]);
 
   // Continuous listening trigger
   const resumeListening = useCallback(() => {
-    if (!isOpen || !listeningActiveRef.current || processingLockRef.current || isAiSpeaking) return;
+    if (
+      !isOpen ||
+      !listeningActiveRef.current ||
+      processingLockRef.current ||
+      isAiSpeaking ||
+      speechService.isSpeakingOrQueued()
+    ) {
+      return;
+    }
 
     if (!speechService.isSupported()) {
       setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
@@ -187,7 +203,6 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
 
     const started = speechService.startListening(
       (text, isFinal) => {
-        setTranscript(text);
         setMicError(null);
 
         if (isFinal && text.trim().length > 1 && !processingLockRef.current) {
@@ -206,13 +221,12 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   }, [isOpen, isAiSpeaking, handleProcessCommand]);
 
   // เก็บ resumeListening ตัวล่าสุดไว้ใน ref — ตัวฟังก์ชันเปลี่ยนทุกครั้งที่ App เรนเดอร์ (props ไม่คงที่)
-  // ถ้าเอาไปใส่ deps ของ effect ตรงๆ effect "ตอนปิด" จะวิ่งทุกเรนเดอร์ แล้วสั่ง stopSpeaking()
-  // ตัดเสียงอ่านคำตอบ AI ทั้งแอปทุกครั้งที่พิมพ์/สตรีมข้อความ (บั๊กเดิม)
   const resumeListeningRef = useRef(resumeListening);
   resumeListeningRef.current = resumeListening;
 
   // Toggle listening button
   const toggleListening = () => {
+    speechService.primeSpeech();
     if (isListening) {
       listeningActiveRef.current = false;
       speechService.stopListening();
@@ -220,32 +234,33 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     } else {
       listeningActiveRef.current = true;
       setMicError(null);
-      resumeListening();
       const promptText = dialect === 'isan'
         ? 'โหมดช่างมือเลอะเปิดแล้วเด้อ สั่งงานด้วยเสียงได้เลยครับ'
         : 'โหมดมือเลอะเปิดแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
-      speechService.speak(promptText);
+      speechService.speak(promptText, `hf-mic-${Date.now()}`);
     }
   };
 
   // Dialect toggle
   const handleToggleDialect = () => {
+    speechService.primeSpeech();
     const nextDialect: DialectMode = dialect === 'isan' ? 'central' : 'isan';
     speechService.setDialect(nextDialect);
     setDialect(nextDialect);
     const msg = nextDialect === 'isan'
       ? 'เปลี่ยนเป็นภาษาอีสานแล้วเด้อครับ'
       : 'เปลี่ยนเป็นภาษาไทยกลางแล้วจ้า';
-    speechService.speak(msg);
+    speechService.speak(msg, `hf-dialect-${Date.now()}`);
   };
 
   // Subscribe to speech service events
   useEffect(() => {
+    if (!isOpen) return;
     const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
     const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
       setIsAiSpeaking(speaking);
       // Automatically resume continuous listening when AI finishes speaking
-      if (!speaking && listeningActiveRef.current && isOpen) {
+      if (!speaking && listeningActiveRef.current && isOpen && !processingLockRef.current) {
         resumeListeningRef.current();
       }
     });
@@ -256,33 +271,34 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     };
   }, [isOpen]);
 
-  // Setup on modal open
+  // Setup on modal open (do not re-run/wipe state when dialect toggles mid-session)
   const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       wasOpenRef.current = true;
       listeningActiveRef.current = true;
-      resumeListeningRef.current();
-      const initialGreeting = dialect === 'isan'
+      setMicError(null);
+      setAiAnswer('');
+      setPendingAction(null);
+      speechService.primeSpeech();
+      const initialGreeting = dialectRef.current === 'isan'
         ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ เว้าสั่งงานได้เลยครับ'
         : 'โหมดช่างมือเลอะพร้อมแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
-      speechService.speak(initialGreeting);
-    } else if (wasOpenRef.current) {
+      speechService.speak(initialGreeting, `hf-init-${Date.now()}`);
+    } else if (!isOpen && wasOpenRef.current) {
       // เพิ่งปิดหน้าต่างนี้เท่านั้นถึงหยุดไมค์/เสียง — ไม่ไปยุ่งกับเสียงของหน้าอื่นตอนที่ไม่เคยเปิด
       wasOpenRef.current = false;
       listeningActiveRef.current = false;
       speechService.stopListening();
       speechService.stopSpeaking();
       setIsListening(false);
-      setTranscript('');
       setAiAnswer('');
-      setLastSpokenCommand('');
       setPendingAction(null);
     }
     return () => {
       if (wasOpenRef.current) speechService.stopListening();
     };
-  }, [isOpen, dialect]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -404,49 +420,47 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
             ))}
           </div>
 
-          {/* Real-time utterance / Transcript (Huge 22px Text Readable from 2 Meters) */}
-          <div className="w-full">
-            {transcript ? (
-              <div className="p-4 rounded-2xl bg-amber-950/60 border-2 border-amber-500/50 shadow-inner">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 block mb-1">
-                  กำลังรับเสียงพูด...
-                </span>
-                <p className="text-xl sm:text-2xl font-black text-amber-200 tracking-wide">
-                  "{transcript}"
-                </p>
-              </div>
-            ) : lastSpokenCommand ? (
-              <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800">
-                <span className="text-[10px] text-slate-400 block mb-0.5">คำสั่งเสียงล่าสุด:</span>
-                <p className="text-base font-bold text-slate-200">"{lastSpokenCommand}"</p>
-              </div>
-            ) : (
-              <div className="p-3 text-slate-400 text-sm">
-                💡 <span className="text-slate-300 font-bold">พูดสั่งหรือถามได้อย่างอิสระ:</span> เช่น "เปิดผังให้หน่อย", "ขอสเปกวาล์ว Wave 110i", "เปิดสมุดจดงานให้ที" AI จะวิเคราะห์และสั่งเปิดให้อัตโนมัติ
-              </div>
-            )}
+          {/* Status & Error Only (Do not show background voice translation/transcript in UI; show final result below) */}
+          {!aiAnswer && !micError && (
+            <div className="w-full p-3 text-slate-400 text-sm">
+              💡 <span className="text-slate-300 font-bold">พูดสั่งหรือถามได้เลย:</span> เช่น "เปิดผังให้หน่อย", "ขอสเปกวาล์ว Wave 110i", "เปิดสมุดจดงานให้ที" ระบบจะถอดเสียงเบื้องหลังและแสดงผลลัพธ์ทันที
+            </div>
+          )}
 
-            {micError && (
-              <div className="mt-2 p-3 rounded-2xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-300">
-                ⚠️ {micError} (หากไมค์ไม่ติด ให้แตะปุ่มด้านล่างด้วยข้อนิ้วได้เลยครับ)
-              </div>
-            )}
-          </div>
+          {micError && (
+            <div className="w-full mt-2 p-3 rounded-2xl bg-rose-950/40 border border-rose-500/40 text-xs text-rose-300">
+              ⚠️ {micError} (หากไมค์ไม่ติด ให้แตะปุ่มด้านล่างด้วยข้อนิ้วได้เลยครับ)
+            </div>
+          )}
 
-          {/* AI Response Box (Large, High Contrast Display) */}
+          {/* AI Result Box (Large, High Contrast Display) */}
           {aiAnswer && (
             <div className="w-full p-5 rounded-2xl bg-slate-950 border-2 border-slate-800 text-left space-y-3 shadow-xl">
               <div className="flex items-center justify-between text-xs font-bold text-amber-400">
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-amber-400" />
-                  <span>คำตอบจาก Racing MotorBoy (RCMB):</span>
+                  <span>ผลลัพธ์จาก Racing MotorBoy (RCMB):</span>
                 </div>
-                {isAiSpeaking && (
-                  <span className="flex items-center gap-1.5 text-emerald-400 animate-pulse text-[11px]">
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>กำลังอ่านออกเสียง</span>
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {isAiSpeaking ? (
+                    <span className="flex items-center gap-1.5 text-emerald-400 animate-pulse text-[11px]">
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>กำลังอ่านออกเสียง</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        speechService.primeSpeech();
+                        speechService.speak(aiAnswer, `hf-replay-${Date.now()}`);
+                      }}
+                      className="flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 cursor-pointer transition"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>ฟังซ้ำ</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="text-base sm:text-lg font-medium text-slate-100 whitespace-pre-wrap leading-relaxed">
                 {aiAnswer}

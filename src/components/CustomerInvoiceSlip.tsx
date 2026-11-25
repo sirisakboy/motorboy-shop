@@ -9,6 +9,9 @@ import {
   ShieldCheck
 } from 'lucide-react';
 
+import { PAYMENT_METHOD_LABELS } from '../services/invoiceMath';
+import type { PaymentMethod, PaymentStatus } from '../types/job';
+
 export interface CustomerInvoiceSlipProps {
   customerName: string;
   phone?: string;
@@ -22,12 +25,18 @@ export interface CustomerInvoiceSlipProps {
     type: 'part' | 'labor';
   }[];
   totalPrice: number;
+  subtotal?: number;
+  discount?: number;
+  deposit?: number;
+  balanceDue?: number;
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentStatus;
   symptoms?: string;
   diagnosis?: string;
   workDone?: string[];
-    packageName?: string;
-    warranty?: string;
-    toolsToPrepare?: string[];
+  packageName?: string;
+  warranty?: string;
+  toolsToPrepare?: string[];
   invoiceNo?: string;
   dateStr?: string;
   theme?: 'clean_white' | 'warm_garage' | 'cute_pastel';
@@ -44,6 +53,12 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
       bikeModel,
       items,
       totalPrice,
+      subtotal,
+      discount = 0,
+      deposit = 0,
+      balanceDue,
+      paymentMethod = 'cash',
+      paymentStatus = 'paid',
       symptoms,
       diagnosis,
       workDone,
@@ -63,6 +78,12 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
     const laborItems = items.filter((i) => i.type === 'labor');
     const partsSubtotal = items.filter((i) => i.type === 'part').reduce((s, i) => s + i.price * i.quantity, 0);
     const laborSubtotal = laborItems.reduce((s, i) => s + i.price * i.quantity, 0);
+    const computedSubtotal = subtotal ?? partsSubtotal + laborSubtotal;
+    const safeDiscount = Math.max(0, Math.min(computedSubtotal, discount || 0));
+    const safeDeposit = Math.max(0, deposit || 0);
+    const remaining = balanceDue !== undefined ? Math.max(0, balanceDue) : paymentMethod === 'credit' ? Math.max(0, totalPrice - safeDeposit) : safeDeposit > 0 && safeDeposit < totalPrice ? Math.max(0, totalPrice - safeDeposit) : 0;
+    const paidDisplay = Math.max(0, totalPrice - remaining);
+    const paymentLabel = PAYMENT_METHOD_LABELS[paymentMethod] || 'เงินสด';
 
     return (
       <div
@@ -127,6 +148,11 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
           {billMode === 'own-parts' && (
             <div className="mt-2 px-2.5 py-1 rounded-lg bg-white/15 border border-white/30 text-[11px] font-bold text-center">
               🛍️ ลูกค้านำอะไหล่มาเอง • รับประกันเฉพาะงานติดตั้ง
+            </div>
+          )}
+          {paymentStatus === 'cancelled' && (
+            <div className="mt-2 px-2.5 py-1 rounded-lg bg-rose-600/80 border border-rose-200/50 text-[11px] font-extrabold text-center text-white">
+              บิลนี้ถูกยกเลิกแล้ว (คืนสต็อกเรียบร้อย)
             </div>
           )}
         </div>
@@ -237,30 +263,53 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
         <div className="mx-4 mb-4 p-3.5 rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 text-white shadow-md">
           <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
             <span>จำนวนรายการทั้งหมด</span>
-            <span>{items.length} รายการ ({partsCount} ชิ้น)</span>
+            <span className="tabular-nums">{items.length} รายการ ({partsCount} ชิ้น)</span>
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-300">
             <span>🔧 ค่าอะไหล่ ({items.filter((i) => i.type === 'part').length} รายการ)</span>
-            <span className="font-mono font-bold text-sky-300">฿{partsSubtotal.toLocaleString()}</span>
+            <span className="font-mono font-bold text-sky-300 tabular-nums">฿{partsSubtotal.toLocaleString()}</span>
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-300">
             <span>🛠️ ค่าแรง ({laborItems.length} รายการ)</span>
-            <span className="font-mono font-bold text-amber-300">฿{laborSubtotal.toLocaleString()}</span>
+            <span className="font-mono font-bold text-amber-300 tabular-nums">฿{laborSubtotal.toLocaleString()}</span>
+          </div>
+          {safeDiscount > 0 && (
+            <div className="flex items-center justify-between text-[11px] text-rose-300 mt-0.5">
+              <span>🎁 ส่วนลดพิเศษ</span>
+              <span className="font-mono font-bold tabular-nums">-฿{safeDiscount.toLocaleString()}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between text-[11px] text-slate-300 mt-1 mb-1.5">
+            <span>💳 ช่องทางชำระเงิน</span>
+            <span className="font-bold text-emerald-300">{paymentLabel}</span>
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-700/80">
             <div>
               <span className="text-[11px] text-amber-300 font-bold block uppercase tracking-wider">
-                ยอดรวมที่ต้องชำระ
+                {safeDiscount > 0 ? 'ยอดสุทธิหลังหักส่วนลด' : 'ยอดรวมที่ต้องชำระ'}
               </span>
-              <span className="text-[10px] text-slate-400">Total Amount</span>
+              <span className="text-[10px] text-slate-400">Net Total</span>
             </div>
             <div className="text-right">
-              <span className="text-2xl font-black text-amber-400 tracking-tight">
+              <span className="text-2xl font-black text-amber-400 tracking-tight tabular-nums">
                 ฿{totalPrice.toLocaleString()}
               </span>
             </div>
           </div>
+
+          {(safeDeposit > 0 || remaining > 0) && (
+            <div className="mt-2 pt-2 border-t border-slate-700/60 space-y-1 text-[11px]">
+              <div className="flex items-center justify-between text-emerald-300">
+                <span>รับชำระ/มัดจำแล้ว</span>
+                <span className="font-mono font-bold tabular-nums">฿{paidDisplay.toLocaleString()}</span>
+              </div>
+              <div className="flex items-center justify-between text-amber-300 font-bold">
+                <span>ยอดค้างชำระคงเหลือ</span>
+                <span className="font-mono font-extrabold tabular-nums">฿{remaining.toLocaleString()}</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Cute & Friendly Garage Footer */}

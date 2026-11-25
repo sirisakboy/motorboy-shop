@@ -337,6 +337,18 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
 
           {/* Right Header Actions */}
           <div className="flex items-center gap-2.5 shrink-0">
+            {/* Quick Part Scan */}
+            <button
+              type="button"
+              onClick={() => onOpenPartInspector?.()}
+              title="สแกนสภาพอะไหล่ด่วน"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition"
+            >
+              <Camera className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">สแกนอะไหล่ด่วน</span>
+              <span className="sm:hidden">สแกน</span>
+            </button>
+
             {/* Quick Voice Call */}
             <button
               onClick={onOpenVoiceCall}

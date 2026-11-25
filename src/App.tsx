@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { ChatMessage, PendingSyncItem, InventoryItem, AIConfig, BigGoPart, ActiveJob, Customer, GarageAction } from './types';
+import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResult } from './services/invoiceMath';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useInventory } from './hooks/useInventory';
 import { useCustomers } from './hooks/useCustomers';
@@ -11,6 +12,7 @@ import { parseActionFromText } from './services/garageActionEngine';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { syncManager } from './lib/syncManager';
+import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
@@ -47,30 +49,6 @@ const EngineSoundAnalyzerModal = lazy(() => import('./components/EngineSoundAnal
 const PartsVisualLibrary = lazy(() => import('./components/PartsVisualLibrary').then((m) => ({ default: m.PartsVisualLibrary })));
 const VoiceCallModal = lazy(() => import('./components/VoiceCallModal').then((m) => ({ default: m.VoiceCallModal })));
 const HandsFreeDashboardModal = lazy(() => import('./components/HandsFreeDashboardModal').then((m) => ({ default: m.HandsFreeDashboardModal })));
-
-// ชื่อหน้าจอภาษาไทยสำหรับป้อน AI ฝั่งเสียง (โหมดโทรคุย/โหมดมือเลอะ)
-// เดิมสองโหมดนี้ไม่รู้ว่าช่างกำลังดูหน้าไหนอยู่ คำตอบเลยไม่เกาะบริบทจอ
-const SCREEN_TITLES_TH: Record<string, string> = {
-  invoice: 'ออกบิลด่วน',
-  new_case: 'เปิดเคสซ่อมใหม่',
-  parts_library: 'ผังอะไหล่แท้',
-  valve: 'สเปคการตั้งวาล์ว',
-  wiring: 'ไดอะแกรมสายไฟ',
-  sound: 'วิเคราะห์เสียงเครื่องยนต์',
-  contacts: 'รายชื่อผู้ติดต่อ',
-  customers: 'ฐานข้อมูลลูกค้า',
-  inventory: 'คลังอะไหล่',
-  maintenance: 'งานบำรุงรักษารถ',
-  tool_maintenance: 'ดูแลเครื่องมือช่าง',
-  notebook: 'สมุดจดงานช่าง',
-  calendar: 'ปฏิทินงานร้าน',
-  sync: 'ซิงค์ข้อมูลร้าน',
-  drive: 'ไฟล์ใน Google Drive',
-  memory: 'ความจำ AI ของร้าน',
-  auth: 'เข้าสู่ระบบ/สิทธิ์ใช้งาน',
-  settings: 'ตั้งค่าระบบร้าน',
-  dashboard: 'หน้าร้าน/แดชบอร์ดหลัก',
-};
 const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) => ({ default: m.NotebookModal })));
 const CalendarModal = lazy(() => import('./components/CalendarModal').then((m) => ({ default: m.CalendarModal })));
 const ToolMaintenanceModal = lazy(() => import('./components/ToolMaintenanceModal').then((m) => ({ default: m.ToolMaintenanceModal })));
@@ -103,6 +81,14 @@ export default function App() {
   }, [input]);
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedAudio, setSelectedAudio] = useState<{ dataUrl: string; fileName: string; sizeMb: number } | null>(null);
+  const [selectedVideo, setSelectedVideo] = useState<ExtractedVideoResult | null>(null);
+  const [preliminaryEstimate, setPreliminaryEstimate] = useState<boolean>(false);
+  const [lastActionUndo, setLastActionUndo] = useState<{
+    actionId: string;
+    label: string;
+    restore: () => void;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeCase, setActiveCase] = useState<string>('');
   const [ttsEnabled, setTtsEnabled] = useLocalStorage<boolean>('motorboy:tts', true);
@@ -170,8 +156,12 @@ export default function App() {
   // Customers & Repair Workflow Integration
   const {
     customers,
+    setCustomers,
     addCustomer,
+    updateCustomer,
+    deleteCustomer,
     recordCustomerTransaction,
+    revertCustomerTransaction,
   } = useCustomers();
 
   // Active Job state (The currently active vehicle and customer being diagnosed)
@@ -206,6 +196,7 @@ export default function App() {
     billMode?: 'shop' | 'own-parts';
   } | null>(null);
   const [repairSummaryForInvoice, setRepairSummaryForInvoice] = useState<RepairSummary | null>(null);
+  const [editingInvoice, setEditingInvoice] = useState<PendingSyncItem | null>(null);
   const [historyFilterCustomer, setHistoryFilterCustomer] = useState<string | null>(null);
 
   // Connection status
@@ -251,9 +242,12 @@ export default function App() {
   // Inventory Hook
   const {
     items: inventoryItems,
+    setItems: setInventoryItems,
     updateStock: handleUpdateStock,
     updateItem,
     addItem: handleAddInventoryItem,
+    deleteItem: handleDeleteInventoryItem,
+    adjustStockBatch,
   } = useInventory();
 
   const lowStockCount = useMemo(() => {
@@ -262,7 +256,7 @@ export default function App() {
 
   const { showToast } = useToast();
 
-  const handleSyncAll = async (customAccount?: { email: string; name: string; role: string }) => {
+  const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
     const ownerAccount = customAccount || {
       email: 'sirisakkhacha@gmail.com',
       name: 'ช่างบอย (บอย อะไหล่ยนต์)',
@@ -270,26 +264,37 @@ export default function App() {
     };
     syncManager.setSyncedByAccount(ownerAccount);
 
-    const pendingCount = pendingItems.filter(i => i.status === 'sync_pending').length;
+    const result = await syncManager.syncAllWithCloud({
+      customers,
+      inventoryItems,
+      pendingItems,
+      isOnline,
+    });
 
-    if (pendingCount > 0) {
-      await syncManager.processSyncQueue(pendingItems);
-      setPendingItems(prev => prev.map(i => i.status === 'sync_pending' ? { ...i, status: 'synced', syncedAt: new Date().toISOString() } : i));
+    setCustomers(result.mergedCustomers);
+    setInventoryItems(result.mergedInventory);
+    setPendingItems(result.mergedPendingItems);
+
+    if (result.cloudConnected) {
+      aiMemoryService.syncWithAdapters().catch(() => {});
     }
 
-    // Persist collections into Dexie IndexedDB
-    await syncManager.syncCollectionsToDexie(customers, inventoryItems);
-    syncManager.setLastSyncedAt(new Date().toISOString());
-    
     showToast(
-      <SyncNotification 
-        count={pendingCount > 0 ? pendingCount : 1}
+      <SyncNotification
+        count={result.syncedCount}
         syncedBy={ownerAccount.email}
         isOwner={ownerAccount.role === 'owner'}
+        cloudConnected={result.cloudConnected}
+        conflictsResolved={result.conflictsResolved}
+        strategyUsed={result.strategyUsed}
+        weeklyHygieneRan={result.weeklyHygieneRan}
+        centralKnowledgeCount={result.centralKnowledgeCount}
+        archivedCount={result.weeklyAnalysis?.staleArchivedCount || 0}
+        revision={result.pushedRevision}
       />,
       'success'
     );
-  };
+  }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, showToast]);
 
   const handleClearPendingItem = async (id: string) => {
     await syncManager.removeOfflineItem(id);
@@ -301,10 +306,240 @@ export default function App() {
     setPendingItems(prev => prev.map(i => i.id === id ? { ...i, ...updates } : i));
   };
 
+  const getInvoiceRestoreRequests = (invoice: PendingSyncItem): StockDeltaRequest[] => {
+    if (Array.isArray(invoice.deductedParts) && invoice.deductedParts.length > 0) {
+      return invoice.deductedParts
+        .filter((p) => p.quantity > 0)
+        .map((p) => ({ id: p.id, partNo: p.partNo, name: p.name, delta: p.quantity }));
+    }
+    if (invoice.billMode !== 'own-parts' && Array.isArray(invoice.items)) {
+      return invoice.items
+        .filter((i) => i.type !== 'labor' && (i.quantity || 1) > 0)
+        .map((i) => ({ id: i.partId, partNo: i.partNo, name: i.name, delta: i.quantity || 1 }));
+    }
+    return [];
+  };
+
+  const handleDeductInventoryStock = (
+    deductions: { id?: string; partNo?: string; name: string; quantity: number }[],
+  ): StockAdjustmentResult => {
+    const requests: StockDeltaRequest[] = deductions
+      .map((d) => ({
+        id: d.id,
+        partNo: d.partNo,
+        name: d.name,
+        delta: -Math.max(0, Math.floor(Number(d.quantity) || 0)),
+      }))
+      .filter((r) => r.delta < 0);
+    return adjustStockBatch(requests);
+  };
+
+  const handleVoidInvoice = async (invoice: PendingSyncItem) => {
+    if (invoice.type !== 'invoice' || invoice.paymentStatus === 'cancelled') return;
+
+    const restoreRequests = getInvoiceRestoreRequests(invoice);
+    let restoredQty = 0;
+    if (restoreRequests.length > 0) {
+      const res = adjustStockBatch(restoreRequests);
+      restoredQty = res.restored.reduce((sum, r) => sum + r.quantity, 0);
+    }
+
+    if (invoice.customerName && invoice.customerName !== 'ลูกค้าทั่วไป' && invoice.customerName !== 'ลูกค้าหน้าร้าน') {
+      revertCustomerTransaction({
+        customerId: invoice.customerId,
+        customerName: invoice.customerName,
+        licensePlate: invoice.licensePlate,
+        amount: invoice.amount || 0,
+        decrementCount: true,
+        note: `ยกเลิกบิล #${invoice.billNo || invoice.id}`,
+      });
+    }
+
+    await handleUpdatePendingItem(invoice.id, {
+      paymentStatus: 'cancelled',
+      cancelledAt: new Date().toISOString(),
+      status: 'sync_pending',
+      updatedAt: new Date().toISOString(),
+    });
+
+    showToast(
+      restoredQty > 0
+        ? `ยกเลิกบิล #${invoice.billNo || ''} และคืนอะไหล่เข้าคลัง ${restoredQty} ชิ้นเรียบร้อยแล้ว`
+        : `ยกเลิกบิล #${invoice.billNo || ''} และปรับยอดลูกค้าเรียบร้อยแล้ว`,
+      'info'
+    );
+  };
+
+  const handleDeleteHistoryItem = async (id: string) => {
+    const target = pendingItems.find((i) => i.id === id);
+    if (target && target.type === 'invoice' && target.paymentStatus !== 'cancelled') {
+      const restoreRequests = getInvoiceRestoreRequests(target);
+      if (restoreRequests.length > 0) {
+        adjustStockBatch(restoreRequests);
+      }
+      if (target.customerName && target.customerName !== 'ลูกค้าทั่วไป' && target.customerName !== 'ลูกค้าหน้าร้าน') {
+        revertCustomerTransaction({
+          customerId: target.customerId,
+          customerName: target.customerName,
+          licensePlate: target.licensePlate,
+          amount: target.amount || 0,
+          decrementCount: true,
+          note: `ลบบิล #${target.billNo || target.id}`,
+        });
+      }
+    }
+    await handleClearPendingItem(id);
+    showToast(
+      target?.type === 'invoice' && target.paymentStatus !== 'cancelled'
+        ? 'ลบบิลและคืนสต็อก/ยอดลูกค้าเรียบร้อยแล้ว'
+        : 'ลบรายการออกจากประวัติแล้ว',
+      'info'
+    );
+  };
+
+  const handleUpdateInvoice = (
+    invoiceId: string,
+    updates: Partial<PendingSyncItem>,
+    meta: {
+      previousInvoice: PendingSyncItem;
+      newDeductions: Array<{ id?: string; partNo?: string; name: string; quantity: number }>;
+      nextBillMode: 'shop' | 'own-parts';
+    },
+  ): StockAdjustmentResult => {
+    const prevInv = meta.previousInvoice;
+    const restoreRequests = getInvoiceRestoreRequests(prevInv);
+    const deductRequests: StockDeltaRequest[] =
+      meta.nextBillMode === 'shop'
+        ? meta.newDeductions
+            .map((d) => ({
+              id: d.id,
+              partNo: d.partNo,
+              name: d.name,
+              delta: -Math.max(0, Math.floor(Number(d.quantity) || 0)),
+            }))
+            .filter((r) => r.delta < 0)
+        : [];
+
+    // คืนสต็อกบิลเดิมก่อน แล้วตัดตามรายการใหม่ เพื่อให้ deductedParts เก็บจำนวนจริงของบิลฉบับล่าสุด
+    const afterRestore = applyStockAdjustments(inventoryItems, restoreRequests).nextItems;
+    const deductResult = applyStockAdjustments(afterRestore, deductRequests);
+    setInventoryItems(deductResult.nextItems);
+
+    const prevName = (prevInv.customerName || '').trim();
+    const nextName = (updates.customerName || '').trim();
+    const prevAmount = Number(prevInv.amount) || 0;
+    const nextAmount = Number(updates.amount ?? prevAmount) || 0;
+    const isRealCustomer = (n: string) => Boolean(n && n !== 'ลูกค้าทั่วไป' && n !== 'ลูกค้าหน้าร้าน');
+
+    if (isRealCustomer(prevName) && prevName.toLowerCase() === nextName.toLowerCase()) {
+      const amountDelta = nextAmount - prevAmount;
+      if (amountDelta !== 0 || updates.phone || updates.licensePlate || updates.bikeModel) {
+        recordCustomerTransaction(
+          nextName,
+          amountDelta,
+          updates.licensePlate,
+          updates.bikeModel,
+          updates.phone,
+          `แก้ไขบิล #${prevInv.billNo || ''} (ยอด ฿${nextAmount.toLocaleString()})`,
+          { incrementCount: false, customerId: prevInv.customerId },
+        );
+      }
+    } else {
+      if (isRealCustomer(prevName)) {
+        revertCustomerTransaction({
+          customerId: prevInv.customerId,
+          customerName: prevName,
+          licensePlate: prevInv.licensePlate,
+          amount: prevAmount,
+          decrementCount: true,
+        });
+      }
+      if (isRealCustomer(nextName)) {
+        recordCustomerTransaction(
+          nextName,
+          nextAmount,
+          updates.licensePlate,
+          updates.bikeModel,
+          updates.phone,
+          `ออกบิลยอด ฿${nextAmount.toLocaleString()}`,
+          { incrementCount: true },
+        );
+      }
+    }
+
+    void handleUpdatePendingItem(invoiceId, {
+      ...updates,
+      deductedParts: deductResult.deducted,
+      status: 'sync_pending',
+    });
+
+    return deductResult;
+  };
+
   const handleClearSynced = async () => {
     await syncManager.clearSyncedItems();
     setPendingItems(prev => prev.filter(i => i.status !== 'synced'));
   };
+
+  const handleRunWeeklyHygiene = useCallback(async () => {
+    const result = await syncManager.runWeeklyHygiene(pendingItems);
+    if (result.archivedCount > 0) {
+      setPendingItems(result.keptPendingItems);
+    }
+    if (isOnline) {
+      await syncManager.pushToCloud({
+        centralKnowledge: result.centralEntries,
+        force: true,
+      }).catch(() => {});
+    }
+    showToast(
+      `จัดระเบียบข้อมูลรายสัปดาห์: วิเคราะห์ ${result.analysis.totalAnalyzed} เคส · เก็บเก่า ${result.archivedCount} รายการ · อัปเดตความรู้กลาง ${result.centralKnowledgeCount} รูปแบบ`,
+      'success'
+    );
+  }, [pendingItems, setPendingItems, isOnline, showToast]);
+
+  // จัดระเบียบข้อมูลเก่า & สกัดความรู้กลางอัตโนมัติสัปดาห์ละครั้ง (ตรวจตอนเปิดแอป + ทุก 6 ชม. กรณีเปิดค้างไว้)
+  useEffect(() => {
+    const executeAutoWeeklyHygiene = () => {
+      if (!syncManager.shouldRunWeeklyHygiene()) return;
+      syncManager.runWeeklyHygiene(pendingItems).then((result) => {
+        if (result.archivedCount > 0) {
+          setPendingItems(result.keptPendingItems);
+        }
+        if (isOnline) {
+          syncManager.pushToCloud({
+            centralKnowledge: result.centralEntries,
+            force: true,
+          }).catch(() => {});
+        }
+        showToast(
+          `🧹 วิเคราะห์ข้อมูลเก่าและจัดระเบียบความรู้กลางรายสัปดาห์อัตโนมัติแล้ว (${result.centralKnowledgeCount} รูปแบบ)`,
+          'info'
+        );
+      }).catch(() => {});
+    };
+
+    const timer = setTimeout(executeAutoWeeklyHygiene, 2500);
+    const interval = setInterval(executeAutoWeeklyHygiene, 6 * 60 * 60 * 1000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ซิงค์อัตโนมัติพร้อมแจ้งเตือนทันทีเมื่อกลับมาเชื่อมต่ออินเทอร์เน็ตและมีคิวรอซิงค์
+  const prevOnlineRef = useRef<boolean>(isOnline);
+  useEffect(() => {
+    const wasOffline = !prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+    if (wasOffline && isOnline) {
+      const hasPending = pendingItems.some((i) => i.status === 'sync_pending');
+      if (hasPending || syncManager.shouldRunWeeklyHygiene()) {
+        handleSyncAll().catch(() => {});
+      }
+    }
+  }, [isOnline, pendingItems, handleSyncAll]);
 
   const speakText = useCallback((text: string, messageId?: string) => {
     speechService.speak(text, messageId);
@@ -457,6 +692,7 @@ export default function App() {
   const openInvoiceFromActiveJob = useCallback((
     aiLineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string }>,
   ) => {
+    setEditingInvoice(null);
     const { notifyText } = generateRepairSummaryForInvoice(aiLineItems);
     setIsQuickInvoiceOpen(true);
     showToast(notifyText, 'success');
@@ -512,6 +748,7 @@ export default function App() {
           : msg
       )
     );
+    setEditingInvoice(null);
     setIsQuickInvoiceOpen(true);
     showToast(`✅ ยืนยันรายการแล้ว! ${result.notifyText}`, 'success');
   }, [generateRepairSummaryForInvoice, showToast, activeJob]);
@@ -525,6 +762,8 @@ export default function App() {
   const executeGarageAction = useCallback(async (action: GarageAction) => {
     switch (action.type) {
       case 'create_job': {
+        const prevJob = activeJob;
+        const prevCase = activeCase;
         const { bikeModel = 'รถจักรยานยนต์', customerName, licensePlate, symptoms, status = 'repairing' } = action.data;
         const job: ActiveJob = {
           id: `job-${Date.now()}`,
@@ -542,6 +781,14 @@ export default function App() {
         };
         setActiveJob(job);
         setActiveCase(bikeModel);
+        setLastActionUndo({
+          actionId: action.id,
+          label: `ยกเลิกเปิดเคส ${bikeModel}`,
+          restore: () => {
+            setActiveJob(prevJob);
+            setActiveCase(prevCase);
+          },
+        });
         
         // Add pending sync item
         await handleAddPendingItem({
@@ -618,6 +865,7 @@ export default function App() {
             });
             showToast(`🧾 AI ออกบิลและบันทึกลงระบบให้แล้ว ยอด ฿${finalTotal.toLocaleString()}`, 'success');
           } else {
+            setEditingInvoice(null);
             setIsQuickInvoiceOpen(true);
             showToast(`🧾 AI เตรียมบิลแยกค่าแรง-อะไหล่เรียบร้อย ยอด ฿${extra.grandTotal.toLocaleString()} — ตรวจแล้วกดบันทึกได้เลย!`, 'success');
           }
@@ -640,6 +888,7 @@ export default function App() {
           });
           showToast(`🧾 AI ออกบิลและบันทึกลงระบบให้แล้ว ยอด ฿${finalTotal.toLocaleString()}`, 'success');
         } else {
+          setEditingInvoice(null);
           setIsQuickInvoiceOpen(true);
           showToast(`🧾 AI เตรียมบิลแยกค่าแรง-อะไหล่เรียบร้อย ยอด ฿${summary.grandTotal.toLocaleString()} — ตรวจแล้วกดบันทึกได้เลย!`, 'success');
         }
@@ -662,12 +911,20 @@ export default function App() {
           inventoryItems.find(i => (i.name || '').toLowerCase().includes(needle) || (i.partNo || '').toLowerCase().includes(needle));
 
         if (targetItem) {
+          const prevStock = targetItem.stock;
+          const targetId = targetItem.id;
+          const targetName = targetItem.name;
           const newStock = operation === 'deduct' 
             ? Math.max(0, targetItem.stock - quantity) 
             : targetItem.stock + quantity;
           handleUpdateStock(targetItem.id, newStock);
+          setLastActionUndo({
+            actionId: action.id,
+            label: `คืนสต็อก ${targetName} เป็น ${prevStock}`,
+            restore: () => handleUpdateStock(targetId, prevStock),
+          });
           showToast(
-            `📦 AI ${operation === 'deduct' ? 'ตัดสต็อก' : 'เพิ่มสต็อก'} ${targetItem.name}: คงเหลือ ${newStock} ชิ้น`,
+            `📦 ${operation === 'deduct' ? 'ตัดสต็อก' : 'เพิ่มสต็อก'} ${targetItem.name}: คงเหลือ ${newStock} ชิ้น`,
             'success'
           );
         } else {
@@ -716,8 +973,14 @@ export default function App() {
       case 'update_job_status': {
         const { status, statusLabel } = action.data;
         if (status) {
+          const prevStatus = activeJob.status;
           setActiveJob(prev => ({ ...prev, status }));
-          showToast(`🔄 AI อัปเดตสถานะเคสเป็น "${statusLabel || status}" เรียบร้อยแล้ว`, 'success');
+          setLastActionUndo({
+            actionId: action.id,
+            label: `คืนสถานะงานเป็น ${prevStatus}`,
+            restore: () => setActiveJob(prev => ({ ...prev, status: prevStatus })),
+          });
+          showToast(`🔄 อัปเดตสถานะเคสเป็น "${statusLabel || status}" เรียบร้อยแล้ว`, 'success');
 
           // When job is completed, auto-suggest opening invoice with tracked data
           if (status === 'completed') {
@@ -733,6 +996,7 @@ export default function App() {
               setInvoiceCustomer(repairSummaryToInvoiceCustomer(summary));
               // Short delay to let the toast show first
               setTimeout(() => {
+                setEditingInvoice(null);
                 setIsQuickInvoiceOpen(true);
                 showToast(`🧾 สรุปงานเสร็จ แปะบิลให้แล้ว: อะไหล่ ${summary.parts.length} รายการ, ค่าแรง ${summary.labors.length} รายการ ยอด ฿${summary.grandTotal.toLocaleString()}`, 'info');
               }, 800);
@@ -849,6 +1113,21 @@ export default function App() {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     });
   }, [executeGarageAction]);
+
+  const handleUndoAction = useCallback((actionId: string) => {
+    if (!lastActionUndo || lastActionUndo.actionId !== actionId) return;
+    lastActionUndo.restore();
+    const label = lastActionUndo.label;
+    setLastActionUndo(null);
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.action?.id === actionId
+          ? { ...msg, action: { ...msg.action, status: 'cancelled' as const } }
+          : msg
+      )
+    );
+    showToast(`↩️ ${label} เรียบร้อยแล้ว`, 'info');
+  }, [lastActionUndo, showToast]);
 
   const handleLogVoiceExchange = useCallback((userText: string, aiText: string, action?: GarageAction) => {
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -977,14 +1256,19 @@ export default function App() {
     return flat.length > 700 ? `${flat.slice(0, 700)}…` : flat;
   }, [mascotShowsReply, lastAssistantMsg, mascotScreen.hint]);
 
-  // Send Chat Message Handler (Unified with Gemini + BigGo)
-  const handleSendMessage = useCallback(async (content?: string, image?: string | null, audio?: string | null) => {
+  // Send Chat Message Handler (Unified with Gemini + BigGo + Multimodal Audio/Video)
+  const handleSendMessage = useCallback(async (
+    content?: string,
+    image?: string | null,
+    audio?: string | null,
+    videoOverride?: ExtractedVideoResult | null
+  ) => {
     const textToSend = (content !== undefined ? content : input).trim();
     const imageToSend = image !== undefined ? image : selectedImage;
-    if (!textToSend && !imageToSend && !audio) return;
+    const audioToSend = audio !== undefined ? audio : (selectedAudio?.dataUrl || null);
+    const videoToSend = videoOverride !== undefined ? videoOverride : selectedVideo;
+    if (!textToSend && !imageToSend && !audioToSend && !videoToSend) return;
 
-    // ไม่มีคำสั่งตายตัวดักไว้แล้ว (เดิมมี "ทดสอบ" / "ช่วยเหลือ" / "ซิงข้อมูล..." ตอบข้อความสำเร็จรูป)
-    // ทุกข้อความส่งให้ AI ตีความอิสระ — ถ้าต้องลงมือทำ AI จะส่ง garage_action กลับมาเอง
     // ถ้าแชทเต็มปิดอยู่ ให้ตอบในกล่องข้อความของมาสคอต (ไม่เด้งหน้าต่างใหญ่มาบังงาน)
     if (mascotMode === 'closed') openMascotBubble();
     setLastUserText(textToSend);
@@ -994,12 +1278,20 @@ export default function App() {
     const userMsgId = `user-${Date.now()}`;
     const assistantMsgId = `ai-${Date.now()}`;
 
+    const fallbackLabel = videoToSend
+      ? `🎬 [แนบวิดีโอ ${videoToSend.fileName} · ${videoToSend.frames.length} เฟรม]`
+      : audioToSend
+      ? '🎙️ [ส่งไฟล์/เสียงเครื่องยนต์ให้ AI วิเคราะห์]'
+      : '';
+
     const userMsg: ChatMessage = {
       id: userMsgId,
       role: 'user',
-      content: textToSend || (audio ? '🎙️ [ส่งเสียงเครื่องยนต์ให้ AI วิเคราะห์]' : ''),
+      content: textToSend || fallbackLabel,
       image: imageToSend || undefined,
-      audio: audio || undefined,
+      audio: audioToSend || undefined,
+      videoName: videoToSend?.fileName,
+      videoFrames: videoToSend?.frames,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
@@ -1007,6 +1299,8 @@ export default function App() {
     setInput('');
     localStorage.removeItem('motorboy:draft_input');
     setSelectedImage(null);
+    setSelectedAudio(null);
+    setSelectedVideo(null);
     setLoading(true);
 
     const aiMsgPlaceholder: ChatMessage = {
@@ -1020,21 +1314,41 @@ export default function App() {
     setMessages((prev) => [...prev, aiMsgPlaceholder]);
 
     try {
-      const history = messages.map(m => ({
-        role: m.role,
-        content: typeof m.content === 'string' ? m.content : 'สวัสดี Racing MotorBoy'
-      }));
+      const history = messages
+        .filter((m) => typeof m.content === 'string' && m.content.trim().length > 0)
+        .slice(-6)
+        .map(m => ({
+          role: m.role,
+          content: (m.content as string).slice(0, 1500)
+        }));
 
       const askedOnScreen = mascotScreen.id;
+      const centralKb = syncManager.getCentralKnowledge();
+      const syncContext = {
+        isOnline,
+        pendingCount: pendingItems.filter(i => i.status === 'sync_pending').length,
+        syncedCount: pendingItems.filter(i => i.status === 'synced').length,
+        snapshotsCount: syncManager.getSnapshotsSync().length,
+        conflictsCount: syncManager.getConflictsSync().length,
+        centralKnowledgeCount: centralKb.length,
+        lastWeeklyHygieneAt: syncManager.getLastWeeklyHygieneAt(),
+      };
+
       const { fullText, parts, learnedMemory, suggestions: nextSuggestions } = await aiService.sendMessage({
         screenContext: { id: mascotScreen.id, title: mascotScreen.title, focus: mascotScreen.focus, facts: mascotScreen.facts },
-        message: textToSend || 'กรุณาวิเคราะห์เสียงเครื่องยนต์ที่แนบมานี้',
+        message: textToSend || (videoToSend
+          ? 'ช่วยวิเคราะห์อาการเสียจากคลิปวิดีโอนี้ พร้อมประเมินราคาค่าอะไหล่และค่าแรงเบื้องต้นครับ'
+          : 'กรุณาวิเคราะห์เสียงเครื่องยนต์ที่แนบมานี้ พร้อมประเมินราคาค่าซ่อมเบื้องต้นครับ'),
         image: imageToSend,
-        audio: audio,
+        audio: audioToSend,
+        videoFrames: videoToSend?.frames,
+        preliminaryEstimate,
+        conciseVoiceMode: speechService.getConciseVoiceMode(),
         history,
         partsCost,
         laborFee,
         config: aiConfig,
+        syncContext,
         storeContext: {
           activeJob: activeJob ? {
             bikeModel: activeJob.bikeModel,
@@ -1047,25 +1361,23 @@ export default function App() {
             totalPartsCost: activeJob.totalPartsCost,
             totalLaborCost: activeJob.totalLaborCost,
           } : null,
-          customers: customers.slice(0, 25).map(c => ({
+          customers: customers.slice(0, 15).map(c => ({
             name: c.name,
             phone: c.phone,
             licensePlate: c.licensePlate,
             bikeModel: c.bikeModel,
-            notes: c.notes,
           })),
           customersCount: customers.length,
           inventoryStats: {
             totalItems: inventoryItems.length,
-            // จำกัดจำนวน — ร้านเปิดใหม่สต็อก 0 ทั้งคลัง จะยัดทั้ง 78 รายการเข้า prompt ทุกข้อความไม่ได้
-            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 30).map(i => ({
+            lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 20).map(i => ({
               name: i.name,
               partNo: i.partNo,
               stock: i.stock,
               minThreshold: i.minThreshold,
               sellPrice: i.sellPrice,
             })),
-            topItems: inventoryItems.slice(0, 15).map(i => ({
+            topItems: inventoryItems.slice(0, 12).map(i => ({
               name: i.name,
               partNo: i.partNo,
               stock: i.stock,
@@ -1096,10 +1408,7 @@ export default function App() {
       const { cleanText, action: parsedAction } = parseActionFromText(fullText);
       const finalAction = parsedAction;
 
-      // If user asked AI to open a tool ("เปิด...ให้หน่อย") and AI decided to open it, execute immediately
-      if (parsedAction && parsedAction.type === 'open_tool') {
-        executeGarageAction(parsedAction);
-      }
+      // ทุก action (รวมถึง open_tool) ให้รอผู้ใช้กดยืนยันด้วยตนเองบนการ์ดเพื่อความปลอดภัยของข้อมูลร้านและหน้างาน
 
       setMessages((prev) =>
         prev.map((msg) =>
@@ -1114,6 +1423,10 @@ export default function App() {
               content: learnedMemory.content,
               category: learnedMemory.category,
               source: learnedMemory.source,
+              bikeModel: learnedMemory.bikeModel,
+              tags: learnedMemory.tags,
+              styleSignature: learnedMemory.styleSignature,
+              isUpdated: learnedMemory.isUpdated,
             } : undefined,
           } : msg
         )
@@ -1124,7 +1437,10 @@ export default function App() {
       setSuggestionSeed((n) => n + 1);
 
       if (learnedMemory) {
-        showToast(`🧠 บันทึกลงความจำ Google Drive ของร้านแล้ว: "${learnedMemory.title}"`, 'success');
+        showToast(
+          `🧠 ${learnedMemory.isUpdated ? 'อัปเดตฐานความรู้ Local Memory' : 'จัดเก็บลงฐานความรู้ Local Memory'} แล้ว: "${learnedMemory.title}"`,
+          'success'
+        );
       }
 
       if (ttsEnabled) {
@@ -1144,7 +1460,7 @@ export default function App() {
       setChatFailed(true);
       showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, executeGarageAction, openInvoiceFromActiveJob, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -1161,28 +1477,18 @@ export default function App() {
     const custText = job.customerName ? ` ลูกค้า: คุณ ${job.customerName}` : '';
     const plateText = job.licensePlate ? ` (ทะเบียน: ${job.licensePlate})` : '';
 
-    // Auto record in pending offline history
-    handleAddPendingItem({
-      type: 'repair_note',
-      title: `เคสรับรถ ${job.bikeModel} - ${job.customerName || 'ลูกค้าหน้าร้าน'}`,
-      customerName: job.customerName,
-      bikeModel: job.bikeModel,
-      licensePlate: job.licensePlate,
-      phone: job.phone,
-      symptoms: job.symptoms,
-      details: `รับรถตรวจเช็ค:${custText}${plateText}\nอาการที่แจ้ง: ${symptomText}\nระยะทาง: ${job.mileage ? `${job.mileage.toLocaleString()} กม.` : 'ไม่ระบุ'}`,
-    });
-
+    // หมายเหตุ: NewCaseModal.saveJobIntake บันทึก repair_note และข้อมูลลูกค้าลงคิวแล้ว เพื่อกันบันทึกเบิ้ลจึงไม่ต้องซ้ำที่นี่
     handleSendMessage(
       `เปิดเคสรับรถใหม่เข้าสู่ระบบอู่:\n- รุ่นรถ: ${job.bikeModel}${custText}${plateText}\n- อาการที่แจ้ง: ${symptomText}\n- ระยะทาง: ${job.mileage ? `${job.mileage.toLocaleString()} กม.` : 'ไม่ระบุ'}\n\nกรุณาช่วยดำเนินการอย่างเป็นระบบ:\n1) วิเคราะห์สาเหตุหลักที่เป็นไปได้ตามหลักช่าง และรหัสโค้ดไฟเตือน FI ที่อาจเกี่ยวข้อง\n2) ลำดับขั้นตอนการรื้อตรวจเช็ค 1-2-3 และเครื่องมือจำเป็น\n3) รายการอะไหล่ที่คาดว่าจะต้องเปลี่ยน พร้อมสเปกสำคัญ (แรงขันปอนด์ N.m หรือเบอร์อะไหล่)\n4) แนบ action card \`\`\`garage_action สำหรับเครื่องมือที่เกี่ยวข้อง (เช่น open_tool: 'wiring' หรือ 'valve_specs' หรือ 'parts_diagram') หรือเตรียมเปิดบิล create_invoice ได้ทันทีครับ 🛠️`
     );
-  }, [handleSendMessage, handleAddPendingItem]);
+  }, [handleSendMessage, openMascot]);
 
   const handleStartJobWithInvoice = useCallback((job: ActiveJob) => {
     setActiveJob(job);
     setActiveCase(job.bikeModel);
     setIsNewCaseModalOpen(false);
     // ล้างสรุปบิลเก่า — ไม่งั้นโมดัลจะโชว์แพ็คเกจ/ยอดของเคสก่อนหน้าแทนเคสใหม่
+    setEditingInvoice(null);
     setRepairSummaryForInvoice(null);
     setInvoiceCustomer({
       name: job.customerName,
@@ -1204,6 +1510,7 @@ export default function App() {
 
   const handleAddPartToInvoice = (part: BigGoPart) => {
     // ล้างสรุปบิลเก่า — โมดัลจะได้สรุปใหม่จาก activeJob ที่เพิ่ง track อะไหล่นี้เพิ่ม
+    setEditingInvoice(null);
     setRepairSummaryForInvoice(null);
     setSelectedInvoicePart({
       name: part.name,
@@ -1275,7 +1582,10 @@ export default function App() {
       lowStockCount={lowStockCount}
       inventoryItems={inventoryItems}
       pendingItems={pendingItems}
-      onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
+      onOpenVoiceCall={() => {
+        speechService.primeSpeech();
+        setIsVoiceCallOpen(true);
+      }}
       onOpenHandsFree={() => setIsHandsFreeOpen(true)}
       onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
       onOpenValveSpecs={() => setIsValveSpecsOpen(true)}
@@ -1303,7 +1613,10 @@ export default function App() {
             onOpenPartInspector={() => setIsPartInspectorOpen(true)}
             onOpenSoundAnalyzer={() => setIsSoundAnalyzerOpen(true)}
             onOpenPartsLibrary={() => setIsPartsLibraryOpen(true)}
-            onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
+            onOpenVoiceCall={() => {
+              speechService.primeSpeech();
+              setIsVoiceCallOpen(true);
+            }}
             onOpenHandsFree={() => setIsHandsFreeOpen(true)}
             onOpenCalendar={() => setIsCalendarOpen(true)}
             onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
@@ -1336,7 +1649,10 @@ export default function App() {
         }
         onNavigate={handleMobileNavigation}
         lowStockCount={lowStockCount}
-        onOpenVoiceCall={() => setIsVoiceCallOpen(true)}
+        onOpenVoiceCall={() => {
+          speechService.primeSpeech();
+          setIsVoiceCallOpen(true);
+        }}
         onOpenHandsFree={() => setIsHandsFreeOpen(true)}
       />
 
@@ -1370,7 +1686,15 @@ export default function App() {
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         pendingItems={pendingItems}
-        onDeletePendingItem={handleClearPendingItem}
+        onDeletePendingItem={handleDeleteHistoryItem}
+        onEditInvoice={(item) => {
+          setRepairSummaryForInvoice(null);
+          setInvoiceCustomer(null);
+          setSelectedInvoicePart(null);
+          setEditingInvoice(item);
+          setIsQuickInvoiceOpen(true);
+        }}
+        onVoidInvoice={handleVoidInvoice}
         onSendToChat={(prompt) => {
           setIsHistoryOpen(false);
           openMascot();
@@ -1392,14 +1716,27 @@ export default function App() {
           );
         }}
         onSelectCaseToInvoice={(item) => {
-          // ล้างสรุปบิลเก่า + เก็บยอดเดิมของเคสไว้เป็นค่าตั้งต้น (กันเปิดบิลว่าง)
+          // ล้างสรุปบิลเก่า + เก็บรายการ/ยอดเดิมของเคสไว้เป็นค่าตั้งต้น (กันเปิดบิลว่าง)
+          setEditingInvoice(null);
           setRepairSummaryForInvoice(null);
           setInvoiceCustomer({
             name: item.customerName,
             phone: item.phone,
             licensePlate: item.licensePlate,
             bikeModel: item.bikeModel || activeCase,
-            partsTotal: typeof item.amount === 'number' && item.amount > 0 ? item.amount : undefined,
+            billMode: item.billMode,
+            lineItems: Array.isArray(item.items) && item.items.length > 0
+              ? item.items.map((it) => ({
+                  name: it.name,
+                  price: it.price,
+                  quantity: it.quantity,
+                  cost: it.cost,
+                  type: it.type === 'labor' ? 'labor' : 'part',
+                  partNo: it.partNo,
+                  note: it.note,
+                }))
+              : undefined,
+            partsTotal: (!item.items || item.items.length === 0) && typeof item.amount === 'number' && item.amount > 0 ? item.amount : undefined,
           });
           setIsQuickInvoiceOpen(true);
         }}
@@ -1411,6 +1748,8 @@ export default function App() {
         onClose={() => setIsCustomerDatabaseOpen(false)}
         customers={customers}
         onAddCustomer={addCustomer}
+        onUpdateCustomer={updateCustomer}
+        onDeleteCustomer={deleteCustomer}
         onSelectCustomerForNewCase={(c) => {
           setPrefillCustomerForNewCase(c);
           handleSetActiveCase(c.bikeModel || activeCase);
@@ -1425,6 +1764,8 @@ export default function App() {
           setIsNewCaseModalOpen(true);
         }}
         onSelectCustomerForInvoice={(c) => {
+          setEditingInvoice(null);
+          setRepairSummaryForInvoice(null);
           setInvoiceCustomer({
             name: c.name,
             phone: c.phone,
@@ -1464,6 +1805,7 @@ export default function App() {
         }}
         onSelectCustomerForInvoice={(c) => {
           // ล้างสรุปบิลเก่า — เปิดบิลให้ลูกค้าคนละเคสต้องคำนวณใหม่จาก activeJob
+          setEditingInvoice(null);
           setRepairSummaryForInvoice(null);
           setInvoiceCustomer({
             name: c.name,
@@ -1481,13 +1823,17 @@ export default function App() {
         onClose={() => {
           setIsQuickInvoiceOpen(false);
           setSelectedInvoicePart(null);
+          setEditingInvoice(null);
         }}
         onSendToChat={(prompt) => {
           setIsQuickInvoiceOpen(false);
+          setEditingInvoice(null);
           openMascot();
           handleSendMessage(prompt);
         }}
         onSaveOffline={handleAddPendingItem}
+        editingInvoice={editingInvoice}
+        onUpdateInvoice={handleUpdateInvoice}
         initialItem={selectedInvoicePart}
         initialCustomer={invoiceCustomer || (activeJob ? {
           name: activeJob.customerName,
@@ -1498,8 +1844,6 @@ export default function App() {
         initialJob={activeJob}
         repairSummary={repairSummaryForInvoice}
         onRefreshSummary={() => {
-          // ส่งรายการปัจจุบันกลับเข้าไปด้วย — ไม่งั้นกดรีเฟรชแล้วแพ็คเกจ/ประกันที่ยืนยันไว้จะหาย
-          // (รายการพวกนี้อยู่ใน summary แต่ไม่ได้ถูก track ลง activeJob)
           const s = repairSummaryForInvoice;
           const lines = s
             ? [
@@ -1516,23 +1860,7 @@ export default function App() {
         customers={customers}
         inventoryItems={inventoryItems}
         onRecordCustomerTransaction={recordCustomerTransaction}
-        onDeductInventoryStock={(deductions) => {
-          // รวมยอดต่อ item ก่อนตัด — เดิมถ้าบิลมีอะไหล่ตัวเดียวกัน 2 บรรทัด จะตัดแค่บรรทัดสุดท้าย
-          // (แต่ละรอบคำนวณจากสต็อกค่าเดิมแล้วเขียนทับกัน)
-          const totals = new Map<string, number>();
-          deductions.forEach((d) => {
-            const qty = Math.max(0, Math.floor(Number(d.quantity) || 0));
-            if (!qty) return;
-            const item = d.id
-              ? inventoryItems.find((i) => i.id === d.id)
-              : inventoryItems.find((i) => i.name.trim().toLowerCase() === (d.name || '').trim().toLowerCase());
-            if (item) totals.set(item.id, (totals.get(item.id) || 0) + qty);
-          });
-          totals.forEach((qty, id) => {
-            const item = inventoryItems.find((i) => i.id === id);
-            if (item) handleUpdateStock(id, Math.max(0, item.stock - qty));
-          });
-        }}
+        onDeductInventoryStock={handleDeductInventoryStock}
         onOpenRepairHistory={(filterText) => {
           setHistoryFilterCustomer(filterText || null);
           setIsHistoryOpen(true);
@@ -1552,7 +1880,13 @@ export default function App() {
         onClearItem={handleClearPendingItem}
         onUpdateItem={handleUpdatePendingItem}
         onClearSynced={handleClearSynced}
-        onRestoreBackup={(items) => setPendingItems(items)}
+        onRestoreBackup={async (items) => {
+          setPendingItems(items);
+          await syncManager.replacePendingItems(items);
+        }}
+        onRestoreCustomers={(restored) => setCustomers(restored)}
+        onRestoreInventory={(restored) => setInventoryItems(restored)}
+        onRunWeeklyHygiene={handleRunWeeklyHygiene}
         onSendToChat={(prompt) => {
           setIsSyncModalOpen(false);
           handleSendMessage(prompt);
@@ -1565,6 +1899,7 @@ export default function App() {
         items={inventoryItems}
         onUpdateStock={handleUpdateStock}
         onUpdateItem={updateItem}
+        onDeleteItem={handleDeleteInventoryItem}
         onAddItem={handleAddInventoryItem}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
@@ -1575,7 +1910,8 @@ export default function App() {
       <GoogleDriveModal
         isOpen={isDriveOpen}
         onClose={() => setIsDriveOpen(false)}
-        garageDataToBackup={{ pendingItems, inventoryItems }}
+        garageDataToBackup={{ pendingItems, inventoryItems, customers }}
+        onSyncWithCloud={() => handleSyncAll()}
       />
 
       <MaintenanceScheduleModal
@@ -1589,6 +1925,10 @@ export default function App() {
         onSendToChat={(prompt, image) => {
           openMascot();
           handleSendMessage(prompt, image);
+        }}
+        onSendVideoToChat={(prompt, video) => {
+          openMascot();
+          handleSendMessage(prompt, null, null, video);
         }}
       />
 
@@ -1605,6 +1945,7 @@ export default function App() {
         isOpen={isPartsLibraryOpen}
         onClose={() => setIsPartsLibraryOpen(false)}
         onSelectPartForInvoice={(partName, price) => {
+          setEditingInvoice(null);
           setSelectedInvoicePart({ name: partName, price, type: 'part' });
           setIsQuickInvoiceOpen(true);
         }}
@@ -1622,13 +1963,15 @@ export default function App() {
         onExecuteAction={executeGarageAction}
         onLogExchange={handleLogVoiceExchange}
         storeContext={voiceStoreContext}
-        screenContext={{ title: SCREEN_TITLES_TH[mascotScreenId] || 'หน้าร้าน' }}
+        screenContext={mascotScreen}
+        isOnline={isOnline}
       />
 
       <HandsFreeDashboardModal
         isOpen={isHandsFreeOpen}
         onClose={() => setIsHandsFreeOpen(false)}
         onOpenVoiceCall={() => {
+          speechService.primeSpeech();
           setIsHandsFreeOpen(false);
           setIsVoiceCallOpen(true);
         }}
@@ -1642,7 +1985,7 @@ export default function App() {
         onLogExchange={handleLogVoiceExchange}
         onOpenTool={handleOpenTool}
         storeContext={voiceStoreContext}
-        screenContext={{ title: SCREEN_TITLES_TH[mascotScreenId] || 'หน้าร้าน' }}
+        screenContext={mascotScreen}
       />
 
       <NotebookModal
@@ -1818,6 +2161,8 @@ export default function App() {
                     )
                   );
                 }}
+                undoableActionId={lastActionUndo?.actionId ?? null}
+                onUndoAction={handleUndoAction}
                 onConfirmAndInvoice={handleConfirmAndInvoice}
                 onOpenInvoice={(data) => {
                   const aiLines = data && (Array.isArray(data.lineItems) ? data.lineItems : Array.isArray(data.items) ? data.items : undefined);
@@ -1834,6 +2179,27 @@ export default function App() {
                   setActiveJob(prev => ({ ...prev, status }));
                   showToast(`🔄 อัปเดตสถานะงานเรียบร้อยแล้ว`, 'success');
                 }}
+                onUpdateMemoryCategory={(memoryId, category) => {
+                  aiMemoryService.updateMemory(memoryId, { category });
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.learnedMemory?.id === memoryId
+                        ? { ...m, learnedMemory: { ...m.learnedMemory, category } }
+                        : m
+                    )
+                  );
+                  showToast('เปลี่ยนหมวดหมู่ในฐานความรู้แล้ว', 'success');
+                }}
+                onDeleteMemory={(memoryId) => {
+                  aiMemoryService.deleteMemory(memoryId);
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.learnedMemory?.id === memoryId ? { ...m, learnedMemory: undefined } : m
+                    )
+                  );
+                  showToast('ลบความจำดังกล่าวออกแล้ว', 'info');
+                }}
+                onOpenAIMemory={() => setIsAIMemoryOpen(true)}
               />
           )
         }
@@ -1844,6 +2210,12 @@ export default function App() {
             setInput={setInput}
             selectedImage={selectedImage}
             setSelectedImage={setSelectedImage}
+            selectedAudio={selectedAudio}
+            setSelectedAudio={setSelectedAudio}
+            selectedVideo={selectedVideo}
+            setSelectedVideo={setSelectedVideo}
+            preliminaryEstimate={preliminaryEstimate}
+            setPreliminaryEstimate={setPreliminaryEstimate}
             onSend={() => { if (!loading) handleSendMessage(); }}
             loading={loading}
             ttsEnabled={ttsEnabled}

@@ -21,6 +21,7 @@ import {
   History
 } from 'lucide-react';
 import { aiMemoryService } from '../services/aiMemoryService';
+import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
 import type { Customer, ActiveJob } from '../types';
 
@@ -559,33 +560,59 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
   "antiForgetNote": "ทริคกันลืมสำหรับช่างที่นานๆ ทำที (เช่น จุดห้ามใส่กลับด้าน, โอริงที่ห้ามลืมเปลี่ยน, ลำดับขันน็อต)"
 }`;
 
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [
-            {
-              role: 'user',
-              text: prompt,
-              ...(imageDataUrl && imageDataUrl.startsWith('data:image') ? { image: imageDataUrl } : {}),
-            },
-          ],
-        }),
+      const aiResult = await aiService.sendMessage({
+        message: prompt,
+        image: imageDataUrl && imageDataUrl.startsWith('data:image') ? imageDataUrl : undefined,
+        storeContext: bikeModel
+          ? {
+              activeJob: {
+                bikeModel,
+                customerName: customerName || undefined,
+                licensePlate: licensePlate || undefined,
+                symptoms: symptomTitle || undefined,
+              },
+            }
+          : undefined,
       });
 
-      if (!res.ok) throw new Error('AI request failed');
-      const data = await res.json();
-      const rawText: string = data.reply || data.text || '';
+      const rawText: string = (aiResult.fullText || '').trim();
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      let populatedFromJson = false;
       if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        if (parsed.symptomTitle && !symptomTitle.trim()) setSymptomTitle(parsed.symptomTitle);
-        if (parsed.visualObservation) setVisualObservation(parsed.visualObservation);
-        if (parsed.realCause) setRealCause(parsed.realCause);
-        if (parsed.practicalSolution) setPracticalSolution(parsed.practicalSolution);
-        if (parsed.antiForgetNote) setAntiForgetNote(parsed.antiForgetNote);
-      } else {
-        setRealCause((prev) => prev || rawText.slice(0, 350));
+        try {
+          const parsed = JSON.parse(jsonMatch[0]);
+          if (parsed && typeof parsed === 'object') {
+            if (typeof parsed.symptomTitle === 'string' && parsed.symptomTitle.trim() && !symptomTitle.trim()) {
+              setSymptomTitle(parsed.symptomTitle.trim());
+            }
+            if (typeof parsed.visualObservation === 'string' && parsed.visualObservation.trim()) {
+              setVisualObservation(parsed.visualObservation.trim());
+              populatedFromJson = true;
+            }
+            if (typeof parsed.realCause === 'string' && parsed.realCause.trim()) {
+              setRealCause(parsed.realCause.trim());
+              populatedFromJson = true;
+            }
+            if (typeof parsed.practicalSolution === 'string' && parsed.practicalSolution.trim()) {
+              setPracticalSolution(parsed.practicalSolution.trim());
+              populatedFromJson = true;
+            }
+            if (typeof parsed.antiForgetNote === 'string' && parsed.antiForgetNote.trim()) {
+              setAntiForgetNote(parsed.antiForgetNote.trim());
+              populatedFromJson = true;
+            }
+          }
+        } catch {
+          populatedFromJson = false;
+        }
+      }
+
+      if (!populatedFromJson) {
+        if (rawText && !rawText.includes('โหมดออฟไลน์')) {
+          setRealCause((prev) => prev || rawText.slice(0, 400));
+        } else {
+          throw new Error('Fallback to structured template');
+        }
       }
     } catch {
       const targetPart = partName || 'ชิ้นส่วนในผังนี้';

@@ -26,6 +26,144 @@ export function stripSeedCustomers(list: Customer[]): Customer[] {
   return list.filter((c) => !isSeedCustomer(c));
 }
 
+
+export interface CustomerTransactionOptions {
+  incrementCount?: boolean;
+  customerId?: string;
+}
+
+export interface CustomerRevertParams {
+  customerId?: string;
+  customerName?: string;
+  licensePlate?: string;
+  amount: number;
+  decrementCount?: boolean;
+  note?: string;
+}
+
+export function findMatchingCustomerIndex(
+  list: Customer[],
+  criteria: { customerId?: string; name?: string; licensePlate?: string },
+): number {
+  if (criteria.customerId) {
+    const byId = list.findIndex((c) => c.id === criteria.customerId);
+    if (byId >= 0) return byId;
+  }
+  const plate = (criteria.licensePlate || '').trim().toLowerCase();
+  if (plate) {
+    const byPlate = list.findIndex((c) => (c.licensePlate || '').trim().toLowerCase() === plate);
+    if (byPlate >= 0) return byPlate;
+  }
+  const name = (criteria.name || '').trim().toLowerCase();
+  if (name) {
+    return list.findIndex((c) => (c.name || '').trim().toLowerCase() === name);
+  }
+  return -1;
+}
+
+export function applyCustomerTransaction(
+  prev: Customer[],
+  params: {
+    name: string;
+    amount: number;
+    licensePlate?: string;
+    bikeModel?: string;
+    phone?: string;
+    notes?: string;
+    incrementCount?: boolean;
+    customerId?: string;
+    now?: string;
+  },
+): Customer[] {
+  const trimmedName = params.name.trim();
+  if (!trimmedName) return prev;
+
+  const now = params.now || new Date().toISOString();
+  const today = now.split('T')[0];
+  const shouldIncrement = params.incrementCount !== false;
+  const safeAmount = Number(params.amount) || 0;
+  const trimmedNotes = params.notes?.trim() || '';
+
+  const index = findMatchingCustomerIndex(prev, {
+    customerId: params.customerId,
+    name: trimmedName,
+    licensePlate: params.licensePlate,
+  });
+
+  if (index >= 0) {
+    const existing = prev[index];
+    const existingNotes = existing.notes || '';
+    const mergedNotes = !trimmedNotes
+      ? existingNotes
+      : existingNotes.endsWith(trimmedNotes)
+        ? existingNotes
+        : (existingNotes ? `${existingNotes}; ${trimmedNotes}` : trimmedNotes).slice(-500);
+
+    const updated: Customer = {
+      ...existing,
+      name: existing.name || trimmedName,
+      phone: params.phone?.trim() || existing.phone,
+      licensePlate: params.licensePlate?.trim() || existing.licensePlate,
+      bikeModel: params.bikeModel?.trim() || existing.bikeModel,
+      totalSpent: Math.max(0, (existing.totalSpent || 0) + safeAmount),
+      repairCount: Math.max(0, (existing.repairCount || 0) + (shouldIncrement ? 1 : 0)),
+      lastVisit: today,
+      notes: mergedNotes,
+      updatedAt: now,
+    };
+    const next = [...prev];
+    next[index] = updated;
+    return next;
+  }
+
+  const newCust: Customer = {
+    id: `cust-${Date.now()}`,
+    name: trimmedName,
+    phone: params.phone?.trim() || '',
+    licensePlate: params.licensePlate?.trim() || '',
+    bikeModel: params.bikeModel?.trim() || '',
+    totalSpent: Math.max(0, safeAmount),
+    repairCount: shouldIncrement ? 1 : 0,
+    lastVisit: today,
+    notes: trimmedNotes.slice(-500),
+    updatedAt: now,
+  };
+  return [newCust, ...prev];
+}
+
+export function applyCustomerRevert(
+  prev: Customer[],
+  params: CustomerRevertParams,
+  now: string = new Date().toISOString(),
+): Customer[] {
+  const index = findMatchingCustomerIndex(prev, {
+    customerId: params.customerId,
+    name: params.customerName,
+    licensePlate: params.licensePlate,
+  });
+  if (index < 0) return prev;
+
+  const existing = prev[index];
+  const amountToSubtract = Math.max(0, Number(params.amount) || 0);
+  const decCount = params.decrementCount !== false ? 1 : 0;
+  const noteText = params.note?.trim();
+  const existingNotes = existing.notes || '';
+  const mergedNotes = noteText
+    ? (existingNotes ? `${existingNotes}; ${noteText}` : noteText).slice(-500)
+    : existingNotes;
+
+  const updated: Customer = {
+    ...existing,
+    totalSpent: Math.max(0, (existing.totalSpent || 0) - amountToSubtract),
+    repairCount: Math.max(0, (existing.repairCount || 0) - decCount),
+    notes: mergedNotes,
+    updatedAt: now,
+  };
+  const next = [...prev];
+  next[index] = updated;
+  return next;
+}
+
 export function useCustomers() {
   const [customers, setCustomers] = useLocalStorage<Customer[]>('motorboy:customers', INITIAL_CUSTOMERS);
 
@@ -41,6 +179,7 @@ export function useCustomers() {
   }, [setCustomers]);
 
   const addCustomer = (customerData: Omit<Customer, 'id' | 'totalSpent' | 'repairCount' | 'lastVisit'> & { initialSpent?: number }) => {
+    const now = new Date().toISOString();
     const newCust: Customer = {
       id: `cust-${Date.now()}`,
       name: customerData.name.trim(),
@@ -49,16 +188,18 @@ export function useCustomers() {
       bikeModel: customerData.bikeModel.trim(),
       totalSpent: customerData.initialSpent || 0,
       repairCount: customerData.initialSpent ? 1 : 0,
-      lastVisit: new Date().toISOString().split('T')[0],
+      lastVisit: now.split('T')[0],
       notes: customerData.notes?.trim() || '',
+      updatedAt: now,
     };
     setCustomers((prev) => [newCust, ...prev]);
     return newCust;
   };
 
   const updateCustomer = (id: string, updates: Partial<Customer>) => {
+    const now = new Date().toISOString();
     setCustomers((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, ...updates } : c))
+      prev.map((c) => (c.id === id ? { ...c, ...updates, updatedAt: now } : c))
     );
   };
 
@@ -68,6 +209,7 @@ export function useCustomers() {
 
   /**
    * Automatically record or update customer when a bill / invoice is finalized
+   * (or register customer profile on intake without incrementing repairCount when incrementCount === false)
    */
   const recordCustomerTransaction = (
     name: string,
@@ -75,55 +217,26 @@ export function useCustomers() {
     licensePlate?: string,
     bikeModel?: string,
     phone?: string,
-    notes?: string
+    notes?: string,
+    options?: CustomerTransactionOptions,
   ) => {
-    const trimmedName = name.trim();
-    if (!trimmedName) return;
+    setCustomers((prev) =>
+      applyCustomerTransaction(prev, {
+        name,
+        amount,
+        licensePlate,
+        bikeModel,
+        phone,
+        notes,
+        incrementCount: options?.incrementCount,
+        customerId: options?.customerId,
+      })
+    );
+  };
 
-    const today = new Date().toISOString().split('T')[0];
-
-    setCustomers((prev) => {
-      // Find matching customer by exact name or license plate
-      const index = prev.findIndex((c) => {
-        if (licensePlate && c.licensePlate && c.licensePlate.trim().toLowerCase() === licensePlate.trim().toLowerCase()) {
-          return true;
-        }
-        return c.name.trim().toLowerCase() === trimmedName.toLowerCase();
-      });
-
-      if (index >= 0) {
-        const existing = prev[index];
-        const updated: Customer = {
-          ...existing,
-          name: existing.name || trimmedName,
-          phone: phone?.trim() || existing.phone,
-          licensePlate: licensePlate?.trim() || existing.licensePlate,
-          bikeModel: bikeModel?.trim() || existing.bikeModel,
-          totalSpent: (existing.totalSpent || 0) + (amount || 0),
-          repairCount: (existing.repairCount || 0) + 1,
-          lastVisit: today,
-          // กันโน้ตยาวไม่จบ (ออกบิลทีต่อท้ายที) — เก็บ 500 ตัวอักษรท้ายสุด
-          notes: (notes ? (existing.notes ? `${existing.notes}; ${notes}` : notes) : existing.notes)?.slice(-500),
-        };
-        const next = [...prev];
-        next[index] = updated;
-        return next;
-      } else {
-        // Create new customer record
-        const newCust: Customer = {
-          id: `cust-${Date.now()}`,
-          name: trimmedName,
-          phone: phone?.trim() || '',
-          licensePlate: licensePlate?.trim() || '',
-          bikeModel: bikeModel?.trim() || '',
-          totalSpent: amount || 0,
-          repairCount: 1,
-          lastVisit: today,
-          notes: notes?.trim() || '',
-        };
-        return [newCust, ...prev];
-      }
-    });
+  /** Reverse customer spent total & repair count when a saved invoice is voided or deleted */
+  const revertCustomerTransaction = (params: CustomerRevertParams) => {
+    setCustomers((prev) => applyCustomerRevert(prev, params));
   };
 
   return {
@@ -133,5 +246,6 @@ export function useCustomers() {
     updateCustomer,
     deleteCustomer,
     recordCustomerTransaction,
+    revertCustomerTransaction,
   };
 }

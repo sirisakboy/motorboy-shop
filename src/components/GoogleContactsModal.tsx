@@ -129,11 +129,11 @@ export const GoogleContactsModal: React.FC<GoogleContactsModalProps> = ({
     setSuccessMsg('ออกจากระบบ Google Contacts แล้ว');
   };
 
-  const fetchContactsList = async () => {
+  const fetchContactsList = async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await googleContactsService.listContacts(100);
+      const data = await googleContactsService.listContacts(60, forceRefresh);
       setContacts(data.connections);
     } catch (err: any) {
       console.error('Fetch contacts error:', err);
@@ -374,7 +374,7 @@ export const GoogleContactsModal: React.FC<GoogleContactsModalProps> = ({
 
           {isAuthenticated && (
             <button
-              onClick={fetchContactsList}
+              onClick={() => fetchContactsList(true)}
               disabled={loading}
               className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs flex items-center gap-1.5 transition cursor-pointer"
             >

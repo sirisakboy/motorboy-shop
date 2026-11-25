@@ -29,9 +29,106 @@ export const VALID_GARAGE_ACTIONS = new Set<string>([
   'open_tool',
 ]);
 
+export const VALID_OPEN_TOOLS = new Set<string>([
+  'valve_specs',
+  'valve',
+  'parts_diagram',
+  'diagram',
+  'fiche',
+  'wiring',
+  'sound_analyzer',
+  'sound',
+  'part_inspector',
+  'inspector',
+  'inventory',
+  'stock',
+  'customers',
+  'customer',
+  'history',
+  'invoice',
+  'bill',
+  'notebook',
+  'voice_call',
+  'call',
+  'hands_free',
+  'drive',
+  'backup',
+  'tool_maintenance',
+  'ai_memory',
+  'memory',
+]);
+
+function toPositiveFinite(v: unknown, fallback = 0): number {
+  const n = typeof v === 'string' ? parseFloat(v) : Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * Strictly validate and normalize an action payload from AI or command parser.
+ * All actions MUST begin with status 'pending_confirmation' so the user confirms manually.
+ */
+export function validateAndNormalizeAction(parsed: any): GarageAction | null {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const actionType = typeof parsed.action === 'string' ? parsed.action.trim() : typeof parsed.type === 'string' ? parsed.type.trim() : '';
+  if (!VALID_GARAGE_ACTIONS.has(actionType)) return null;
+
+  const rawData = parsed.data && typeof parsed.data === 'object' ? { ...parsed.data } : {};
+
+  if (actionType === 'open_tool') {
+    const tool = typeof rawData.tool === 'string' ? rawData.tool.trim().toLowerCase() : '';
+    if (!tool || !VALID_OPEN_TOOLS.has(tool)) return null;
+    rawData.tool = tool;
+  }
+
+  if (actionType === 'update_stock') {
+    const partName = typeof rawData.partName === 'string' ? rawData.partName.trim() : '';
+    if (!partName || partName.length > 120) return null;
+    rawData.partName = partName;
+    rawData.operation = rawData.operation === 'add' ? 'add' : 'deduct';
+    rawData.quantity = Math.max(1, Math.min(999, Math.floor(toPositiveFinite(rawData.quantity, 1) || 1)));
+  }
+
+  if (actionType === 'create_invoice') {
+    if (Array.isArray(rawData.lineItems)) {
+      rawData.lineItems = rawData.lineItems
+        .filter((it: any) => it && typeof it === 'object' && typeof it.name === 'string' && it.name.trim().length > 0)
+        .map((it: any) => ({
+          name: String(it.name).trim().slice(0, 120),
+          price: toPositiveFinite(it.price, 0),
+          quantity: Math.max(1, Math.min(99, Math.floor(toPositiveFinite(it.quantity, 1) || 1))),
+          cost: toPositiveFinite(it.cost, 0),
+          type: it.type === 'labor' ? 'labor' : 'part',
+          note: typeof it.note === 'string' ? it.note.slice(0, 120) : undefined,
+          partNo: typeof it.partNo === 'string' ? it.partNo.slice(0, 40) : undefined,
+        }));
+    }
+    if (rawData.laborFee !== undefined) rawData.laborFee = toPositiveFinite(rawData.laborFee, 0);
+    if (rawData.partsTotal !== undefined) rawData.partsTotal = toPositiveFinite(rawData.partsTotal, 0);
+    if (rawData.totalAmount !== undefined) rawData.totalAmount = toPositiveFinite(rawData.totalAmount, 0);
+  }
+
+  if (actionType === 'update_job_status') {
+    const validStatuses = new Set(['pending', 'repairing', 'waiting_for_parts', 'completed']);
+    if (!validStatuses.has(rawData.status)) {
+      rawData.status = 'repairing';
+    }
+  }
+
+  return {
+    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    type: actionType as GarageActionType,
+    title: (typeof parsed.title === 'string' && parsed.title.trim()) ? parsed.title.trim().slice(0, 140) : getActionDefaultTitle(actionType),
+    status: 'pending_confirmation',
+    summary: typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 320) : undefined,
+    data: rawData,
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    validated: true,
+  };
+}
+
 /**
  * Clean up text by removing raw garage_action code blocks
- * and parsing the JSON action payload.
+ * and parsing/validating the JSON action payload.
  */
 export function parseActionFromText(rawText: string): ParseResult {
   if (!rawText) return { cleanText: '', action: null };
@@ -41,25 +138,13 @@ export function parseActionFromText(rawText: string): ParseResult {
   const match = rawText.match(codeBlockRegex);
 
   if (match) {
+    const cleanText = rawText.replace(match[0], '').trim();
     try {
       const parsed = JSON.parse(match[1]);
-      if (parsed && parsed.action && VALID_GARAGE_ACTIONS.has(parsed.action)) {
-        const cleanText = rawText.replace(match[0], '').trim();
-        return {
-          cleanText,
-          action: {
-            id: `act-${Date.now()}`,
-            type: parsed.action as GarageActionType,
-            title: parsed.title || getActionDefaultTitle(parsed.action),
-            status: 'pending_confirmation',
-            summary: parsed.summary,
-            data: parsed.data || {},
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          },
-        };
-      }
+      const action = validateAndNormalizeAction(parsed);
+      return { cleanText, action };
     } catch {
-      // Ignore parse failure
+      return { cleanText, action: null };
     }
   }
 
@@ -67,25 +152,13 @@ export function parseActionFromText(rawText: string): ParseResult {
   const commentRegex = /<!--GARAGE_ACTION:([\s\S]*?)-->/;
   const commentMatch = rawText.match(commentRegex);
   if (commentMatch) {
+    const cleanText = rawText.replace(commentMatch[0], '').trim();
     try {
       const parsed = JSON.parse(commentMatch[1]);
-      if (parsed && parsed.action && VALID_GARAGE_ACTIONS.has(parsed.action)) {
-        const cleanText = rawText.replace(commentMatch[0], '').trim();
-        return {
-          cleanText,
-          action: {
-            id: `act-${Date.now()}`,
-            type: parsed.action as GarageActionType,
-            title: parsed.title || getActionDefaultTitle(parsed.action),
-            status: 'pending_confirmation',
-            summary: parsed.summary,
-            data: parsed.data || {},
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          },
-        };
-      }
+      const action = validateAndNormalizeAction(parsed);
+      return { cleanText, action };
     } catch {
-      // Ignore
+      return { cleanText, action: null };
     }
   }
 

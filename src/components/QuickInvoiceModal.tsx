@@ -20,11 +20,16 @@ import {
 import { toBlob as htmlToImageToBlob } from 'html-to-image';
 import { domToBlob } from 'modern-screenshot';
 import { PendingSyncItem, Customer, InventoryItem } from '../types';
-import type { ActiveJob } from '../types/job';
+import type { ActiveJob, DeductedPartRecord, PaymentMethod } from '../types/job';
 import { MOTORBOY_LOGO } from '../assets/logo';
 import { CustomerInvoiceSlip } from './CustomerInvoiceSlip';
 import { generateRepairSummary, coerceInvoiceLineItems, type RepairSummary } from '../services/repairSummaryService';
 import { checkStockAndSuggestOrder, createPurchaseOrdersForBill, createAutoBill } from '../services/autoBillService';
+import {
+  calculateInvoiceTotals,
+  PAYMENT_METHOD_LABELS,
+  type StockAdjustmentResult,
+} from '../services/invoiceMath';
 import {
   LABOR_CATALOG,
   laborCategories,
@@ -50,6 +55,16 @@ interface QuickInvoiceModalProps {
   onClose: () => void;
   onSendToChat: (prompt: string) => void;
   onSaveOffline: (item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'>) => void;
+  editingInvoice?: PendingSyncItem | null;
+  onUpdateInvoice?: (
+    invoiceId: string,
+    updates: Partial<PendingSyncItem>,
+    meta: {
+      previousInvoice: PendingSyncItem;
+      newDeductions: Array<{ id?: string; partNo?: string; name: string; quantity: number }>;
+      nextBillMode: BillMode;
+    },
+  ) => StockAdjustmentResult | void;
   initialItem?: { name: string; price: number; cost?: number; type?: 'part' | 'labor' } | null;
   initialCustomer?: { name?: string; phone?: string; licensePlate?: string; bikeModel?: string; laborFee?: number; partsTotal?: number; lineItems?: Array<{ name: string; price: number; quantity?: number; cost?: number; type: 'part' | 'labor'; note?: string; partNo?: string }>; symptoms?: string; diagnosis?: string; workDone?: string[]; packageName?: string; warranty?: string; toolsToPrepare?: string[]; invoiceTitle?: string; invoiceDetails?: string; billMode?: BillMode } | null;
   initialJob?: ActiveJob | null;
@@ -62,9 +77,10 @@ interface QuickInvoiceModalProps {
     licensePlate?: string,
     bikeModel?: string,
     phone?: string,
-    notes?: string
+    notes?: string,
+    options?: { incrementCount?: boolean; customerId?: string },
   ) => void;
-  onDeductInventoryStock?: (deductions: { id?: string; name: string; quantity: number }[]) => void;
+  onDeductInventoryStock?: (deductions: { id?: string; partNo?: string; name: string; quantity: number }[]) => StockAdjustmentResult | void;
   onOpenRepairHistory?: (filterText?: string) => void;
   onRefreshSummary?: () => RepairSummary | null;
 }
@@ -74,6 +90,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   onClose,
   onSendToChat,
   onSaveOffline,
+  editingInvoice,
+  onUpdateInvoice,
   initialItem,
   initialCustomer,
   initialJob,
@@ -89,6 +107,9 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   const [phone, setPhone] = useState('');
   const [licensePlate, setLicensePlate] = useState('');
   const [bikeModel, setBikeModel] = useState('Honda Wave 110i');
+  const [discount, setDiscount] = useState<number>(0);
+  const [deposit, setDeposit] = useState<number>(0);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
 
   const [items, setItems] = useState<InvoiceItem[]>([
     {
@@ -206,6 +227,56 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
       wasOpenRef.current = true;
       setSavedSuccess(false);
       setToastMessage(null);
+
+      // โหมดแก้ไขบิลเดิมที่บันทึกแล้ว
+      if (editingInvoice) {
+        setRepairSummaryState(null);
+        setBillMode(editingInvoice.billMode || 'shop');
+        origPricesRef.current = {};
+        setInvoiceNo(editingInvoice.billNo || `OVH-${Date.now().toString().slice(-6)}`);
+        setInvoiceDateStr(
+          new Date(editingInvoice.createdAt).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric' })
+        );
+        setCustomerName(editingInvoice.customerName || '');
+        setPhone(editingInvoice.phone || '');
+        setLicensePlate(editingInvoice.licensePlate || '');
+        setBikeModel(editingInvoice.bikeModel || 'Honda Wave 110i');
+        setDiscount(editingInvoice.discount || 0);
+        setDeposit(editingInvoice.deposit || 0);
+        setPaymentMethod(editingInvoice.paymentMethod || 'cash');
+
+        if (Array.isArray(editingInvoice.items) && editingInvoice.items.length > 0) {
+          setItems(
+            editingInvoice.items.map((it, idx) => ({
+              id: it.id || `edit-item-${Date.now()}-${idx}`,
+              name: it.name || 'รายการซ่อม',
+              quantity: Math.max(1, Number(it.quantity) || 1),
+              cost: Number(it.cost) || 0,
+              price: Number(it.price) || 0,
+              type: it.type === 'labor' ? 'labor' : 'part',
+              partId: it.partId,
+              partNo: it.partNo,
+              note: it.note,
+            }))
+          );
+        } else {
+          setItems([
+            {
+              id: `edit-item-${Date.now()}`,
+              name: editingInvoice.title || 'ค่าซ่อมและอะไหล่ตามบิลเดิม',
+              quantity: 1,
+              cost: editingInvoice.costTotal || 0,
+              price: editingInvoice.subtotal ?? editingInvoice.amount ?? 0,
+              type: 'part',
+            },
+          ]);
+        }
+        return;
+      }
+
+      setDiscount(0);
+      setDeposit(0);
+      setPaymentMethod('cash');
       // ล็อกเลขบิล + วันที่รอบนี้รอบเดียว — ห้ามสุ่มใหม่ตอนพิมพ์/รีเฟรช
       setInvoiceNo(`OVH-${Date.now().toString().slice(-6)}`);
       setInvoiceDateStr(
@@ -242,6 +313,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
             cost: Number(item.cost) || 0,
             price: Number(item.price) || 0,
             type: item.type === 'labor' ? 'labor' : 'part',
+            partNo: item.partNo,
+            note: item.note,
           }));
           setItems(autoItems);
         } else if (cust?.laborFee || cust?.partsTotal) {
@@ -300,9 +373,9 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  // เช็คสต็อกหน้าร้านต่อรายการอะไหล่ (เปิดบิลแล้วเช็คครั้งเดียวต่อรายการ)
+  // เช็คสต็อกหน้าร้านต่อรายการอะไหล่ (ข้ามเมื่อลูกค้านำอะไหล่มาเอง)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || billMode === 'own-parts') return;
     let cancelled = false;
     const missing = items.filter((i) => i.type === 'part' && !stockNotes[i.id]);
     if (missing.length === 0) return;
@@ -326,7 +399,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, isOpen]);
+  }, [items, isOpen, billMode]);
 
   /** รีเฟรชให้ AI สรุปข้อมูลใหม่จากเคส + แชทล่าสุด — ใช้เมื่อมีการคุย/จดเพิ่มระหว่างเปิดบิล */
   const handleRefreshSummary = () => {
@@ -352,9 +425,17 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
     }
   };
 
-  const totalCost = items.reduce((acc, i) => acc + i.cost * i.quantity, 0);
-  const totalPrice = items.reduce((acc, i) => acc + i.price * i.quantity, 0);
-  const totalProfit = totalPrice - totalCost;
+  const totals = calculateInvoiceTotals({
+    items,
+    discount,
+    deposit,
+    paymentMethod,
+  });
+  const subtotal = totals.subtotal;
+  const totalCost = totals.costTotal;
+  const totalPrice = totals.netTotal;
+  const totalProfit = totals.netProfit;
+  const balanceDue = totals.balanceDue;
 
   const handleAddItem = (type: 'part' | 'labor') => {
     setItems((prev) => [
@@ -381,6 +462,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         price: inv.sellPrice,
         type: 'part',
         partId: inv.id,
+        partNo: inv.partNo,
       },
     ]);
     setIsInventoryPickerOpen(false);
@@ -514,13 +596,111 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         (repairSummaryState.workDone.length ? `งานที่ทำ: ${repairSummaryState.workDone.join(' / ')}\n` : '')
       : '';
 
-    // 1. Save to pending / repair records (บิลออโต้: billNo + aiSuggested)
-    // ใช้เลขเดียวกับภาพสลิป — กันภาพกับประวัติเลขไม่ตรงกัน
     const billNo = invoiceNo;
-    const billTitle = repairSummaryState?.invoiceTitle || `ใบเสร็จ/บิล ${bikeModel} - ${customerName || 'ลูกค้าหน้าร้าน'}`;
+    const billTitle = editingInvoice
+      ? `ใบเสร็จ/บิล ${bikeModel} - ${customerName || 'ลูกค้าหน้าร้าน'}`
+      : repairSummaryState?.invoiceTitle || `ใบเสร็จ/บิล ${bikeModel} - ${customerName || 'ลูกค้าหน้าร้าน'}`;
     const modeLine = billMode === 'own-parts'
       ? `โหมดราคา: ลูกค้านำอะไหล่มาเอง (เรทนำมาเอง • ${OWN_PARTS_WARRANTY})\n`
       : '';
+    const paymentLine =
+      `ชำระโดย: ${PAYMENT_METHOD_LABELS[paymentMethod]}` +
+      (totals.discount > 0 ? ` • ส่วนลด ฿${totals.discount.toLocaleString()}` : '') +
+      (deposit > 0 ? ` • มัดจำ/ชำระแล้ว ฿${totals.paidAmount.toLocaleString()}` : '') +
+      (balanceDue > 0 ? ` • ค้างชำระ ฿${balanceDue.toLocaleString()}` : '');
+
+    const detailsText =
+      `${modeLine}` +
+      `${header}` +
+      `รายการอะไหล่:\n${partLines}\n` +
+      `รายการค่าแรง:\n${laborLines}\n` +
+      `${paymentLine}\n` +
+      `รวมค่าอะไหล่ ฿${repairPartsTotal.toLocaleString()} + ค่าแรง ฿${repairLaborTotal.toLocaleString()}` +
+      (totals.discount > 0 ? ` - ส่วนลด ฿${totals.discount.toLocaleString()}` : '') +
+      ` = ยอดสุทธิ ฿${totalPrice.toLocaleString()} (กำไรประเมิน ฿${totalProfit.toLocaleString()})`;
+
+    const serializedItems = items.map((i) => ({
+      id: i.id,
+      name: i.name,
+      price: i.price,
+      quantity: i.quantity,
+      cost: i.cost,
+      type: i.type,
+      partId: i.partId,
+      partNo: i.partNo,
+      note: i.note,
+    }));
+
+    const partsToDeduct = items
+      .filter((i) => i.type === 'part' && i.quantity > 0)
+      .map((i) => ({ id: i.partId, partNo: i.partNo, name: i.name, quantity: i.quantity }));
+
+    // โหมดแก้ไขบิลเดิม
+    if (editingInvoice && onUpdateInvoice) {
+      const stockRes = onUpdateInvoice(
+        editingInvoice.id,
+        {
+          title: billTitle,
+          customerName: customerName || 'ลูกค้าทั่วไป',
+          phone: phone || undefined,
+          licensePlate: licensePlate || undefined,
+          bikeModel,
+          details: detailsText,
+          amount: totalPrice,
+          subtotal,
+          discount: totals.discount,
+          deposit: deposit > 0 ? deposit : 0,
+          balanceDue,
+          costTotal: totalCost,
+          netProfit: totalProfit,
+          paymentMethod,
+          paymentStatus: totals.paymentStatus,
+          billMode,
+          items: serializedItems,
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          previousInvoice: editingInvoice,
+          newDeductions: billMode === 'shop' ? partsToDeduct : [],
+          nextBillMode: billMode,
+        },
+      );
+
+      if (stockRes && stockRes.shortfalls.length > 0) {
+        const msg = stockRes.shortfalls.map((s) => `${s.name} (ต้องการ ${s.requested} เหลือ ${s.available})`).join(', ');
+        setToastMessage({
+          text: `บันทึกการแก้ไขบิลแล้ว แต่สต็อกบางรายการไม่พอตัด: ${msg}`,
+          type: 'info',
+        });
+      } else {
+        setToastMessage({
+          text: `บันทึกการแก้ไขบิล #${billNo} และปรับยอดสต็อก/ลูกค้าเรียบร้อยแล้ว`,
+          type: 'success',
+        });
+      }
+      setSavedSuccess(true);
+      return;
+    }
+
+    // โหมดสร้างบิลใหม่: ตัดสต็อกก่อนเพื่อบันทึก deductedParts จริงลงในบิล (ใช้คืนสต็อกแม่นยำตอนยกเลิก)
+    let deductedParts: DeductedPartRecord[] = [];
+    if (onDeductInventoryStock && billMode === 'shop' && partsToDeduct.length > 0) {
+      const stockRes = onDeductInventoryStock(partsToDeduct);
+      if (stockRes) {
+        deductedParts = stockRes.deducted;
+        if (stockRes.shortfalls.length > 0) {
+          const warnList = stockRes.shortfalls
+            .map((s) => `${s.name} (ใช้ ${s.requested} เหลือ ${s.available})`)
+            .join(', ');
+          setToastMessage({
+            text: `⚠️ สต็อกในร้านไม่พอตัดเต็มจำนวน: ${warnList}`,
+            type: 'info',
+          });
+          setTimeout(() => setToastMessage(null), 7000);
+        }
+      }
+    }
+
     onSaveOffline({
       type: 'invoice',
       title: billTitle,
@@ -529,34 +709,39 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
       licensePlate: licensePlate || undefined,
       bikeModel,
       symptoms: repairSummaryState?.symptoms,
-      details:
-        `${modeLine}` +
-        `${header}` +
-        `รายการอะไหล่:\n${partLines}\n` +
-        `รายการค่าแรง:\n${laborLines}\n` +
-        `รวมค่าอะไหล่ ฿${repairPartsTotal.toLocaleString()} + ค่าแรง ฿${repairLaborTotal.toLocaleString()} = ยอดรวม ฿${totalPrice.toLocaleString()} (กำไร ฿${totalProfit.toLocaleString()})`,
+      details: detailsText,
       amount: totalPrice,
+      subtotal,
+      discount: totals.discount,
+      deposit: deposit > 0 ? deposit : 0,
+      balanceDue,
+      costTotal: totalCost,
+      netProfit: totalProfit,
+      paymentMethod,
+      paymentStatus: totals.paymentStatus,
+      billMode,
+      deductedParts,
+      items: serializedItems,
       billNo,
       aiSuggested: !!repairSummaryState,
       source: repairSummaryState ? 'auto-bill' : 'manual',
     });
 
-    // 1b. อะไหล่ตัวไหนในร้านหมด (stock < 2) -> สร้างใบสั่งซื้อออโต้พร้อมลิงก์ร้านถูกสุด
-    // ข้ามทั้งขั้นเมื่อลูกค้านำมาเอง — ของลูกค้าไม่ต้องสั่ง ไม่ต้องอ้างอิงสต็อกร้าน
+    // 1b. อะไหล่ตัวไหนในร้านหมด -> สร้างใบสั่งซื้อออโต้พร้อมลิงก์ร้านถูกสุด (ข้ามเมื่อนำมาเอง)
     if (billMode === 'shop') {
-    void createPurchaseOrdersForBill(
-      billNo,
-      billTitle,
-      items.map((i) => ({ name: i.name, type: i.type })),
-    ).then((n) => {
-      if (n > 0) {
-        setToastMessage({
-          text: `ในร้านมีของไม่พอ ${n} รายการ — สร้างใบสั่งซื้อพร้อมลิงก์ร้านถูกสุดให้แล้ว กดดูในประวัติได้เลย 📦`,
-          type: 'info',
-        });
-        setTimeout(() => setToastMessage(null), 6000);
-      }
-    });
+      void createPurchaseOrdersForBill(
+        billNo,
+        billTitle,
+        items.map((i) => ({ name: i.name, type: i.type })),
+      ).then((n) => {
+        if (n > 0) {
+          setToastMessage({
+            text: `ในร้านมีของไม่พอ ${n} รายการ — สร้างใบสั่งซื้อพร้อมลิงก์ร้านถูกสุดให้แล้ว 📦`,
+            type: 'info',
+          });
+          setTimeout(() => setToastMessage(null), 6000);
+        }
+      });
     }
 
     // 2. Automatically update Customer Database transaction stats
@@ -567,19 +752,9 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         licensePlate.trim() || undefined,
         bikeModel.trim() || undefined,
         phone.trim() || undefined,
-        `ออกบิลยอด ฿${totalPrice.toLocaleString()}`
+        `ออกบิลยอด ฿${totalPrice.toLocaleString()} (${PAYMENT_METHOD_LABELS[paymentMethod]})`,
+        { incrementCount: true },
       );
-    }
-
-    // 3. Optionally deduct inventory stock for used parts
-    // โหมดลูกค้านำมาเองไม่ตัดสต็อก — ของไม่ได้ออกจากร้าน
-    if (onDeductInventoryStock && billMode === 'shop') {
-      const partsToDeduct = items
-        .filter((i) => i.type === 'part' && i.quantity > 0)
-        .map((i) => ({ id: i.partId, name: i.name, quantity: i.quantity }));
-      if (partsToDeduct.length > 0) {
-        onDeductInventoryStock(partsToDeduct);
-      }
     }
 
     setSavedSuccess(true);
@@ -828,6 +1003,12 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
           bikeModel={bikeModel}
           items={items}
           totalPrice={totalPrice}
+          subtotal={subtotal}
+          discount={totals.discount}
+          deposit={deposit}
+          balanceDue={balanceDue}
+          paymentMethod={paymentMethod}
+          paymentStatus={editingInvoice?.paymentStatus === 'cancelled' ? 'cancelled' : totals.paymentStatus}
           symptoms={repairSummaryState?.symptoms}
           diagnosis={repairSummaryState?.diagnosis}
           workDone={repairSummaryState?.workDone}
@@ -851,9 +1032,15 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
             />
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-sm sm:text-base text-white">สร้างบิล & บันทึกภาพส่งลูกค้า</h3>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  ส่งง่ายทางไลน์ & โซเชียล
+                <h3 className="font-bold text-sm sm:text-base text-white">
+                  {editingInvoice ? `แก้ไขบิล #${invoiceNo}` : 'สร้างบิล & บันทึกภาพส่งลูกค้า'}
+                </h3>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  editingInvoice
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                }`}>
+                  {editingInvoice ? 'โหมดแก้ไขบิล (ปรับสต็อกอัตโนมัติ)' : 'ส่งง่ายทางไลน์ & โซเชียล'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">บอย อะไหล่ยนต์ (ภาพคมชัด สวยงาม ลูกค้าอ่านง่าย)</p>
@@ -1239,7 +1426,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                           onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
                           className="w-full bg-transparent border-b border-transparent hover:border-slate-700 focus:border-emerald-500 focus:outline-none text-white font-medium px-1 py-0.5"
                         />
-                        {item.type === 'part' && stockNotes[item.id] && !stockNotes[item.id].inShop && (
+                        {item.type === 'part' && billMode === 'shop' && stockNotes[item.id] && !stockNotes[item.id].inShop && (
                           <div className="mt-1 flex items-center gap-1.5 text-[10px] px-1">
                             <span className="text-amber-300 font-bold">
                               ในร้าน{stockNotes[item.id].stock > 0 ? `เหลือ ${stockNotes[item.id].stock}` : 'หมด'}
@@ -1377,6 +1564,12 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 bikeModel={bikeModel}
                 items={items}
                 totalPrice={totalPrice}
+                subtotal={subtotal}
+                discount={totals.discount}
+                deposit={deposit}
+                balanceDue={balanceDue}
+                paymentMethod={paymentMethod}
+                paymentStatus={editingInvoice?.paymentStatus === 'cancelled' ? 'cancelled' : totals.paymentStatus}
                 symptoms={repairSummaryState?.symptoms}
                 diagnosis={repairSummaryState?.diagnosis}
                 workDone={repairSummaryState?.workDone}
@@ -1470,8 +1663,51 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
             </div>
           </div>
 
+          {/* Discount, Deposit & Payment Method Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+            <div>
+              <label className="text-[10px] text-slate-400 font-semibold block mb-1">วิธีชำระเงิน</label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-semibold focus:outline-none focus:border-emerald-500 cursor-pointer"
+              >
+                <option value="cash">เงินสด</option>
+                <option value="transfer">โอน/พร้อมเพย์</option>
+                <option value="card">บัตร/QR เครดิต</option>
+                <option value="credit">ค้างจ่าย/ลงบัญชี</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-400 font-semibold block mb-1">ส่วนลด (บาท)</label>
+              <input
+                type="number"
+                min={0}
+                max={subtotal}
+                value={discount || ''}
+                placeholder="0"
+                onChange={(e) => setDiscount(Math.max(0, parseInt(e.target.value) || 0))}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-rose-300 font-bold text-right tabular-nums focus:outline-none focus:border-rose-500"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-400 font-semibold block mb-1">
+                มัดจำ/จ่ายแล้ว (0 = {paymentMethod === 'credit' ? 'ยังไม่จ่าย' : 'จ่ายเต็ม'})
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={totalPrice}
+                value={deposit || ''}
+                placeholder={paymentMethod === 'credit' ? '0' : String(totalPrice)}
+                onChange={(e) => setDeposit(Math.max(0, parseInt(e.target.value) || 0))}
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-sky-300 font-bold text-right tabular-nums focus:outline-none focus:border-sky-500"
+              />
+            </div>
+          </div>
+
           {/* Summary stats */}
-          <div className="grid grid-cols-3 gap-2 text-center p-2.5 sm:p-3 rounded-xl bg-slate-900 border border-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center p-2.5 sm:p-3 rounded-xl bg-slate-900 border border-slate-800 tabular-nums">
             <div>
               <div className="text-[10px] text-slate-400">ต้นทุนรวม</div>
               <div className="text-xs sm:text-sm font-bold text-slate-300">฿{totalCost.toLocaleString()}</div>
@@ -1481,8 +1717,16 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               <div className="text-xs sm:text-sm font-bold text-amber-400">฿{totalProfit.toLocaleString()}</div>
             </div>
             <div>
-              <div className="text-[10px] text-emerald-400 font-bold">ยอดเรียกเก็บรวม</div>
+              <div className="text-[10px] text-emerald-400 font-bold">ยอดสุทธิหลังลด</div>
               <div className="text-sm sm:text-base font-extrabold text-emerald-400">฿{totalPrice.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-sky-400 font-bold">
+                {balanceDue > 0 ? 'ค้างชำระคงเหลือ' : 'สถานะชำระ'}
+              </div>
+              <div className={`text-xs sm:text-sm font-extrabold ${balanceDue > 0 ? 'text-amber-300' : 'text-sky-300'}`}>
+                {balanceDue > 0 ? `฿${balanceDue.toLocaleString()}` : 'ชำระครบ'}
+              </div>
             </div>
           </div>
 
@@ -1499,7 +1743,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
 - รุ่นรถ: ${bikeModel || '-'}
 - รายการอะไหล่: ${partsList} (รวม ฿${repairPartsTotal.toLocaleString()})
 - ค่าแรง: ${laborsList} (รวม ฿${repairLaborTotal.toLocaleString()})
-- ยอดรวมทั้งสิ้น: ฿${totalPrice.toLocaleString()} (กำไรประเมิน: ฿${totalProfit.toLocaleString()})
+- ส่วนลด: ฿${totals.discount.toLocaleString()} • วิธีชำระ: ${PAYMENT_METHOD_LABELS[paymentMethod]}
+- ยอดสุทธิทั้งสิ้น: ฿${totalPrice.toLocaleString()} (กำไรประเมิน: ฿${totalProfit.toLocaleString()})
 ช่วยวิเคราะห์: 1) ราคาอะไหล่และค่าแรงเหมาะสมตามมาตรฐานอู่หรือไม่ 2) ขาดอะไหล่สิ้นเปลืองที่ควรทำควบคู่กันหรือไม่ (เช่น น้ำมันเครื่อง ปะเก็น โอริง แหวนรอง) 3) ช่วยร่างข้อความสรุปงานซ่อมสุภาพๆ สั้นกระชับ เพื่อส่งให้ลูกค้าทาง LINE ให้ทีครับ`;
                 onSendToChat(prompt);
               }}
@@ -1517,7 +1762,15 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               className="py-2.5 px-3.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:bg-slate-800 text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer border border-slate-700"
             >
               {savedSuccess ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Save className="w-4 h-4 text-emerald-400" />}
-              <span>{savedSuccess ? 'บันทึกแล้ว' : 'บันทึกฐานข้อมูล'}</span>
+              <span>
+                {savedSuccess
+                  ? editingInvoice
+                    ? 'อัปเดตบิลแล้ว'
+                    : 'บันทึกแล้ว'
+                  : editingInvoice
+                    ? 'บันทึกการแก้ไขบิล'
+                    : 'บันทึกฐานข้อมูล'}
+              </span>
             </button>
 
             {/* Save as Image Button (Primary Action - USER REQUEST) */}

@@ -1,4 +1,5 @@
 import { DialectMode } from '../types';
+import { pickBestWorkshopTranscript } from './voiceTranslationBridge';
 
 /**
  * Speech Recognition and Audio Synthesis Service for Workshop Hands-Free
@@ -19,6 +20,12 @@ export class SpeechService {
   private currentDialect: DialectMode = 'auto';
   private dialectListeners: Set<DialectCallback> = new Set();
 
+  // Voice speed & concise mode
+  private speechRate: number = 1.15;
+  private conciseVoiceMode: boolean = false;
+  private rateListeners: Set<(rate: number) => void> = new Set();
+  private conciseListeners: Set<(concise: boolean) => void> = new Set();
+
   // Speech synthesis queue & state
   private isCurrentlySpeaking: boolean = false;
   private currentSpeakingMessageId: string | null = null;
@@ -28,6 +35,9 @@ export class SpeechService {
   private isProcessingQueue: boolean = false;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private resumeInterval: any = null;
+  private speakSessionId: number = 0;
+  private speakStartTimer: any = null;
+  private speechWatchdogTimer: any = null;
 
   // Streaming Speech buffer state for ultra-low latency response
   private streamMessageId: string | null = null;
@@ -43,6 +53,13 @@ export class SpeechService {
         this.currentDialect = savedDialect;
       }
 
+      // Load saved speech rate & concise mode
+      const savedRate = parseFloat(localStorage.getItem('motorboy:tts_rate') || '1.15');
+      if (Number.isFinite(savedRate) && savedRate >= 0.7 && savedRate <= 1.8) {
+        this.speechRate = savedRate;
+      }
+      this.conciseVoiceMode = localStorage.getItem('motorboy:tts_concise') === 'true';
+
       // Initialize Speech Recognition
       const SpeechRecognition =
         (window as any).SpeechRecognition ||
@@ -54,6 +71,7 @@ export class SpeechService {
           this.recognition = new SpeechRecognition();
           this.recognition.continuous = true;
           this.recognition.interimResults = true;
+          this.recognition.maxAlternatives = 3;
           this.recognition.lang = 'th-TH'; // Standard Thai and Isan accent recognized
 
           this.recognition.onstart = () => {
@@ -77,10 +95,16 @@ export class SpeechService {
             let finalTranscript = '';
 
             for (let i = event.resultIndex; i < event.results.length; ++i) {
-              if (event.results[i].isFinal) {
-                finalTranscript += event.results[i][0].transcript;
+              const res = event.results[i];
+              if (res.isFinal) {
+                const alts: string[] = [];
+                for (let j = 0; j < res.length; j++) {
+                  const t = res[j]?.transcript;
+                  if (t) alts.push(t);
+                }
+                finalTranscript += pickBestWorkshopTranscript(alts);
               } else {
-                interimTranscript += event.results[i][0].transcript;
+                interimTranscript += res[0].transcript;
               }
             }
 
@@ -114,6 +138,21 @@ export class SpeechService {
     }
   }
 
+  /**
+   * Pre-warms browser speech synthesis and refreshes voice list (call on user interaction).
+   */
+  public primeSpeech() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      this.initVoices();
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   // --- DIALECT MANAGEMENT ---
   public getDialect(): DialectMode {
     return this.currentDialect;
@@ -138,6 +177,60 @@ export class SpeechService {
     callback(this.currentDialect);
     return () => {
       this.dialectListeners.delete(callback);
+    };
+  }
+
+  // --- SPEECH RATE & CONCISE MODE ---
+  public getSpeechRate(): number {
+    return this.speechRate;
+  }
+
+  public setSpeechRate(rate: number) {
+    const clamped = Math.min(1.8, Math.max(0.7, Number(rate) || 1.15));
+    this.speechRate = clamped;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('motorboy:tts_rate', String(clamped));
+    }
+    this.rateListeners.forEach((cb) => {
+      try {
+        cb(clamped);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  public subscribeSpeechRate(callback: (rate: number) => void): () => void {
+    this.rateListeners.add(callback);
+    callback(this.speechRate);
+    return () => {
+      this.rateListeners.delete(callback);
+    };
+  }
+
+  public getConciseVoiceMode(): boolean {
+    return this.conciseVoiceMode;
+  }
+
+  public setConciseVoiceMode(enabled: boolean) {
+    this.conciseVoiceMode = Boolean(enabled);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('motorboy:tts_concise', String(this.conciseVoiceMode));
+    }
+    this.conciseListeners.forEach((cb) => {
+      try {
+        cb(this.conciseVoiceMode);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  public subscribeConciseVoiceMode(callback: (concise: boolean) => void): () => void {
+    this.conciseListeners.add(callback);
+    callback(this.conciseVoiceMode);
+    return () => {
+      this.conciseListeners.delete(callback);
     };
   }
 
@@ -179,6 +272,14 @@ export class SpeechService {
   // --- SPEECH SYNTHESIS (TTS) ---
   public isSpeaking(): boolean {
     return this.isCurrentlySpeaking && typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking;
+  }
+
+  public isSpeakingOrQueued(): boolean {
+    const nativeBusy =
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      (window.speechSynthesis.speaking || window.speechSynthesis.pending);
+    return this.isCurrentlySpeaking || this.isProcessingQueue || this.audioQueue.length > 0 || nativeBusy;
   }
 
   public getSpeakingMessageId(): string | null {
@@ -286,16 +387,16 @@ export class SpeechService {
       const boundary = match.index + match[0].length;
       const sentence = remaining.slice(0, boundary).trim();
 
-      if (sentence.length >= 8) {
+      if (sentence.length >= 6) {
         this.streamSpokenCharIndex += boundary;
         this.enqueueUtterance(sentence, messageId);
       }
-    } else if (remaining.length > 70) {
-      // Chunk exceeded 70 chars without punctuation - split at space or natural break
-      const spaceIdx = remaining.lastIndexOf(' ', 70);
-      const splitPoint = spaceIdx > 25 ? spaceIdx : 70;
+    } else if (remaining.length > 52) {
+      // Chunk exceeded 52 chars without punctuation - split earlier for crisp initial latency
+      const spaceIdx = remaining.lastIndexOf(' ', 52);
+      const splitPoint = spaceIdx > 20 ? spaceIdx : 52;
       const chunk = remaining.slice(0, splitPoint).trim();
-      if (chunk.length >= 8) {
+      if (chunk.length >= 6) {
         this.streamSpokenCharIndex += splitPoint;
         this.enqueueUtterance(chunk, messageId);
       }
@@ -326,15 +427,24 @@ export class SpeechService {
     this.audioQueue.push(text);
 
     if (!this.isProcessingQueue) {
-      this.processQueue(messageId);
+      const sessionId = this.speakSessionId;
+      this.isProcessingQueue = true;
+      this.notifySpeaking(true, messageId);
+      this.processQueue(messageId, sessionId);
     }
   }
 
   /**
    * Processes the audio queue sequentially with zero gaps.
    */
-  private processQueue(messageId: string) {
+  private processQueue(messageId: string, sessionId: number = this.speakSessionId) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (sessionId !== this.speakSessionId) return;
+
+    if (this.speechWatchdogTimer) {
+      clearTimeout(this.speechWatchdogTimer);
+      this.speechWatchdogTimer = null;
+    }
 
     if (this.audioQueue.length === 0) {
       this.isProcessingQueue = false;
@@ -369,9 +479,9 @@ export class SpeechService {
 
     const utterance = new SpeechSynthesisUtterance(nextText);
     utterance.lang = 'th-TH';
-    // Snappy, clear rate for garage mechanic communication
-    utterance.rate = 1.08;
-    utterance.pitch = 1.05;
+    // Configurable rate for garage mechanic communication
+    utterance.rate = this.speechRate;
+    utterance.pitch = 1.04;
 
     if (this.cachedThaiVoice) {
       utterance.voice = this.cachedThaiVoice;
@@ -386,28 +496,54 @@ export class SpeechService {
 
     this.activeUtterance = utterance;
 
+    // Watchdog in case browser TTS stalls without firing onend
+    const maxChunkMs = Math.max(10000, nextText.length * 220);
+    this.speechWatchdogTimer = setTimeout(() => {
+      if (sessionId !== this.speakSessionId) return;
+      if (this.activeUtterance === utterance) {
+        this.activeUtterance = null;
+        this.processQueue(messageId, sessionId);
+      }
+    }, maxChunkMs);
+
     utterance.onstart = () => {
+      if (sessionId !== this.speakSessionId) return;
       this.notifySpeaking(true, messageId);
     };
 
     utterance.onend = () => {
+      if (this.speechWatchdogTimer) {
+        clearTimeout(this.speechWatchdogTimer);
+        this.speechWatchdogTimer = null;
+      }
+      if (sessionId !== this.speakSessionId) return;
       this.activeUtterance = null;
       // Immediately proceed to next item in queue without gap
-      this.processQueue(messageId);
+      this.processQueue(messageId, sessionId);
     };
 
     utterance.onerror = (e) => {
+      if (this.speechWatchdogTimer) {
+        clearTimeout(this.speechWatchdogTimer);
+        this.speechWatchdogTimer = null;
+      }
+      if (sessionId !== this.speakSessionId) return;
       console.warn('Utterance speech error:', e);
       this.activeUtterance = null;
-      this.processQueue(messageId);
+      this.processQueue(messageId, sessionId);
     };
 
     try {
+      this.notifySpeaking(true, messageId);
       window.speechSynthesis.speak(utterance);
     } catch (err) {
+      if (this.speechWatchdogTimer) {
+        clearTimeout(this.speechWatchdogTimer);
+        this.speechWatchdogTimer = null;
+      }
       console.warn('speechSynthesis.speak failed:', err);
       this.activeUtterance = null;
-      this.processQueue(messageId);
+      this.processQueue(messageId, sessionId);
     }
   }
 
@@ -424,6 +560,9 @@ export class SpeechService {
       this.stopSpeaking();
       return;
     }
+
+    const hadActiveNativeSpeech =
+      window.speechSynthesis.speaking || window.speechSynthesis.pending;
 
     this.stopSpeaking();
 
@@ -447,11 +586,15 @@ export class SpeechService {
       cur = cur.slice(splitAt).trim();
     }
 
+    const sessionId = this.speakSessionId;
     this.audioQueue = chunks.slice(0, 10); // Speak up to 10 focused chunks (~1000 chars max for short concise responses)
-    this.currentSpeakingMessageId = targetMsgId;
+    this.isProcessingQueue = true;
+
+    // Notify synchronously BEFORE registering onEnd so callers immediately see speaking=true
+    // and SpeechRecognition won't immediately cancel the utterance in the same tick.
+    this.notifySpeaking(true, targetMsgId);
 
     if (onEnd) {
-      const originalListeners = this.speakingListeners;
       const endCheck = (speaking: boolean) => {
         if (!speaking) {
           this.speakingListeners.delete(endCheck);
@@ -461,13 +604,29 @@ export class SpeechService {
       this.speakingListeners.add(endCheck);
     }
 
-    this.processQueue(targetMsgId);
+    // In Chromium, calling speechSynthesis.cancel() and speak() in the exact same tick
+    // can silently drop the new utterance; deferring briefly avoids this bug cleanly.
+    const delayMs = hadActiveNativeSpeech ? 60 : 10;
+    this.speakStartTimer = setTimeout(() => {
+      this.speakStartTimer = null;
+      if (sessionId !== this.speakSessionId) return;
+      this.processQueue(targetMsgId, sessionId);
+    }, delayMs);
   }
 
   /**
    * Stops all currently playing speech and flushes audio queues instantly.
    */
   public stopSpeaking() {
+    this.speakSessionId += 1;
+    if (this.speakStartTimer) {
+      clearTimeout(this.speakStartTimer);
+      this.speakStartTimer = null;
+    }
+    if (this.speechWatchdogTimer) {
+      clearTimeout(this.speechWatchdogTimer);
+      this.speechWatchdogTimer = null;
+    }
     this.audioQueue = [];
     this.isProcessingQueue = false;
     this.isStreamActive = false;
@@ -482,7 +641,9 @@ export class SpeechService {
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch (e) {
         // ignore
       }
