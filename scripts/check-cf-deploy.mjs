@@ -121,8 +121,17 @@ if (!read('functions/_shared.ts')) errors.push('ไม่พบ functions/_share
 
 // ---------- 4) package.json ----------
 const pkg = JSON.parse(read('package.json') || '{}');
-for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev']) {
+for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev', 'cf:project:create']) {
   if (!pkg.scripts?.[s]) errors.push(`package.json ขาด script "${s}"`);
+}
+if (pkg.scripts?.['cf:project:create']?.includes('pages project create')) {
+  ok.push('มี npm run cf:project:create สำหรับสร้าง Pages project ครั้งแรก');
+}
+// deploy ต้องไม่ติดคำถาม/คำเตือนเรื่อง working directory dirty (เจอบ่อยหลัง npm install ไปแก้ lock)
+if (pkg.scripts?.['cf:deploy']?.includes('--commit-dirty=true')) {
+  ok.push('cf:deploy แนบ --commit-dirty=true (ไม่ติดคำเตือนเรื่อง uncommitted changes)');
+} else {
+  warns.push('cf:deploy ไม่มี --commit-dirty=true — ถ้าในเครื่องมีไฟล์แก้ค้าง wrangler จะเตือนทุกครั้ง');
 }
 if (!pkg.devDependencies?.wrangler) warns.push('ไม่มี wrangler ใน devDependencies — ต้องใช้ npx wrangler แทน (ช้ากว่าเพราะดาวน์โหลดทุกครั้ง)');
 else ok.push(`wrangler ${pkg.devDependencies.wrangler} อยู่ใน devDependencies`);
@@ -165,3 +174,9 @@ if (errors.length) {
   process.exit(1);
 }
 console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');
+
+console.log('   📌 Deploy ครั้งแรกต้องสร้าง Pages project ก่อนเสมอ:');
+console.log('        npm run cf:project:create   →   npm run cf:secret:gemini   →   npm run cf:deploy');
+console.log('      ถ้าข้ามจะได้ error: Project "motorboy-shop" does not exist.');
+console.log('      ถ้าขึ้น "✨ Successfully created" แล้วจบด้วย "Project not found [code: 8000007]"');
+console.log('      = ฝั่ง Cloudflare ยัง sync ไม่เสร็จ ให้รอ 30-60 วินาทีแล้วรัน npm run cf:deploy ใหม่ (ไม่ต้องสร้าง project ซ้ำ)\n');

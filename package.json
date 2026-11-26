@@ -15,7 +15,9 @@
     "cf:dev": "wrangler pages dev dist --local",
     "cf:db:migrate:local": "wrangler d1 migrations apply motorboy-db --local",
     "cf:db:migrate:remote": "wrangler d1 migrations apply motorboy-db --remote",
-    "cf:deploy": "node scripts/check-cf-deploy.mjs && wrangler pages deploy dist --project-name motorboy-shop",
+    "cf:project:create": "wrangler pages project create motorboy-shop --production-branch main",
+    "cf:project:list": "wrangler pages project list",
+    "cf:deploy": "node scripts/check-cf-deploy.mjs && wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true",
     "cf:secret:gemini": "wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop",
     "cf:check": "node scripts/check-cf-deploy.mjs"
   },
