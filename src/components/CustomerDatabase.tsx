@@ -26,7 +26,6 @@ interface CustomerDatabaseProps {
   onSelectCustomerForNewCase: (customer: Customer) => void;
   onSelectCustomerForInvoice: (customer: Customer) => void;
   onSelectCustomerForHistory: (customer: Customer) => void;
-  onOpenGoogleContacts?: () => void;
 }
 
 export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
@@ -39,7 +38,6 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
   onSelectCustomerForNewCase,
   onSelectCustomerForInvoice,
   onSelectCustomerForHistory,
-  onOpenGoogleContacts,
 }) => {
   const [search, setSearch] = useState('');
   const [isAdding, setIsAdding] = useState(false);
@@ -152,18 +150,6 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
             />
           </div>
           <div className="flex items-center gap-2">
-            {onOpenGoogleContacts && (
-              <button
-                onClick={onOpenGoogleContacts}
-                className="px-3 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs"
-                title="เชื่อมต่อและซิงค์รายชื่อกับ Google Contacts"
-              >
-                <svg className="w-4 h-4 text-blue-400" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6zm7 13H5v-.23c0-.62.28-1.2.76-1.58C7.47 15.82 9.64 15 12 15s4.53.82 6.24 2.19c.48.38.76.97.76 1.58V19z" />
-                </svg>
-                <span>Google Contacts</span>
-              </button>
-            )}
             <button
               onClick={() => setIsAdding(!isAdding)}
               className="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer shadow-md"

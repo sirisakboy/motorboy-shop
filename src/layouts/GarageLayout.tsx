@@ -16,7 +16,6 @@ import {
   PhoneCall,
   Mic,
   LayoutDashboard,
-  ShieldCheck,
   Zap,
   Sliders,
   Volume2,
@@ -25,8 +24,6 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { InventoryItem, PendingSyncItem, ActiveJob } from '../types';
-import { authService } from '../services/authService';
-import { AuthUser } from '../types/auth';
 
 interface GarageLayoutProps {
   isSidebarOpen: boolean;
@@ -38,7 +35,7 @@ interface GarageLayoutProps {
   onOpenCustomers: () => void;
   onOpenHistory: () => void;
   onOpenInvoice: () => void;
-  onOpenDrive: () => void;
+  onOpenBackup: () => void;
   onOpenMaintenance: () => void;
   onOpenDashboard: () => void;
   onOpenSettings: () => void;
@@ -59,8 +56,6 @@ interface GarageLayoutProps {
   onOpenSoundAnalyzer?: () => void;
   onOpenPartInspector?: () => void;
   onOpenPartsLibrary?: () => void;
-  onOpenAuthModal?: (tab?: 'login' | 'access') => void;
-  onOpenGoogleContacts?: () => void;
   children: React.ReactNode;
 }
 
@@ -74,7 +69,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   onOpenCustomers,
   onOpenHistory,
   onOpenInvoice,
-  onOpenDrive,
+  onOpenBackup,
   onOpenMaintenance,
   onOpenDashboard,
   onOpenSettings,
@@ -94,16 +89,8 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   onOpenSoundAnalyzer,
   onOpenPartInspector,
   onOpenPartsLibrary,
-  onOpenAuthModal,
-  onOpenGoogleContacts,
   children,
 }) => {
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(authService.getCurrentUser());
-  useEffect(() => {
-    const unsub = authService.subscribeUser(setCurrentUser);
-    return () => unsub();
-  }, []);
-
   const pendingCount = pendingItems.filter((i) => i.status === 'sync_pending').length;
 
   const popularModels = [
@@ -235,7 +222,6 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <NavItem onClick={() => { onOpenInventory(); onCloseSidebar(); }} icon={Package} label="คลังอะไหล่" badge={lowStockCount > 0 ? `(${lowStockCount})` : undefined} />
               <NavItem onClick={() => { onOpenInvoice(); onCloseSidebar(); }} icon={FileText} label="สร้างบิล & ประเมินราคา" />
               <NavItem onClick={() => { onOpenCustomers(); onCloseSidebar(); }} icon={Users} label="ฐานข้อมูลลูกค้า" />
-              <NavItem onClick={() => { onOpenGoogleContacts?.(); onCloseSidebar(); }} icon={() => <svg className="w-4 h-4 text-blue-400 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6zm7 13H5v-.23c0-.62.28-1.2.76-1.58C7.47 15.82 9.64 15 12 15s4.53.82 6.24 2.19c.48.38.76.97.76 1.58V19z" /></svg>} label="Google Contacts" />
               <NavItem onClick={() => { onOpenHistory(); onCloseSidebar(); }} icon={History} label="ประวัติงานซ่อมบันทึก" />
               <NavItem onClick={() => { onOpenMaintenance(); onCloseSidebar(); }} icon={Calendar} label="ตารางเช็คระยะบำรุงรักษา" />
             </div>
@@ -260,8 +246,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             <div className="space-y-0.5 mt-1">
               <NavItem onClick={() => { onOpenVoiceCall(); onCloseSidebar(); }} icon={PhoneCall} label="โทรคุยกับน้อง Racing MotorBoy" />
               <NavItem onClick={() => { onOpenHandsFree(); onCloseSidebar(); }} icon={Mic} label="โหมดมือเลอะ (Hands-Free)" />
-              <NavItem onClick={() => { onOpenAuthModal?.('access'); onCloseSidebar(); }} icon={ShieldCheck} label="สิทธิ์เข้าถึง (Access)" />
-              <NavItem onClick={() => { onOpenDrive(); onCloseSidebar(); }} icon={HardDrive} label="สำรองข้อมูล Drive" />
+              <NavItem onClick={() => { onOpenBackup(); onCloseSidebar(); }} icon={HardDrive} label="สำรองข้อมูลร้าน" />
             </div>
           </div>
         </nav>
@@ -358,58 +343,20 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <span>โทรคุยกับ RCMB</span>
             </button>
 
-            {/* User Profile Capsule */}
-            {currentUser ? (
-              <button
-                type="button"
-                onClick={() => onOpenAuthModal?.('access')}
-                title="บัญชีและสิทธิ์เข้าถึง"
-                className="user-profile flex items-center gap-2 bg-[var(--surface)] border border-[var(--border)] px-2.5 sm:px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
-              >
-                <div className="w-6 h-6 rounded-full overflow-hidden bg-slate-700 border border-amber-500/60 shrink-0">
-                  {currentUser.picture ? (
-                    <img
-                      src={currentUser.picture}
-                      alt={currentUser.name}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center font-bold text-[10px] text-amber-400">
-                      {currentUser.name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                </div>
-                <span className="text-xs font-medium text-white max-w-[72px] sm:max-w-[110px] truncate">
-                  {currentUser.name.split(' ')[0]}
-                </span>
-              </button>
-            ) : (
-              <button
-                onClick={() => onOpenAuthModal?.('login')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs transition cursor-pointer shadow-xs"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                  />
-                </svg>
-                <span>เข้าสู่ระบบ Google</span>
-              </button>
-            )}
+            {/* Shop Identity Capsule — เวอร์ชันนี้ไม่มีระบบล็อกอิน (ข้อมูลอยู่ในเครื่องร้าน + ซิงค์ผ่านคลาวด์ของร้านเอง) */}
+            <button
+              type="button"
+              onClick={onOpenBackup}
+              title="สำรองข้อมูลร้าน (สแนปช็อต/ย้อนคืนในเครื่อง)"
+              className="user-profile flex items-center gap-2 bg-[var(--surface)] border border-[var(--border)] px-2.5 sm:px-3.5 py-1.5 rounded-full cursor-pointer hover:border-amber-500/40 transition"
+            >
+              <div className="w-6 h-6 rounded-full bg-slate-700 border border-amber-500/60 shrink-0 flex items-center justify-center">
+                <Wrench className="w-3 h-3 text-amber-400" />
+              </div>
+              <span className="text-xs font-medium text-white max-w-[72px] sm:max-w-[130px] truncate">
+                ช่างประจำเครื่อง
+              </span>
+            </button>
           </div>
         </header>
 

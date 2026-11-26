@@ -1,7 +1,10 @@
 /**
  * MotorBoy Pro - Offline/Online Synchronization & Conflict Resolution Manager
  * Handles bi-directional synchronization between local IndexedDB/Dexie/LocalStorage
- * and remote Firestore/Backend database with customizable conflict resolution strategies.
+ * and the shop's cloud sync backend (Express ในเครื่อง หรือ Cloudflare Pages Functions + D1 ตอน deploy)
+ * with customizable conflict resolution strategies.
+ *
+ * หมายเหตุ: โปรเจกต์นี้ไม่ผูกกับ Google Cloud / Firestore แล้ว — ไม่มีล็อกอิน ไม่มี token
  */
 
 import { PendingSyncItem } from '../types/job';
@@ -24,8 +27,6 @@ import {
   type WeeklyOldDataAnalysis,
 } from './centralKnowledgeService';
 import { Customer, InventoryItem, RepairRecord } from '../types';
-import { auth, getFirebaseIdToken } from './firebaseClient';
-import { pullShopSyncFromFirestore, pushShopSyncToFirestore } from './firestoreSync';
 
 export const CUSTOM_BIKE_MODELS_KEY = 'motorboy:custom_bike_models_v1';
 export const SYNC_HASH_REGISTRY_KEY = 'motorboy:sync_hash_registry_v1';
@@ -113,7 +114,6 @@ export interface SyncDiagnosticReport {
   centralKnowledgeCount: number;
   archivedCount: number;
   lastWeeklyHygieneAt: string | null;
-  isFirebaseVerified?: boolean;
 }
 
 export interface SnapshotPayload {
@@ -138,7 +138,6 @@ export interface FullCloudSyncResult {
   cloudConnected: boolean;
   requiresAuth: boolean;
   authEmail?: string;
-  firestoreSynced?: boolean;
   syncedCount: number;
   pushedRevision: number;
   conflictsResolved: number;
@@ -621,7 +620,6 @@ export class SyncManager {
       centralKnowledgeCount: Math.max(dexieCentralCount, fallbackCentral),
       archivedCount: dexieArchivedCount,
       lastWeeklyHygieneAt: this.getLastWeeklyHygieneAt(),
-      isFirebaseVerified: Boolean(auth?.currentUser?.emailVerified),
     };
   }
 
@@ -1078,30 +1076,19 @@ export class SyncManager {
     let centralEntries = loadLocalCentralKnowledge();
     let conflictsResolved = 0;
     let cloudConnected = false;
-    let firestoreSynced = false;
     let pushedRevision = Number(localStorage.getItem('motorboy:sync_revision') || '1');
 
-    const idToken = online ? await getFirebaseIdToken() : null;
-    const isVerifiedSession = Boolean(idToken && auth?.currentUser?.emailVerified);
-    const requiresAuth = !isVerifiedSession;
-    const authEmail = auth?.currentUser?.email || undefined;
+    // ไม่มีระบบล็อกอิน: ซิงค์ผ่าน backend ของร้านเสมอ (Express ในเครื่อง / Cloudflare D1 ตอน deploy)
+    const requiresAuth = false;
+    const authEmail: string | undefined = undefined;
 
     if (online && typeof fetch !== 'undefined') {
       try {
-        const authHeaders: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
-        // 3. Pull ข้อมูลจาก Cloud (+ Firestore ถ้าล็อกอิน Google แล้ว) เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน
+        // 3. Pull ข้อมูลจาก Cloud เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน
         const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
         const pullUrl = lastPullRev > 0 ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}` : '/api/cloud-sync/pull';
 
-        const [pullRes, fsRemote] = await Promise.all([
-          fetch(pullUrl, { headers: authHeaders }),
-          isVerifiedSession
-            ? pullShopSyncFromFirestore().catch((fsErr) => {
-                console.warn('Firestore pull fallback:', fsErr);
-                return null;
-              })
-            : Promise.resolve(null),
-        ]);
+        const pullRes = await fetch(pullUrl);
 
         const remoteDatasets: Array<{
           customers?: Customer[];
@@ -1117,10 +1104,6 @@ export class SyncManager {
             localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
           }
           remoteDatasets.push(remote);
-        }
-
-        if (fsRemote) {
-          remoteDatasets.push(fsRemote);
         }
 
         const detectedConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
@@ -1270,8 +1253,8 @@ export class SyncManager {
         const customModels = this.getCustomBikeModels();
 
         // 4. Push ข้อมูลที่ผสานแล้วขึ้น Cloud
-        // - ถ้าล็อกอิน Google ยืนยันตัวตนแล้ว: ส่งข้อมูลลูกค้า/สต็อก/บิลเข้าขอบเขตของผู้ใช้ + Firestore
-        // - ถ้ายังไม่ล็อกอิน: ส่งเฉพาะองค์ความรู้กลางและรุ่นรถ (ไม่ส่งข้อมูลส่วนบุคคลเพื่อผ่าน security gate)
+        // ส่งเฉพาะองค์ความรู้กลาง + รุ่นรถ + partEdits/เคสอาการ (ไม่ส่งชื่อ-เบอร์ลูกค้า/บิลค้างขึ้นคลาวด์
+        // เพราะ endpoint นี้ไม่มีระบบล็อกอิน — ข้อมูลส่วนบุคคลต้องอยู่ในเครื่องร้านเท่านั้น)
         const pushPayload: Record<string, any> = {
           strategy,
           revision: nextRevision,
@@ -1286,15 +1269,9 @@ export class SyncManager {
             topSystems: (weeklyAnalysis?.topSystems || []).map((s) => s.label),
           },
         };
-        if (isVerifiedSession) {
-          pushPayload.customers = mergedCustomers;
-          pushPayload.inventoryItems = mergedInventory;
-          pushPayload.pendingItems = mergedPending;
-        }
-
         const pushRes = await fetch('/api/cloud-sync/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(pushPayload),
         });
 
@@ -1306,24 +1283,6 @@ export class SyncManager {
           this.setLastSyncedAt(now);
         }
 
-        if (isVerifiedSession) {
-          const fsRes = await pushShopSyncToFirestore({
-            revision: pushedRevision,
-            syncHash: nextHash,
-            customers: mergedCustomers,
-            inventoryItems: mergedInventory,
-            pendingItems: mergedPending,
-            bikeModels: customModels,
-            centralKnowledge: centralEntries,
-          }).catch((fsErr) => {
-            console.warn('Firestore push fallback:', fsErr);
-            return { synced: false };
-          });
-          if (fsRes.synced) {
-            firestoreSynced = true;
-            cloudConnected = true;
-          }
-        }
       } catch (err) {
         console.warn('Cloud two-way sync fallback to local IndexedDB:', err);
       }
@@ -1342,7 +1301,6 @@ export class SyncManager {
       cloudConnected,
       requiresAuth,
       authEmail,
-      firestoreSynced,
       syncedCount: Math.max(1, totalSyncedCount),
       pushedRevision,
       conflictsResolved,
@@ -1392,11 +1350,7 @@ export class SyncManager {
     const nextRevision = Number(localStorage.getItem('motorboy:sync_revision') || '0') + 1;
 
     try {
-      const idToken = await getFirebaseIdToken();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (idToken) {
-        headers.Authorization = `Bearer ${idToken}`;
-      }
       const res = await fetch('/api/cloud-sync/push', {
         method: 'POST',
         headers,
@@ -1432,7 +1386,7 @@ export class SyncManager {
 
   /**
    * Loop-Free PULL: ดึงข้อมูลจากเซิร์ฟเวอร์และผสานแบบ Monotonic LWW + สร้าง Snapshot ก่อนเขียนทับ + บันทึก Conflict
-   * รองรับ sinceRev + cooldown 60 วิ ลดการยิง Cloud/Firestore ซ้ำตอนเปิด-ปิดหน้าต่างบ่อยๆ
+   * รองรับ sinceRev + cooldown 60 วิ ลดการยิง Cloud ซ้ำตอนเปิด-ปิดหน้าต่างบ่อยๆ
    */
   public async pullFromCloud<TCase extends { id: string; updatedAt?: string }>(currentState: {
     partEdits: Record<string, any>;
@@ -1453,15 +1407,13 @@ export class SyncManager {
       return { hasChanges: false, ...currentState, pulledAt: now };
     }
     try {
-      const idToken = await getFirebaseIdToken();
-      const headers: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
       const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
       const query = currentState.force
         ? '/api/cloud-sync/pull?force=1'
         : lastPullRev > 0
         ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}`
         : '/api/cloud-sync/pull';
-      const res = await fetch(query, { headers });
+      const res = await fetch(query);
       if (!res.ok) {
         return { hasChanges: false, ...currentState, pulledAt: now };
       }

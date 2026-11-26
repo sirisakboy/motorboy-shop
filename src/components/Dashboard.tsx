@@ -27,9 +27,7 @@ interface DashboardProps {
   onOpenPartsLibrary: () => void;
   onOpenVoiceCall: () => void;
   onOpenHandsFree: () => void;
-  onOpenCalendar: () => void;
   onOpenToolMaintenance?: () => void;
-  onOpenAuthModal?: (tab?: 'login' | 'access') => void;
   onNewCase?: () => void;
   onOpenCustomers?: () => void;
   onOpenHistory?: () => void;
@@ -48,9 +46,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenPartsLibrary,
   onOpenVoiceCall,
   onOpenHandsFree,
-  onOpenCalendar,
   onOpenToolMaintenance,
-  onOpenAuthModal,
   onNewCase,
   onOpenCustomers,
   onOpenHistory,

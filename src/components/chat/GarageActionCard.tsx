@@ -75,7 +75,6 @@ interface GarageActionCardProps {
   onOpenInventory?: () => void;
   onOpenCustomers?: () => void;
   onOpenHistory?: () => void;
-  onOpenCalendar?: () => void;
   onUpdateJobStatus?: (status: 'pending' | 'repairing' | 'waiting_for_parts' | 'completed') => void;
 }
 

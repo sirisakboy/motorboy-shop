@@ -281,7 +281,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions 78 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว) |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
 | `.dev.vars.example` | ตัวอย่างตัวแปรสำหรับเทสต์ในเครื่อง (คัดลอกเป็น `.dev.vars`) |
-| `server.ts` | **ยังคงอยู่** สำหรับพัฒนาในเครื่องด้วย `npm run dev` (Express + Gemini + Firestore fallback) |
+| `server.ts` | **ยังคงอยู่** สำหรับพัฒนาในเครื่องด้วย `npm run dev` (Express + Gemini + สาย AI สำรอง + ซิงค์ลงดิสก์ `data/cloud-sync.json`) |
 
 ---
 
@@ -311,3 +311,47 @@ npm run cf:db:migrate:local
 # สำรอง D1
 npx wrangler d1 export motorboy-db --remote --output=backup.sql
 ```
+
+---
+
+## 13. โปรเจกต์นี้ "ไม่ผูกกับ Google Cloud แล้ว" (ทำความสะอาดเมื่อ 2026-11)
+
+เดิม repo นี้ถูกสร้างจาก AI Studio จึงผูกกับโครงการ Google Cloud อัตโนมัติ (`celestial-cirrus-bdpgw`)
+ผ่านไฟล์ `firebase-applet-config.json` — ซึ่งโครงการนั้นถูกลบ/หมดอายุไปแล้ว
+ทำให้โค้ดฝั่ง Firebase/Firestore ทั้งหมดกลายเป็นของตาย (เรียกแล้วพังเงียบๆ กินเวลา boot และทำให้ `npm audit` เจอช่องโหว่จาก `@grpc/grpc-js`)
+
+**ลบออกแล้วทั้งก้อน:**
+
+| สิ่งที่ลบ | ทำไม |
+|---|---|
+| `firebase-applet-config.json` | ผูกกับโครงการ GCP ที่ถูกลบ — เป็นต้นตอของทุกอย่าง |
+| `firebase-blueprint.json`, `firestore.rules` | schema/กฎของ Firestore ที่ไม่มีโครงการให้ใช้แล้ว |
+| `src/lib/firebaseClient.ts`, `src/lib/firestoreSync.ts` | ไคลเอนต์ Firebase Auth + Firestore |
+| `src/services/authService.ts`, `src/services/googleAuthService.ts` | ล็อกอิน Google + OAuth token (ตายตามโครงการ) |
+| `src/components/auth/GoogleLoginAccessModal.tsx` | หน้าล็อกอิน/สิทธิ์เข้าถึง (นโยบายร้าน: ไม่ต้องล็อกอินอยู่แล้ว) |
+| `src/components/{CalendarModal,GoogleContactsModal,GoogleDriveModal}.tsx` + `googleContactsService.ts` | ต้องใช้ token จาก Firebase Auth เท่านั้น |
+| `firebase`, `firebase-admin` ใน `package.json` | ลดไปได้ **153 แพ็กเกจ** และช่องโหว่ high 2 ตัว (`@grpc/grpc-js`, `@fastify/busboy`) หายไป |
+| โค้ด Firestore ใน `server.ts` | ตัว init, circuit breaker/cooldown 15 นาที, การเขียน-อ่าน `shop_sync_state`, ฟิลด์ใน `/api/health` |
+
+**อะไรเปลี่ยนไปบ้างในแอป (ตรงๆ ไม่ซ่อน):**
+
+- ไม่มีปุ่ม "เข้าสู่ระบบ Google" / แคปซูลบัญชีผู้ใช้ → เปลี่ยนเป็นป้าย "ช่างประจำเครื่อง" (กดแล้วเปิดหน้าต่างสำรองข้อมูล)
+- เมนู "Google Contacts", "สิทธิ์เข้าถึง (Access)", "สำรองข้อมูล Drive" ออกจากแถบข้าง
+  → เพิ่ม **"สำรองข้อมูลร้าน"** ซึ่งเปิดหน้าต่างสำรองข้อมูลในเครื่อง (สแนปช็อต/ย้อนคืน — ของจริงใช้งานได้)
+- AI สั่ง `open_tool: backup/drive` → เปิดหน้าต่างสำรองข้อมูลในเครื่อง (ไม่ใช่ Drive)
+- AI สั่ง `schedule_calendar` → ขึ้นข้อความบอกตรงๆ ว่าไม่พร้อมใช้ และแนะ "ตารางเช็คระยะบำรุงรักษา"/สมุดโน๊ตแทน
+  (ไม่ทำเป็นสำเร็จเหมือนก่อน)
+- หน้าต่างซิงค์: ปุ่มเดิมเขียนว่า "ล็อกอิน Google เพื่อซิงค์ข้ามเครื่อง" → เป็น **"ซิงค์ข้อมูลร้านเดี๋ยวนี้"**
+  และเลิกแสดงอีเมลเจ้าของร้านที่ hardcode ไว้ (`sirisakkhacha@gmail.com`)
+- AI Memory: adapter "Google Drive" แสดงสถานะ *ยังไม่พร้อมใช้ในเวอร์ชันนี้* — ยังบันทึกก้อนสำรองไว้ในเครื่องเสมอ
+  และใช้ **Cloud Webhook (NAS/Server ร้าน)** แทนได้ทันที
+- ถอดเสียงโน๊ต (`/api/voice-note/transcribe`) ยังใช้ Gemini ผ่าน `GEMINI_API_KEY`
+  ซึ่งเป็นคนละอย่างกับโครงการ Firebase ที่ลบไป — **ไม่กระทบ**
+
+**สิ่งที่เหมือนเดิมทุกอย่าง:** บิล/ค่าแรง, คลังอะไหล่, ฐานข้อมูลลูกค้า, ประวัติซ่อม, ผังอะไหล่แท้,
+ตารางวาล์ว, วงจรสายไฟ, วิเคราะห์เสียง, มาสคอต, โทรคุยกับ AI, โหมดมือเลอะ, สแนปช็อต/ย้อนคืน,
+องค์ความรู้กลาง (weekly hygiene) และการซิงค์ข้ามเครื่องผ่าน backend ของร้านเอง
+
+> ถ้าอยากได้ Google Calendar/Contacts/Drive กลับมาจริงๆ ให้สร้างโครงการ Google Cloud ใหม่
+> (OAuth consent screen + เปิด API ที่ต้องการ) แล้วค่อยเขียน adapter กลับเข้ามา —
+> โครง `MemoryStorageAdapter` ใน `src/services/memoryAdapters.ts` ยังรองรับการเสียบ provider ใหม่ไว้เหมือนเดิม
