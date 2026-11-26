@@ -102,6 +102,31 @@ export interface AIMemoryDbRecord {
   syncedToGoogleDrive: boolean;
 }
 
+/**
+ * คิวนัดหมายงานซ่อมของร้าน (Local เท่านั้น — ไม่ซิงค์ขึ้นคลาวด์ เพราะมีชื่อ/เบอร์ลูกค้า)
+ * ใช้แทน Google Calendar ที่ถอดออกไป: เก็บใน IndexedDB ของเครื่องร้าน เปิดดูออฟไลน์ได้เสมอ
+ */
+export interface RepairAppointmentRecord {
+  id: string;
+  /** วันที่นัด YYYY-MM-DD (ตามเวลาไทย) */
+  date: string;
+  /** เวลานัด HH:mm ('' = ยังไม่ระบุเวลา) */
+  time: string;
+  customerName: string;
+  phone?: string;
+  licensePlate?: string;
+  bikeModel?: string;
+  /** ประเภทนัด */
+  kind: 'drop_off' | 'pick_up' | 'service' | 'follow_up' | 'warranty' | 'other';
+  note?: string;
+  status: 'scheduled' | 'done' | 'cancelled';
+  /** ใครสร้าง: ช่างกดเอง หรือ AI เสนอมาแล้วช่างยืนยัน */
+  source: 'manual' | 'ai_confirmed';
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
 export class MotorBoyDatabase extends Dexie {
   jobs!: Table<PendingSyncItem, string>;
   inventory!: Table<InventoryItem, string>;
@@ -116,6 +141,7 @@ export class MotorBoyDatabase extends Dexie {
   centralKnowledge!: Table<CentralKnowledgeRecord, string>;
   archivedJobs!: Table<ArchivedJobRecord, string>;
   aiMemories!: Table<AIMemoryDbRecord, string>;
+  repairAppointments!: Table<RepairAppointmentRecord, string>;
 
   constructor() {
     super('MotorBoyDB');
@@ -175,6 +201,23 @@ export class MotorBoyDatabase extends Dexie {
       centralKnowledge: 'id, bikeModel, system, updatedAt',
       archivedJobs: 'id, type, status, archivedAt, createdAt',
       aiMemories: 'id, category, bikeModel, customerName, updatedAt, createdAt',
+    });
+    // v6: คิวนัดหมายงานซ่อมในเครื่องร้าน (แทน Google Calendar ที่ถอดออก — ไม่ผูกกับบัญชีภายนอก)
+    this.version(6).stores({
+      jobs: 'id, type, status, customerName, licensePlate, createdAt',
+      inventory: 'id, name, partNo, category, stock',
+      customers: 'id, name, phone, licensePlate',
+      repairs: 'id, customerName, bikeModel, status, createdAt',
+      onlineCache: 'query, updatedAt',
+      purchaseOrders: '++id, billId, status, createdAt',
+      symptomLogs: 'id, customerName, licensePlate, bikeModel, partNo, createdAt, updatedAt',
+      bikeModels: 'id, name, updatedAt',
+      syncSnapshots: 'id, reason, createdAt',
+      syncConflicts: 'id, entityType, recordId, winner, resolvedAt',
+      centralKnowledge: 'id, bikeModel, system, updatedAt',
+      archivedJobs: 'id, type, status, archivedAt, createdAt',
+      aiMemories: 'id, category, bikeModel, customerName, updatedAt, createdAt',
+      repairAppointments: 'id, date, time, customerName, status, kind, createdAt',
     });
   }
 }

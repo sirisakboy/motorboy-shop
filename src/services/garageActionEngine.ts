@@ -56,6 +56,9 @@ export const VALID_OPEN_TOOLS = new Set<string>([
   'tool_maintenance',
   'ai_memory',
   'memory',
+  'calendar',
+  'appointment',
+  'schedule',
 ]);
 
 function toPositiveFinite(v: unknown, fallback = 0): number {
@@ -105,6 +108,29 @@ export function validateAndNormalizeAction(parsed: any): GarageAction | null {
     if (rawData.laborFee !== undefined) rawData.laborFee = toPositiveFinite(rawData.laborFee, 0);
     if (rawData.partsTotal !== undefined) rawData.partsTotal = toPositiveFinite(rawData.partsTotal, 0);
     if (rawData.totalAmount !== undefined) rawData.totalAmount = toPositiveFinite(rawData.totalAmount, 0);
+  }
+
+  if (actionType === 'schedule_calendar') {
+    // คิวงานของร้าน: ตรวจรูปแบบวัน/เวลาให้สะอาดก่อนเติมฟอร์ม (AI เสนอผิดรูปแบบจะได้ไม่พัง)
+    // เก็บเป็น YYYY-MM-DD และ HH:mm ตามเวลาไทย — ถ้าแปลไม่ออกให้ทิ้งค่า ฟอร์มจะ default เป็นวันนี้
+    const dateText = String(rawData.date || '').trim();
+    const dm = dateText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    rawData.date = dm ? dateText : '';
+    const timeText = String(rawData.time || '').trim();
+    const tm = timeText.match(/^(\d{1,2}):(\d{2})/);
+    rawData.time = tm
+      ? `${String(Math.min(23, Number(tm[1]))).padStart(2, '0')}:${String(Math.min(59, Number(tm[2]))).padStart(2, '0')}`
+      : '';
+    for (const key of ['customerName', 'phone', 'licensePlate', 'bikeModel', 'note']) {
+      if (typeof rawData[key] === 'string') {
+        const cap = key === 'note' ? 300 : key === 'bikeModel' ? 120 : 60;
+        rawData[key] = rawData[key].trim().slice(0, cap) || undefined;
+      } else if (rawData[key] !== undefined) {
+        rawData[key] = undefined;
+      }
+    }
+    const validKinds = new Set(['drop_off', 'pick_up', 'service', 'follow_up', 'warranty', 'other']);
+    rawData.kind = validKinds.has(String(rawData.kind)) ? String(rawData.kind) : 'drop_off';
   }
 
   if (actionType === 'update_job_status') {

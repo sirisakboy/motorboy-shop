@@ -9,6 +9,7 @@
     "lint": "tsc --noEmit",
     "test:bill": "tsx scripts/bill-logic-test.ts",
     "test:cf": "tsx scripts/cf-functions-test.ts",
+    "test:cal": "tsx scripts/calendar-logic-test.ts",
     "start": "node server.ts",
     "cf:dev": "wrangler pages dev dist --local",
     "cf:db:migrate:local": "wrangler d1 migrations apply motorboy-db --local",

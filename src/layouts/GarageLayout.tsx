@@ -13,6 +13,7 @@ import {
   RotateCw,
   HardDrive,
   Calendar,
+  CalendarDays,
   PhoneCall,
   Mic,
   LayoutDashboard,
@@ -36,6 +37,7 @@ interface GarageLayoutProps {
   onOpenHistory: () => void;
   onOpenInvoice: () => void;
   onOpenBackup: () => void;
+  onOpenCalendar?: () => void;
   onOpenMaintenance: () => void;
   onOpenDashboard: () => void;
   onOpenSettings: () => void;
@@ -70,6 +72,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   onOpenHistory,
   onOpenInvoice,
   onOpenBackup,
+  onOpenCalendar,
   onOpenMaintenance,
   onOpenDashboard,
   onOpenSettings,
@@ -224,6 +227,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <NavItem onClick={() => { onOpenCustomers(); onCloseSidebar(); }} icon={Users} label="ฐานข้อมูลลูกค้า" />
               <NavItem onClick={() => { onOpenHistory(); onCloseSidebar(); }} icon={History} label="ประวัติงานซ่อมบันทึก" />
               <NavItem onClick={() => { onOpenMaintenance(); onCloseSidebar(); }} icon={Calendar} label="ตารางเช็คระยะบำรุงรักษา" />
+              <NavItem onClick={() => { onOpenCalendar?.(); onCloseSidebar(); }} icon={CalendarDays} label="ปฏิทินนัดหมายงานซ่อม" />
             </div>
           </div>
 

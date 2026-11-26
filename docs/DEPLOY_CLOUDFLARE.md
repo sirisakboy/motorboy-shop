@@ -279,6 +279,8 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `public/_headers` | แคชถาวรให้ asset ที่มี hash + หัวความปลอดภัยพื้นฐาน |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions 78 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว) |
+| `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
+| `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
 | `.dev.vars.example` | ตัวอย่างตัวแปรสำหรับเทสต์ในเครื่อง (คัดลอกเป็น `.dev.vars`) |
 | `server.ts` | **ยังคงอยู่** สำหรับพัฒนาในเครื่องด้วย `npm run dev` (Express + Gemini + สาย AI สำรอง + ซิงค์ลงดิสก์ `data/cloud-sync.json`) |
@@ -302,6 +304,7 @@ npm run build && npm run cf:deploy
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:cf                              # เทสต์ Functions 78 ข้อ (ออฟไลน์)
+npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
 
 # เทสต์ในเครื่อง
@@ -339,8 +342,8 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 - เมนู "Google Contacts", "สิทธิ์เข้าถึง (Access)", "สำรองข้อมูล Drive" ออกจากแถบข้าง
   → เพิ่ม **"สำรองข้อมูลร้าน"** ซึ่งเปิดหน้าต่างสำรองข้อมูลในเครื่อง (สแนปช็อต/ย้อนคืน — ของจริงใช้งานได้)
 - AI สั่ง `open_tool: backup/drive` → เปิดหน้าต่างสำรองข้อมูลในเครื่อง (ไม่ใช่ Drive)
-- AI สั่ง `schedule_calendar` → ขึ้นข้อความบอกตรงๆ ว่าไม่พร้อมใช้ และแนะ "ตารางเช็คระยะบำรุงรักษา"/สมุดโน๊ตแทน
-  (ไม่ทำเป็นสำเร็จเหมือนก่อน)
+- AI สั่ง `schedule_calendar` → เปิด **"ปฏิทินนัดหมายงานซ่อม"** ของร้านเอง (คิวงานเก็บในเครื่องร้าน — ดูหัวข้อ 14)
+  AI เติมฟอร์มให้เท่านั้น ช่างตรวจข้อมูลแล้วกด "บันทึกคิว" เองเสมอ (ทุก action ยังเป็น pending_confirmation)
 - หน้าต่างซิงค์: ปุ่มเดิมเขียนว่า "ล็อกอิน Google เพื่อซิงค์ข้ามเครื่อง" → เป็น **"ซิงค์ข้อมูลร้านเดี๋ยวนี้"**
   และเลิกแสดงอีเมลเจ้าของร้านที่ hardcode ไว้ (`sirisakkhacha@gmail.com`)
 - AI Memory: adapter "Google Drive" แสดงสถานะ *ยังไม่พร้อมใช้ในเวอร์ชันนี้* — ยังบันทึกก้อนสำรองไว้ในเครื่องเสมอ
@@ -351,6 +354,39 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 **สิ่งที่เหมือนเดิมทุกอย่าง:** บิล/ค่าแรง, คลังอะไหล่, ฐานข้อมูลลูกค้า, ประวัติซ่อม, ผังอะไหล่แท้,
 ตารางวาล์ว, วงจรสายไฟ, วิเคราะห์เสียง, มาสคอต, โทรคุยกับ AI, โหมดมือเลอะ, สแนปช็อต/ย้อนคืน,
 องค์ความรู้กลาง (weekly hygiene) และการซิงค์ข้ามเครื่องผ่าน backend ของร้านเอง
+
+## 14. ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน — ทำขึ้นแทน Google Calendar)
+
+พอถอน Firebase/Google ออก `CalendarModal` เดิมก็หายไปทั้งก้อน จึงทำเครื่องมือใหม่ที่ใช้ได้จริงโดยไม่ต้องมีบัญชีใดๆ:
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/lib/db.ts` (version 6) | ตาราง Dexie `repairAppointments` — index `id, date, time, customerName, status, kind, createdAt` |
+| `src/services/appointmentService.ts` | CRUD + สถิติคิว + บริบทสำหรับ AI + ตัวแปลงวันที่ (`26/11/2569`, `26-11-2026` → `2026-11-26`) |
+| `src/components/RepairCalendarModal.tsx` | หน้าต่างจด/แก้/ปิดคิว + ตัวกรอง (วันนี้ / คิวข้างหน้า / ทั้งหมด / ปิดแล้ว) |
+| `scripts/calendar-logic-test.ts` | เทสต์ออฟไลน์ 91 ข้อ — `npm run test:cal` (อยู่ใน CI แล้ว) |
+
+**ชนิดคิว:** รับรถเข้าอู่ (`drop_off`) · ส่งรถให้ลูกค้า (`pick_up`) · เช็คระยะ/บำรุงรักษา (`service`) ·
+ซ่อมต่อ/รออะไหล่ (`follow_up`) · เคลมอะไหล่/รับประกัน (`warranty`) · นัดอื่น ๆ (`other`)
+
+**สถานะ:** `scheduled` → `done` / `cancelled` — คิวที่เลยกำหนดแล้วยังไม่ปิดงานถูกนับเป็น "เลยนัด" ให้ช่างเห็นก่อนเสมอ
+(มีปุ่มเลื่อนนัด +1/+7 วัน, ปิดงาน, ยกเลิก, เปิดคิวกลับมา, แก้ไข, ลบ และปุ่มโทรหาลูกค้า)
+
+**หลักการที่ยึดไว้:**
+
+- ทุกวัน/เวลาใช้ **Asia/Bangkok** (`Intl` + `timeZone`) — เครื่องตั้ง timezone อื่นก็ไม่เพี้ยน
+- เก็บใน **IndexedDB ของเครื่องร้าน** (Dexie) และถ้าเปิดไม่ได้จะถอยไป `localStorage['motorboy:repair_appointments_v1']` อัตโนมัติ
+  → ใช้ออฟไลน์ได้ ไม่มีโควต้า ไม่ต้องล็อกอิน (จำกัด 500 รายการล่าสุดในที่สำรอง)
+- ชื่อ/เบอร์ลูกค้าในคิว **ไม่ถูกซิงค์ขึ้นคลาวด์** (server รับเฉพาะองค์ความรู้กลาง เคสอาการ และการแก้ไขอะไหล่)
+- บริบทคิวที่ส่งให้ AI (`buildAppointmentContext`) **ตัดเบอร์โทรออก** โดยจงใจ
+- AI เสนอนัดได้ผ่าน `schedule_calendar` และเปิดปฏิทินได้ผ่าน `open_tool: calendar|appointment|schedule`
+  แต่ทุก action ยังเป็น `pending_confirmation` — ช่างต้องกดบันทึกคิวเอง
+
+**AI ใช้คิวงานเป็น:** client แนบ `storeContext.appointments = { today, overdue, next7Days, upcoming[] }` ไปกับทุกข้อความ
+ทั้งฝั่ง Express (`server.ts`) และ Pages Functions (`functions/api/chat.ts`) → ถาม "พรุ่งนี้มีคิวกี่คัน" ได้คำตอบจากข้อมูลจริง
+และถ้า AI คลาวด์ล่มทั้งคู่ โหมดสำรองในเครื่องก็ยังเล่าคิวจากบริบทเดียวกันได้ (ไม่มีข้อมูล = บอกว่าไม่มี ไม่แต่งตัวเลข)
+
+## 15. ถ้าอยากเสียบ Google Calendar/Contacts/Drive กลับคืน
 
 > ถ้าอยากได้ Google Calendar/Contacts/Drive กลับมาจริงๆ ให้สร้างโครงการ Google Cloud ใหม่
 > (OAuth consent screen + เปิด API ที่ต้องการ) แล้วค่อยเขียน adapter กลับเข้ามา —

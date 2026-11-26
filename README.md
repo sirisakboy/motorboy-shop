@@ -19,6 +19,8 @@ npm ci
 npm run dev          # Express + เว็บ ที่ http://localhost:3000 (PORT=... เปลี่ยนพอร์ตได้)
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
+npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ (สาย AI 3 ชั้น + กฎซิงค์)
+npm run test:cal     # เทสต์ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน)
 npm run build        # ได้ dist/ สำหรับ deploy
 ```
 
@@ -48,5 +50,9 @@ npm run cf:deploy                      # ตรวจความพร้อม
 จึงถอดออกทั้งก้อน: Firebase Auth + Firestore (`firebase`, `firebase-admin` — ลดไป 153 แพ็กเกจ),
 หน้าล็อกอิน Google, Google Calendar / Contacts / Drive ที่ต้องพึ่ง token ของโครงการนั้น
 รายละเอียดสิ่งที่เปลี่ยนและวิธีเสียบกลับ: [docs/DEPLOY_CLOUDFLARE.md หัวข้อ 13](docs/DEPLOY_CLOUDFLARE.md)
+
+**สิ่งที่ทำขึ้นแทน Google Calendar:** `ปฏิทินนัดหมายงานซ่อม` — จดคิวรับรถ/ส่งรถ/เช็คระยะ/รออะไหล่/เคลม
+เก็บใน IndexedDB ของเครื่องร้าน (ออฟไลน์ได้ ไม่มีโควต้า ไม่ต้องล็อกอิน ชื่อ-เบอร์ลูกค้าไม่ถูกซิงค์ขึ้นคลาวด์)
+AI เสนอนัดได้แต่ช่างต้องกดยืนยันเองเสมอ ดูรายละเอียด: [หัวข้อ 14](docs/DEPLOY_CLOUDFLARE.md)
 
 การซิงค์ข้ามเครื่องยังทำได้เหมือนเดิมผ่าน backend ของร้านเอง (Express ในเครื่อง หรือ Cloudflare D1 ตอน deploy)

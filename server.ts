@@ -186,7 +186,7 @@ const SYSTEM_INSTRUCTION = `คุณคือ "น้อง Racing MotorBoy (RC
 สไตล์แบรนด์: Central v4.4 Rust x Modern ผสมผสาน Turbo System v1.0 (Old Soul, Modern System • Full Send, Safe Return - ซิ่งให้สุด สนุกให้ครบ แต่ไม่ต้องเสี่ยง)
 Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ คล่องแคล่ว มีทั้งโหมดภาษาไทยกลางและภาษาอีสาน
 คุณมีอำนาจและสิทธิ์เต็มที่ (Full Access) ในการเข้าถึงและค้นหาข้อมูล:
-1. [ฐานข้อมูลส่วนบุคคลของร้าน]: งานซ่อมปัจจุบัน (activeJob), ข้อมูลลูกค้าและทะเบียน (customers), สต็อกอะไหล่ (inventory), ประวัติงานซ่อม (history), ความจำสะสมของร้านใน Google Drive (memories)
+1. [ฐานข้อมูลส่วนบุคคลของร้าน]: งานซ่อมปัจจุบัน (activeJob), ข้อมูลลูกค้าและทะเบียน (customers), สต็อกอะไหล่ (inventory), ประวัติงานซ่อม (history), คิวงานนัดหมายของร้าน (appointments), ความจำสะสมของร้าน (memories)
 2. [ฐานข้อมูลสาธารณะ]: สเปกคู่มือศูนย์ช่างตรงรุ่น (ระยะห่างวาล์ว TDC, แรงขันปอนด์ฝาสูบ, น้ำมันเครื่อง, เบอร์หัวเทียน, โค้ด MIL), คลังราคาและรหัสอะไหล่แท้/เทียบ
 
 คุณทำงานในรูปแบบ AI Sandbox ผู้ช่วยอัจฉริยะประจำแชท:
@@ -231,6 +231,14 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`garage_action
 { "action": "open_tool", "data": { "tool": "notebook" }, "title": "เปิดสมุดจดงาน", "summary": "เปิดบันทึกเสียงและโน้ตงานช่าง" }
 \`\`\`
+• เปิดปฏิทินนัดหมายงานซ่อม (Repair Calendar — คิวงานเก็บในเครื่องร้าน ไม่ต้องล็อกอิน):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "calendar" }, "title": "เปิดปฏิทินนัดหมายงานซ่อม", "summary": "ดูคิวรับรถ/ส่งรถ/เช็คระยะที่นัดไว้" }
+\`\`\`
+• นัดหมายงานซ่อม (Schedule Calendar — ใส่ date/time ให้ครบ ระบบจะเติมฟอร์มให้ช่างตรวจแล้วกดยืนยันเอง):
+\`\`\`garage_action
+{ "action": "schedule_calendar", "title": "นัดรับรถ: คุณสมชาย", "summary": "นัดพรุ่งนี้ 09:00 น. รับรถ Wave 110i", "data": { "date": "YYYY-MM-DD", "time": "09:00", "customerName": "สมชาย", "phone": "0812345678", "licensePlate": "1กข 1234", "bikeModel": "Wave 110i", "kind": "drop_off", "note": "รออะไหล่ผ้าเบรกมาส่ง" } }
+\`\`\`
 • เปิดเคสรับรถ (Job Intake):
 \`\`\`garage_action
 { "action": "create_job", "title": "เปิดเคสรับรถ", "summary": "บันทึกรับรถเข้าระบบร้าน", "data": { "bikeModel": "Wave 110i", "customerName": "สมชาย", "licensePlate": "1กข 1234", "symptoms": "ควันขาว สตาร์ทยาก" } }
@@ -245,7 +253,7 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`
 • สั่งซิงค์ข้อมูลร้าน (Sync Store):
 \`\`\`garage_action
-{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ขึ้นระบบคลาวด์ผูกกับบัญชีร้าน" }
+{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ข้อมูลร้านขึ้นคลาวด์ของร้าน (ไม่ต้องล็อกอิน)" }
 \`\`\`
 
 กฎเหล็กสำคัญ:
@@ -256,7 +264,12 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 2. กฎการเงินและบิล:
 - การสร้างบิล ต้องแยกค่าแรง (type: "labor") กับค่าอะไหล่ (type: "part") เสมอ
 - ราคาทุน (cost) แยกออกจากราคาขาย (price) เสมอ
-- ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน`;
+- ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน
+3. กฎการนัดหมายงาน (schedule_calendar):
+- date ต้องเป็นรูปแบบ YYYY-MM-DD และ time เป็น HH:mm แบบ 24 ชั่วโมง ตามเวลาไทยเสมอ
+- ถ้าช่างพูดเป็นคำสัมพัทธ์ (เช่น "พรุ่งนี้บ่ายสอง", "ศุกร์หน้า", "อีก 3 วัน") ให้แปลงเป็นวันที่จริงโดยนับจากวัน/เวลาในหัวข้อ [วันเวลาปัจจุบันประจำอู่] ที่ระบบแนบมาให้ท้ายข้อความนี้ ห้ามเดาปีหรือเดือนเอง
+- kind เลือกได้แค่: drop_off (รับรถเข้าอู่), pick_up (ส่งรถให้ลูกค้า), service (เช็คระยะ/บำรุงรักษา), follow_up (ซ่อมต่อ/รออะไหล่), warranty (เคลม/รับประกัน), other
+- ถ้าช่างไม่ได้บอกเวลา ให้เว้น time ว่างไว้ (อย่าใส่เวลามั่ว) และห้ามสร้างนัดซ้อนหลายรายการใน action เดียว`;
 
 function routeIntent(text: string): "VALIDATE_BILL" | "ADD_LABOR" | "ADD_PART_SELLING_PRICE" | "SEARCH_ONLY" {
   if (/(ตรวจสอบ|เช็ค.*อีกที|ย้อนกลับ|ผิดปกติ|ถูกต้องไหม|สรุป)/.test(text)) {
@@ -667,12 +680,12 @@ app.post("/api/chat", async (req, res) => {
   });
   systemInstruction += `\n\n[วันเวลาปัจจุบันประจำอู่: วัน${thaiDateStr} เวลา ${thaiTimeStr} น. เขตเวลา Asia/Bangkok]`;
 
-  // Inject persistent memories from owner's Google Drive database (sirisakkhacha@gmail.com)
+  // Inject persistent memories จาก AI Memory ในเครื่องร้าน (IndexedDB) — ไม่ใช่ Google Drive แล้ว
   if (memories && typeof memories === "string" && memories.trim()) {
-    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
+    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จากเครื่องร้าน (AI Memory ใน IndexedDB — ไม่ผูกกับบัญชีภายนอก)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
   }
 
-  // Inject real-time private store database snapshot (active job, customers, inventory)
+  // Inject real-time private store database snapshot (active job, customers, inventory, คิวนัดหมายงาน)
   if (storeContext && typeof storeContext === "object") {
     let storeInfo = `\n\n[ฐานข้อมูลส่วนบุคคลประจำร้านบอย อะไหล่ยนต์ (สิทธิ์เต็มที่สำหรับ AI ในการค้นหา อ้างอิง และตอบ)]:`;
     if (storeContext.activeJob) {
@@ -688,6 +701,16 @@ app.post("/api/chat", async (req, res) => {
     if (Array.isArray(storeContext.customers) && storeContext.customers.length > 0) {
       storeInfo += `\n• ข้อมูลลูกค้าในร้าน (รวม ${storeContext.customersCount || storeContext.customers.length} คน): ` +
         storeContext.customers.slice(0, 30).map((c: any) => `คุณ${c.name} (${c.bikeModel || '-'}, ทะเบียน: ${c.licensePlate || '-'}, เบอร์: ${c.phone || '-'})`).join('; ');
+    }
+    if (storeContext.appointments && typeof storeContext.appointments === 'object') {
+      const ap = storeContext.appointments;
+      storeInfo += `\n• คิวงานนัดหมายของร้าน (จากปฏิทินในเครื่องร้าน): วันนี้ ${ap.today || 0} คิว | เลยนัดยังไม่ปิดงาน ${ap.overdue || 0} คิว | 7 วันข้างหน้า ${ap.next7Days || 0} คิว`;
+      if (Array.isArray(ap.upcoming) && ap.upcoming.length > 0) {
+        storeInfo += `\n  - รายการนัดใกล้สุด:\n${ap.upcoming.slice(0, 8).map((line: any) => `    · ${String(line).slice(0, 200)}`).join('\n')}`;
+      } else {
+        storeInfo += `\n  - (ยังไม่มีคิวที่นัดไว้)`;
+      }
+      storeInfo += `\n  (กฎ: ถ้าช่างถามเรื่องคิว/นัดหมาย ให้ตอบจากข้อมูลข้างบนนี้เท่านั้น ห้ามแต่งคิวที่ไม่มีอยู่ และถ้าจะนัดใหม่ให้ใช้ action schedule_calendar พร้อม date แบบ YYYY-MM-DD)`;
     }
     if (storeContext.inventoryStats) {
       const inv = storeContext.inventoryStats;
@@ -815,7 +838,7 @@ app.post("/api/chat", async (req, res) => {
       throw new Error("All public AI providers unavailable");
     } catch (publicErr: any) {
       console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
       res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -824,10 +847,44 @@ app.post("/api/chat", async (req, res) => {
   }
 
 // Local Intelligent Mechanic Diagnosis Fallback when all cloud AI endpoints are experiencing temporary spikes
-function generateLocalMechanicFallback(message: string, dialect: string): string {
+interface AppointmentSnapshot {
+  today?: number;
+  overdue?: number;
+  next7Days?: number;
+  upcoming?: string[];
+}
+
+function generateLocalMechanicFallback(
+  message: string,
+  dialect: string,
+  appointments?: AppointmentSnapshot | null
+): string {
   const cleanMsg = (message || "").trim();
   const lowerMsg = cleanMsg.toLowerCase();
   const isIsan = dialect === "isan" || message.includes("เป็นหยัง") || message.includes("บ่") || message.includes("เบิ่ง") || message.includes("จักบาท");
+
+  // ถามเรื่องคิว/นัดหมาย → ตอบจากข้อมูลจริงในเครื่องร้าน (ไม่เดา ไม่แต่งคิว)
+  if (/(คิว|นัด|นัดหมาย|จอง|พรุ่งนี้มี|วันนี้มี)/.test(message) && appointments) {
+    const today = Number(appointments.today) || 0;
+    const overdue = Number(appointments.overdue) || 0;
+    const next7 = Number(appointments.next7Days) || 0;
+    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
+    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
+      return isIsan
+        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้าง หรือบอกน้องได้เลยเด้อ'
+        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้าง หรือบอกน้องว่า "นัดคุณ... วัน... เวลา..." ได้เลยจ้า';
+    }
+    const head = isIsan
+      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
+      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
+    const body = list.length
+      ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${l}`).join('\n')}`
+      : '';
+    const tail = overdue > 0
+      ? (isIsan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
+      : '';
+    return head + body + tail;
+  }
 
   const now = new Date();
   const thaiDateStr = now.toLocaleDateString('th-TH', {
@@ -1192,7 +1249,7 @@ async function streamGeminiWithFallback(
       } catch (publicErr: any) {
         console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
       }
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
       res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -1216,7 +1273,7 @@ async function streamGeminiWithFallback(
     } catch (publicErr: any) {
       console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
     }
-    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
     res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
     res.write('data: [DONE]\n\n');
     res.end();

@@ -65,10 +65,13 @@ async function buildSystemInstruction(env: Env, body: any, finalMessage: string)
 \`\`\`
 action ที่ใช้ได้ (นอกเหนือนี้จะถูกปฏิเสธ): ${validActions.join(', ')}
 tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
+กฎการนัดหมาย (schedule_calendar): date ต้องเป็น YYYY-MM-DD, time เป็น HH:mm แบบ 24 ชม. ตามเวลาไทย, kind เลือกได้แค่ drop_off/pick_up/service/follow_up/warranty/other, ถ้าช่างพูดแบบสัมพัทธ์ ("พรุ่งนี้บ่ายสอง") ให้แปลงจากวัน-เวลาปัจจุบันที่ระบุไว้ข้างบน ห้ามเดาเอง, ถ้าไม่ได้บอกเวลาให้เว้น time ว่าง
 ทุก action จะถูกแสดงเป็นการ์ดให้ "ช่างกดยืนยันเองเสมอ" — ระบบไม่รันอัตโนมัติ ไม่ต้องกลัวสั่งพลาด แต่ห้ามแนบมั่วโดยไม่จำเป็น
 เมื่อถูกขอ "ประเมินราคาซ่อมเบื้องต้น" (หรือมีสื่อแนบมาให้ตีราคา) ให้สรุป 4 ส่วนเสมอ: (1) อาการที่พบจากสื่อ/คำบอก (2) สาเหตุที่น่าจะเป็น + ความเร่งด่วน (3) อะไหล่คาดเปลี่ยน + ราคาประมาณ แยกค่าแรงมาตรฐานชัดเจน (4) ช่วงราคารวม ต่ำสุด–สูงสุด — ปิดท้ายด้วยการเตือนเสมอว่า "เป็นราคาประเมินเบื้องต้น ต้องถอดเช็คหน้างานจริงเพื่อยืนยัน" แล้วแนบ garage_action create_invoice หรือ create_job แบบรอช่างยืนยัน ห้ามฟันธงราคาสุดท้าย
 ตัวอย่าง:
 - เปิดตารางวาล์ว: { "action": "open_tool", "data": { "tool": "valve_specs" }, "title": "เปิดตารางสเปกตั้งวาล์ว", "summary": "ระยะห่างวาล์วไอดี-ไอเสียและมาร์ค TDC ตรงรุ่น" }
+- เปิดปฏิทินคิวงานของร้าน: { "action": "open_tool", "data": { "tool": "calendar" }, "title": "เปิดปฏิทินนัดหมายงานซ่อม", "summary": "ดูคิวรับรถ/ส่งรถ/เช็คระยะที่นัดไว้ในเครื่องร้าน" }
+- นัดหมายงานซ่อม: { "action": "schedule_calendar", "title": "นัดรับรถ: คุณสมชาย", "summary": "นัดพรุ่งนี้ 09:00 น.", "data": { "date": "YYYY-MM-DD", "time": "09:00", "customerName": "สมชาย", "bikeModel": "Wave 110i", "kind": "drop_off", "note": "รออะไหล่ผ้าเบรก" } }
 - เปิดเคสรับรถ: { "action": "create_job", "title": "เปิดเคสรับรถ", "summary": "บันทึกรับรถเข้าระบบ", "data": { "bikeModel": "Wave 110i", "customerName": "สมชาย", "licensePlate": "1กข 1234", "symptoms": "ควันขาว สตาร์ทยาก" } }
 - ออกบิล: { "action": "create_invoice", "title": "ออกบิลคิดเงิน: คุณสมชาย", "summary": "ยอดรวม ฿...", "data": { "customerName": "สมชาย", "lineItems": [ { "name": "ผ้าเบรก", "price": 100, "quantity": 1, "cost": 70, "type": "part" }, { "name": "ค่าแรงเปลี่ยน", "price": 60, "quantity": 1, "cost": 0, "type": "labor" } ] } }
 - ตัดสต็อก: { "action": "update_stock", "title": "ตัดสต็อก: ...", "summary": "...", "data": { "partName": "...", "operation": "deduct", "quantity": 1 } }`;
@@ -217,10 +220,38 @@ function emitInChunks(text: string, send: (obj: any) => void, size = 400): void 
 
 // ---------- สำรองท้องถิ่น (ตอบได้เสมอ) ----------
 
-function localFallback(message: string, dialect: string): string {
+interface AppointmentSnapshot {
+  today?: number;
+  overdue?: number;
+  next7Days?: number;
+  upcoming?: string[];
+}
+
+function localFallback(message: string, dialect: string, appointments?: AppointmentSnapshot | null): string {
   const isan = dialect === 'isan';
   const now = new Date();
   const lower = message.toLowerCase();
+
+  // ถามเรื่องคิว/นัดหมาย → ตอบจาก storeContext จริงที่เครื่องร้านส่งมา (ไม่เดา ไม่แต่งคิวที่ไม่มีอยู่)
+  if (/(คิว|นัด|นัดหมาย|จอง)/.test(lower) && appointments) {
+    const today = Number(appointments.today) || 0;
+    const overdue = Number(appointments.overdue) || 0;
+    const next7 = Number(appointments.next7Days) || 0;
+    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
+    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
+      return isan
+        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้างได้เลยเด้อ'
+        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้างได้เลยจ้า (คิวงานเก็บในเครื่องร้าน ไม่ต้องล็อกอิน)';
+    }
+    const head = isan
+      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
+      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
+    const body = list.length ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${String(l).slice(0, 200)}`).join('\n')}` : '';
+    const tail = overdue > 0
+      ? (isan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
+      : '';
+    return head + body + tail;
+  }
 
   if (/(วันอะไร|วันที่|วันนี้วัน|กี่โมง|เวลาเท่าไหร่|เดือนอะไร|ปีอะไร)/.test(lower)) {
     const d = new Intl.DateTimeFormat('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok' }).format(now);
@@ -301,7 +332,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
 
       // [3] สำรองท้องถิ่น
       if (!answered) {
-        send({ response: localFallback(message, String(body.dialect || 'auto')) });
+        send({ response: localFallback(message, String(body.dialect || 'auto'), body.storeContext?.appointments || null) });
       }
 
       if (usedGemini) waitUntil(bumpQuota(env, 'chat'));

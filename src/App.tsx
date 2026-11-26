@@ -23,6 +23,14 @@ import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
+import type { CalendarPrefill } from './components/RepairCalendarModal';
+import {
+  APPOINTMENT_KIND_LABELS,
+  buildAppointmentContext,
+  getAppointmentStats,
+  type AppointmentKind,
+  type AppointmentStats,
+} from './services/appointmentService';
 import { SyncNotification } from './components/SyncNotification';
 import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
 import { aiService, stripHiddenTags } from './services/aiService';
@@ -50,6 +58,7 @@ const NewCaseModal = lazy(() => import('./components/NewCaseModal').then((m) => 
 const OfflineSyncModal = lazy(() => import('./components/OfflineSyncModal').then((m) => ({ default: m.OfflineSyncModal })));
 const InventoryTrackerModal = lazy(() => import('./components/InventoryTrackerModal').then((m) => ({ default: m.InventoryTrackerModal })));
 const MaintenanceScheduleModal = lazy(() => import('./components/MaintenanceScheduleModal').then((m) => ({ default: m.MaintenanceScheduleModal })));
+const RepairCalendarModal = lazy(() => import('./components/RepairCalendarModal').then((m) => ({ default: m.RepairCalendarModal })));
 const PartInspectorModal = lazy(() => import('./components/PartInspectorModal').then((m) => ({ default: m.PartInspectorModal })));
 const EngineSoundAnalyzerModal = lazy(() => import('./components/EngineSoundAnalyzerModal').then((m) => ({ default: m.EngineSoundAnalyzerModal })));
 const PartsVisualLibrary = lazy(() => import('./components/PartsVisualLibrary').then((m) => ({ default: m.PartsVisualLibrary })));
@@ -129,6 +138,19 @@ export default function App() {
   const [isQuickInvoiceOpen, setIsQuickInvoiceOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
+  // ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน — ไม่พึ่ง Google Calendar)
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [calendarPrefill, setCalendarPrefill] = useState<CalendarPrefill | null>(null);
+  // บริบทคิวงานสำหรับส่งให้ AI (ตอบคำถาม "พรุ่งนี้มีคิวกี่คัน" จากข้อมูลจริง ไม่ใช่เดา)
+  const [appointmentCtx, setAppointmentCtx] = useState<{ stats: AppointmentStats; upcoming: string[] } | null>(null);
+  const refreshAppointmentCtx = useCallback(async () => {
+    try {
+      const [stats, upcoming] = await Promise.all([getAppointmentStats(), buildAppointmentContext(6)]);
+      setAppointmentCtx({ stats, upcoming });
+    } catch {
+      // IndexedDB ไม่พร้อม (เช่นโหมดไม่เก็บข้อมูล) — ข้ามเงียบๆ AI ยังทำงานได้ปกติ
+    }
+  }, []);
   const [isPartInspectorOpen, setIsPartInspectorOpen] = useState(false);
   const [isSoundAnalyzerOpen, setIsSoundAnalyzerOpen] = useState(false);
   const [isPartsLibraryOpen, setIsPartsLibraryOpen] = useState(false);
@@ -1086,8 +1108,24 @@ export default function App() {
       }
 
       case 'schedule_calendar': {
-        // โปรเจกต์นี้ไม่ผูกกับ Google Calendar แล้ว (โครงการ GCP เก่าถูกลบ) — บอกช่างตรงๆ ไม่ทำเป็นสำเร็จ
-        showToast(`📅 ตารางนัดหมายแบบ Google Calendar ไม่พร้อมใช้ในเวอร์ชันนี้จ้า — ใช้ "ตารางเช็คระยะบำรุงรักษา" หรือจดในสมุดโน๊ตแทนได้เลย`, 'info');
+        // คิวงานเก็บในเครื่องร้านเอง (IndexedDB) — ไม่พึ่ง Google Calendar แล้ว
+        const d = action.data || {};
+        // วัน/เวลา/ชนิดคิวถูกตรวจรูปแบบมาแล้วใน garageActionEngine (validateAndNormalizeAction)
+        const whenText = String(d.date || '').trim();
+        const kindText = String(d.kind || 'drop_off');
+        setCalendarPrefill({
+          date: whenText || undefined,
+          time: String(d.time || '').trim() || undefined,
+          customerName: String(d.customerName || '').trim() || undefined,
+          phone: String(d.phone || '').trim() || undefined,
+          licensePlate: String(d.licensePlate || '').trim() || undefined,
+          bikeModel: String(d.bikeModel || '').trim() || undefined,
+          note: String(d.note || action.summary || '').trim().slice(0, 300) || undefined,
+          kind: (APPOINTMENT_KIND_LABELS[kindText as AppointmentKind] ? kindText : 'drop_off') as AppointmentKind,
+          source: 'ai_confirmed',
+        });
+        setIsCalendarOpen(true);
+        showToast(`📅 เปิดปฏิทินนัดหมายงานซ่อมของร้านให้แล้ว${whenText ? ` (AI เสนอวัน ${whenText})` : ''} — ตรวจข้อมูลแล้วกดบันทึกจ้า`, 'success');
         break;
       }
 
@@ -1162,6 +1200,12 @@ export default function App() {
             setIsSyncModalOpen(true);
             showToast('💾 เปิดหน้าต่างสำรองข้อมูลของร้าน (สแนปช็อต/ย้อนคืนในเครื่อง) ให้แล้วจ้า', 'success');
             break;
+          case 'calendar':
+          case 'appointment':
+          case 'schedule':
+            setIsCalendarOpen(true);
+            showToast('📅 เปิดปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน) ให้แล้วจ้า', 'success');
+            break;
           case 'tool_maintenance':
             setIsToolMaintenanceOpen(true);
             showToast('🛠️ เปิดแนวทางบำรุงรักษาเครื่องมือช่างให้แล้วจ้า', 'success');
@@ -1228,6 +1272,17 @@ export default function App() {
     setMessages((prev) => [...prev, userMsg, aiMsg]);
   }, [aiConfig.provider]);
 
+  useEffect(() => {
+    void refreshAppointmentCtx();
+    const timer = setInterval(() => { void refreshAppointmentCtx(); }, 120_000);
+    return () => clearInterval(timer);
+  }, [refreshAppointmentCtx]);
+
+  // ปิดหน้าต่างคิวงานแล้วดึงบริบทใหม่ทันที (AI จะได้เห็นคิวล่าสุดที่เพิ่งจด)
+  useEffect(() => {
+    if (!isCalendarOpen) void refreshAppointmentCtx();
+  }, [isCalendarOpen, refreshAppointmentCtx]);
+
   const voiceStoreContext = useMemo(() => ({
     activeJob: activeJob ? {
       bikeModel: activeJob.bikeModel,
@@ -1245,7 +1300,15 @@ export default function App() {
       })),
     },
     customersCount: customers.length,
-  }), [activeJob, inventoryItems, customers]);
+    appointments: appointmentCtx
+      ? {
+          today: appointmentCtx.stats.today,
+          overdue: appointmentCtx.stats.overdue,
+          next7Days: appointmentCtx.stats.next7Days,
+          upcoming: appointmentCtx.upcoming,
+        }
+      : null,
+  }), [activeJob, inventoryItems, customers, appointmentCtx]);
 
   const lastAssistantMsg = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant'), [messages]);
 
@@ -1269,6 +1332,7 @@ export default function App() {
     : isHistoryOpen ? 'history'
     : isCustomerDatabaseOpen ? 'customers'
     : isInventoryOpen ? 'inventory'
+    : isCalendarOpen ? 'calendar'
     : isMaintenanceOpen ? 'maintenance'
     : isToolMaintenanceOpen ? 'tool_maintenance'
     : isNotebookOpen ? 'notebook'
@@ -1467,6 +1531,14 @@ export default function App() {
             bikeModel: c.bikeModel,
           })),
           customersCount: customers.length,
+          appointments: appointmentCtx
+            ? {
+                today: appointmentCtx.stats.today,
+                overdue: appointmentCtx.stats.overdue,
+                next7Days: appointmentCtx.stats.next7Days,
+                upcoming: appointmentCtx.upcoming,
+              }
+            : null,
           inventoryStats: {
             totalItems: inventoryItems.length,
             lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 20).map(i => ({
@@ -1578,7 +1650,7 @@ export default function App() {
       setChatFailed(true);
       showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -1691,6 +1763,7 @@ export default function App() {
       onOpenDashboard={() => setMascotMode('closed')}
       onOpenSettings={() => setIsSettingsOpen(true)}
       onOpenSyncModal={() => setIsSyncModalOpen(true)}
+      onOpenCalendar={() => setIsCalendarOpen(true)}
       onOpenBackup={() => setIsSyncModalOpen(true)}
       onSyncAll={handleSyncAll}
       activeCase={activeCase}
@@ -1732,6 +1805,7 @@ export default function App() {
             }}
             onOpenHandsFree={() => setIsHandsFreeOpen(true)}
             onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
+            onOpenCalendar={() => setIsCalendarOpen(true)}
             onNewCase={handleNewCase}
             onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
             onOpenHistory={() => {
@@ -1982,6 +2056,13 @@ export default function App() {
       <MaintenanceScheduleModal
         isOpen={isMaintenanceOpen}
         onClose={() => setIsMaintenanceOpen(false)}
+      />
+
+      <RepairCalendarModal
+        isOpen={isCalendarOpen}
+        onClose={() => setIsCalendarOpen(false)}
+        prefill={calendarPrefill}
+        onPrefillConsumed={() => setCalendarPrefill(null)}
       />
 
       <PartInspectorModal
