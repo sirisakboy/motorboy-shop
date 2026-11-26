@@ -8,11 +8,13 @@
 #   1) npm run build
 #   2) npx wrangler d1 create motorboy-db   → คัดลอก database_id ที่ได้มาใส่ข้างล่าง
 #   3) npm run cf:db:migrate:remote
-#   4) npx wrangler pages secret put GEMINI_API_KEY   (ถ้ามีคีย์ — ไม่มีก็ใช้ Workers AI ฟรีได้)
-#   5) npm run cf:deploy
+#   4) npm run cf:project:create            → สร้าง Pages project ก่อน (ไม่งั้นขั้น 5/6 จะบอกว่า project ไม่มีอยู่)
+#   5) npm run cf:secret:gemini             (ถ้ามีคีย์ — ไม่มีก็ใช้ Workers AI ฟรีได้)
+#   6) npm run cf:deploy                    (ถ้าเจอ "Project not found [code: 8000007]" ทั้งที่เพิ่งสร้าง
+#                                            = ฝั่ง Cloudflare ยัง sync ไม่เสร็จ ให้รอ 30-60 วินาทีแล้วรันใหม่)
 
 name = "motorboy-shop"
-compatibility_date = "2026-11-12"
+compatibility_date = "2026-11-26"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 

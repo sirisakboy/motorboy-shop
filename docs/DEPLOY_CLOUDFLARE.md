@@ -107,7 +107,34 @@ npm run cf:db:migrate:remote
 ถามยืนยันให้กด **y** — เห็น `0001_init.sql ✅` คือผ่าน
 (ตารางที่ได้: `sync_state`, `symptom_cases`, `quota_usage`, `rate_hits`)
 
-### ขั้นที่ 5 — ตั้งคีย์ Gemini (แนะนำ แต่ถ้ายังไม่มีก็ข้ามได้)
+### ขั้นที่ 5 — Pages project (ปกติข้ามได้เลย — `cf:deploy` สร้างให้เอง)
+
+`npm run cf:deploy` เช็คให้เองว่า project `motorboy-shop` มีหรือยัง ถ้าไม่มีจะสร้างให้
+แล้ว **รอ 30 วินาที** ให้ฝั่ง Cloudflare sync ก่อนอัปโหลด จึงไม่ต้องทำขั้นนี้เอง
+
+ถ้าอยากแยกทำเอง (เช่น จะตั้งคีย์ Gemini ก่อน deploy) หรือไว้เช็คว่า project ขึ้นจริง:
+
+```bash
+npm run cf:project:create      # = wrangler pages project create motorboy-shop --production-branch main
+npm run cf:project:list        # เช็คว่าขึ้นรายการแล้วจริง
+```
+
+**เบื้องหลัง (เคยพังจริงบนเครื่อง):** คำสั่ง `wrangler pages secret put` และ `pages deploy`
+ต้องการให้ project มีอยู่ก่อน ถ้ายังไม่มีจะได้ `Project "motorboy-shop" does not exist.`
+และถ้าปล่อยให้ `pages deploy` สร้าง project ให้เองแบบ interactive (มันจะถาม
+*"Would you like to create it?"*) การสร้างกับอัปโหลดจะชนกัน ทำให้จบด้วย
+
+```
+✨ Successfully created the 'motorboy-shop' project.
+✘ [ERROR] A request to the Cloudflare API (.../pages/projects/motorboy-shop) failed.
+  Project not found. The specified project name does not match any of your existing projects. [code: 8000007]
+```
+
+นี่เป็น eventual consistency ของฝั่ง Cloudflare ไม่ใช่ repo พัง —
+`cf:deploy` รุ่นปัจจุบันรู้จักรอและ retry ให้อัตโนมัติ แต่ถ้ารัน `wrangler` ด้วยมือแล้วเจอ
+**ให้รอ 30–60 วินาทีแล้วรันใหม่ (ห้ามสร้าง project ซ้ำ)**
+
+### ขั้นที่ 6 — ตั้งคีย์ Gemini (แนะนำ แต่ถ้ายังไม่มีก็ข้ามได้)
 
 ```bash
 npm run cf:secret:gemini
@@ -119,13 +146,27 @@ npm run cf:secret:gemini
 > แค่จะตอบเรื่องช่างได้แม่นน้อยกว่า Gemini เท่านั้น
 > **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml` หรือไฟล์ใดๆ ใน repo เด็ดขาด (สคริปต์ `npm run cf:check` จะดักให้)
 
-### ขั้นที่ 6 — Deploy
+### ขั้นที่ 7 — Deploy (คำสั่งเดียวจบ)
 
 ```bash
 npm run cf:deploy
 ```
 
-สคริปต์จะ **ตรวจความพร้อมก่อนเสมอ** (`scripts/check-cf-deploy.mjs`): มี `dist/` หรือยัง, ใส่ `database_id` หรือยัง,
+สคริปต์ `scripts/cf-deploy.mjs` ทำให้ 4 ขั้น และ **retry เองเมื่อเจอ error ที่รอแล้วหาย**:
+
+```
+🔎 ขั้นที่ 1/4 — ตรวจความพร้อมในเครื่อง     (scripts/check-cf-deploy.mjs)
+📦 ขั้นที่ 2/4 — เช็ค Pages project          (ไม่มี → สร้างให้ → รอ 30 วินาทีให้ sync)
+🚀 ขั้นที่ 3/4 — อัปโหลด dist/               (เจอ code 8000007 / fetch failed → รอ 20/45/90 วินาทีแล้วลองใหม่ สูงสุด 4 ครั้ง)
+🩺 ขั้นที่ 4/4 — ตรวจหลัง deploy             (บอกว่าตั้ง GEMINI_API_KEY หรือยัง + คำสั่งทดสอบ production)
+```
+
+- **หยุดทันทีไม่ retry** ถ้าเป็นเรื่องล็อกอิน (`Authentication error`, โทเคนหมดอายุ) — จะบอกให้รัน `npx wrangler login`
+- **retry ให้เอง** ถ้าเป็น `Project not found [code: 8000007]`, `fetch failed`, `socket hang up`, `ECONNRESET`, `503` จากฝั่ง Cloudflare
+- แนบ `--commit-dirty=true` ไว้แล้ว จึงไม่ติดคำเตือน *"your working directory is a git repo and has uncommitted changes"*
+  (ปกติเกิดจาก `npm install` ไปแก้ `package-lock.json` ในเครื่อง — ไม่เกี่ยวกับการ deploy)
+
+ขั้นตรวจความพร้อม (`scripts/check-cf-deploy.mjs`) จะดูให้ก่อนเสมอว่า มี `dist/` หรือยัง, ใส่ `database_id` หรือยัง,
 มีคีย์รั่วในโค้ดไหม, ครบทั้ง 16 เส้นทาง API หรือเปล่า — ผ่านแล้วถึงจะอัปโหลด
 
 เสร็จแล้วจะได้ลิงก์แบบนี้:
@@ -243,6 +284,11 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `503` ทั้งเว็บตอนคนใช้เยอะ | เกิน 100,000 คำขอ/วัน ของ Functions | วันถัดไปหายเอง — ถ้าชนบ่อยให้ดูหัวข้อ 10 |
 | ถอดเสียงไม่ทำงาน | ไม่มีคีย์ Gemini (Workers AI ฟรีไม่มี speech-to-text) | `npm run cf:secret:gemini` หรือพิมพ์โน๊ตเอง |
 | ผังอะไหล่แท้ขึ้น "เปิดผังหน้านี้ไม่ได้" | เว็บ suparat.net ล่ม/บล็อค | ไม่ใช่ปัญหาของเรา — ลองใหม่ทีหลัง ใช้ตารางวาล์ว/สต็อกในเครื่องแทนได้ |
+| `Project "motorboy-shop" does not exist.` (ตอน `cf:secret:gemini`) | ยังไม่ได้สร้าง Pages project — ตั้งคีย์ก่อน deploy | รัน `npm run cf:deploy` ก่อนหนึ่งรอบ (สคริปต์สร้าง project ให้) แล้วค่อย `npm run cf:secret:gemini` แล้ว deploy อีกรอบ |
+| `Project not found ... [code: 8000007]` ทั้งที่เพิ่งขึ้น `✨ Successfully created` | Cloudflare สร้าง project กับรับไฟล์อัปโหลดชนกัน (eventual consistency) | `npm run cf:deploy` รุ่นปัจจุบันรอและ retry ให้อัตโนมัติ (20/45/90 วินาที) — ถ้ารัน `wrangler` ด้วยมือให้รอ 30–60 วินาทีแล้วรันใหม่ **ห้ามสร้าง project ซ้ำ** |
+| `▲ [WARNING] A fetch request failed` แล้ว `✘ [ERROR] fetch failed` | เน็ต/พร็อกซี/VPN ขัดจังหวะตอนอัปโหลด | รัน `npm run cf:deploy` ใหม่ได้เลย (deploy ซ้ำไม่เสียโควต้าอะไร) ถ้าเป็นซ้ำให้ปิด VPN หรือลองเน็ตอีกเส้น |
+| `npm warn install-scripts ... esbuild/workerd postinstall blocked` | npm ในเครื่องตั้ง `allowScripts` บล็อกสคริปต์ติดตั้ง | `vite build` ยังทำงานได้ปกติ แต่ถ้า `npm run cf:dev` (workerd) พัง ให้อนุญาตด้วย `npm install-scripts approve workerd` แล้ว `npm rebuild` |
+| `npm audit` รายงาน 7 vulnerabilities | ช่องโหว่ใน dependency ทางอ้อมของ express/vite (ไม่กระทบ Pages เพราะฝั่งนั้นรัน Workers) | **ห้ามรัน `npm audit fix --force`** (จะดึง major version มาพัง build) — ดูรายละเอียดด้วย `npm audit` แล้วอัปเดตทีละตัวเมื่อมีเวลา |
 | `wrangler` บอก `Authentication error` | ยังไม่ล็อกอิน/โทเคนหมดอายุ | `npx wrangler login` ใหม่ |
 | ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
 
@@ -290,21 +336,25 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 ## 12. คำสั่งทั้งหมด (ชีทสั้น)
 
 ```bash
-# ครั้งแรก
+# ครั้งแรก (ทำตามลำดับนี้ — สร้าง project ก่อนตั้งคีย์เสมอ)
 npx wrangler login
+npm ci                                       # หรือ npm install
 npm run build
 npx wrangler d1 create motorboy-db          # → คัดลอก database_id ใส่ wrangler.toml
 npm run cf:db:migrate:remote
-npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม)
-npm run cf:deploy
+npm run cf:deploy                            # สร้าง Pages project ให้เอง + รอ sync + retry เมื่อเจอ 8000007
+npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม) — ต้อง deploy หนึ่งรอบก่อนเพื่อสร้าง project
+npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป
 npm run build && npm run cf:deploy
 
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
-npm run test:cf                              # เทสต์ Functions 78 ข้อ (ออฟไลน์)
+npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy 118 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
+npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
 
 # เทสต์ในเครื่อง

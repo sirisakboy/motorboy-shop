@@ -18,6 +18,14 @@ import { onRequestPost as transcribe } from '../functions/api/voice-note/transcr
 import { onRequestGet as biggo } from '../functions/api/parts/biggo';
 import { onRequestGet as ficheModels } from '../functions/api/parts/fiche/models';
 import { onRequest as apiCatchAll } from '../functions/api/[[path]]';
+import fs from 'node:fs';
+import {
+  classifyDeployFailure,
+  isRetryable,
+  parseProjectList,
+  shouldWaitAfterCreate,
+  wranglerCommand,
+} from '../scripts/cf-deploy.mjs';
 
 // ---------- D1 จำลองในหน่วยความจำ (พอกับที่โค้ดใช้จริง) ----------
 type Row = Record<string, any>;
@@ -465,6 +473,37 @@ async function main() {
     check('api catch-all: ตอบเป็น JSON', String(res.headers.get('content-type')).includes('application/json'));
     const d = await res.json();
     check('api catch-all: มีรายการ API ที่มีอยู่ให้ช่างดู', Array.isArray(d.available) && d.available.length >= 10);
+  }
+
+  // ===== 15) สคริปต์ deploy: สร้าง project ให้เอง + retry ถูกชนิด (เคยพังบนเครื่องจริงตอน deploy ครั้งแรก) =====
+  {
+    // race ของฝั่ง Cloudflare: ขึ้น "Successfully created" แล้วอัปโหลดชน code 8000007 — ต้องรอแล้วลองใหม่
+    check('deploy: code 8000007 = retry ได้', classifyDeployFailure('✘ [ERROR] Project not found. [code: 8000007]') === 'retry-project');
+    check('deploy: "Project not found" เฉยๆ ก็ retry', classifyDeployFailure('Project not found. The specified project name does not match') === 'retry-project');
+    check('deploy: เน็ตขัดจังหวะ (fetch failed) = retry', classifyDeployFailure('▲ [WARNING] A fetch request failed\n✘ [ERROR] fetch failed') === 'retry-network');
+    check('deploy: socket hang up = retry', classifyDeployFailure('write ECONNRESET / socket hang up') === 'retry-network');
+    check('deploy: 503 จากฝั่ง Cloudflare = retry', classifyDeployFailure('A request to the Cloudflare API failed: 503 Service Unavailable') === 'retry-network');
+    // เรื่องล็อกอิน retry ไปก็เสียเวลา — ต้องหยุดแล้วบอกทางแก้
+    check('deploy: Authentication error = ห้าม retry', classifyDeployFailure('✘ [ERROR] Authentication error [code: 10000]') === 'auth');
+    check('deploy: token หมดอายุ = ห้าม retry', classifyDeployFailure('Your token is invalid or expired') === 'auth');
+    check('deploy: project มีอยู่แล้วไม่ใช่ความผิดพลาด', classifyDeployFailure('A project with this name already exists') === 'exists');
+    check('deploy: error แปลกๆ = fatal (ต้องให้ช่างอ่าน)', classifyDeployFailure('database_id is not valid') === 'fatal');
+    check('deploy: ข้อความว่าง = fatal', classifyDeployFailure('') === 'fatal');
+    check('deploy: isRetryable ตรงกับชนิด error', isRetryable('retry-project') && isRetryable('retry-network') && !isRetryable('auth') && !isRetryable('fatal'));
+    check('deploy: สร้าง project ใหม่ต้องรอให้ sync ก่อนอัปโหลด', shouldWaitAfterCreate('created') && !shouldWaitAfterCreate('exists'));
+
+    // ตรวจว่าเจอ project ของเราในผล `wrangler pages project list` จริง (แบบมีขอบคำ กันชื่อคล้ายกัน)
+    const table = '┌────────────────┬──────────────┐\n│ name           │ created_at   │\n├────────────────┼──────────────┤\n│ motorboy-shop  │ 2026-11-26   │\n└────────────────┴──────────────┘';
+    check('deploy: อ่านตาราง project list เจอ', parseProjectList(table) === true);
+    check('deploy: ไม่มี project ต้องได้ false', parseProjectList('┌────┐\n│ name │\n└────┘') === false);
+    check('deploy: ชื่อคล้ายกันต้องไม่เหมารวม', parseProjectList('motorboy-shop-staging เท่านั้นที่มี') === false);
+    check('deploy: ผลว่างต้อง false', parseProjectList('') === false);
+    check('deploy: หา wrangler ในเครื่องก่อน ไม่เจอค่อยใช้ npx', typeof wranglerCommand().cmd === 'string' && wranglerCommand().cmd.length > 0);
+
+    // npm script ต้องชี้มาที่สคริปต์นี้จริง (ไม่งั้นที่แก้มาทั้งหมดไม่ได้ถูกใช้ตอน deploy)
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+    check('package.json: cf:deploy วิ่งผ่าน scripts/cf-deploy.mjs', String(pkg.scripts?.['cf:deploy'] || '').includes('scripts/cf-deploy.mjs'));
+    check('package.json: มี cf:project:create ไว้สร้างมือกรณีจำเป็น', String(pkg.scripts?.['cf:project:create'] || '').includes('pages project create'));
   }
 
   // ---------- สรุป ----------

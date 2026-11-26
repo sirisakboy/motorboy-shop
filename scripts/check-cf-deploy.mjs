@@ -50,10 +50,10 @@ if (!wrangler) {
   if (!m) {
     errors.push('wrangler.toml ต้องมี compatibility_date');
   } else {
-    const today = new Date();
-    const compat = new Date(m[1] + 'T00:00:00Z');
-    const daysAhead = Math.round((compat - today) / 86_400_000);
-    if (daysAhead < 0) warns.push(`compatibility_date (${m[1]}) เป็นอดีต — ใช้ได้แต่ควรอัปเดตเป็นวันเร็วๆ นี้`);
+    const todayStr = new Date().toISOString().slice(0, 10);
+    // เทียบเป็นวัน (YYYY-MM-DD) ตรงๆ — เดิมปัดเศษจากเวลาที่เหลือในวัน ทำให้วันที่ "เท่ากับวันนี้" โดนเตือนว่าเป็นอดีต
+    const daysAhead = Math.round((new Date(m[1] + 'T00:00:00Z') - new Date(todayStr + 'T00:00:00Z')) / 86_400_000);
+    if (m[1] < todayStr) warns.push(`compatibility_date (${m[1]}) เป็นอดีต — ใช้ได้แต่ควรอัปเดตเป็นวันเร็วๆ นี้`);
     else if (daysAhead > 90) warns.push(`compatibility_date (${m[1]}) อยู่ห่างวันนี้ ${daysAhead} วัน — Cloudflare อาจยังไม่รู้จัก ลองลดให้ใกล้วันนี้`);
     else ok.push(`compatibility_date ${m[1]} กำลังดี`);
   }
@@ -121,8 +121,28 @@ if (!read('functions/_shared.ts')) errors.push('ไม่พบ functions/_share
 
 // ---------- 4) package.json ----------
 const pkg = JSON.parse(read('package.json') || '{}');
-for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev']) {
+for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev', 'cf:project:create', 'cf:project:list']) {
   if (!pkg.scripts?.[s]) errors.push(`package.json ขาด script "${s}"`);
+}
+if (pkg.scripts?.['cf:project:create']?.includes('pages project create')) {
+  ok.push('มี npm run cf:project:create สำหรับสร้าง Pages project ครั้งแรก');
+}
+// cf:deploy ต้องวิ่งผ่าน scripts/cf-deploy.mjs ซึ่งสร้าง project ให้เองถ้ายังไม่มี
+// + retry อัตโนมัติเมื่อเจอ race ของฝั่ง Cloudflare (code 8000007) และแนบ --commit-dirty=true
+const deployScript = read('scripts/cf-deploy.mjs');
+if (pkg.scripts?.['cf:deploy']?.includes('scripts/cf-deploy.mjs') && deployScript) {
+  ok.push('cf:deploy ใช้ scripts/cf-deploy.mjs (สร้าง project ให้อัตโนมัติ + retry เมื่อเจอ code 8000007)');
+  for (const [needle, label] of [
+    ['--commit-dirty=true', 'แนบ --commit-dirty=true (ไม่ติดคำเตือน uncommitted changes)'],
+    ["'project', 'create'", 'สร้าง Pages project ให้เองถ้ายังไม่มี'],
+    ['8000007', 'รู้จัก error code 8000007 (project เพิ่งสร้าง ยัง sync ไม่เสร็จ)'],
+    ['authentication error', 'แยกปัญหาล็อกอินออกจากรอแล้วหาย (จะได้ไม่ retry เปลืองเวลา)'],
+  ]) {
+    if (deployScript.includes(needle)) ok.push(`cf-deploy.mjs: ${label}`);
+    else errors.push(`scripts/cf-deploy.mjs ขาด "${needle}" — ${label}`);
+  }
+} else {
+  errors.push('cf:deploy ต้องชี้ไปที่ scripts/cf-deploy.mjs (ตัวที่สร้าง project + retry ให้อัตโนมัติ)');
 }
 if (!pkg.devDependencies?.wrangler) warns.push('ไม่มี wrangler ใน devDependencies — ต้องใช้ npx wrangler แทน (ช้ากว่าเพราะดาวน์โหลดทุกครั้ง)');
 else ok.push(`wrangler ${pkg.devDependencies.wrangler} อยู่ใน devDependencies`);
@@ -165,3 +185,8 @@ if (errors.length) {
   process.exit(1);
 }
 console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');
+
+console.log('   📌 npm run cf:deploy ทำให้เองครบ: ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี');
+console.log('      → รอ 30 วินาทีให้ Cloudflare sync → อัปโหลด dist/ → retry อัตโนมัติ (20/45/90 วินาที)');
+console.log('      ถ้าเจอ "Project not found [code: 8000007]" หรือ "fetch failed" สคริปต์จะรอแล้วลองใหม่เอง');
+console.log('      กรณีเดียวที่ต้องทำมือ: "Authentication error" → รัน npx wrangler login\n');
