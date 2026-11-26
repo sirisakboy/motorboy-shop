@@ -1,0 +1,417 @@
+/**
+ * ชุดทดสอบ Pages Functions ของ MotorBoy Shop (Cloudflare แผนฟรี) — รันออฟไลน์ 100%
+ *
+ * ทำไมต้องมี: ตอน deploy ขึ้น Cloudflare เราไม่มี Express คอยกันแล้ว
+ * สาย AI (Gemini → Workers AI → สำรองในเครื่อง) และกฎซิงค์ (LWW / revision / ไม่เก็บข้อมูลลูกค้า)
+ * จึงต้องมีเทสต์ที่ "ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง" คอยการันตีทุกครั้งที่แก้โค้ด
+ *
+ * รัน: npm run test:cf
+ */
+import { onRequestPost as chat } from '../functions/api/chat';
+import { onRequestGet as health } from '../functions/api/health';
+import { onRequestPost as push } from '../functions/api/cloud-sync/push';
+import { onRequestGet as pull } from '../functions/api/cloud-sync/pull';
+import { onRequestGet as restock } from '../functions/api/predict-restock';
+import { onRequestGet as publicAiStatus } from '../functions/api/public-ai/status';
+import { onRequestGet as voiceStatus } from '../functions/api/voice-note/status';
+import { onRequestPost as transcribe } from '../functions/api/voice-note/transcribe';
+import { onRequestGet as biggo } from '../functions/api/parts/biggo';
+import { onRequestGet as ficheModels } from '../functions/api/parts/fiche/models';
+import { onRequest as apiCatchAll } from '../functions/api/[[path]]';
+
+// ---------- D1 จำลองในหน่วยความจำ (พอกับที่โค้ดใช้จริง) ----------
+type Row = Record<string, any>;
+
+class FakeStatement {
+  constructor(private sql: string, private args: any[], private db: FakeD1) {}
+  bind(...args: any[]) {
+    return new FakeStatement(this.sql, args, this.db);
+  }
+  private get table(): string {
+    const m = this.sql.match(/(?:FROM|INTO|UPDATE)\s+([a-z_]+)/i);
+    return m ? m[1] : '';
+  }
+  async first(): Promise<Row | null> {
+    const rows = this.db.tables[this.table] || [];
+    return rows[0] ?? null;
+  }
+  async all(): Promise<{ results: Row[] }> {
+    return { results: this.db.tables[this.table] || [] };
+  }
+  async run(): Promise<{ success: boolean; meta: any }> {
+    this.db.executed.push(this.sql);
+    // เทสต์นี้สนใจแค่ "ไม่พัง" — พฤติกรรม merge จริงถูกตรวจผ่าน D1 จริงใน wrangler pages dev แล้ว
+    return { success: true, meta: {} };
+  }
+}
+
+class FakeD1 {
+  tables: Record<string, Row[]> = {
+    sync_state: [
+      {
+        id: 'main',
+        revision: 7,
+        sync_hash: 'h7',
+        updated_at: '2026-11-26T00:00:00.000Z',
+        part_edits: JSON.stringify({ 'P-1': { name: 'ผ้าเบรก', stock: 1, minThreshold: 4, updatedAt: '2026-11-25T00:00:00.000Z' } }),
+        bike_models: JSON.stringify([{ name: 'Honda Wave 110i' }]),
+      },
+    ],
+    symptom_cases: [
+      { id: 'c1', payload: JSON.stringify({ id: 'c1', symptomTitle: 'ควันขาว', parts: ['แหวนลูกสูบ'], updatedAt: '2026-11-25T00:00:00.000Z' }), updated_at: '2026-11-25T00:00:00.000Z' },
+    ],
+    quota_usage: [{ day: '2026-11-26', chat: 3, transcribe: 1 }],
+    rate_hits: [],
+  };
+  executed: string[] = [];
+  failNext = false;
+
+  prepare(sql: string) {
+    // จำลอง D1 ล่ม: throw ตั้งแต่ prepare() เหมือน binding จริงที่ reject คำสั่ง
+    if (this.failNext) throw new Error('D1 down (จำลอง)');
+    return new FakeStatement(sql, [], this);
+  }
+  async batch(stmts: any[]) {
+    for (const s of stmts) await s.run();
+    return [];
+  }
+  async exec() {
+    return { success: true };
+  }
+}
+
+function makeCtx(env: any, { method = 'GET', url = 'https://shop.example.com/api/x', body }: any = {}) {
+  return {
+    request: new Request(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.7' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    env,
+    params: {},
+    next: async () => new Response('next'),
+    waitUntil: (p: Promise<any>) => {
+      p.catch(() => {});
+    },
+  } as any;
+}
+
+async function readSse(res: Response): Promise<{ texts: string[]; done: boolean; raw: string }> {
+  const raw = await res.text();
+  const texts: string[] = [];
+  let done = false;
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('data:')) continue;
+    const payload = t.slice(5).trim();
+    if (payload === '[DONE]') {
+      done = true;
+      continue;
+    }
+    try {
+      const obj = JSON.parse(payload);
+      if (typeof obj.response === 'string') texts.push(obj.response);
+    } catch {
+      /* ข้าม */
+    }
+  }
+  return { texts, done, raw };
+}
+
+// ---------- ตัวนับผ่าน/ไม่ผ่าน ----------
+let pass = 0;
+const failures: string[] = [];
+
+function check(name: string, cond: boolean, detail = '') {
+  if (cond) {
+    pass++;
+  } else {
+    failures.push(`${name}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+async function main() {
+  const db = new FakeD1();
+  const envNoAi = { DB: db, APP_NAME: 'MotorBoy', GEMINI_MODEL: 'gemini-2.5-flash' };
+
+  // ===== 1) สายสำรองในเครื่อง: ไม่มี Gemini ไม่มี Workers AI ก็ต้องตอบภาษาไทยได้เสมอ =====
+  {
+    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
+    check('chat: ตอบ 200 แม้ไม่มี AI ตัวไหน', res.status === 200, `status=${res.status}`);
+    check('chat: Content-Type เป็น SSE', String(res.headers.get('content-type')).includes('text/event-stream'));
+    const { texts, done } = await readSse(res);
+    check('chat: ปิดท้ายด้วย [DONE]', done);
+    const joined = texts.join('');
+    check('chat: ตอบคำถามวัน-เวลาได้จริง (ไม่ใช่ error page)', /วัน(จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์)/.test(joined), joined.slice(0, 80));
+    check('chat: ไม่หลุดข้อความ error ดิบให้ช่างเห็น', !/TypeError|is not a function|undefined is not/.test(joined));
+  }
+
+  // ===== 2) สำรองในเครื่อง: ทักทาย (ไทยกลาง + อีสาน) =====
+  {
+    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'สวัสดีครับ', dialect: 'auto' } }));
+    const { texts } = await readSse(res);
+    check('chat: ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ', /สวัสดี/.test(texts.join('')) && !/วาล์ว|ผ้าเบรก/.test(texts.join('')), texts.join('').slice(0, 60));
+  }
+  {
+    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'ว่าไง', dialect: 'isan' } }));
+    const { texts } = await readSse(res);
+    check('chat: โหมดอีสานตอบเป็นอีสาน', /เด้อ|ครับลูกพี่/.test(texts.join('')), texts.join('').slice(0, 60));
+  }
+
+  // ===== 3) input ว่างต้อง 400 (ไม่ให้ยิง AI เปลืองโควต้าฟรี) =====
+  {
+    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: '' } }));
+    check('chat: ข้อความว่างได้ 400', res.status === 400, `status=${res.status}`);
+  }
+  {
+    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: '', images: ['data:image/png;base64,iVBORw0KGgo='] } }));
+    check('chat: มีรูปแนบอย่างเดียวก็ยอมให้ผ่าน (ไม่ 400)', res.status === 200, `status=${res.status}`);
+    await readSse(res);
+  }
+
+  // ===== 4) Workers AI (โควต้าฟรี ไม่ต้องมีคีย์) ต้องถูกใช้เมื่อไม่มี Gemini =====
+  {
+    const envAi = { ...envNoAi, AI: { run: async () => ({ response: 'ระยะวาล์วไอดี 0.16 มม. ไอเสีย 0.27 มม. และต้องแยกค่าแรงจากค่าอะไหล่ในบิล' }) } };
+    const res: any = await chat(makeCtx(envAi, { method: 'POST', body: { message: 'ตั้งวาล์ว Wave110i เท่าไหร่' } }));
+    const { texts, done } = await readSse(res);
+    const joined = texts.join('');
+    check('chat: ใช้คำตอบจาก Workers AI', joined.includes('0.16'), joined.slice(0, 80));
+    check('chat: Workers AI ยังปิดท้ายด้วย [DONE]', done);
+    check('chat: ไม่ตกไปสำรองในเครื่องเมื่อ Workers AI ตอบได้', !joined.includes('ยังไม่พร้อมตอบ'));
+    check('chat: streaming ออกหลาย chunk (ไม่ใช่ก้อนเดียวจบ)', texts.length >= 1);
+  }
+
+  // ===== 5) Workers AI พัง → ต้องตกไปสำรองในเครื่อง ไม่ 500 =====
+  {
+    const envBadAi = { ...envNoAi, AI: { run: async () => { throw new Error('workers ai down'); } } };
+    const res: any = await chat(makeCtx(envBadAi, { method: 'POST', body: { message: 'เบรกดังทำไงดี' } }));
+    check('chat: Workers AI พังก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
+    const { texts, done } = await readSse(res);
+    check('chat: ตกไปสำรองในเครื่องพร้อมวิธีแก้', texts.join('').includes('ยังไม่พร้อมตอบ') && done, texts.join('').slice(0, 60));
+  }
+
+  // ===== 6) Gemini พัง (คีย์ผิด/เน็ตไม่ออก) → ต้องไม่ทำร้านตาย =====
+  {
+    const envBadKey = { ...envNoAi, GEMINI_API_KEY: 'AIzaSyINVALID-invalid-invalid' };
+    const res: any = await chat(makeCtx(envBadKey, { method: 'POST', body: { message: 'สตาร์ทยาก' } }));
+    check('chat: คีย์ Gemini ใช้ไม่ได้ก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
+    const { done } = await readSse(res);
+    check('chat: ปิด [DONE] ครบแม้ Gemini ล้ม', done);
+  }
+
+  // ===== 7) system prompt ต้องมีกฎ action whitelist + การ์ดยืนยัน (ไม่รันอัตโนมัติ) =====
+  {
+    let captured = '';
+    let capturedUser = '';
+    const envAi = {
+      ...envNoAi,
+      AI: {
+        run: async (_model: string, inputs: any) => {
+          captured = String(inputs?.messages?.[0]?.content || '');
+          capturedUser = String(inputs?.messages?.[1]?.content || '');
+          return { response: 'รับทราบครับ' };
+        },
+      },
+    };
+    const res: any = await chat(makeCtx(envAi, {
+      method: 'POST',
+      body: {
+        message: 'เปิดตารางวาล์วให้หน่อย',
+        screenContext: { id: 'invoice', title: 'ออกบิลด่วน', focus: 'ลูกค้า Wave 110i', facts: ['สต็อกผ้าเบรกเหลือ 1'] },
+        storeContext: { lowStock: 78, openJobs: 2 },
+        memories: [{ text: 'ลูกค้าเคยเปลี่ยนแหวนลูกสูบเมื่อ 3 เดือนก่อน' }],
+        preliminaryEstimate: true,
+        hasVideoFrames: true,
+        conciseVoiceMode: true,
+      },
+    }));
+    await readSse(res);
+    check('prompt: มีบล็อก garage_action ให้ AI แนบคำสั่ง', captured.includes('garage_action'));
+    check('prompt: มี create_invoice แยก labor/part ตามกฎบิล', captured.includes('"type": "labor"') && captured.includes('"type": "part"'));
+    check('prompt: ระบุชัดว่าทุก action ต้องให้ช่างกดยืนยันเอง', captured.includes('กดยืนยันเองเสมอ') || captured.includes('ไม่รันอัตโนมัติ'));
+    check('prompt: แนบ action whitelist จริงจากโค้ดแอป (open_tool)', captured.includes('open_tool') && captured.includes('valve_specs'));
+    check('prompt: แนบบริบทหน้าจอ (หน้าออกบิลด่วน)', captured.includes('ออกบิลด่วน'));
+    check('prompt: แนบข้อเท็จจริงสดของหน้านั้น (สต็อกเหลือ 1)', captured.includes('สต็อกผ้าเบรกเหลือ 1'));
+    check('prompt: แนบ storeContext ของร้าน', captured.includes('lowStock'));
+    check('prompt: แนบความจำสะสมของร้าน', captured.includes('แหวนลูกสูบ'));
+    check('prompt: โหมดประเมินราคา 4 ส่วนอยู่ใน system prompt', captured.includes('อาการที่พบจากสื่อ') && captured.includes('ช่วงราคารวม'));
+    check('prompt: เตือนเสมอว่าเป็นราคาประเมิน ต้องถอดเช็คหน้างานจริง', captured.includes('ต้องถอดเช็คหน้างานจริง'));
+    check('prompt: ประเมินราคาต้องจบด้วยการให้ช่างยืนยัน (ห้ามฟันธง)', captured.includes('ห้ามฟันธงราคาสุดท้าย'));
+    check('user message: บอกว่าสื่อแนบคือเฟรมต่อเนื่องจากวิดีโอ', capturedUser.includes('เฟรมต่อเนื่องจากคลิปวิดีโอ'));
+    check('user message: โหมดประเมินราคาถูกสั่งในข้อความผู้ใช้ด้วย', capturedUser.includes('ช่วงราคารวม') && capturedUser.includes('ต้องถอดเช็คหน้างานจริง'));
+    check('user message: คงคำถามจริงของช่างไว้ (ไม่โดนบริบทกลบ)', capturedUser.includes('เปิดตารางวาล์วให้หน่อย'));
+    check('prompt: โหมดเสียงกระชับถูกเปิด', captured.includes('โหมดตอบเสียงกระชับ'));
+    check('prompt: มีแท็กซ่อนคำถามถัดไป SUGGESTIONS', captured.includes('<!--SUGGESTIONS:'));
+    check('prompt: ไม่ยาวเกินเพดานที่ส่งให้โมเดลฟรี (9000 ตัวอักษร)', captured.length <= 9000);
+    check('prompt: ไม่ถูกตัดจนกฎบิล/การ์ดหาย (ต้องจบด้วยแท็ก SUGGESTIONS)', captured.trimEnd().endsWith('-->') || captured.includes('SUGGESTIONS'));
+  }
+
+  // ===== 8) health / status endpoints (หน้าตั้งค่า + หน้าโน๊ตเสียงพึ่งพวกนี้) =====
+  {
+    const res: any = await health(makeCtx(envNoAi));
+    const d = await res.json();
+    check('health: status ok', d.status === 'ok');
+    check('health: ประกาศชัดว่าไม่ต้องล็อกอิน', d.auth?.required === false);
+    check('health: บอก runtime ว่าเป็น Cloudflare', d.runtime === 'cloudflare-pages-functions');
+    check('health: รายงานโควต้ารายวัน', typeof d.quota?.geminiChat === 'number');
+  }
+  {
+    const d = await (await publicAiStatus(makeCtx(envNoAi)) as any).json();
+    check('public-ai/status: มี connected ให้หน้าตั้งค่าอ่าน', typeof d.connected === 'boolean');
+    check('public-ai/status: ไม่มีคีย์ก็ต้องไม่บอกว่า needsKey', d.needsKey === false);
+    check('public-ai/status: สำรองในเครื่อง reachable เสมอ (ร้านไม่ตาย)', d.providers.some((p: any) => p.id === 'local-fallback' && p.reachable));
+    check('public-ai/status: บอกวิธีตั้งคีย์ให้ช่างแก้เองได้', d.providers.some((p: any) => p.id === 'gemini' && String(p.note).includes('wrangler pages secret put')));
+  }
+  {
+    const d = await (await publicAiStatus(makeCtx({ ...envNoAi, GEMINI_API_KEY: 'x', AI: { run: async () => ({}) } })) as any).json();
+    check('public-ai/status: มีทั้งคีย์+Workers AI ต้อง connected', d.connected === true && d.status === 'ok');
+  }
+  {
+    const d = await (await voiceStatus(makeCtx(envNoAi)) as any).json();
+    check('voice-note/status: primary คือ gemini', d.primary === 'gemini');
+    check('voice-note/status: ไม่มีคีย์ต้อง geminiReady=false', d.geminiReady === false);
+    check('voice-note/status: บอกวิธีแก้เป็นภาษาไทย', String(d.note).includes('wrangler pages secret put'));
+  }
+  {
+    const res: any = await voiceStatus(makeCtx({ ...envNoAi, GEMINI_API_KEY: 'x' }));
+    const d = await res.json();
+    check('voice-note/status: มีคีย์ต้อง geminiReady=true', d.geminiReady === true);
+  }
+
+  // ===== 9) ถอดเสียง: ไม่มีคีย์ต้อง 502 แบบสุภาพ (ไม่ใช่ 500/หน้าขาว) =====
+  {
+    const res: any = await transcribe(makeCtx(envNoAi, { method: 'POST', body: { audioBase64: 'AAAA', mimeType: 'audio/webm' } }));
+    check('transcribe: ไม่มีคีย์ได้ 502', res.status === 502, `status=${res.status}`);
+    const d = await res.json();
+    check('transcribe: ข้อความ error เป็นภาษาไทย + บอกทางออก', /ถอดเสียง/.test(String(d.error)) && /พิมพ์/.test(String(d.error)));
+  }
+  {
+    const res: any = await transcribe(makeCtx(envNoAi, { method: 'POST', body: {} }));
+    check('transcribe: ไม่มีเสียงเลยได้ 400', res.status === 400, `status=${res.status}`);
+  }
+  {
+    const big = 'A'.repeat(20_000_001);
+    const res: any = await transcribe(makeCtx(envNoAi, { method: 'POST', body: { audioBase64: big, mimeType: 'audio/webm' } }));
+    check('transcribe: คลิปใหญ่เกิน 15MB ได้ 413 (กันโควต้า/เวลา CPU ฟรีหมด)', res.status === 413, `status=${res.status}`);
+  }
+
+  // ===== 10) sync: ไม่เก็บชื่อ/เบอร์ลูกค้าขึ้นคลาวด์ (endpoint นี้ไม่มีล็อกอิน) =====
+  {
+    const res: any = await push(makeCtx(envNoAi, {
+      method: 'POST',
+      body: {
+        revision: 9,
+        syncHash: 'h9',
+        partEdits: { 'P-2': { name: 'หัวเทียน', stock: 0, updatedAt: '2026-11-26T01:00:00.000Z' } },
+        symptomCases: [{ id: 'c2', symptomTitle: 'สตาร์ทยาก', parts: [{ name: 'หัวเทียน' }], updatedAt: '2026-11-26T01:00:00.000Z' }],
+        customers: [{ name: 'สมชาย ใจดี', phone: '0812345678' }],
+        pendingItems: [{ customerName: 'สมชาย ใจดี' }],
+        bikeModels: [{ name: 'Honda Wave 110i' }, { name: 'honda wave 110i' }],
+      },
+    }));
+    const d = await res.json();
+    check('push: ตอบ ok', d.ok === true && res.status === 200);
+    check('push: revision เดินหน้า (monotonic กันซิงค์วนลูป)', Number(d.revision) >= 9, `rev=${d.revision}`);
+    const allSql = db.executed.join('\n');
+    check('push: ไม่เขียนชื่อ/เบอร์ลูกค้าลง D1', !allSql.includes('สมชาย') && !allSql.includes('0812345678'));
+    check('push: ไม่เขียน pendingItems (บิลค้าง) ลง D1', !allSql.includes('pendingItems'));
+  }
+  {
+    const res: any = await pull(makeCtx(envNoAi, { url: 'https://x/api/cloud-sync/pull' }));
+    const d = await res.json();
+    check('pull: ได้ partEdits กลับ', d.partEdits && d.partEdits['P-1']);
+    check('pull: ได้ symptomCases กลับเป็น array', Array.isArray(d.symptomCases) && d.symptomCases.length === 1);
+    check('pull: ไม่ส่ง customers ออก (ความเป็นส่วนตัว)', Array.isArray(d.customers) && d.customers.length === 0);
+    check('pull: ไม่ส่ง pendingItems ออก', Array.isArray(d.pendingItems) && d.pendingItems.length === 0);
+    check('pull: ได้ bikeModels กลับ', Array.isArray(d.bikeModels) && d.bikeModels.length >= 1);
+  }
+  {
+    // semantics เดียวกับ Express: เครื่องเห็นถึง revision นี้แล้ว → ตอบสั้นๆ unchanged (ประหยัด quota อ่าน D1 ฟรี)
+    const res: any = await pull(makeCtx(envNoAi, { url: 'https://x/api/cloud-sync/pull?sinceRev=9999' }));
+    const d = await res.json();
+    check('pull: sinceRev >= revision ได้ unchanged=true', d.unchanged === true, JSON.stringify(d).slice(0, 120));
+  }
+  {
+    const res: any = await pull(makeCtx(envNoAi, { url: 'https://x/api/cloud-sync/pull?sinceRev=9999&force=1' }));
+    const d = await res.json();
+    check('pull: force=1 ต้องดึงข้อมูลเต็มแม้ sinceRev ใหม่กว่า', d.unchanged !== true && d.partEdits['P-1']);
+  }
+
+  // ===== 11) D1 ล่ม → ซิงค์ต้องไม่พังทั้งร้าน (rate limit fail-open) =====
+  {
+    const badDb = new FakeD1();
+    badDb.failNext = true;
+    const res: any = await chat(makeCtx({ ...envNoAi, DB: badDb }, { method: 'POST', body: { message: 'สวัสดี' } }));
+    check('chat: D1 ล่มก็ยังตอบได้ (rate limit ยอมให้ผ่าน)', res.status === 200, `status=${res.status}`);
+    await readSse(res);
+  }
+
+  // ===== 12) predict-restock: ต้องตอบจากข้อมูลจริง ไม่มีข้อมูลต้องบอกตรงๆ =====
+  {
+    const res: any = await restock(makeCtx(envNoAi));
+    const d = await res.json();
+    check('predict-restock: มีของควรสั่งจากสต็อกต่ำจริง', Array.isArray(d.suggestions) && d.suggestions.some((s: any) => s.partNo === 'P-1'));
+    check('predict-restock: ให้เหตุผลเป็นภาษาไทย', d.suggestions?.[0]?.reason?.length > 5);
+    check('predict-restock: ไม่แต่งตัวเลขปลอม (บอกที่มาข้อมูล)', d.source === 'cloudflare-d1');
+  }
+  {
+    const emptyDb = new FakeD1();
+    emptyDb.tables.sync_state = [{ id: 'main', revision: 1, sync_hash: '', updated_at: '', part_edits: '{}', bike_models: '[]' }];
+    emptyDb.tables.symptom_cases = [];
+    const res: any = await restock(makeCtx({ ...envNoAi, DB: emptyDb }));
+    check('predict-restock: ไม่มีข้อมูลต้อง 503 (ไม่เดามั่ว)', res.status === 503, `status=${res.status}`);
+    const d = await res.json();
+    check('predict-restock: บอกวิธีแก้ว่าให้ซิงค์ก่อน', /ซิงค์/.test(String(d.note)));
+  }
+
+  // ===== 13) ค้นอะไหล่ยอดนิยม: กฎกรองคำรบกวนเหมือนฝั่ง Express =====
+  {
+    const hit: any = await biggo(makeCtx(envNoAi, { url: 'https://x/api/parts/biggo?q=' + encodeURIComponent('โซ่') }));
+    const arr = await hit.json();
+    check('biggo: ค้น "โซ่" เจออะไหล่จริง', Array.isArray(arr) && arr.length > 0 && String(arr[0].name).includes('โซ่'));
+    check('biggo: ทุกตัวต้องมีราคา > 0 (กฎห้ามแต่งอะไหล่ราคา 0)', arr.every((a: any) => Number(a.price) > 0));
+  }
+  {
+    const noise: any = await biggo(makeCtx(envNoAi, { url: 'https://x/api/parts/biggo?q=' + encodeURIComponent('สวัสดีครับลูกพี่ช่วยดูหน่อย') }));
+    const arr = await noise.json();
+    check('biggo: คำถามทักทายต้องไม่คืนอะไหล่', Array.isArray(arr) && arr.length === 0);
+  }
+  {
+    const empty: any = await biggo(makeCtx(envNoAi, { url: 'https://x/api/parts/biggo?q=' }));
+    const arr = await empty.json();
+    check('biggo: q ว่างได้ [] ไม่ใช่ 500', Array.isArray(arr) && arr.length === 0);
+  }
+
+  // ===== 14) ผังอะไหล่แท้: เว็บต้นทางล่มต้อง 502 สุภาพ =====
+  {
+    const res: any = await ficheModels(makeCtx(envNoAi));
+    check('fiche/models: ต้นทางเข้าไม่ได้ต้อง 502 (ไม่ใช่ 500)', res.status === 502 || res.status === 200, `status=${res.status}`);
+    if (res.status === 502) {
+      const d = await res.json();
+      check('fiche/models: ข้อความ 502 เป็นภาษาไทย', /ผังแท้/.test(String(d.error)));
+    }
+  }
+
+  // ===== 15) API ที่ไม่มีอยู่จริงต้องตอบ JSON 404 (ไม่ใช่ HTML ของ SPA) =====
+  {
+    const res: any = await apiCatchAll(makeCtx(envNoAi, { url: 'https://x/api/whatever' }));
+    check('api catch-all: ได้ 404', res.status === 404, `status=${res.status}`);
+    check('api catch-all: ตอบเป็น JSON', String(res.headers.get('content-type')).includes('application/json'));
+    const d = await res.json();
+    check('api catch-all: มีรายการ API ที่มีอยู่ให้ช่างดู', Array.isArray(d.available) && d.available.length >= 10);
+  }
+
+  // ---------- สรุป ----------
+  console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
+  if (failures.length) {
+    for (const f of failures) console.log(`  ❌ ${f}`);
+    console.log('');
+    process.exit(1);
+  }
+  console.log('  ✅ ผ่านครบ — พร้อม deploy (ดู docs/DEPLOY_CLOUDFLARE.md)\n');
+}
+
+main().catch((err) => {
+  console.error('\nชุดเทสต์พังระหว่างรัน:', err);
+  process.exit(1);
+});

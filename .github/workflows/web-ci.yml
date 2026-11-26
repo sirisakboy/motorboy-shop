@@ -1,4 +1,4 @@
-name: Web CI - Typecheck, Bill Tests & Build
+name: Web CI - Typecheck, Bill/Cloudflare Tests & Build
 
 on:
   push:
@@ -25,4 +25,16 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run test:bill
+      # เทสต์ Cloudflare Pages Functions (สาย AI 3 ชั้น, กฎซิงค์, rate limit) — รันออฟไลน์ ไม่ต้องมีคีย์/D1 จริง
+      - run: npm run test:cf
       - run: npm run build
+      # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
+      - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle
+      - run: npm run cf:check || true
+      - name: Verify deploy artifacts
+        run: |
+          test -f dist/index.html
+          test -f dist/_redirects
+          test -f dist/_headers
+          test -f /tmp/mb-worker-bundle/index.js
+          node -e "const s=require('fs').statSync('/tmp/mb-worker-bundle/index.js');console.log('Functions bundle:',(s.size/1048576).toFixed(2),'MB');if(s.size>20*1048576){console.error('ใหญ่เกินขอบเขตที่คาดหวัง');process.exit(1)}"

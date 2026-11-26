@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// เช็คความพร้อมก่อน deploy ขึ้น Cloudflare Pages (แผนฟรี)
+// รันอัตโนมัติก่อน `npm run cf:deploy` — เจอปัญหาจะบอกวิธีแก้เป็นภาษาไทยแล้วหยุด (ไม่ deploy ของพังขึ้นไป)
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const root = process.cwd();
+const errors = [];
+const warns = [];
+const ok = [];
+
+function read(path) {
+  try {
+    return readFileSync(join(root, path), 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+// ---------- 1) wrangler.toml ----------
+const wrangler = read('wrangler.toml');
+if (!wrangler) {
+  errors.push('ไม่พบ wrangler.toml — ไฟล์นี้คือตัวตั้ง binding ทั้งหมดของ Cloudflare Pages');
+} else {
+  if (!/pages_build_output_dir\s*=\s*"dist"/.test(wrangler)) {
+    errors.push('wrangler.toml ต้องมี pages_build_output_dir = "dist"');
+  } else {
+    ok.push('wrangler.toml ชี้ output ไปที่ dist/');
+  }
+
+  if (/database_id\s*=\s*"PUT_YOUR_D1_ID_HERE"/.test(wrangler)) {
+    errors.push(
+      'ยังไม่ได้ใส่ database_id ของ D1 (ยังเป็น PUT_YOUR_D1_ID_HERE)\n' +
+        '    วิธีแก้: รัน  npx wrangler d1 create motorboy-db\n' +
+        '    แล้วคัดลอก database_id ที่ได้ มาแทนที่ใน wrangler.toml'
+    );
+  } else if (/database_id\s*=\s*"([0-9a-f-]{36})"/i.test(wrangler)) {
+    ok.push('ใส่ database_id ของ D1 แล้ว');
+  } else {
+    warns.push('wrangler.toml ไม่มี database_id ที่ดูเป็น UUID — เช็คว่าสร้าง D1 หรือยัง');
+  }
+
+  if (/binding\s*=\s*"DB"/.test(wrangler)) {
+    ok.push('binding D1 ชื่อ DB พร้อมใช้');
+  } else {
+    errors.push('wrangler.toml ต้องมี [[d1_databases]] binding = "DB"');
+  }
+
+  const m = wrangler.match(/compatibility_date\s*=\s*"(\d{4}-\d{2}-\d{2})"/);
+  if (!m) {
+    errors.push('wrangler.toml ต้องมี compatibility_date');
+  } else {
+    const today = new Date();
+    const compat = new Date(m[1] + 'T00:00:00Z');
+    const daysAhead = Math.round((compat - today) / 86_400_000);
+    if (daysAhead < 0) warns.push(`compatibility_date (${m[1]}) เป็นอดีต — ใช้ได้แต่ควรอัปเดตเป็นวันเร็วๆ นี้`);
+    else if (daysAhead > 90) warns.push(`compatibility_date (${m[1]}) อยู่ห่างวันนี้ ${daysAhead} วัน — Cloudflare อาจยังไม่รู้จัก ลองลดให้ใกล้วันนี้`);
+    else ok.push(`compatibility_date ${m[1]} กำลังดี`);
+  }
+
+  if (/GEMINI_API_KEY\s*=\s*"[^"]+"/.test(wrangler)) {
+    errors.push('ห้ามใส่ GEMINI_API_KEY ใน wrangler.toml (จะ commit ขึ้น repo) — ใช้: npx wrangler pages secret put GEMINI_API_KEY');
+  }
+}
+
+// ---------- 2) dist/ ----------
+if (!existsSync(join(root, 'dist', 'index.html'))) {
+  errors.push('ยังไม่มี dist/index.html — รัน  npm run build  ก่อน deploy');
+} else {
+  ok.push('dist/ พร้อม (build แล้ว)');
+  for (const f of ['_redirects', '_headers']) {
+    if (existsSync(join(root, 'dist', f))) ok.push(`dist/${f} พร้อม`);
+    else warns.push(`ไม่พบ dist/${f} — เช็คว่า public/${f} ยังมีอยู่`);
+  }
+  const total = dirSize(join(root, 'dist'));
+  const mb = total / 1_048_576;
+  if (mb > 25000) errors.push(`dist/ ใหญ่ ${mb.toFixed(0)} MB เกินโควต้า Pages (25 GB รวม)`);
+  else ok.push(`ขนาด dist/ รวม ${mb.toFixed(1)} MB (โควต้าฟรี 25 GB)`);
+}
+
+function dirSize(p) {
+  let sum = 0;
+  for (const e of readdirSync(p, { withFileTypes: true })) {
+    const fp = join(p, e.name);
+    if (e.isDirectory()) sum += dirSize(fp);
+    else {
+      try {
+        sum += readFileSync(fp).length;
+      } catch {
+        /* ข้าม */
+      }
+    }
+  }
+  return sum;
+}
+
+// ---------- 3) migrations + functions ----------
+const migrations = existsSync(join(root, 'migrations')) ? readdirSync(join(root, 'migrations')).filter((f) => f.endsWith('.sql')) : [];
+if (migrations.length === 0) errors.push('ไม่พบ migrations/*.sql — D1 จะไม่มีตารางให้ใช้');
+else ok.push(`มี migration ${migrations.length} ไฟล์: ${migrations.join(', ')}`);
+
+const routes = [];
+function walk(dir, prefix) {
+  if (!existsSync(dir)) return;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const fp = join(dir, e.name);
+    if (e.isDirectory()) walk(fp, `${prefix}/${e.name}`);
+    else if (e.name.endsWith('.ts') && !e.name.startsWith('_')) {
+      const name = e.name.replace(/\.ts$/, '');
+      if (name.startsWith('[[') && name.endsWith(']]')) routes.push(`${prefix}/* (catch-all)`);
+      else if (name.startsWith('[')) routes.push(`${prefix}/:${name.replace(/\[|\]/g, '')}`);
+      else routes.push(name === 'index' ? prefix || '/' : `${prefix}/${name}`);
+    }
+  }
+}
+walk(join(root, 'functions', 'api'), '/api');
+if (routes.length < 8) errors.push(`พบ Pages Functions แค่ ${routes.length} เส้นทาง — น่าจะขาดไฟล์`);
+else ok.push(`Pages Functions พร้อม ${routes.length} เส้นทาง: ${routes.sort().join(', ')}`);
+
+if (!read('functions/_shared.ts')) errors.push('ไม่พบ functions/_shared.ts (ตัวช่วยกลางของทุก endpoint)');
+
+// ---------- 4) package.json ----------
+const pkg = JSON.parse(read('package.json') || '{}');
+for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev']) {
+  if (!pkg.scripts?.[s]) errors.push(`package.json ขาด script "${s}"`);
+}
+if (!pkg.devDependencies?.wrangler) warns.push('ไม่มี wrangler ใน devDependencies — ต้องใช้ npx wrangler แทน (ช้ากว่าเพราะดาวน์โหลดทุกครั้ง)');
+else ok.push(`wrangler ${pkg.devDependencies.wrangler} อยู่ใน devDependencies`);
+
+// ---------- 5) ของที่ไม่ควรหลุดขึ้น deploy ----------
+if (existsSync(join(root, '.dev.vars'))) {
+  ok.push('มี .dev.vars (ตัวแปรสำหรับทดสอบในเครื่อง) — ต้องไม่ถูก commit');
+}
+function walkTs(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const fp = join(dir, e.name);
+    if (e.isDirectory()) walkTs(fp, out);
+    else if (/\.(ts|js|toml|json)$/.test(e.name)) out.push(fp);
+  }
+  return out;
+}
+const leakFiles = walkTs(join(root, 'functions'))
+  .concat(['wrangler.toml'].map((f) => join(root, f)))
+  .filter((f) => {
+    const t = read(f) || '';
+    return t.includes('AIzaSy');
+  });
+if (leakFiles.length) {
+  errors.push(`พบ API key จริงฝังในโค้ด: ${leakFiles.join(', ')} — ลบออกแล้วตั้งผ่าน wrangler pages secret put แทน`);
+} else {
+  ok.push('ไม่มี API key ฝังใน functions/ หรือ wrangler.toml');
+}
+
+// ---------- สรุป ----------
+console.log('\n🔍  ตรวจความพร้อม Cloudflare Pages (แผนฟรี)\n');
+for (const o of ok) console.log(`  ✅ ${o}`);
+for (const w of warns) console.log(`  ⚠️  ${w}`);
+for (const e of errors) console.log(`  ❌ ${e}`);
+console.log('');
+
+if (errors.length) {
+  console.log(`❌ ยังไม่พร้อม deploy — เจอ ${errors.length} ปัญหา (แก้ตามข้างบนแล้วรันใหม่)\n`);
+  console.log('   คู่มือฉบับเต็ม: docs/DEPLOY_CLOUDFLARE.md\n');
+  process.exit(1);
+}
+console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');

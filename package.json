@@ -8,7 +8,14 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "test:bill": "tsx scripts/bill-logic-test.ts",
-    "start": "node server.ts"
+    "test:cf": "tsx scripts/cf-functions-test.ts",
+    "start": "node server.ts",
+    "cf:dev": "wrangler pages dev dist --local",
+    "cf:db:migrate:local": "wrangler d1 migrations apply motorboy-db --local",
+    "cf:db:migrate:remote": "wrangler d1 migrations apply motorboy-db --remote",
+    "cf:deploy": "node scripts/check-cf-deploy.mjs && wrangler pages deploy dist --project-name motorboy-shop",
+    "cf:secret:gemini": "wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop",
+    "cf:check": "node scripts/check-cf-deploy.mjs"
   },
   "dependencies": {
     "@google/genai": "3.3.0",
@@ -40,6 +47,7 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
-    "typescript": "~5.8.2"
+    "typescript": "~5.8.2",
+    "wrangler": "^4.168.0"
   }
 }
