@@ -23,6 +23,14 @@ import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
+import type { CalendarPrefill } from './components/RepairCalendarModal';
+import {
+  APPOINTMENT_KIND_LABELS,
+  buildAppointmentContext,
+  getAppointmentStats,
+  type AppointmentKind,
+  type AppointmentStats,
+} from './services/appointmentService';
 import { SyncNotification } from './components/SyncNotification';
 import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
 import { aiService, stripHiddenTags } from './services/aiService';
@@ -40,7 +48,6 @@ import {
 } from './services/repairSummaryService';
 import { getCustomerRepairSummary } from './components/CustomerRepairHistoryModal';
 import { getAiDiagnosis } from './services/autoBillService';
-import { authService } from './services/authService';
 
 // หน้าต่างเครื่องมือ/โมดัลหนักๆ โหลดแยกไฟล์ (code-split) — หน้าแชทขึ้นก่อน ที่เหลือตามมาเบื้องหลัง
 // เดิมทุกอย่างรวมก้อนเดียว ~1.9 MB ต้องโหลดจบก่อนถึงจะเห็นหน้าแรก (ช้ามากบนเน็ตมือถือหน้าร้าน)
@@ -50,20 +57,17 @@ const QuickInvoiceModal = lazy(() => import('./components/QuickInvoiceModal').th
 const NewCaseModal = lazy(() => import('./components/NewCaseModal').then((m) => ({ default: m.NewCaseModal })));
 const OfflineSyncModal = lazy(() => import('./components/OfflineSyncModal').then((m) => ({ default: m.OfflineSyncModal })));
 const InventoryTrackerModal = lazy(() => import('./components/InventoryTrackerModal').then((m) => ({ default: m.InventoryTrackerModal })));
-const GoogleDriveModal = lazy(() => import('./components/GoogleDriveModal').then((m) => ({ default: m.GoogleDriveModal })));
 const MaintenanceScheduleModal = lazy(() => import('./components/MaintenanceScheduleModal').then((m) => ({ default: m.MaintenanceScheduleModal })));
+const RepairCalendarModal = lazy(() => import('./components/RepairCalendarModal').then((m) => ({ default: m.RepairCalendarModal })));
 const PartInspectorModal = lazy(() => import('./components/PartInspectorModal').then((m) => ({ default: m.PartInspectorModal })));
 const EngineSoundAnalyzerModal = lazy(() => import('./components/EngineSoundAnalyzerModal').then((m) => ({ default: m.EngineSoundAnalyzerModal })));
 const PartsVisualLibrary = lazy(() => import('./components/PartsVisualLibrary').then((m) => ({ default: m.PartsVisualLibrary })));
 const VoiceCallModal = lazy(() => import('./components/VoiceCallModal').then((m) => ({ default: m.VoiceCallModal })));
 const HandsFreeDashboardModal = lazy(() => import('./components/HandsFreeDashboardModal').then((m) => ({ default: m.HandsFreeDashboardModal })));
 const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) => ({ default: m.NotebookModal })));
-const CalendarModal = lazy(() => import('./components/CalendarModal').then((m) => ({ default: m.CalendarModal })));
 const ToolMaintenanceModal = lazy(() => import('./components/ToolMaintenanceModal').then((m) => ({ default: m.ToolMaintenanceModal })));
 const ValveSpecsModal = lazy(() => import('./components/modals/ValveSpecsModal').then((m) => ({ default: m.ValveSpecsModal })));
 const WiringDiagramModal = lazy(() => import('./components/modals/WiringDiagramModal').then((m) => ({ default: m.WiringDiagramModal })));
-const GoogleLoginAccessModal = lazy(() => import('./components/auth/GoogleLoginAccessModal').then((m) => ({ default: m.GoogleLoginAccessModal })));
-const GoogleContactsModal = lazy(() => import('./components/GoogleContactsModal').then((m) => ({ default: m.GoogleContactsModal })));
 const AIMemoryModal = lazy(() => import('./components/AIMemoryModal').then((m) => ({ default: m.AIMemoryModal })));
 const Dashboard = lazy(() => import('./components/Dashboard').then((m) => ({ default: m.Dashboard })));
 
@@ -133,8 +137,20 @@ export default function App() {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isQuickInvoiceOpen, setIsQuickInvoiceOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
-  const [isDriveOpen, setIsDriveOpen] = useState(false);
   const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
+  // ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน — ไม่พึ่ง Google Calendar)
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [calendarPrefill, setCalendarPrefill] = useState<CalendarPrefill | null>(null);
+  // บริบทคิวงานสำหรับส่งให้ AI (ตอบคำถาม "พรุ่งนี้มีคิวกี่คัน" จากข้อมูลจริง ไม่ใช่เดา)
+  const [appointmentCtx, setAppointmentCtx] = useState<{ stats: AppointmentStats; upcoming: string[] } | null>(null);
+  const refreshAppointmentCtx = useCallback(async () => {
+    try {
+      const [stats, upcoming] = await Promise.all([getAppointmentStats(), buildAppointmentContext(6)]);
+      setAppointmentCtx({ stats, upcoming });
+    } catch {
+      // IndexedDB ไม่พร้อม (เช่นโหมดไม่เก็บข้อมูล) — ข้ามเงียบๆ AI ยังทำงานได้ปกติ
+    }
+  }, []);
   const [isPartInspectorOpen, setIsPartInspectorOpen] = useState(false);
   const [isSoundAnalyzerOpen, setIsSoundAnalyzerOpen] = useState(false);
   const [isPartsLibraryOpen, setIsPartsLibraryOpen] = useState(false);
@@ -143,13 +159,9 @@ export default function App() {
   // สมุดโน๊ตเสียงช่างมือเลอะ (เปิด + อัดทันทีเมื่อสั่ง "จดงาน")
   const [isNotebookOpen, setIsNotebookOpen] = useState(false);
   const [notebookAutoRecord, setNotebookAutoRecord] = useState(false);
-  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [isToolMaintenanceOpen, setIsToolMaintenanceOpen] = useState(false);
   const [isValveSpecsOpen, setIsValveSpecsOpen] = useState(false);
   const [isWiringDiagramOpen, setIsWiringDiagramOpen] = useState(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<'login' | 'access'>('access');
-  const [isGoogleContactsOpen, setIsGoogleContactsOpen] = useState(false);
   const [isAIMemoryOpen, setIsAIMemoryOpen] = useState(false);
   const [memoryCount, setMemoryCount] = useState(() => aiMemoryService.getMemories().length);
   const [selectedInvoicePart, setSelectedInvoicePart] = useState<{ name: string; price: number; cost?: number; type?: 'part' | 'labor' } | null>(null);
@@ -265,16 +277,12 @@ export default function App() {
   const { showToast } = useToast();
 
   const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
-    const liveUser = authService.getCurrentUser();
-    const activeAccount = customAccount || (liveUser ? {
-      email: liveUser.email,
-      name: liveUser.name,
-      role: liveUser.role,
-    } : {
+    // ไม่มีระบบล็อกอิน: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
+    const activeAccount = customAccount || {
       email: 'local-device',
       name: 'ช่างประจำเครื่อง',
       role: 'mechanic',
-    });
+    };
     syncManager.setSyncedByAccount(activeAccount);
 
     const result = await syncManager.syncAllWithCloud({
@@ -1100,8 +1108,24 @@ export default function App() {
       }
 
       case 'schedule_calendar': {
+        // คิวงานเก็บในเครื่องร้านเอง (IndexedDB) — ไม่พึ่ง Google Calendar แล้ว
+        const d = action.data || {};
+        // วัน/เวลา/ชนิดคิวถูกตรวจรูปแบบมาแล้วใน garageActionEngine (validateAndNormalizeAction)
+        const whenText = String(d.date || '').trim();
+        const kindText = String(d.kind || 'drop_off');
+        setCalendarPrefill({
+          date: whenText || undefined,
+          time: String(d.time || '').trim() || undefined,
+          customerName: String(d.customerName || '').trim() || undefined,
+          phone: String(d.phone || '').trim() || undefined,
+          licensePlate: String(d.licensePlate || '').trim() || undefined,
+          bikeModel: String(d.bikeModel || '').trim() || undefined,
+          note: String(d.note || action.summary || '').trim().slice(0, 300) || undefined,
+          kind: (APPOINTMENT_KIND_LABELS[kindText as AppointmentKind] ? kindText : 'drop_off') as AppointmentKind,
+          source: 'ai_confirmed',
+        });
         setIsCalendarOpen(true);
-        showToast(`📅 AI เปิดตารางนัดหมายงานซ่อมให้แล้วครับลูกพี่`, 'success');
+        showToast(`📅 เปิดปฏิทินนัดหมายงานซ่อมของร้านให้แล้ว${whenText ? ` (AI เสนอวัน ${whenText})` : ''} — ตรวจข้อมูลแล้วกดบันทึกจ้า`, 'success');
         break;
       }
 
@@ -1172,8 +1196,15 @@ export default function App() {
             break;
           case 'drive':
           case 'backup':
-            setIsDriveOpen(true);
-            showToast('💾 เปิดหน้าต่างสำรองข้อมูล Google Drive ให้แล้วจ้า', 'success');
+            // ไม่ผูกกับ Google Drive แล้ว — ใช้หน้าต่างสำรองข้อมูลในเครื่อง (สแนปช็อต/ย้อนคืน) แทน
+            setIsSyncModalOpen(true);
+            showToast('💾 เปิดหน้าต่างสำรองข้อมูลของร้าน (สแนปช็อต/ย้อนคืนในเครื่อง) ให้แล้วจ้า', 'success');
+            break;
+          case 'calendar':
+          case 'appointment':
+          case 'schedule':
+            setIsCalendarOpen(true);
+            showToast('📅 เปิดปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน) ให้แล้วจ้า', 'success');
             break;
           case 'tool_maintenance':
             setIsToolMaintenanceOpen(true);
@@ -1241,6 +1272,17 @@ export default function App() {
     setMessages((prev) => [...prev, userMsg, aiMsg]);
   }, [aiConfig.provider]);
 
+  useEffect(() => {
+    void refreshAppointmentCtx();
+    const timer = setInterval(() => { void refreshAppointmentCtx(); }, 120_000);
+    return () => clearInterval(timer);
+  }, [refreshAppointmentCtx]);
+
+  // ปิดหน้าต่างคิวงานแล้วดึงบริบทใหม่ทันที (AI จะได้เห็นคิวล่าสุดที่เพิ่งจด)
+  useEffect(() => {
+    if (!isCalendarOpen) void refreshAppointmentCtx();
+  }, [isCalendarOpen, refreshAppointmentCtx]);
+
   const voiceStoreContext = useMemo(() => ({
     activeJob: activeJob ? {
       bikeModel: activeJob.bikeModel,
@@ -1258,7 +1300,15 @@ export default function App() {
       })),
     },
     customersCount: customers.length,
-  }), [activeJob, inventoryItems, customers]);
+    appointments: appointmentCtx
+      ? {
+          today: appointmentCtx.stats.today,
+          overdue: appointmentCtx.stats.overdue,
+          next7Days: appointmentCtx.stats.next7Days,
+          upcoming: appointmentCtx.upcoming,
+        }
+      : null,
+  }), [activeJob, inventoryItems, customers, appointmentCtx]);
 
   const lastAssistantMsg = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant'), [messages]);
 
@@ -1280,17 +1330,14 @@ export default function App() {
     : isSoundAnalyzerOpen ? 'sound'
     : isPartInspectorOpen ? 'inspector'
     : isHistoryOpen ? 'history'
-    : isGoogleContactsOpen ? 'contacts'
     : isCustomerDatabaseOpen ? 'customers'
     : isInventoryOpen ? 'inventory'
+    : isCalendarOpen ? 'calendar'
     : isMaintenanceOpen ? 'maintenance'
     : isToolMaintenanceOpen ? 'tool_maintenance'
     : isNotebookOpen ? 'notebook'
-    : isCalendarOpen ? 'calendar'
     : isSyncModalOpen ? 'sync'
-    : isDriveOpen ? 'drive'
     : isAIMemoryOpen ? 'memory'
-    : isAuthModalOpen ? 'auth'
     : isSettingsOpen ? 'settings'
     : 'dashboard';
 
@@ -1484,6 +1531,14 @@ export default function App() {
             bikeModel: c.bikeModel,
           })),
           customersCount: customers.length,
+          appointments: appointmentCtx
+            ? {
+                today: appointmentCtx.stats.today,
+                overdue: appointmentCtx.stats.overdue,
+                next7Days: appointmentCtx.stats.next7Days,
+                upcoming: appointmentCtx.upcoming,
+              }
+            : null,
           inventoryStats: {
             totalItems: inventoryItems.length,
             lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 20).map(i => ({
@@ -1595,7 +1650,7 @@ export default function App() {
       setChatFailed(true);
       showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, showToast, mascotMode, openMascotBubble, mascotScreen]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -1704,11 +1759,12 @@ export default function App() {
             onOpenInvoice={() => {
               openInvoiceFromActiveJob();
             }}
-            onOpenDrive={() => setIsDriveOpen(true)}
       onOpenMaintenance={() => setIsMaintenanceOpen(true)}
       onOpenDashboard={() => setMascotMode('closed')}
       onOpenSettings={() => setIsSettingsOpen(true)}
       onOpenSyncModal={() => setIsSyncModalOpen(true)}
+      onOpenCalendar={() => setIsCalendarOpen(true)}
+      onOpenBackup={() => setIsSyncModalOpen(true)}
       onSyncAll={handleSyncAll}
       activeCase={activeCase}
       setActiveCase={handleSetActiveCase}
@@ -1728,11 +1784,6 @@ export default function App() {
       onOpenSoundAnalyzer={() => setIsSoundAnalyzerOpen(true)}
       onOpenPartInspector={() => setIsPartInspectorOpen(true)}
       onOpenPartsLibrary={() => setIsPartsLibraryOpen(true)}
-      onOpenAuthModal={(tab = 'access') => {
-        setAuthModalTab(tab);
-        setIsAuthModalOpen(true);
-      }}
-      onOpenGoogleContacts={() => setIsGoogleContactsOpen(true)}
     >
       {/* Main Chat / Dashboard Container */}
       <div className="flex-1 flex flex-col min-h-0 bg-[var(--color-bg)] overflow-y-auto custom-scrollbar">
@@ -1753,12 +1804,8 @@ export default function App() {
               setIsVoiceCallOpen(true);
             }}
             onOpenHandsFree={() => setIsHandsFreeOpen(true)}
-            onOpenCalendar={() => setIsCalendarOpen(true)}
             onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
-            onOpenAuthModal={(tab = 'access') => {
-              setAuthModalTab(tab);
-              setIsAuthModalOpen(true);
-            }}
+            onOpenCalendar={() => setIsCalendarOpen(true)}
             onNewCase={handleNewCase}
             onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
             onOpenHistory={() => {
@@ -1915,42 +1962,6 @@ export default function App() {
           setIsCustomerDatabaseOpen(false);
           setIsHistoryOpen(true);
         }}
-        onOpenGoogleContacts={() => setIsGoogleContactsOpen(true)}
-      />
-
-      <GoogleContactsModal
-        isOpen={isGoogleContactsOpen}
-        onClose={() => setIsGoogleContactsOpen(false)}
-        garageCustomers={customers}
-        onImportCustomer={(c) => {
-          addCustomer(c);
-        }}
-        onSelectCustomerForNewCase={(c) => {
-          setPrefillCustomerForNewCase(c);
-          handleSetActiveCase(c.bikeModel || activeCase);
-          setActiveJob(prev => ({
-            ...prev,
-            customerName: c.name,
-            phone: c.phone,
-            licensePlate: c.licensePlate,
-            bikeModel: c.bikeModel || prev.bikeModel
-          }));
-          setIsGoogleContactsOpen(false);
-          setIsNewCaseModalOpen(true);
-        }}
-        onSelectCustomerForInvoice={(c) => {
-          // ล้างสรุปบิลเก่า — เปิดบิลให้ลูกค้าคนละเคสต้องคำนวณใหม่จาก activeJob
-          setEditingInvoice(null);
-          setRepairSummaryForInvoice(null);
-          setInvoiceCustomer({
-            name: c.name,
-            phone: c.phone,
-            licensePlate: c.licensePlate,
-            bikeModel: c.bikeModel
-          });
-          setIsGoogleContactsOpen(false);
-          setIsQuickInvoiceOpen(true);
-        }}
       />
 
       <QuickInvoiceModal
@@ -2042,16 +2053,16 @@ export default function App() {
         }}
       />
 
-      <GoogleDriveModal
-        isOpen={isDriveOpen}
-        onClose={() => setIsDriveOpen(false)}
-        garageDataToBackup={{ pendingItems, inventoryItems, customers }}
-        onSyncWithCloud={() => handleSyncAll()}
-      />
-
       <MaintenanceScheduleModal
         isOpen={isMaintenanceOpen}
         onClose={() => setIsMaintenanceOpen(false)}
+      />
+
+      <RepairCalendarModal
+        isOpen={isCalendarOpen}
+        onClose={() => setIsCalendarOpen(false)}
+        prefill={calendarPrefill}
+        onPrefillConsumed={() => setCalendarPrefill(null)}
       />
 
       <PartInspectorModal
@@ -2145,11 +2156,6 @@ export default function App() {
         }}
       />
 
-      <CalendarModal
-        isOpen={isCalendarOpen}
-        onClose={() => setIsCalendarOpen(false)}
-      />
-
       <ToolMaintenanceModal
         isOpen={isToolMaintenanceOpen}
         onClose={() => setIsToolMaintenanceOpen(false)}
@@ -2169,12 +2175,6 @@ export default function App() {
         isOpen={isWiringDiagramOpen}
         onClose={() => setIsWiringDiagramOpen(false)}
         onAskAI={(prompt) => handleSendMessage(prompt)}
-      />
-
-      <GoogleLoginAccessModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        initialTab={authModalTab}
       />
 
       <AIMemoryModal
@@ -2310,7 +2310,6 @@ export default function App() {
                   setHistoryFilterCustomer(null);
                   setIsHistoryOpen(true);
                 }}
-                onOpenCalendar={() => setIsCalendarOpen(true)}
                 onUpdateJobStatus={(status) => {
                   setActiveJob(prev => ({ ...prev, status }));
                   showToast(`🔄 อัปเดตสถานะงานเรียบร้อยแล้ว`, 'success');

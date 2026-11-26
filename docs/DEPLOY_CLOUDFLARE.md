@@ -1,0 +1,393 @@
+# คู่มือ Deploy MotorBoy Shop ขึ้น Cloudflare (แผนฟรีทั้งหมด)
+
+> เป้าหมายของเอกสารนี้: ร้านมีเว็บ + ฐานข้อมูลคลาวด์ + AI ใช้ได้ **โดยไม่เสียเงินสักบาท**
+> และ **ไม่ต้องมีระบบล็อกอิน** ตามนโยบายร้าน
+>
+> ใช้เวลาทำครั้งแรกประมาณ 15–20 นาที ทำครั้งเดียวจบ หลังจากนั้นอัปเดตเว็บด้วยคำสั่งเดียว
+
+---
+
+## 1. ได้อะไรบ้างในแผนฟรี
+
+| ส่วน | ใช้ของอะไร (ฟรี) | โควต้าแผนฟรี | ถ้าเกินจะเป็นยังไง |
+|---|---|---|---|
+| เว็บ (React/Vite) | **Cloudflare Pages** | ไม่จำกัดแบนด์วิดท์, 500 ครั้ง deploy/เดือน | deploy ต่อเดือนหมด → รอเดือนหน้า (เว็บเดิมยังออนไลน์ปกติ) |
+| API (`/api/*`) | **Pages Functions** (Workers) | 100,000 คำขอ/วัน | เกิน → Functions ตอบ 503 จนถึงวันถัดไป **แต่เว็บยังเปิดได้** เพราะข้อมูลหลักอยู่ในเครื่องร้าน |
+| ฐานข้อมูลคลาวด์ | **D1** (SQLite) | อ่าน 5 ล้านแถว/วัน, เขียน 100,000 ครั้ง/วัน, เก็บ 5 GB | เกิน → คำขอซิงค์พลาดชั่วคราว ข้อมูลในเครื่องไม่หาย |
+| AI หลัก | **Gemini API** (ฟรีจาก Google AI Studio) | ~1,500 คำขอ/วัน (flash) | เกิน/ไม่มีคีย์ → ตกลงไป Workers AI อัตโนมัติ |
+| AI สำรอง | **Workers AI** | โควต้านิวรอนฟรีรายวัน (Neurons) | หมด → ตกลงไป "คำตอบสำรองภาษาไทยในเครื่อง" |
+| AI ชั้นสุดท้าย | โค้ดใน `functions/api/chat.ts` | ไม่จำกัด | ตอบได้เสมอ (วัน/เวลา, ทักทาย, แนะนำเครื่องมือออฟไลน์) |
+| ผังอะไหล่แท้ | ยิงตรงไป suparat.net ผ่าน Functions | ไม่จำกัด (มีแคชใน isolate) | เว็บต้นทางล่ม → ตอบ 502 สุภาพ เครื่องมืออื่นยังใช้ได้ |
+| ถอดเสียงโน๊ต | Gemini | นับในโควต้า `geminiTranscribe` | ไม่มีคีย์ → พิมพ์เองได้ปกติ ไม่พัง |
+
+**ของที่ไม่ต้องใช้เลย (จะได้ไม่เผลอไปเปิดบิล):** KV, R2, Queues, Hyperdrive, Images, Turnstile, Workers Paid
+
+---
+
+## 2. หลักการออกแบบ (อ่านก่อน จะได้ไม่งงตอนมีปัญหา)
+
+1. **ข้อมูลจริงของร้านอยู่ที่เครื่องร้าน** (IndexedDB/Dexie + localStorage) — Cloudflare D1 เป็นแค่ "ชั้นซิงค์"
+   ทำให้เน็ตหลุดก็ยังออกบิล เช็คสต็อก เปิดผัง จดโน๊ต ได้ตามปกติ
+2. **ไม่มีล็อกอิน** — ทุก `/api/*` เปิดให้เรียกได้ ป้องกันด้วย **rate limit ต่อ IP** ที่เก็บใน D1
+   (`chat` 20 ครั้ง/10 นาที, `transcribe` 10 ครั้ง/10 นาที, `push` 60 ครั้ง/นาที, `pull` 120 ครั้ง/นาที)
+   และ **ข้อมูลชื่อ/เบอร์ลูกค้า + บิลที่ค้าง ไม่ถูกส่งขึ้นคลาวด์** (endpoint `push` ทิ้งให้เอง)
+3. **ทุก action ของ AI ต้องให้ช่างกดยืนยัน** — Functions ไม่ได้เปลี่ยนกฎนี้ action block ที่ AI แนบมา
+   จะถูกการ์ดในแอปจับไปขึ้นให้กดยืนยันเสมอ (ไม่มีการรันอัตโนมัติ)
+4. **AI ล่มได้ แต่ร้านต้องไม่ล่ม** — สายคำตอบเป็น `Gemini → Workers AI → สำรองในเครื่อง`
+   ถ้าทั้ง 3 อย่างตายพร้อมกันก็ยังได้ข้อความภาษาไทยที่บอกวิธีแก้ ไม่ใช่หน้าขาว
+
+---
+
+## 3. เตรียมเครื่อง (ครั้งเดียว)
+
+ต้องมี:
+- [Node.js 18 ขึ้นไป](https://nodejs.org) (แนะนำ 20 LTS)
+- บัญชี Cloudflare (สมัครฟรี ไม่ต้องใส่บัตรเครดิต) → https://dash.cloudflare.com/sign-up
+
+```bash
+git clone https://github.com/sirisakboy/motorboy-shop.git
+cd motorboy-shop
+npm ci
+```
+
+`wrangler` (เครื่องมือของ Cloudflare) อยู่ใน devDependencies แล้ว ไม่ต้องติดตั้งแยกทั่วโลก
+
+---
+
+## 4. ขั้นตอน Deploy (ทำตามลำดับ)
+
+### ขั้นที่ 1 — ล็อกอิน Cloudflare ในเครื่อง
+
+```bash
+npx wrangler login
+```
+
+เบราว์เซอร์จะเด้งให้กด **Allow** → กลับมาที่เทอร์มินัลจะเห็น `Successfully logged in.`
+
+> ถ้าเครื่องไม่มีเบราว์เซอร์ (เช่น SSH เข้าเซิร์ฟเวอร์) ใช้ `npx wrangler login` แล้วคัดลอก URL ไปเปิดในมือถือ/เครื่องอื่นแทน
+
+### ขั้นที่ 2 — Build เว็บ
+
+```bash
+npm run build
+```
+
+ได้โฟลเดอร์ `dist/` (ปกติประมาณ 4–5 MB)
+
+### ขั้นที่ 3 — สร้างฐานข้อมูล D1
+
+```bash
+npx wrangler d1 create motorboy-db
+```
+
+จะได้ข้อความแบบนี้:
+
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "motorboy-db"
+database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+```
+
+**คัดลอกเฉพาะ `database_id`** (ชุดตัวเลข-ตัวอักษร 36 ตัว) ไปแทนที่ `PUT_YOUR_D1_ID_HERE` ในไฟล์ `wrangler.toml`:
+
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "motorboy-db"
+database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"   # ← ใส่ของจริงตรงนี้
+```
+
+### ขั้นที่ 4 — สร้างตารางใน D1
+
+```bash
+npm run cf:db:migrate:remote
+```
+
+ถามยืนยันให้กด **y** — เห็น `0001_init.sql ✅` คือผ่าน
+(ตารางที่ได้: `sync_state`, `symptom_cases`, `quota_usage`, `rate_hits`)
+
+### ขั้นที่ 5 — ตั้งคีย์ Gemini (แนะนำ แต่ถ้ายังไม่มีก็ข้ามได้)
+
+```bash
+npm run cf:secret:gemini
+```
+
+จะถามให้วางคีย์ → คีย์ได้จาก https://aistudio.google.com/app/apikey (ฟรี)
+
+> **ไม่มีคีย์ก็ไม่เป็นไร** — ระบบจะใช้ Workers AI (ฟรี ไม่ต้องมีคีย์) เป็นตัวหลักแทน
+> แค่จะตอบเรื่องช่างได้แม่นน้อยกว่า Gemini เท่านั้น
+> **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml` หรือไฟล์ใดๆ ใน repo เด็ดขาด (สคริปต์ `npm run cf:check` จะดักให้)
+
+### ขั้นที่ 6 — Deploy
+
+```bash
+npm run cf:deploy
+```
+
+สคริปต์จะ **ตรวจความพร้อมก่อนเสมอ** (`scripts/check-cf-deploy.mjs`): มี `dist/` หรือยัง, ใส่ `database_id` หรือยัง,
+มีคีย์รั่วในโค้ดไหม, ครบทั้ง 16 เส้นทาง API หรือเปล่า — ผ่านแล้วถึงจะอัปโหลด
+
+เสร็จแล้วจะได้ลิงก์แบบนี้:
+
+```
+✨ Deployment complete! Take a peek over at https://motorboy-shop.pages.dev
+```
+
+**เปิดลิงก์นั้นในมือถือ/คอมพิวเตอร์ที่ร้านได้เลย — ใช้ได้ทันที ไม่ต้องล็อกอิน**
+
+---
+
+## 5. ทดสอบว่าผ่านจริง
+
+### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
+
+```bash
+npm run test:cf      # 78 ข้อ: สาย AI 3 ชั้น, กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
+npm run lint         # ตรวจ type รวม functions/ และ scripts/
+```
+
+CI (`.github/workflows/web-ci.yml`) รัน 4 ตัวนี้ให้ทุกครั้งที่ push/PR
+พร้อม compile Functions bundle ตรวจว่า deploy ขึ้น Cloudflare ได้จริง
+
+### 5.2 เทสต์บน production จริง (ทำครั้งแรกและทุกครั้งที่ deploy ใหม่)
+
+```bash
+curl https://motorboy-shop.pages.dev/api/health
+```
+
+ต้องได้ JSON ที่มี `"status":"ok"` และดูช่องเหล่านี้:
+
+```json
+"ai": { "geminiKeyConfigured": true, "workersAiReady": true, "chain": "gemini -> workers-ai -> local" },
+"auth": { "required": false }
+```
+
+- `workersAiReady: true` = AI ฟรีพร้อม (บน Cloudflare จริงจะเป็น true เสมอ ตอนเทสต์ในเครื่องจะเป็น false ปกติ)
+- `chain` บอกว่าจะใช้ AI ตัวไหนก่อน
+
+ทดสอบแชท (SSE):
+
+```bash
+curl -N -X POST https://motorboy-shop.pages.dev/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"วันนี้วันอะไร","dialect":"auto"}'
+```
+
+ต้องได้ `data: {...}` ตามด้วย `data: [DONE]`
+
+ทดสอบซิงค์:
+
+```bash
+curl -X POST https://motorboy-shop.pages.dev/api/cloud-sync/push \
+  -H 'Content-Type: application/json' \
+  -d '{"revision":1,"syncHash":"test","partEdits":{}}'
+curl https://motorboy-shop.pages.dev/api/cloud-sync/pull
+```
+
+---
+
+## 6. ทดสอบในเครื่องก่อนขึ้นจริง (ไม่เสียโควต้า production)
+
+```bash
+npm run build
+npx wrangler pages dev dist --local --persist-to=.wrangler/state
+npm run cf:db:migrate:local     # สร้างตารางใน D1 จำลอง (คนละก้อนกับของจริง)
+```
+
+เปิด http://localhost:8788 → เว็บ + API ทำงานครบเหมือนของจริง
+
+ถ้าอยากทดสอบแบบมีคีย์ Gemini ในเครื่อง: คัดลอก `.dev.vars.example` เป็น `.dev.vars` แล้วเติมคีย์
+(`.dev.vars` ถูก gitignore ไว้แล้ว **ห้าม commit**)
+
+> หมายเหตุ: ตอนเทสต์ในเครื่อง `workersAiReady` จะเป็น `false` เพราะ Workers AI มีเฉพาะบน Cloudflare จริง
+> จึงตอบด้วย "สำรองในเครื่อง" — เป็นพฤติกรรมที่ตั้งใจ ไม่ใช่บั๊ก
+
+---
+
+## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
+
+```bash
+git pull
+npm ci          # เฉพาะเมื่อ package-lock.json เปลี่ยน
+npm run build
+npm run cf:deploy
+```
+
+จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที)
+
+---
+
+## 8. ผูกโดเมนของตัวเอง (ถ้ามี)
+
+Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็บ **Custom domains** → **Set up a custom domain**
+→ ใส่โดเมน (เช่น `shop.motorboy.dev`) → ถ้าโดเมนอยู่ Cloudflare แล้ว DNS จะตั้งให้อัตโนมัติ
+
+หรือจะ deploy ผ่าน Git ก็ตั้งได้ในแท็บ **Build & deployments**:
+- Build command: `npm ci && npm run build`
+- Build output directory: `dist`
+- ต้องเพิ่ม `GEMINI_API_KEY` ใน **Settings → Environment variables → Secret** ด้วย
+  (ไม่งั้น build บน Cloudflare จะไม่มีคีย์ และ AI จะตกลงไป Workers AI)
+
+---
+
+## 9. ปัญหาที่เจอบ่อย + วิธีแก้
+
+| อาการ | สาเหตุ | วิธีแก้ |
+|---|---|---|
+| `npm run cf:deploy` บอก "ยังไม่ได้ใส่ database_id" | ยังไม่ได้ทำขั้นที่ 3–4 | รัน `npx wrangler d1 create motorboy-db` แล้วคัดลอก id ใส่ `wrangler.toml` |
+| เปิดเว็บแล้วขาว/เข้าหน้าลึกแล้ว 404 | `dist/_redirects` หาย | รัน `npm run build` ใหม่ (ไฟล์ต้นทางคือ `public/_redirects`) |
+| แชทตอบเป็น "AI คลาวด์ยังไม่พร้อมตอบ" | ไม่มีคีย์ Gemini **และ** Workers AI ไม่ตอบ | `npm run cf:secret:gemini` แล้วดู `/api/public-ai/status` ว่าตัวไหนแดง |
+| `429 คำขอมากเกินไป` | ยิงเกิน rate limit | รอ 1–10 นาทีตามหน้าต่างของ endpoint นั้น (กันโควต้า AI ฟรีหมดเร็ว) |
+| `503` ทั้งเว็บตอนคนใช้เยอะ | เกิน 100,000 คำขอ/วัน ของ Functions | วันถัดไปหายเอง — ถ้าชนบ่อยให้ดูหัวข้อ 10 |
+| ถอดเสียงไม่ทำงาน | ไม่มีคีย์ Gemini (Workers AI ฟรีไม่มี speech-to-text) | `npm run cf:secret:gemini` หรือพิมพ์โน๊ตเอง |
+| ผังอะไหล่แท้ขึ้น "เปิดผังหน้านี้ไม่ได้" | เว็บ suparat.net ล่ม/บล็อค | ไม่ใช่ปัญหาของเรา — ลองใหม่ทีหลัง ใช้ตารางวาล์ว/สต็อกในเครื่องแทนได้ |
+| `wrangler` บอก `Authentication error` | ยังไม่ล็อกอิน/โทเคนหมดอายุ | `npx wrangler login` ใหม่ |
+| ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
+
+---
+
+## 10. อยู่ในระยะยาวให้ไม่ชนโควต้าฟรี
+
+- **ร้านเดียว เครื่อง 1–3 เครื่อง** → โควต้าฟรีเหลือเฟือ ไม่ต้องทำอะไรเลย
+- **หลายสาขา/หลายเครื่อง** → ลดจำนวนครั้งซิงค์อัตโนมัติในแอป (ตั้งค่า → ซิงค์) หรือขยับเป็น Workers Paid ($5/เดือน) เมื่อจำเป็น
+- **อยากดูว่าวันนี้ใช้ AI ไปกี่ครั้ง** → เปิด `/api/health` ดู `quota.geminiChat` กับ `quota.geminiTranscribe`
+  (นับตามวันแบบเวลาไทย รีเซ็ตเที่ยงคืน — ตัวเลขจริงดูที่ AI Studio dashboard)
+- **สำรองข้อมูล** → ตัวข้อมูลหลักอยู่ในเครื่องร้านอยู่แล้ว ให้กด "สร้างสแนปช็อต/สำรองข้อมูล" ในแอปเป็นประจำ
+  ส่วน D1 สำรองได้ด้วย `npx wrangler d1 export motorboy-db --remote --output=backup.sql`
+
+---
+
+## 11. ไฟล์ที่เกี่ยวข้องทั้งหมดในโปรเจกต์
+
+| ไฟล์ | ทำอะไร |
+|---|---|
+| `wrangler.toml` | ตั้งชื่อ project, `dist/`, binding D1 (`DB`), ตัวแปร `APP_NAME` / `GEMINI_MODEL` |
+| `migrations/0001_init.sql` | ตารางทั้งหมดใน D1 |
+| `functions/_shared.ts` | ตัวช่วยกลาง: ตอบ JSON, อ่าน body, IP, ทำความสะอาดข้อความ, rate limit, โควต้ารายวัน |
+| `functions/_fiche.ts` | ตัวช่วยเรียกผังอะไหล่แท้ (suparat.net) + แกะ HTML แบบเบา (แทน cheerio เพื่อไม่ให้ bundle บวม) |
+| `functions/api/chat.ts` | แชท SSE — พอร์ต `SYSTEM_INSTRUCTION` + กฎ action block + รองรับรูป/เสียง/วิดีโอ/โหมดประเมินราคา |
+| `functions/api/voice-note/{status,transcribe}.ts` | สถานะ + ถอดเสียงด้วย Gemini |
+| `functions/api/cloud-sync/{push,pull}.ts` | ซิงค์ข้อมูลร้านขึ้น/ลง D1 (LWW, monotonic revision, เคสสูงสุด 300, รุ่นรถสูงสุด 2000) |
+| `functions/api/parts/biggo.ts` | ค้นแคตตาล็อกอะไหล่ยอดนิยม (กฎกรองคำรบกวนเหมือนฝั่ง Express) |
+| `functions/api/parts/fiche/*.ts` | 6 endpoint ผังอะไหล่แท้: models / search / matches / variants / pages / diagram |
+| `functions/api/predict-restock.ts` | คาดการณ์ของที่ควรสั่งเพิ่มจากข้อมูลจริงใน D1 (ไม่มีข้อมูล → 503 บอกตรงๆ ไม่แต่งตัวเลข) |
+| `functions/api/public-ai/status.ts` | สถานะสาย AI ให้หน้าตั้งค่าแสดง |
+| `functions/api/health.ts` | เช็คระบบ + โควต้ารายวัน |
+| `public/_redirects` | SPA fallback (ทุกเส้นทางที่ไม่ใช่ไฟล์/API → `index.html`) |
+| `public/_headers` | แคชถาวรให้ asset ที่มี hash + หัวความปลอดภัยพื้นฐาน |
+| `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions 78 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว) |
+| `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
+| `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
+| `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
+| `.dev.vars.example` | ตัวอย่างตัวแปรสำหรับเทสต์ในเครื่อง (คัดลอกเป็น `.dev.vars`) |
+| `server.ts` | **ยังคงอยู่** สำหรับพัฒนาในเครื่องด้วย `npm run dev` (Express + Gemini + สาย AI สำรอง + ซิงค์ลงดิสก์ `data/cloud-sync.json`) |
+
+---
+
+## 12. คำสั่งทั้งหมด (ชีทสั้น)
+
+```bash
+# ครั้งแรก
+npx wrangler login
+npm run build
+npx wrangler d1 create motorboy-db          # → คัดลอก database_id ใส่ wrangler.toml
+npm run cf:db:migrate:remote
+npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม)
+npm run cf:deploy
+
+# ครั้งถัดไป
+npm run build && npm run cf:deploy
+
+# ตรวจสอบ
+npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
+npm run test:cf                              # เทสต์ Functions 78 ข้อ (ออฟไลน์)
+npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
+curl https://motorboy-shop.pages.dev/api/health
+
+# เทสต์ในเครื่อง
+npm run cf:dev                               # = wrangler pages dev dist --local
+npm run cf:db:migrate:local
+
+# สำรอง D1
+npx wrangler d1 export motorboy-db --remote --output=backup.sql
+```
+
+---
+
+## 13. โปรเจกต์นี้ "ไม่ผูกกับ Google Cloud แล้ว" (ทำความสะอาดเมื่อ 2026-11)
+
+เดิม repo นี้ถูกสร้างจาก AI Studio จึงผูกกับโครงการ Google Cloud อัตโนมัติ (`celestial-cirrus-bdpgw`)
+ผ่านไฟล์ `firebase-applet-config.json` — ซึ่งโครงการนั้นถูกลบ/หมดอายุไปแล้ว
+ทำให้โค้ดฝั่ง Firebase/Firestore ทั้งหมดกลายเป็นของตาย (เรียกแล้วพังเงียบๆ กินเวลา boot และทำให้ `npm audit` เจอช่องโหว่จาก `@grpc/grpc-js`)
+
+**ลบออกแล้วทั้งก้อน:**
+
+| สิ่งที่ลบ | ทำไม |
+|---|---|
+| `firebase-applet-config.json` | ผูกกับโครงการ GCP ที่ถูกลบ — เป็นต้นตอของทุกอย่าง |
+| `firebase-blueprint.json`, `firestore.rules` | schema/กฎของ Firestore ที่ไม่มีโครงการให้ใช้แล้ว |
+| `src/lib/firebaseClient.ts`, `src/lib/firestoreSync.ts` | ไคลเอนต์ Firebase Auth + Firestore |
+| `src/services/authService.ts`, `src/services/googleAuthService.ts` | ล็อกอิน Google + OAuth token (ตายตามโครงการ) |
+| `src/components/auth/GoogleLoginAccessModal.tsx` | หน้าล็อกอิน/สิทธิ์เข้าถึง (นโยบายร้าน: ไม่ต้องล็อกอินอยู่แล้ว) |
+| `src/components/{CalendarModal,GoogleContactsModal,GoogleDriveModal}.tsx` + `googleContactsService.ts` | ต้องใช้ token จาก Firebase Auth เท่านั้น |
+| `firebase`, `firebase-admin` ใน `package.json` | ลดไปได้ **153 แพ็กเกจ** และช่องโหว่ high 2 ตัว (`@grpc/grpc-js`, `@fastify/busboy`) หายไป |
+| โค้ด Firestore ใน `server.ts` | ตัว init, circuit breaker/cooldown 15 นาที, การเขียน-อ่าน `shop_sync_state`, ฟิลด์ใน `/api/health` |
+
+**อะไรเปลี่ยนไปบ้างในแอป (ตรงๆ ไม่ซ่อน):**
+
+- ไม่มีปุ่ม "เข้าสู่ระบบ Google" / แคปซูลบัญชีผู้ใช้ → เปลี่ยนเป็นป้าย "ช่างประจำเครื่อง" (กดแล้วเปิดหน้าต่างสำรองข้อมูล)
+- เมนู "Google Contacts", "สิทธิ์เข้าถึง (Access)", "สำรองข้อมูล Drive" ออกจากแถบข้าง
+  → เพิ่ม **"สำรองข้อมูลร้าน"** ซึ่งเปิดหน้าต่างสำรองข้อมูลในเครื่อง (สแนปช็อต/ย้อนคืน — ของจริงใช้งานได้)
+- AI สั่ง `open_tool: backup/drive` → เปิดหน้าต่างสำรองข้อมูลในเครื่อง (ไม่ใช่ Drive)
+- AI สั่ง `schedule_calendar` → เปิด **"ปฏิทินนัดหมายงานซ่อม"** ของร้านเอง (คิวงานเก็บในเครื่องร้าน — ดูหัวข้อ 14)
+  AI เติมฟอร์มให้เท่านั้น ช่างตรวจข้อมูลแล้วกด "บันทึกคิว" เองเสมอ (ทุก action ยังเป็น pending_confirmation)
+- หน้าต่างซิงค์: ปุ่มเดิมเขียนว่า "ล็อกอิน Google เพื่อซิงค์ข้ามเครื่อง" → เป็น **"ซิงค์ข้อมูลร้านเดี๋ยวนี้"**
+  และเลิกแสดงอีเมลเจ้าของร้านที่ hardcode ไว้ (`sirisakkhacha@gmail.com`)
+- AI Memory: adapter "Google Drive" แสดงสถานะ *ยังไม่พร้อมใช้ในเวอร์ชันนี้* — ยังบันทึกก้อนสำรองไว้ในเครื่องเสมอ
+  และใช้ **Cloud Webhook (NAS/Server ร้าน)** แทนได้ทันที
+- ถอดเสียงโน๊ต (`/api/voice-note/transcribe`) ยังใช้ Gemini ผ่าน `GEMINI_API_KEY`
+  ซึ่งเป็นคนละอย่างกับโครงการ Firebase ที่ลบไป — **ไม่กระทบ**
+
+**สิ่งที่เหมือนเดิมทุกอย่าง:** บิล/ค่าแรง, คลังอะไหล่, ฐานข้อมูลลูกค้า, ประวัติซ่อม, ผังอะไหล่แท้,
+ตารางวาล์ว, วงจรสายไฟ, วิเคราะห์เสียง, มาสคอต, โทรคุยกับ AI, โหมดมือเลอะ, สแนปช็อต/ย้อนคืน,
+องค์ความรู้กลาง (weekly hygiene) และการซิงค์ข้ามเครื่องผ่าน backend ของร้านเอง
+
+## 14. ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน — ทำขึ้นแทน Google Calendar)
+
+พอถอน Firebase/Google ออก `CalendarModal` เดิมก็หายไปทั้งก้อน จึงทำเครื่องมือใหม่ที่ใช้ได้จริงโดยไม่ต้องมีบัญชีใดๆ:
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/lib/db.ts` (version 6) | ตาราง Dexie `repairAppointments` — index `id, date, time, customerName, status, kind, createdAt` |
+| `src/services/appointmentService.ts` | CRUD + สถิติคิว + บริบทสำหรับ AI + ตัวแปลงวันที่ (`26/11/2569`, `26-11-2026` → `2026-11-26`) |
+| `src/components/RepairCalendarModal.tsx` | หน้าต่างจด/แก้/ปิดคิว + ตัวกรอง (วันนี้ / คิวข้างหน้า / ทั้งหมด / ปิดแล้ว) |
+| `scripts/calendar-logic-test.ts` | เทสต์ออฟไลน์ 91 ข้อ — `npm run test:cal` (อยู่ใน CI แล้ว) |
+
+**ชนิดคิว:** รับรถเข้าอู่ (`drop_off`) · ส่งรถให้ลูกค้า (`pick_up`) · เช็คระยะ/บำรุงรักษา (`service`) ·
+ซ่อมต่อ/รออะไหล่ (`follow_up`) · เคลมอะไหล่/รับประกัน (`warranty`) · นัดอื่น ๆ (`other`)
+
+**สถานะ:** `scheduled` → `done` / `cancelled` — คิวที่เลยกำหนดแล้วยังไม่ปิดงานถูกนับเป็น "เลยนัด" ให้ช่างเห็นก่อนเสมอ
+(มีปุ่มเลื่อนนัด +1/+7 วัน, ปิดงาน, ยกเลิก, เปิดคิวกลับมา, แก้ไข, ลบ และปุ่มโทรหาลูกค้า)
+
+**หลักการที่ยึดไว้:**
+
+- ทุกวัน/เวลาใช้ **Asia/Bangkok** (`Intl` + `timeZone`) — เครื่องตั้ง timezone อื่นก็ไม่เพี้ยน
+- เก็บใน **IndexedDB ของเครื่องร้าน** (Dexie) และถ้าเปิดไม่ได้จะถอยไป `localStorage['motorboy:repair_appointments_v1']` อัตโนมัติ
+  → ใช้ออฟไลน์ได้ ไม่มีโควต้า ไม่ต้องล็อกอิน (จำกัด 500 รายการล่าสุดในที่สำรอง)
+- ชื่อ/เบอร์ลูกค้าในคิว **ไม่ถูกซิงค์ขึ้นคลาวด์** (server รับเฉพาะองค์ความรู้กลาง เคสอาการ และการแก้ไขอะไหล่)
+- บริบทคิวที่ส่งให้ AI (`buildAppointmentContext`) **ตัดเบอร์โทรออก** โดยจงใจ
+- AI เสนอนัดได้ผ่าน `schedule_calendar` และเปิดปฏิทินได้ผ่าน `open_tool: calendar|appointment|schedule`
+  แต่ทุก action ยังเป็น `pending_confirmation` — ช่างต้องกดบันทึกคิวเอง
+
+**AI ใช้คิวงานเป็น:** client แนบ `storeContext.appointments = { today, overdue, next7Days, upcoming[] }` ไปกับทุกข้อความ
+ทั้งฝั่ง Express (`server.ts`) และ Pages Functions (`functions/api/chat.ts`) → ถาม "พรุ่งนี้มีคิวกี่คัน" ได้คำตอบจากข้อมูลจริง
+และถ้า AI คลาวด์ล่มทั้งคู่ โหมดสำรองในเครื่องก็ยังเล่าคิวจากบริบทเดียวกันได้ (ไม่มีข้อมูล = บอกว่าไม่มี ไม่แต่งตัวเลข)
+
+## 15. ถ้าอยากเสียบ Google Calendar/Contacts/Drive กลับคืน
+
+> ถ้าอยากได้ Google Calendar/Contacts/Drive กลับมาจริงๆ ให้สร้างโครงการ Google Cloud ใหม่
+> (OAuth consent screen + เปิด API ที่ต้องการ) แล้วค่อยเขียน adapter กลับเข้ามา —
+> โครง `MemoryStorageAdapter` ใน `src/services/memoryAdapters.ts` ยังรองรับการเสียบ provider ใหม่ไว้เหมือนเดิม

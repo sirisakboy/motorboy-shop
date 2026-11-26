@@ -1,0 +1,40 @@
+// GET /api/parts/fiche/matches — ผังของพาร์ทนี้อยู่รุ่น/หน้าไหนบ้าง
+import { json, type Handler } from '../../../_shared';
+import { pssFetchText, cacheGet, cacheSet } from '../../../_fiche';
+
+export const onRequestGet: Handler = async ({ request }) => {
+  const q = new URL(request.url).searchParams;
+  const productID = q.get('productID') || q.get('productId') || '';
+  const brandID = q.get('brandID') || q.get('brandId') || '';
+  const partNo = q.get('partNo') || '';
+  if (!partNo) return json({ error: 'ระบุเบอร์พาร์ท' }, 400);
+  try {
+    const key = `fiche:matches:${productID}:${brandID}:${partNo}`;
+    const cached = cacheGet(key, 600_000);
+    if (cached) return json(cached);
+    const raw = await pssFetchText('PartInfo/GetImageListFromPartNo', {
+      productID: String(productID),
+      brandID: String(brandID),
+      modelID: '',
+      partNo: String(partNo),
+    });
+    const matches = (JSON.parse(raw) as any[])
+      .filter((m: any) => m && m.ImageType === 0 && Number(m.PAGE_NO) > 0 && m.MODEL_ID)
+      .map((m: any) => ({
+        productId: String(m.PRODUCT_ID || ''),
+        brandId: String(m.BRAND_ID || ''),
+        modelId: String(m.MODEL_ID || ''),
+        lineNo: String(m.MODEL_LINE_NO || ''),
+        modelName: String(m.MODEL_MARKET_NAME || ''),
+        year: String(m.MODEL_YEAR || ''),
+        pageId: String(m.PAGE_ID || ''),
+        pageNo: Number(m.PAGE_NO) || 0,
+        pageName: [m.DESC1, m.DESC2].filter((d: any) => typeof d === 'string' && d).join(' / '),
+      }));
+    const out = { matches };
+    cacheSet(key, out);
+    return json(out);
+  } catch {
+    return json({ error: 'หาผังของพาร์ทนี้ไม่ได้' }, 502);
+  }
+};

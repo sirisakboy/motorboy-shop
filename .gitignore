@@ -11,6 +11,12 @@ coverage/
 # ต้องมี / ข้างหน้า: กันเฉพาะ data/ ที่ราก repo — ถ้าเขียน data/ เฉยๆ จะไปกิน src/data/ (ซอร์สโค้ดจริง) ด้วย
 /data/
 
+# Cloudflare (Pages Functions / D1) — ของที่สร้างตอนรันในเครื่อง ไม่ใช่ซอร์สโค้ด
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
 # Android / Gradle
 .gradle/
 local.properties

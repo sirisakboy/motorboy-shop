@@ -1,0 +1,5 @@
+# ตัวอย่างตัวแปรสำหรับทดสอบ Functions ในเครื่อง (wrangler pages dev)
+# วิธีใช้: คัดลอกเป็น .dev.vars แล้วเติมค่าจริง (.dev.vars ถูก gitignore แล้ว ห้าม commit)
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_TRANSCRIBE_MODEL=gemini-2.5-flash

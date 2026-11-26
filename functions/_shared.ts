@@ -1,0 +1,137 @@
+// ตัวช่วยกลางของ Pages Functions — MotorBoy Shop (Cloudflare แผนฟรี, ไม่มีล็อกอิน)
+// ประกาศ type เองแบบพอดีใช้ เพื่อไม่ต้องพึ่ง @cloudflare/workers-types ตอน bundle
+
+export interface D1Statement {
+  bind(...args: unknown[]): D1Statement;
+  first(col?: string): Promise<any>;
+  run(): Promise<any>;
+  all(): Promise<any>;
+}
+
+export interface D1DB {
+  prepare(sql: string): D1Statement;
+  batch(statements: D1Statement[]): Promise<any[]>;
+  exec(sql: string): Promise<any>;
+}
+
+export interface Env {
+  DB: D1DB;
+  /** Workers AI binding — Cloudflare Pages ผูกให้อัตโนมัติ (แผนฟรีมีโควต้ารายวัน) ใช้เป็น AI สำรองแบบไม่ต้องมีคีย์ */
+  AI?: { run(model: string, inputs: any): Promise<any> };
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  GEMINI_TRANSCRIBE_MODEL?: string;
+  APP_NAME?: string;
+}
+
+export interface CfContext {
+  request: Request;
+  env: Env;
+  params: Record<string, string>;
+  next: () => Promise<Response>;
+  waitUntil: (promise: Promise<any>) => void;
+}
+
+export type Handler = (ctx: CfContext) => Response | Promise<Response>;
+
+export function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+export async function readJson(request: Request): Promise<any> {
+  try {
+    return await request.json();
+  } catch {
+    return {};
+  }
+}
+
+export function clientIp(request: Request): string {
+  return request.headers.get('CF-Connecting-IP') || 'unknown';
+}
+
+/** ตัดอักขระอันตราย/ความยาวเกิน — mirror sanitizeInput ฝั่ง Express */
+export function sanitizeInput(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[<>]/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, 20000);
+}
+
+export function clip(value: unknown, max: number): string {
+  return typeof value === 'string' ? sanitizeInput(value).slice(0, max) : '';
+}
+
+export function safeParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** วันปัจจุบัน YYYY-MM-DD ตามเวลาไทย (ใช้จับโควต้ารายวันรีเซ็ตเที่ยงคืนไทย) */
+export function bangkokDay(d = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+/**
+ * Rate limit ต่อ IP แบบนับหน้าต่างเวลาใน D1 — เขียน 1 ครั้ง/คำขอที่อนุญาต
+ * แผนฟรี D1 เขียนได้ 100k ครั้ง/วัน ซึ่งเหลือเฟือสำหรับร้านเดียว
+ * ถ้า D1 ล่มชั่วคราวจะยอมให้คำขอผ่าน เพราะร้านต้องไม่ติดเพราะตัวกันเอง
+ */
+export async function rateLimit(env: Env, key: string, limit: number, windowMs: number): Promise<boolean> {
+  const now = Date.now();
+  try {
+    const row = await env.DB.prepare('SELECT count, reset_at FROM rate_hits WHERE bucket = ?').bind(key).first();
+    if (!row || Number(row.reset_at) <= now) {
+      await env.DB.prepare(
+        'INSERT INTO rate_hits (bucket, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET count = 1, reset_at = excluded.reset_at'
+      ).bind(key, now + windowMs).run();
+      return true;
+    }
+    if (Number(row.count) >= limit) return false;
+    await env.DB.prepare('UPDATE rate_hits SET count = count + 1 WHERE bucket = ?').bind(key).run();
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/** นับโควตา Gemini รายวัน (ไว้ดูใน /api/health — ตัวนับเพื่อวางแผน ดูของจริงที่ AI Studio dashboard) */
+export async function bumpQuota(env: Env, kind: 'chat' | 'transcribe'): Promise<void> {
+  try {
+    const day = bangkokDay();
+    await env.DB.prepare(
+      `INSERT INTO quota_usage (day, chat, transcribe) VALUES (?, ?, ?)
+       ON CONFLICT(day) DO UPDATE SET ${kind} = ${kind} + 1`
+    ).bind(day, kind === 'chat' ? 1 : 0, kind === 'transcribe' ? 1 : 0).run();
+  } catch {
+    // ไม่ขวางคำตอบผู้ใช้ถ้าตัวนับพัง
+  }
+}
+
+export async function getQuota(env: Env): Promise<{ date: string; chat: number; transcribe: number }> {
+  try {
+    const day = bangkokDay();
+    const row = await env.DB.prepare('SELECT chat, transcribe FROM quota_usage WHERE day = ?').bind(day).first();
+    return { date: day, chat: Number(row?.chat) || 0, transcribe: Number(row?.transcribe) || 0 };
+  } catch {
+    return { date: bangkokDay(), chat: 0, transcribe: 0 };
+  }
+}
+
+/** แยก data URL (base64) → { mimeType, data } คืน null ถ้ารูปแบบไม่ใช่ */
+export function parseDataUrl(raw: unknown): { mimeType: string; data: string } | null {
+  if (typeof raw !== 'string') return null;
+  const m = raw.match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!m) return null;
+  return { mimeType: m[1], data: m[2] };
+}

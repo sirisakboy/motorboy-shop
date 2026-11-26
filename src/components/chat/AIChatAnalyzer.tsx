@@ -42,7 +42,6 @@ interface AIChatAnalyzerProps {
   onOpenInventory?: () => void;
   onOpenCustomers?: () => void;
   onOpenHistory?: () => void;
-  onOpenCalendar?: () => void;
   onUpdateJobStatus?: (status: 'pending' | 'repairing' | 'waiting_for_parts' | 'completed') => void;
   onUpdateMemoryCategory?: (memoryId: string, category: MemoryCategory) => void;
   onDeleteMemory?: (memoryId: string) => void;
@@ -65,7 +64,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   onOpenInventory,
   onOpenCustomers,
   onOpenHistory,
-  onOpenCalendar,
   onUpdateJobStatus,
   onUpdateMemoryCategory,
   onDeleteMemory,
@@ -414,7 +412,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
               onOpenInventory={onOpenInventory}
               onOpenCustomers={onOpenCustomers}
               onOpenHistory={onOpenHistory}
-              onOpenCalendar={onOpenCalendar}
               onUpdateJobStatus={onUpdateJobStatus}
             />
           )}

@@ -1,3 +1,4 @@
+// ประเภทบัญชี/สิทธิ์ของร้าน — เวอร์ชันนี้ไม่มีระบบล็อกอิน (ใช้บอกบทบาทใน UI/การซิงค์เท่านั้น)
 export type UserRole = 'owner' | 'manager' | 'mechanic' | 'cashier';
 
 export interface AuthUser {
@@ -9,7 +10,6 @@ export interface AuthUser {
   role: UserRole;
   roleTitle: string;
   isLoggedIn: boolean;
-  isFirebaseVerified?: boolean;
   lastLogin: string;
 }
 

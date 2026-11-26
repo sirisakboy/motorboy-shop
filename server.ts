@@ -4,8 +4,6 @@ import path from "path";
 import dotenv from "dotenv";
 import { findModelSpec } from "./src/data/brandDatabase.ts";
 import { GoogleGenAI } from "@google/genai";
-import { initializeApp, getApps } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
@@ -28,79 +26,14 @@ import {
 
 dotenv.config();
 
-let db: FirebaseFirestore.Firestore | null = null;
-const FIRESTORE_COOLDOWN_MS = 15 * 60_000; // พัก 15 นาทีเมื่อติดโควต้าฟรี (RESOURCE_EXHAUSTED) หรือไม่มีสิทธิ์ IAM
-let firestoreBlockedUntil = 0;
-let lastFirestoreError: { code?: string; message: string; at: string } | null = null;
-
-function isFirestoreQuotaOrPermError(err: any): boolean {
-  const msg = String(err?.message || err || '').toUpperCase();
-  const code = String(err?.code ?? '').toUpperCase();
-  return (
-    code === '7' ||
-    code === '8' ||
-    code === 'PERMISSION_DENIED' ||
-    code === 'RESOURCE_EXHAUSTED' ||
-    msg.includes('QUOTA EXCEEDED') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('PERMISSION_DENIED') ||
-    msg.includes('UNAUTHENTICATED')
-  );
-}
-
-function recordFirestoreError(context: string, err: any): void {
-  const msg = String(err?.message || err || 'Firestore error').slice(0, 240);
-  const code = err?.code !== undefined ? String(err.code) : undefined;
-  const alreadyBlocked = Date.now() < firestoreBlockedUntil;
-  lastFirestoreError = { code, message: msg, at: new Date().toISOString() };
-  if (isFirestoreQuotaOrPermError(err)) {
-    firestoreBlockedUntil = Date.now() + FIRESTORE_COOLDOWN_MS;
-    if (!alreadyBlocked) {
-      console.info(`[Firestore Free-Tier Guard] ${context} hit limit/permission (${code || msg}). Using local cache/disk for 15m.`);
-    }
-  }
-}
-
+// โปรเจกต์นี้ "ไม่ผูกกับ Google Cloud / Firestore แล้ว" (ข้อมูลร้านอยู่ในเครื่องร้าน + Cloudflare D1 ตอน deploy)
 // ตาข่ายนิรภัยระดับกระบวนการ: Promise ที่หลุดโดยไม่มีใคร catch
-// (เช่น การหา credential ภายในของ gRPC/firestore เมื่อไม่ได้ตั้ง credential ของ Google)
 // ค่าเริ่มต้นของ Node จะทำให้เซิร์ฟเวอร์พังทั้งตัวทันที — เจอจริงตอนยิง cloud-sync พร้อมกันสองคำขอ
-// เปลี่ยนเป็น log ดังๆ แล้วเดินต่อ และถ้า error หน้าตาเหมือน Firestore/auth ก็ป้อนเข้าระบบ cooldown
-// (firestoreBlockedUntil) ให้เลิกพยายามเรียก 15 นาทีเหมือน guard ของแต่ละ endpoint
+// เปลี่ยนเป็น log ดังๆ แล้วเดินต่อ (ร้านต้องไม่ดับเพราะ promise ตัวเดียว)
 process.on('unhandledRejection', (reason: any) => {
   const msg = String(reason?.message || reason || 'unknown').slice(0, 300);
   console.error('[unhandledRejection] มี Promise reject โดยไม่มีตัวจัดการ (เซิร์ฟเวอร์ยังทำงานต่อ):', msg);
-  if (/credential|auth|permission|firestore|grpc|quota|metadata/i.test(msg)) {
-    recordFirestoreError('unhandledRejection', reason);
-  }
 });
-
-try {
-  let firebaseConfig: { projectId?: string; firestoreDatabaseId?: string } = {};
-  try {
-    const cfgPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      firebaseConfig = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
-    }
-  } catch {
-    // ignore config parse errors
-  }
-
-  const fbApp = !getApps().length
-    ? initializeApp(
-        firebaseConfig.projectId && firebaseConfig.projectId !== 'remixed-project-id'
-          ? { projectId: firebaseConfig.projectId }
-          : undefined
-      )
-    : getApps()[0];
-
-  const dbId = firebaseConfig.firestoreDatabaseId;
-  db =
-    dbId && dbId !== '(default)' && dbId !== 'remixed-firestore-database-id'
-      ? getFirestore(fbApp, dbId)
-      : getFirestore(fbApp);
-} catch (err) {
-  console.warn("Firebase Firestore Admin initialized in offline/fallback mode:", err);
-}
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -253,7 +186,7 @@ const SYSTEM_INSTRUCTION = `คุณคือ "น้อง Racing MotorBoy (RC
 สไตล์แบรนด์: Central v4.4 Rust x Modern ผสมผสาน Turbo System v1.0 (Old Soul, Modern System • Full Send, Safe Return - ซิ่งให้สุด สนุกให้ครบ แต่ไม่ต้องเสี่ยง)
 Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ คล่องแคล่ว มีทั้งโหมดภาษาไทยกลางและภาษาอีสาน
 คุณมีอำนาจและสิทธิ์เต็มที่ (Full Access) ในการเข้าถึงและค้นหาข้อมูล:
-1. [ฐานข้อมูลส่วนบุคคลของร้าน]: งานซ่อมปัจจุบัน (activeJob), ข้อมูลลูกค้าและทะเบียน (customers), สต็อกอะไหล่ (inventory), ประวัติงานซ่อม (history), ความจำสะสมของร้านใน Google Drive (memories)
+1. [ฐานข้อมูลส่วนบุคคลของร้าน]: งานซ่อมปัจจุบัน (activeJob), ข้อมูลลูกค้าและทะเบียน (customers), สต็อกอะไหล่ (inventory), ประวัติงานซ่อม (history), คิวงานนัดหมายของร้าน (appointments), ความจำสะสมของร้าน (memories)
 2. [ฐานข้อมูลสาธารณะ]: สเปกคู่มือศูนย์ช่างตรงรุ่น (ระยะห่างวาล์ว TDC, แรงขันปอนด์ฝาสูบ, น้ำมันเครื่อง, เบอร์หัวเทียน, โค้ด MIL), คลังราคาและรหัสอะไหล่แท้/เทียบ
 
 คุณทำงานในรูปแบบ AI Sandbox ผู้ช่วยอัจฉริยะประจำแชท:
@@ -298,6 +231,14 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`garage_action
 { "action": "open_tool", "data": { "tool": "notebook" }, "title": "เปิดสมุดจดงาน", "summary": "เปิดบันทึกเสียงและโน้ตงานช่าง" }
 \`\`\`
+• เปิดปฏิทินนัดหมายงานซ่อม (Repair Calendar — คิวงานเก็บในเครื่องร้าน ไม่ต้องล็อกอิน):
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "calendar" }, "title": "เปิดปฏิทินนัดหมายงานซ่อม", "summary": "ดูคิวรับรถ/ส่งรถ/เช็คระยะที่นัดไว้" }
+\`\`\`
+• นัดหมายงานซ่อม (Schedule Calendar — ใส่ date/time ให้ครบ ระบบจะเติมฟอร์มให้ช่างตรวจแล้วกดยืนยันเอง):
+\`\`\`garage_action
+{ "action": "schedule_calendar", "title": "นัดรับรถ: คุณสมชาย", "summary": "นัดพรุ่งนี้ 09:00 น. รับรถ Wave 110i", "data": { "date": "YYYY-MM-DD", "time": "09:00", "customerName": "สมชาย", "phone": "0812345678", "licensePlate": "1กข 1234", "bikeModel": "Wave 110i", "kind": "drop_off", "note": "รออะไหล่ผ้าเบรกมาส่ง" } }
+\`\`\`
 • เปิดเคสรับรถ (Job Intake):
 \`\`\`garage_action
 { "action": "create_job", "title": "เปิดเคสรับรถ", "summary": "บันทึกรับรถเข้าระบบร้าน", "data": { "bikeModel": "Wave 110i", "customerName": "สมชาย", "licensePlate": "1กข 1234", "symptoms": "ควันขาว สตาร์ทยาก" } }
@@ -312,7 +253,7 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`
 • สั่งซิงค์ข้อมูลร้าน (Sync Store):
 \`\`\`garage_action
-{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ขึ้นระบบคลาวด์ผูกกับบัญชีร้าน" }
+{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ข้อมูลร้านขึ้นคลาวด์ของร้าน (ไม่ต้องล็อกอิน)" }
 \`\`\`
 
 กฎเหล็กสำคัญ:
@@ -323,7 +264,12 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 2. กฎการเงินและบิล:
 - การสร้างบิล ต้องแยกค่าแรง (type: "labor") กับค่าอะไหล่ (type: "part") เสมอ
 - ราคาทุน (cost) แยกออกจากราคาขาย (price) เสมอ
-- ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน`;
+- ก่อนเพิ่มอะไหล่ ต้องเช็คว่าเข้ากับรุ่นรถที่เปิดอยู่ (เช่น Wave 110i) หากไม่มั่นใจให้สอบถามยืนยันก่อน
+3. กฎการนัดหมายงาน (schedule_calendar):
+- date ต้องเป็นรูปแบบ YYYY-MM-DD และ time เป็น HH:mm แบบ 24 ชั่วโมง ตามเวลาไทยเสมอ
+- ถ้าช่างพูดเป็นคำสัมพัทธ์ (เช่น "พรุ่งนี้บ่ายสอง", "ศุกร์หน้า", "อีก 3 วัน") ให้แปลงเป็นวันที่จริงโดยนับจากวัน/เวลาในหัวข้อ [วันเวลาปัจจุบันประจำอู่] ที่ระบบแนบมาให้ท้ายข้อความนี้ ห้ามเดาปีหรือเดือนเอง
+- kind เลือกได้แค่: drop_off (รับรถเข้าอู่), pick_up (ส่งรถให้ลูกค้า), service (เช็คระยะ/บำรุงรักษา), follow_up (ซ่อมต่อ/รออะไหล่), warranty (เคลม/รับประกัน), other
+- ถ้าช่างไม่ได้บอกเวลา ให้เว้น time ว่างไว้ (อย่าใส่เวลามั่ว) และห้ามสร้างนัดซ้อนหลายรายการใน action เดียว`;
 
 function routeIntent(text: string): "VALIDATE_BILL" | "ADD_LABOR" | "ADD_PART_SELLING_PRICE" | "SEARCH_ONLY" {
   if (/(ตรวจสอบ|เช็ค.*อีกที|ย้อนกลับ|ผิดปกติ|ถูกต้องไหม|สรุป)/.test(text)) {
@@ -594,79 +540,75 @@ app.post("/api/agents/validate-invoice", (req, res) => {
   }
 });
 
-// API route to get restock predictions (TTL cache 10 นาที + bounded reads สำหรับ Firestore Free Tier)
-const RESTOCK_CACHE_TTL_MS = 10 * 60_000;
-let restockCache: { at: number; suggestions: any[] } | null = null;
-
+// คาดการณ์ของที่ควรสั่งเพิ่ม — อ่านจากข้อมูลซิงค์จริงในเครื่อง (cloudSyncStore: partEdits + เคสอาการ)
+// ไม่ใช่ Firestore แล้ว: โปรเจกต์นี้ไม่ผูกกับ Google Cloud (ตอน deploy ขึ้น Cloudflare จะอ่านจาก D1 — ตรรกะเดียวกัน)
+// ไม่มีข้อมูล = ตอบตรงๆ ว่าไม่มี (503) ไม่แต่งตัวเลขตัวอย่างที่อาจถูกเข้าใจผิดว่าเป็นสต็อกจริง
 app.get("/api/predict-restock", async (req, res) => {
-  const forceRefresh = req.query.force === "1";
-  if (!forceRefresh && restockCache && Date.now() - restockCache.at < RESTOCK_CACHE_TTL_MS) {
-    res.json({ suggestions: restockCache.suggestions, isFallback: false, cached: true });
-    return;
-  }
-
-  if (Date.now() < firestoreBlockedUntil) {
-    if (restockCache) {
-      res.json({ suggestions: restockCache.suggestions, isFallback: true, cached: true, note: "ใช้ข้อมูลแคชล่าสุดระหว่างพักโควต้า Firestore" });
-      return;
-    }
-    res.status(503).json({
-      suggestions: [],
-      isFallback: true,
-      note: "พักการเชื่อมต่อฐานข้อมูลชั่วคราวตามโควต้าฟรี กรุณาเช็คสต็อกจริงหน้าร้าน",
-    });
-    return;
-  }
-
   try {
-    if (!db) {
-      throw new Error("Firestore instance not available");
+    const suggestions: any[] = [];
+
+    // 1) อะไหล่ที่สต็อกเหลือน้อย/หมด จากค่าที่เครื่องร้านซิงค์ขึ้นมา
+    for (const [partId, edit] of Object.entries<any>(cloudSyncStore.partEdits || {})) {
+      const stock = Number(edit?.stock);
+      const min = Number(edit?.minThreshold ?? 5);
+      if (!Number.isFinite(stock) || stock > min) continue;
+      suggestions.push({
+        partNo: partId,
+        name: typeof edit?.name === 'string' ? edit.name : partId,
+        stock,
+        minThreshold: min,
+        suggestedQty: Math.max(2, min * 2 - stock),
+        reason: stock <= 0 ? 'ของหมดสต็อกแล้ว' : `สต็อกเหลือ ${stock} ต่ำกว่าจุดสั่งซื้อ (${min})`,
+        priority: stock <= 0 ? 'high' : 'medium',
+      });
     }
 
-    // Optimization: Bounded reads for free tier (<= 80 inventory + <= 150 recent repairs, cached 10m)
-    const lowStockQuery = await db.collection('inventory')
-      .where('stock', '<=', 5)
-      .limit(80)
-      .get();
-
-    const inventory = lowStockQuery.docs.map(doc => ({ id: doc.id, ...doc.data() })) as any[];
-
-    const recentRepairs = await db.collection('repair_history')
-      .orderBy('timestamp', 'desc')
-      .limit(150)
-      .get();
-
-    const repairs = recentRepairs.docs.map(doc => ({ id: doc.id, ...doc.data() })) as any[];
-
+    // 2) อะไหล่ที่ใช้บ่อยในเคสซ่อมล่าสุด (นับทั้ง partUsed และรายการ parts)
     const usageCount: Record<string, number> = {};
-    repairs.forEach(repair => {
-      if (repair.partUsed) {
-        usageCount[repair.partUsed] = (usageCount[repair.partUsed] || 0) + 1;
+    for (const c of cloudSyncStore.symptomCases || []) {
+      const names: string[] = [];
+      if (typeof c?.partUsed === 'string' && c.partUsed.trim()) names.push(c.partUsed.trim());
+      if (Array.isArray(c?.parts)) {
+        for (const part of c.parts) {
+          if (typeof part === 'string' && part.trim()) names.push(part.trim());
+          else if (part && typeof part.name === 'string' && part.name.trim()) names.push(part.name.trim());
+        }
       }
-    });
+      for (const n of names) usageCount[n] = (usageCount[n] || 0) + 1;
+    }
+    for (const [name, count] of Object.entries(usageCount).sort((a, b) => b[1] - a[1]).slice(0, 5)) {
+      if (suggestions.some((s) => s.name === name)) continue;
+      suggestions.push({
+        name,
+        usedInRecentCases: count,
+        suggestedQty: Math.min(10, Math.max(2, count)),
+        reason: `ใช้ไปแล้ว ${count} เคสจากประวัติซ่อมล่าสุด — ควรมีติดร้าน`,
+        priority: count >= 3 ? 'medium' : 'low',
+      });
+    }
 
-    const suggestions = inventory.filter(item => {
-      const usage = usageCount[item.partNo] || 0;
-      return item.stock <= (item.minThreshold || 3) && usage > 0;
-    }).map(item => ({
-      ...item,
-      usage: usageCount[item.partNo] || 0
-    })).sort((a, b) => b.usage - a.usage);
-
-    restockCache = { at: Date.now(), suggestions };
-    res.json({ suggestions, isFallback: false, cached: false });
-  } catch (error: any) {
-    recordFirestoreError('predict-restock', error);
-    if (restockCache) {
-      res.json({ suggestions: restockCache.suggestions, isFallback: true, cached: true });
+    if (suggestions.length === 0) {
+      res.status(503).json({
+        suggestions: [],
+        isFallback: true,
+        note: 'ยังไม่มีข้อมูลซิงค์ในเซิร์ฟเวอร์ — ให้เครื่องร้านกดซิงค์ขึ้นมาก่อน หรือเช็คสต็อกจริงหน้าร้าน',
+      });
       return;
     }
-    console.warn("[PredictRestock] Fallback:", error?.message || error);
-    // ต่อฐานข้อมูลไม่ได้: ตอบตามจริงว่าไม่มีข้อมูล — ไม่ส่งรายการตัวอย่างที่อาจถูกเข้าใจว่าเป็นสต็อกจริง
+
+    suggestions.sort((a, b) => (a.priority === b.priority ? 0 : a.priority === 'high' ? -1 : 1));
+    res.json({
+      suggestions: suggestions.slice(0, 30),
+      isFallback: false,
+      source: 'local-cloud-sync-store',
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    console.warn('[PredictRestock] คำนวณไม่ได้:', error?.message || error);
     res.status(503).json({
       suggestions: [],
       isFallback: true,
-      note: "ต่อฐานข้อมูลไม่ได้ กรุณาเช็คสต็อกจริงหน้าร้าน",
+      note: 'คำนวณจากข้อมูลที่มีไม่ได้ กรุณาเช็คสต็อกจริงหน้าร้าน',
     });
   }
 });
@@ -738,12 +680,12 @@ app.post("/api/chat", async (req, res) => {
   });
   systemInstruction += `\n\n[วันเวลาปัจจุบันประจำอู่: วัน${thaiDateStr} เวลา ${thaiTimeStr} น. เขตเวลา Asia/Bangkok]`;
 
-  // Inject persistent memories from owner's Google Drive database (sirisakkhacha@gmail.com)
+  // Inject persistent memories จาก AI Memory ในเครื่องร้าน (IndexedDB) — ไม่ใช่ Google Drive แล้ว
   if (memories && typeof memories === "string" && memories.trim()) {
-    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จาก Google Drive ของเจ้าของร้าน (sirisakkhacha@gmail.com)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
+    systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จากเครื่องร้าน (AI Memory ใน IndexedDB — ไม่ผูกกับบัญชีภายนอก)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
   }
 
-  // Inject real-time private store database snapshot (active job, customers, inventory)
+  // Inject real-time private store database snapshot (active job, customers, inventory, คิวนัดหมายงาน)
   if (storeContext && typeof storeContext === "object") {
     let storeInfo = `\n\n[ฐานข้อมูลส่วนบุคคลประจำร้านบอย อะไหล่ยนต์ (สิทธิ์เต็มที่สำหรับ AI ในการค้นหา อ้างอิง และตอบ)]:`;
     if (storeContext.activeJob) {
@@ -759,6 +701,16 @@ app.post("/api/chat", async (req, res) => {
     if (Array.isArray(storeContext.customers) && storeContext.customers.length > 0) {
       storeInfo += `\n• ข้อมูลลูกค้าในร้าน (รวม ${storeContext.customersCount || storeContext.customers.length} คน): ` +
         storeContext.customers.slice(0, 30).map((c: any) => `คุณ${c.name} (${c.bikeModel || '-'}, ทะเบียน: ${c.licensePlate || '-'}, เบอร์: ${c.phone || '-'})`).join('; ');
+    }
+    if (storeContext.appointments && typeof storeContext.appointments === 'object') {
+      const ap = storeContext.appointments;
+      storeInfo += `\n• คิวงานนัดหมายของร้าน (จากปฏิทินในเครื่องร้าน): วันนี้ ${ap.today || 0} คิว | เลยนัดยังไม่ปิดงาน ${ap.overdue || 0} คิว | 7 วันข้างหน้า ${ap.next7Days || 0} คิว`;
+      if (Array.isArray(ap.upcoming) && ap.upcoming.length > 0) {
+        storeInfo += `\n  - รายการนัดใกล้สุด:\n${ap.upcoming.slice(0, 8).map((line: any) => `    · ${String(line).slice(0, 200)}`).join('\n')}`;
+      } else {
+        storeInfo += `\n  - (ยังไม่มีคิวที่นัดไว้)`;
+      }
+      storeInfo += `\n  (กฎ: ถ้าช่างถามเรื่องคิว/นัดหมาย ให้ตอบจากข้อมูลข้างบนนี้เท่านั้น ห้ามแต่งคิวที่ไม่มีอยู่ และถ้าจะนัดใหม่ให้ใช้ action schedule_calendar พร้อม date แบบ YYYY-MM-DD)`;
     }
     if (storeContext.inventoryStats) {
       const inv = storeContext.inventoryStats;
@@ -886,7 +838,7 @@ app.post("/api/chat", async (req, res) => {
       throw new Error("All public AI providers unavailable");
     } catch (publicErr: any) {
       console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
       res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -895,10 +847,44 @@ app.post("/api/chat", async (req, res) => {
   }
 
 // Local Intelligent Mechanic Diagnosis Fallback when all cloud AI endpoints are experiencing temporary spikes
-function generateLocalMechanicFallback(message: string, dialect: string): string {
+interface AppointmentSnapshot {
+  today?: number;
+  overdue?: number;
+  next7Days?: number;
+  upcoming?: string[];
+}
+
+function generateLocalMechanicFallback(
+  message: string,
+  dialect: string,
+  appointments?: AppointmentSnapshot | null
+): string {
   const cleanMsg = (message || "").trim();
   const lowerMsg = cleanMsg.toLowerCase();
   const isIsan = dialect === "isan" || message.includes("เป็นหยัง") || message.includes("บ่") || message.includes("เบิ่ง") || message.includes("จักบาท");
+
+  // ถามเรื่องคิว/นัดหมาย → ตอบจากข้อมูลจริงในเครื่องร้าน (ไม่เดา ไม่แต่งคิว)
+  if (/(คิว|นัด|นัดหมาย|จอง|พรุ่งนี้มี|วันนี้มี)/.test(message) && appointments) {
+    const today = Number(appointments.today) || 0;
+    const overdue = Number(appointments.overdue) || 0;
+    const next7 = Number(appointments.next7Days) || 0;
+    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
+    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
+      return isIsan
+        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้าง หรือบอกน้องได้เลยเด้อ'
+        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้าง หรือบอกน้องว่า "นัดคุณ... วัน... เวลา..." ได้เลยจ้า';
+    }
+    const head = isIsan
+      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
+      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
+    const body = list.length
+      ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${l}`).join('\n')}`
+      : '';
+    const tail = overdue > 0
+      ? (isIsan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
+      : '';
+    return head + body + tail;
+  }
 
   const now = new Date();
   const thaiDateStr = now.toLocaleDateString('th-TH', {
@@ -1263,7 +1249,7 @@ async function streamGeminiWithFallback(
       } catch (publicErr: any) {
         console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
       }
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
       res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -1287,7 +1273,7 @@ async function streamGeminiWithFallback(
     } catch (publicErr: any) {
       console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
     }
-    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect);
+    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
     res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
     res.write('data: [DONE]\n\n');
     res.end();
@@ -1728,7 +1714,7 @@ const cloudSyncStore: CloudSyncStore = {
   bikeModels: [],
 };
 
-// --- บันทึกลงดิสก์ด้วย เผื่อ Firestore ไม่มี — เซิร์ฟเวอร์รีสตาร์ตแล้วเคสอาการที่ซิงก์ไว้ต้องไม่หาย ---
+// --- บันทึกลงดิสก์เสมอ — เซิร์ฟเวอร์รีสตาร์ตแล้วเคสอาการที่ซิงก์ไว้ต้องไม่หาย ---
 const CLOUD_SYNC_DATA_FILE = process.env.CLOUD_SYNC_DATA_FILE || path.join(process.cwd(), 'data', 'cloud-sync.json');
 
 let cloudSyncSaveChain: Promise<void> = Promise.resolve();
@@ -1773,17 +1759,13 @@ function loadCloudSyncStore(): void {
 }
 loadCloudSyncStore();
 
-// แคชเวลาล่าสุดที่ดึง Firestore เพื่อไม่ให้ยิง read ทุกครั้งที่เปิดหน้าต่างคลังอะไหล่
-const FIRESTORE_SYNC_PULL_TTL_MS = 10 * 60_000;
-let lastFirestoreSyncReadAt = 0;
-
 app.post("/api/cloud-sync/push", async (req, res) => {
   try {
     const body = req.body || {};
     const now = new Date().toISOString();
     const incomingHash = typeof body.syncHash === "string" ? body.syncHash : "";
 
-    // Fast no-op guard: ถ้า syncHash ตรงกับรอบล่าสุดและไม่มีข้อมูลใหม่ ให้ตอบ ok ทันทีโดยไม่เขียนดิสก์/Firestore ซ้ำ
+    // Fast no-op guard: ถ้า syncHash ตรงกับรอบล่าสุดและไม่มีข้อมูลใหม่ ให้ตอบ ok ทันทีโดยไม่เขียนดิสก์ซ้ำ
     if (
       incomingHash &&
       incomingHash === cloudSyncStore.syncHash &&
@@ -1802,7 +1784,6 @@ app.post("/api/cloud-sync/push", async (req, res) => {
       return;
     }
 
-    let firestoreDirty = false;
     let diskDirty = false;
 
     // 1. Merge partEdits by updatedAt so newer edits never revert to old values
@@ -1818,7 +1799,6 @@ app.post("/api/cloud-sync/push", async (req, res) => {
             ...incomingEdit,
             updatedAt: incomingEdit.updatedAt || now,
           };
-          firestoreDirty = true;
           diskDirty = true;
         }
       }
@@ -1857,7 +1837,6 @@ app.post("/api/cloud-sync/push", async (req, res) => {
         const key = String(incoming.name).toLowerCase();
         if (!map.has(key)) {
           map.set(key, { ...incoming, updatedAt: incoming.updatedAt || now });
-          firestoreDirty = true;
           diskDirty = true;
         }
       }
@@ -1873,25 +1852,6 @@ app.post("/api/cloud-sync/push", async (req, res) => {
       cloudSyncStore.syncHash = incomingHash || cloudSyncStore.syncHash;
       cloudSyncStore.updatedAt = now;
       await saveCloudSyncStore();
-    }
-
-    // Persist to Firestore ONLY when tracked Firestore fields changed & not in quota cooldown
-    if (db && firestoreDirty && Date.now() >= firestoreBlockedUntil) {
-      try {
-        await db.collection('shop_sync_state').doc('main').set(
-          {
-            revision: cloudSyncStore.revision,
-            syncHash: cloudSyncStore.syncHash,
-            updatedAt: cloudSyncStore.updatedAt,
-            partEdits: cloudSyncStore.partEdits,
-            bikeModels: cloudSyncStore.bikeModels,
-          },
-          { merge: true }
-        );
-        lastFirestoreSyncReadAt = Date.now();
-      } catch (fsErr: any) {
-        recordFirestoreError('cloud-sync/push', fsErr);
-      }
     }
 
     res.json({
@@ -1910,44 +1870,6 @@ app.get("/api/cloud-sync/pull", async (req, res) => {
   try {
     const sinceRev = Number(req.query.sinceRev || 0);
     const force = req.query.force === "1";
-
-    // อ่าน Firestore เฉพาะเมื่อครบ TTL (10 นาที) หรือบังคับรีเฟรช ลดการอ่านซ้ำใน Free Tier
-    const shouldHydrateFirestore =
-      db &&
-      Date.now() >= firestoreBlockedUntil &&
-      (force || Date.now() - lastFirestoreSyncReadAt >= FIRESTORE_SYNC_PULL_TTL_MS);
-
-    if (shouldHydrateFirestore && db) {
-      try {
-        lastFirestoreSyncReadAt = Date.now();
-        const snap = await db.collection('shop_sync_state').doc('main').get();
-        if (snap.exists) {
-          const data = snap.data() || {};
-          let changed = false;
-          if (data.partEdits && typeof data.partEdits === 'object') {
-            for (const [k, v] of Object.entries(data.partEdits)) {
-              if (!cloudSyncStore.partEdits[k]) {
-                cloudSyncStore.partEdits[k] = v;
-                changed = true;
-              }
-            }
-          }
-          if (Array.isArray(data.bikeModels) && data.bikeModels.length > cloudSyncStore.bikeModels.length) {
-            cloudSyncStore.bikeModels = data.bikeModels;
-            changed = true;
-          }
-          if (Number(data.revision) > cloudSyncStore.revision) {
-            cloudSyncStore.revision = Number(data.revision);
-            changed = true;
-          }
-          if (changed) {
-            await saveCloudSyncStore();
-          }
-        }
-      } catch (fsErr: any) {
-        recordFirestoreError('cloud-sync/pull', fsErr);
-      }
-    }
 
     // ถ้าฝั่ง client มี revision ล่าสุดอยู่แล้ว ไม่ต้องส่ง payload ก้อนใหญ่ซ้ำ (ประหยัดแบนด์วิดท์และหน่วยความจำ)
     if (!force && sinceRev > 0 && sinceRev >= cloudSyncStore.revision) {
@@ -1995,10 +1917,7 @@ app.get("/api/health", (_req, res) => {
       rpmSoftLimit: GEMINI_FREE_RPM_SOFT_LIMIT,
     },
     freeTierOptimization: {
-      firestoreCooldownActive: now < firestoreBlockedUntil,
-      firestoreLastError: lastFirestoreError,
       geminiRateCooldownActive: now < geminiRateBlockedUntil,
-      restockCacheWarm: Boolean(restockCache && now - restockCache.at < RESTOCK_CACHE_TTL_MS),
     },
     voiceNote: {
       primary: 'gemini',

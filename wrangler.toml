@@ -1,0 +1,29 @@
+# MotorBoy Shop — Cloudflare Pages (แผนฟรี)
+#
+# โครงสร้าง: SPA (Vite) อยู่ใน dist/ + API อยู่ใน functions/ (Pages Functions = Workers runtime)
+# Binding เดียวที่ต้องสร้าง: D1 (SQLite ฝั่ง Cloudflare) — แทน Firestore ทั้งหมด
+# ไม่ต้องมี KV / R2 / Queue ให้วุ่นวาย และ "ไม่มีระบบล็อกอิน" ตามนโยบายร้าน
+#
+# ขั้นตอนสร้างครั้งแรก (ดูฉบับเต็มใน docs/DEPLOY_CLOUDFLARE.md):
+#   1) npm run build
+#   2) npx wrangler d1 create motorboy-db   → คัดลอก database_id ที่ได้มาใส่ข้างล่าง
+#   3) npm run cf:db:migrate:remote
+#   4) npx wrangler pages secret put GEMINI_API_KEY   (ถ้ามีคีย์ — ไม่มีก็ใช้ Workers AI ฟรีได้)
+#   5) npm run cf:deploy
+
+name = "motorboy-shop"
+compatibility_date = "2026-11-12"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "motorboy-db"
+database_id = "PUT_YOUR_D1_ID_HERE"
+
+[vars]
+APP_NAME = "MotorBoy - บอย อะไหล่ยนต์ PRO"
+GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_TRANSCRIBE_MODEL = "gemini-2.5-flash"
+# หมายเหตุ: GEMINI_API_KEY ห้ามใส่ในไฟล์นี้ (จะ commit ขึ้น repo)
+# ให้ตั้งผ่าน: npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop

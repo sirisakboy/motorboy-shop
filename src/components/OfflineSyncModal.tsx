@@ -28,7 +28,6 @@ import { syncManager, SyncDiagnosticReport, SyncStrategy } from '../lib/syncMana
 import { parseBackupPayload } from '../services/invoiceMath';
 import type { SyncSnapshotRecord, SyncConflictRecord, CentralKnowledgeRecord } from '../lib/db';
 import type { WeeklyOldDataAnalysis } from '../lib/centralKnowledgeService';
-import { authService } from '../services/authService';
 import { MOTORBOY_LOGO } from '../assets/logo';
 
 interface OfflineSyncModalProps {
@@ -196,49 +195,15 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
     }
   };
 
-  const [isFirebaseVerified, setIsFirebaseVerified] = useState<boolean>(() => authService.isFirebaseVerified());
-  const [activeAuthEmail, setActiveAuthEmail] = useState<string>(() => authService.getCurrentUser()?.email || '');
-
-  useEffect(() => {
-    const unsub = authService.subscribeUser((u) => {
-      setIsFirebaseVerified(Boolean(u?.isFirebaseVerified));
-      setActiveAuthEmail(u?.email || '');
-    });
-    return () => unsub();
-  }, []);
-
-  const handleSyncWithOwner = async () => {
+  const handleSyncNow = async () => {
     setIsSyncing(true);
     setSyncStatusMsg(null);
     try {
-      if (!authService.isFirebaseVerified()) {
-        await authService.signInWithGoogleCloud();
-      }
-      const user = authService.getCurrentUser();
-      if (user) {
-        syncManager.setSyncedByAccount({
-          email: user.email,
-          name: user.name,
-          role: user.role,
-          isOwner: user.role === 'owner',
-        });
-      }
       await onSyncAll();
       await handleRunDiagnostics();
-      setSyncStatusMsg(
-        authService.isFirebaseVerified()
-          ? `✅ ยืนยันบัญชี Google (${authService.getCurrentUser()?.email || ''}) และซิงค์ข้อมูลข้ามเครื่องสำเร็จ`
-          : 'ℹ️ บันทึกและซิงค์ข้อมูลกลางลงเครื่องเรียบร้อย'
-      );
+      setSyncStatusMsg('ℹ️ บันทึกและซิงค์ข้อมูลร้านเรียบร้อย (ข้อมูลหลักอยู่ในเครื่องนี้เสมอ)');
     } catch (err: any) {
-      const code = err?.code || '';
-      if (code === 'auth/popup-blocked') {
-        setSyncStatusMsg('⚠️ เบราว์เซอร์บล็อกป๊อปอัปล็อกอิน Google กรุณาอนุญาตป๊อปอัปแล้วลองใหม่');
-      } else if (code === 'auth/popup-closed-by-user') {
-        setSyncStatusMsg('ยกเลิกการเข้าสู่ระบบ Google แล้ว (ข้อมูลในเครื่องยังซิงค์ได้ปกติ)');
-      } else {
-        setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาด: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
-      }
+      setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาด: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
     } finally {
       setIsSyncing(false);
     }
@@ -559,41 +524,32 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                         {diagnostics?.syncedByAccount?.name || 'ช่างบอย (บอย อะไหล่ยนต์)'}
                       </h4>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30 flex items-center gap-1">
-                        <span>👑 บัญชีเจ้าของร้าน (Owner)</span>
+                        <span>🏪 บัญชีเครื่องนี้ (ไม่ต้องล็อกอิน)</span>
                       </span>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5 flex-wrap">
                       <span className="font-mono text-sky-400 font-semibold">
-                        {activeAuthEmail || diagnostics?.syncedByAccount?.email || 'sirisakkhacha@gmail.com'}
+                        {diagnostics?.syncedByAccount?.email || 'local-device'}
                       </span>
                       <span className="text-slate-500">•</span>
-                      {isFirebaseVerified || diagnostics?.isFirebaseVerified ? (
-                        <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
-                          <CheckCircle2 className="w-3 h-3" />
-                          ยืนยัน Google แล้ว (ซิงค์ข้อมูลลูกค้า/สต็อกข้ามเครื่องได้)
-                        </span>
-                      ) : (
-                        <span className="text-amber-300 flex items-center gap-1 text-[11px]">
-                          <AlertTriangle className="w-3 h-3" />
-                          ยังไม่ได้ล็อกอิน Google — ซิงค์เฉพาะความรู้กลาง &amp; ในเครื่องนี้
-                        </span>
-                      )}
+                      <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
+                        <CheckCircle2 className="w-3 h-3" />
+                        ซิงค์ผ่านคลาวด์ของร้าน (Cloudflare D1) — ข้อมูลลูกค้า/บิลค้างอยู่ในเครื่องนี้เท่านั้น
+                      </span>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <button
-                    onClick={handleSyncWithOwner}
+                    onClick={handleSyncNow}
                     disabled={isSyncing}
                     className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
-                    title="ล็อกอินด้วยบัญชี Google เพื่อซิงค์ข้อมูลข้ามเครื่องอย่างปลอดภัย"
+                    title="บันทึกและซิงค์ข้อมูลร้านทันที (ไม่ต้องล็อกอิน)"
                   >
                     <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                     <span>
-                      {isFirebaseVerified || diagnostics?.isFirebaseVerified
-                        ? 'ซิงค์ข้ามเครื่อง (ผูกบัญชี Google)'
-                        : 'ล็อกอิน Google เพื่อซิงค์ข้ามเครื่อง'}
+                      ซิงค์ข้อมูลร้านเดี๋ยวนี้
                     </span>
                   </button>
                 </div>

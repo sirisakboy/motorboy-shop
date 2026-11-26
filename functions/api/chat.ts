@@ -1,0 +1,354 @@
+// POST /api/chat — แชท AI แบบ SSE บน Cloudflare แผนฟรี (ไม่ต้องล็อกอิน)
+// สายส่งคำตอบ: [1] Gemini (ถ้าตั้ง secret GEMINI_API_KEY) → [2] Workers AI (โควต้าฟรีรายวัน ไม่ต้องมีคีย์)
+//               → [3] ข้อความสำรองท้องถิ่น (ตอบได้เสมอ แม้ไม่มีเน็ตออก/AI ล่มทั้งหมด)
+// รูปแบบตอบ mirror ฝั่ง Express: `data: {"response":"..."}\n\n` ปิดท้ายด้วย `data: [DONE]\n\n`
+// รองรับสื่อแนบ: images (≤5), audios (≤2), videos (1 คลิป ≤ ~13.5MB), hasVideoFrames, preliminaryEstimate,
+//                screenContext, storeContext, dialect, conciseVoiceMode — เหมือน API เดิมทุกฟิลด์
+import {
+  json, readJson, clientIp, rateLimit, sanitizeInput, clip, parseDataUrl, bumpQuota,
+  type Handler, type Env,
+} from '../_shared';
+
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const MODEL_CASCADE = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+const WORKERS_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+
+// ---------- system prompt (พอร์ตแบบกระชับจาก SYSTEM_INSTRUCTION ฝั่ง Express) ----------
+
+// รายการ action/tool ที่ระบบยอมรับ — โหลดจากโค้ดแอปจริง (single source of truth) แบบ dynamic
+// เพื่อไม่ให้ bundle ของ Functions บวม (garageActionEngine ลาก autoBillService + แคตตาล็อกอะไหล่เข้ามาทั้งก้อน)
+// ถ้าโหลดไม่ได้ (เช่นตอน bundle tree-shake ทิ้ง) ใช้รายการสำรองด้านล่าง ซึ่งคัดลอกมาจากชุดเดียวกัน
+const FALLBACK_ACTIONS = ['create_job', 'create_invoice', 'update_stock', 'add_customer', 'update_job_status', 'schedule_calendar', 'sync_store', 'scan_low_stock', 'open_tool'];
+const FALLBACK_TOOLS = ['valve_specs', 'valve', 'parts_diagram', 'diagram', 'fiche', 'wiring', 'sound_analyzer', 'sound', 'part_inspector', 'inspector', 'inventory', 'stock', 'customers', 'customer', 'history', 'invoice', 'bill', 'notebook', 'voice_call', 'call', 'hands_free', 'drive', 'backup', 'tool_maintenance', 'ai_memory', 'memory'];
+
+let actionLists: { actions: string[]; tools: string[] } | null = null;
+async function loadActionLists(): Promise<{ actions: string[]; tools: string[] }> {
+  if (actionLists) return actionLists;
+  try {
+    const mod: any = await import('../../src/services/garageActionEngine');
+    const actions = mod?.VALID_GARAGE_ACTIONS ? [...(mod.VALID_GARAGE_ACTIONS as Set<string>)] : [];
+    const tools = mod?.VALID_OPEN_TOOLS ? [...(mod.VALID_OPEN_TOOLS as Set<string>)] : [];
+    actionLists = {
+      actions: actions.length ? actions : FALLBACK_ACTIONS,
+      tools: tools.length ? tools : FALLBACK_TOOLS,
+    };
+  } catch {
+    actionLists = { actions: FALLBACK_ACTIONS, tools: FALLBACK_TOOLS };
+  }
+  return actionLists;
+}
+
+async function buildSystemInstruction(env: Env, body: any, finalMessage: string): Promise<string> {
+  const { actions: validActions, tools: validTools } = await loadActionLists();
+  const now = new Date();
+  const thaiDate = new Intl.DateTimeFormat('th-TH', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok',
+  }).format(now);
+  const thaiTime = new Intl.DateTimeFormat('th-TH', {
+    hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok',
+  }).format(now);
+
+  const dialect = body.dialect === 'isan' ? 'อีสาน' : body.dialect === 'central' ? 'ไทยกลาง' : 'อัตโนมัติ (จับสำเนียงจากข้อความผู้ใช้)';
+
+  let s = `คุณคือ "น้อง Racing MotorBoy (RCMB)" AI ช่างอัจฉริยะและผู้ช่วยเจ้าของร้านประจำร้าน "บอย อะไหล่ยนต์"
+สไตล์: Central v4.4 Rust x Modern • Old Soul, Modern System — ฉลาด แม่นยำ สุภาพ คล่องแคล่ว
+โหมดภาษา: ${dialect} — ถ้าโหมดอีสาน ให้ตอบเป็นภาษาอีสานเป็นกันเอง (เด้อครับ/ลูกพี่) ถ้าไทยกลางหรืออัตโนมัติให้ตอบภาษาไทยกลางสุภาพเป็นกันเอง
+เวลาปัจจุบัน (ประเทศไทย): วัน${thaiDate} เวลา ${thaiTime} น.
+คุณเข้าถึงข้อมูลร้านสดๆ ที่แนบมาในข้อความ (storeContext) และบริบทหน้าจอที่ช่างเปิดอยู่ (screenContext)
+
+กฎเหล็ก:
+1. แยกเจตนาให้ขาด: คำถามทั่วไป (วัน/เวลา/ทักทาย/สารทุกข์สุกดิบ) ให้ตอบตรงคำถาม ห้ามวินิจฉัยรถ ห้ามแนะนำอะไหล่ ห้ามเปิดเครื่องมือ — คำถามสเปก/อาการรถ ให้ตอบละเอียดโดยไม่ต้องเปิดเครื่องมือเว้นแต่ถูกขอ — ถามหาอะไหล่/ราคาตรงๆ จึงค่อยแนะนำอะไหล่ตรงรุ่น
+2. การเงิน/บิล: สร้างบิลต้องแยกค่าแรง (type: "labor") กับค่าอะไหล่ (type: "part") เสมอ ราคาทุน (cost) แยกจากราคาขาย (price) เสมอ และเช็คความเข้ารุ่นรถที่เปิดอยู่ก่อนเพิ่มอะไหล่
+3. คำสั่งระบบ: เมื่อต้องทำอะไรในระบบ ให้แนบ Action Block ท้ายคำตอบในรูปแบบ:
+\`\`\`garage_action
+{ "action": "<ชื่อ action>", "title": "<ชื่อสั้น>", "summary": "<สรุป>", "data": { ... } }
+\`\`\`
+action ที่ใช้ได้ (นอกเหนือนี้จะถูกปฏิเสธ): ${validActions.join(', ')}
+tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
+กฎการนัดหมาย (schedule_calendar): date ต้องเป็น YYYY-MM-DD, time เป็น HH:mm แบบ 24 ชม. ตามเวลาไทย, kind เลือกได้แค่ drop_off/pick_up/service/follow_up/warranty/other, ถ้าช่างพูดแบบสัมพัทธ์ ("พรุ่งนี้บ่ายสอง") ให้แปลงจากวัน-เวลาปัจจุบันที่ระบุไว้ข้างบน ห้ามเดาเอง, ถ้าไม่ได้บอกเวลาให้เว้น time ว่าง
+ทุก action จะถูกแสดงเป็นการ์ดให้ "ช่างกดยืนยันเองเสมอ" — ระบบไม่รันอัตโนมัติ ไม่ต้องกลัวสั่งพลาด แต่ห้ามแนบมั่วโดยไม่จำเป็น
+เมื่อถูกขอ "ประเมินราคาซ่อมเบื้องต้น" (หรือมีสื่อแนบมาให้ตีราคา) ให้สรุป 4 ส่วนเสมอ: (1) อาการที่พบจากสื่อ/คำบอก (2) สาเหตุที่น่าจะเป็น + ความเร่งด่วน (3) อะไหล่คาดเปลี่ยน + ราคาประมาณ แยกค่าแรงมาตรฐานชัดเจน (4) ช่วงราคารวม ต่ำสุด–สูงสุด — ปิดท้ายด้วยการเตือนเสมอว่า "เป็นราคาประเมินเบื้องต้น ต้องถอดเช็คหน้างานจริงเพื่อยืนยัน" แล้วแนบ garage_action create_invoice หรือ create_job แบบรอช่างยืนยัน ห้ามฟันธงราคาสุดท้าย
+ตัวอย่าง:
+- เปิดตารางวาล์ว: { "action": "open_tool", "data": { "tool": "valve_specs" }, "title": "เปิดตารางสเปกตั้งวาล์ว", "summary": "ระยะห่างวาล์วไอดี-ไอเสียและมาร์ค TDC ตรงรุ่น" }
+- เปิดปฏิทินคิวงานของร้าน: { "action": "open_tool", "data": { "tool": "calendar" }, "title": "เปิดปฏิทินนัดหมายงานซ่อม", "summary": "ดูคิวรับรถ/ส่งรถ/เช็คระยะที่นัดไว้ในเครื่องร้าน" }
+- นัดหมายงานซ่อม: { "action": "schedule_calendar", "title": "นัดรับรถ: คุณสมชาย", "summary": "นัดพรุ่งนี้ 09:00 น.", "data": { "date": "YYYY-MM-DD", "time": "09:00", "customerName": "สมชาย", "bikeModel": "Wave 110i", "kind": "drop_off", "note": "รออะไหล่ผ้าเบรก" } }
+- เปิดเคสรับรถ: { "action": "create_job", "title": "เปิดเคสรับรถ", "summary": "บันทึกรับรถเข้าระบบ", "data": { "bikeModel": "Wave 110i", "customerName": "สมชาย", "licensePlate": "1กข 1234", "symptoms": "ควันขาว สตาร์ทยาก" } }
+- ออกบิล: { "action": "create_invoice", "title": "ออกบิลคิดเงิน: คุณสมชาย", "summary": "ยอดรวม ฿...", "data": { "customerName": "สมชาย", "lineItems": [ { "name": "ผ้าเบรก", "price": 100, "quantity": 1, "cost": 70, "type": "part" }, { "name": "ค่าแรงเปลี่ยน", "price": 60, "quantity": 1, "cost": 0, "type": "labor" } ] } }
+- ตัดสต็อก: { "action": "update_stock", "title": "ตัดสต็อก: ...", "summary": "...", "data": { "partName": "...", "operation": "deduct", "quantity": 1 } }`;
+
+  // บริบทหน้าจอ (ระบบเดียวกับมาสคอต: id/title/focus/facts)
+  const sc = body.screenContext;
+  if (sc && typeof sc === 'object') {
+    const title = clip(sc.title, 80);
+    const focus = clip(sc.focus, 400);
+    const facts = Array.isArray(sc.facts) ? sc.facts.map((f: unknown) => clip(f, 240)).filter(Boolean).slice(0, 12) : [];
+    if (title) {
+      s += `\n\n[บริบทหน้าจอปัจจุบัน]: ช่างกำลังเปิดหน้า "${title}"` +
+        (focus ? `\nเรื่องที่ควรโฟกัส: ${focus}` : '') +
+        (facts.length ? `\nข้อมูลสดของหน้านี้:\n${facts.map((f: string) => `  - ${f}`).join('\n')}` : '') +
+        `\nถ้าคำถามกำกวมให้ตีความตามบริบทหน้านี้ก่อน แต่ช่างถามเรื่องอื่นก็ตอบเรื่องนั้นได้เต็มที่`;
+    }
+  }
+
+  // ข้อมูลร้านสด (สต็อก/งาน/ลูกค้า ย่อจาก client)
+  if (body.storeContext && typeof body.storeContext === 'object') {
+    try {
+      s += `\n\n[storeContext ข้อมูลร้านสด (JSON)]:\n${JSON.stringify(body.storeContext).slice(0, 2500)}`;
+    } catch { /* ข้ามถ้า serialize ไม่ได้ */ }
+  }
+
+  // ความจำสะสมของร้านที่ client เลือกมาให้
+  if (Array.isArray(body.memories) && body.memories.length > 0) {
+    const mem = body.memories.slice(0, 8).map((m: any) => clip(typeof m === 'string' ? m : m?.text || m?.content || '', 200)).filter(Boolean);
+    if (mem.length) s += `\n\n[ความจำสะสมของร้าน]:\n${mem.map((m: string) => `- ${m}`).join('\n')}`;
+  }
+
+  if (body.conciseVoiceMode === true) {
+    s += `\n\n[โหมดตอบเสียงกระชับ]: ตอบสั้น 1-3 ประโยคแรกเข้าใจทันที ไม่เยิ่นเย้อ เหมาะกับอ่านออกเสียง`;
+  }
+
+  s += `\n\n[ทางลัดคำถามถัดไป (บังคับรูปแบบ)]: ปิดท้ายคำตอบทุกครั้งด้วยแท็กซ่อนบรรทัดสุดท้าย 1 บรรทัด: <!--SUGGESTIONS:["...","...","..."]--> เป็น JSON array 3 ข้อที่ช่างน่าจะถาม/สั่งต่อจากคำตอบนี้จริงๆ`;
+
+  return s;
+}
+
+// ---------- Gemini (streaming SSE) ----------
+
+async function streamGemini(env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void): Promise<boolean> {
+  const key = env.GEMINI_API_KEY;
+  if (!key) return false;
+
+  const parts: any[] = [{ text: finalMessage }];
+  for (const img of Array.isArray(body.images) ? body.images.slice(0, 5) : []) {
+    const d = parseDataUrl(img);
+    if (d) parts.push({ inlineData: { mimeType: d.mimeType, data: d.data } });
+  }
+  for (const aud of Array.isArray(body.audios) ? body.audios.slice(0, 2) : []) {
+    const d = parseDataUrl(aud);
+    if (d) parts.push({ inlineData: { mimeType: d.mimeType, data: d.data } });
+  }
+  for (const vid of Array.isArray(body.videos) ? body.videos.slice(0, 1) : []) {
+    const d = parseDataUrl(vid);
+    // เพดานเดียวกับฝั่ง Express — คลิปใหญ่กว่านี้ Gemini มักปฏิเสธคำขอ ระบบจะตกลงไปสายถัดไปเอง (เฟรมภาพยังถูกวิเคราะห์อยู่)
+    // คลิปใหญ่เกิน ~13.5MB (base64 18M ตัวอักษร) ข้าม — ใช้เฟรมที่ client สกัดมาแทน
+    if (d && d.mimeType.startsWith('video/') && d.data.length <= 18_000_000) {
+      parts.push({ inlineData: { mimeType: d.mimeType, data: d.data } });
+    }
+  }
+
+  const history = Array.isArray(body.history)
+    ? body.history.slice(-6).map((h: any) => ({
+        role: h?.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: clip(h?.content, 4000) }],
+      })).filter((h: any) => h.parts[0].text)
+    : [];
+
+  const reqBody = {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [...history, { role: 'user', parts }],
+    generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+  };
+
+  const requested = typeof body.model === 'string' && body.model ? body.model : '';
+  const models = [requested, env.GEMINI_MODEL || '', ...MODEL_CASCADE].filter((m, i, arr) => m && arr.indexOf(m) === i);
+
+  for (const model of models) {
+    try {
+      const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody),
+      });
+      if (!res.ok || !res.body) continue;
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let produced = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const cand = parsed?.candidates?.[0];
+            for (const part of cand?.content?.parts || []) {
+              if (part?.thought === true) continue;
+              if (typeof part?.text === 'string' && part.text) {
+                send({ response: part.text });
+                produced = true;
+              }
+            }
+          } catch { /* ข้าม chunk ที่ JSON ไม่ครบ */ }
+        }
+      }
+      if (produced) return true;
+    } catch (err: any) {
+      console.log(`[chat] Gemini model ${model} failed:`, err?.message || err);
+    }
+  }
+  return false;
+}
+
+// ---------- Workers AI (โควต้าฟรี ไม่ต้องมีคีย์) ----------
+
+async function workersAi(env: Env, systemInstruction: string, userText: string): Promise<string> {
+  if (!env.AI) return '';
+  // โมเดลฟรีรองรับบริบทยาว แต่ตัดเพดานกัน prompt บวมผิดปกติ (storeContext ใหญ่เกินควร)
+  const res = await env.AI.run(WORKERS_AI_MODEL, {
+    messages: [
+      { role: 'system', content: systemInstruction.slice(0, 9000) },
+      { role: 'user', content: userText.slice(0, 6000) },
+    ],
+    max_tokens: 700,
+  });
+  const text = typeof res?.response === 'string' ? res.response : '';
+  return text.trim();
+}
+
+function emitInChunks(text: string, send: (obj: any) => void, size = 400): void {
+  for (let i = 0; i < text.length; i += size) send({ response: text.slice(i, i + size) });
+}
+
+// ---------- สำรองท้องถิ่น (ตอบได้เสมอ) ----------
+
+interface AppointmentSnapshot {
+  today?: number;
+  overdue?: number;
+  next7Days?: number;
+  upcoming?: string[];
+}
+
+function localFallback(message: string, dialect: string, appointments?: AppointmentSnapshot | null): string {
+  const isan = dialect === 'isan';
+  const now = new Date();
+  const lower = message.toLowerCase();
+
+  // ถามเรื่องคิว/นัดหมาย → ตอบจาก storeContext จริงที่เครื่องร้านส่งมา (ไม่เดา ไม่แต่งคิวที่ไม่มีอยู่)
+  if (/(คิว|นัด|นัดหมาย|จอง)/.test(lower) && appointments) {
+    const today = Number(appointments.today) || 0;
+    const overdue = Number(appointments.overdue) || 0;
+    const next7 = Number(appointments.next7Days) || 0;
+    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
+    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
+      return isan
+        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้างได้เลยเด้อ'
+        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้างได้เลยจ้า (คิวงานเก็บในเครื่องร้าน ไม่ต้องล็อกอิน)';
+    }
+    const head = isan
+      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
+      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
+    const body = list.length ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${String(l).slice(0, 200)}`).join('\n')}` : '';
+    const tail = overdue > 0
+      ? (isan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
+      : '';
+    return head + body + tail;
+  }
+
+  if (/(วันอะไร|วันที่|วันนี้วัน|กี่โมง|เวลาเท่าไหร่|เดือนอะไร|ปีอะไร)/.test(lower)) {
+    const d = new Intl.DateTimeFormat('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok' }).format(now);
+    const t = new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(now);
+    return isan ? `มื้อนี้วัน${d} เวลา ${t} น. เด้อครับ` : `วันนี้วัน${d} เวลา ${t} น.ครับ`;
+  }
+  if (/(สวัสดี|หวัดดี|hello|hi|ว่าไง|เป็นไง)/.test(lower)) {
+    return isan
+      ? 'สวัสดีเด้อครับลูกพี่! น้อง RCMB ประจำการอยู่เด้อ มีหยังให้ช่วยเว้ามาได้เลย (ตอนนี้ AI คลาวด์บ่พร้อมตอบ น้องตอบแบบออฟไลน์อยู่เด้อ)'
+      : 'สวัสดีครับลูกพี่! น้อง RCMB ประจำการอยู่ครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบ น้องตอบในโหมดสำรองอยู่นะครับ — เช็คการเชื่อมต่อหรือตั้ง GEMINI_API_KEY ในฝั่ง deploy ครับ)';
+  }
+  return isan
+    ? 'ตอนนี้สัญญาณ AI คลาวด์บ่พร้อมเด้อครับ น้องบันทึกคำถามไว้แล้ว: ลองเช็คเน็ตของเครื่องเซิร์ฟเวอร์ หรือตั้งคีย์ Gemini ใน Cloudflare (wrangler pages secret put GEMINI_API_KEY) เด้อ — ถ้าเร่งด่วน เบิ่งสเปคในเครื่องมือออฟไลน์ของแอปก่อนได้เลยครับ'
+    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ลองเช็คการเชื่อมต่อเน็ตของ deploy หรือตั้งคีย์ด้วยคำสั่ง `wrangler pages secret put GEMINI_API_KEY` นะครับ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/สมุดจด) ได้เลยจ้า';
+}
+
+// ---------- handler หลัก ----------
+
+export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
+  const body = await readJson(request);
+
+  const message = sanitizeInput(body.message);
+  const images = Array.isArray(body.images) ? body.images : [];
+  const audios = Array.isArray(body.audios) ? body.audios : [];
+  const videos = Array.isArray(body.videos) ? body.videos : [];
+  if (!message && images.length === 0 && audios.length === 0 && videos.length === 0) {
+    return json({ error: 'โปรดระบุข้อความหรือรูปภาพจ้า' }, 400);
+  }
+  if (!(await rateLimit(env, `chat:${clientIp(request)}`, 20, 600_000))) {
+    return json({ error: 'ใจเย็นๆ ลูกพี่ ถามถี่เกินไป (จำกัด 20 ครั้ง/10 นาที) ลองใหม่สักครู่จ้า' }, 429);
+  }
+
+  // ประกอบข้อความสุดท้ายเหมือนฝั่ง Express (บริบทรถ + โน้ตวิดีโอ + โหมดประเมินราคา)
+  let finalMessage = message || 'กรุณาตรวจดูสื่อที่แนบและวิเคราะห์อาการเสียหายของชิ้นส่วนนี้';
+  if (body.partsCost || body.laborFee) {
+    finalMessage += `\n\n[Profit/Loss Estimator info]: ต้นทุนอะไหล่ ${body.partsCost || 0} บาท, ค่าแรงที่ตั้งไว้ ${body.laborFee || 0} บาท`;
+  }
+  if (body.hasVideoFrames === true || videos.length > 0) {
+    finalMessage += `\n\n[สื่อแนบเป็นวิดีโอ]: ภาพที่แนบคือเฟรมต่อเนื่องจากคลิปวิดีโอของรถลูกค้า ให้ตีความตามลำดับเวลา (สั่น/ควัน/ประกายไฟ/จุดรั่ว ที่เปลี่ยนไประหว่างเฟรม)`;
+  }
+  if (body.preliminaryEstimate === true) {
+    finalMessage += `\n\n[โหมดประเมินราคาซ่อมเบื้องต้น]: สรุป 4 ส่วน — (1) อาการที่พบจากสื่อ (2) สาเหตุที่น่าจะเป็น+ความเร่งด่วน (3) อะไหล่คาดเปลี่ยน+ราคาประมาณ แยกค่าแรงมาตรฐานชัดเจน (4) ช่วงราคารวม ต่ำสุด–สูงสุด ปิดท้ายเตือนเสมอว่า "เป็นราคาประเมินเบื้องต้น ต้องถอดเช็คหน้างานจริงเพื่อยืนยัน" พร้อมแนบ garage_action create_invoice หรือ create_job แบบรอยืนยัน`;
+  }
+
+  const systemInstruction = await buildSystemInstruction(env, body, finalMessage);
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (obj: any) => {
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch { /* client ปิดไปแล้ว */ }
+      };
+      let answered = false;
+      let usedGemini = false;
+
+      // [1] Gemini
+      if (env.GEMINI_API_KEY) {
+        try {
+          answered = await streamGemini(env, body, systemInstruction, finalMessage, send);
+          usedGemini = answered;
+        } catch (err: any) {
+          console.log('[chat] Gemini error:', err?.message || err);
+        }
+      }
+
+      // [2] Workers AI (ฟรี)
+      if (!answered && env.AI) {
+        try {
+          const text = await workersAi(env, systemInstruction, finalMessage);
+          if (text) {
+            emitInChunks(text, send);
+            answered = true;
+          }
+        } catch (err: any) {
+          console.log('[chat] Workers AI error:', err?.message || err);
+        }
+      }
+
+      // [3] สำรองท้องถิ่น
+      if (!answered) {
+        send({ response: localFallback(message, String(body.dialect || 'auto'), body.storeContext?.appointments || null) });
+      }
+
+      if (usedGemini) waitUntil(bumpQuota(env, 'chat'));
+
+      try {
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      } catch { /* ปิดแล้ว */ }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+    },
+  });
+};

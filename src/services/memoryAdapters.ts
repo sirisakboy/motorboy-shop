@@ -1,11 +1,11 @@
 /**
  * Pluggable Memory Storage & Cloud Drive Adapter Architecture
  * รองรับฐานความรู้ส่วนตัว (Local Memory: IndexedDB + LocalStorage) เป็นแกนหลัก
- * และออกแบบ Adapter Interface ไว้เชื่อมต่อ Google Drive, OneDrive, Dropbox หรือ Custom Cloud Endpoint ในอนาคต
+ * และออกแบบ Adapter Interface ไว้เชื่อมต่อ Cloud Webhook / OneDrive / Dropbox ในอนาคต
+ * (Google Drive ถูกปิดไว้ — โปรเจกต์นี้ไม่ผูกกับบัญชี Google/Google Cloud แล้ว)
  */
 
 import { db as dexieDb, type AIMemoryDbRecord } from '../lib/db';
-import { getAccessToken } from './googleAuthService';
 
 export type CloudStorageProviderId =
   | 'local_dexie'
@@ -53,7 +53,6 @@ export const MEMORY_WEBHOOK_URL_KEY = 'motorboy:ai_memory_webhook_url';
 export const MEMORY_ACTIVE_CLOUD_KEY = 'motorboy:ai_memory_cloud_provider';
 const GOOGLE_DRIVE_FILE_ID_KEY = 'motorboy:ai_memory_drive_file_id';
 const GOOGLE_DRIVE_HASH_KEY = 'motorboy:ai_memory_drive_hash';
-let driveRateLimitUntil = 0;
 
 function computeMemoriesHash(memories: AIMemoryDbRecord[]): string {
   const str = JSON.stringify(
@@ -139,114 +138,37 @@ export const localDexieMemoryAdapter: MemoryStorageAdapter = {
   },
 };
 
+// Google Drive adapter — "ไม่พร้อมใช้ในเวอร์ชันนี้"
+// เหตุผล: การอัปโหลดขึ้น Drive ต้องใช้ OAuth token จาก Firebase Auth ซึ่งผูกกับโครงการ Google Cloud
+// ที่ถูกลบ/หมดอายุไปแล้ว โปรเจกต์นี้จึงเลิกผูกกับ Google Cloud ทั้งหมด (ดู docs/DEPLOY_CLOUDFLARE.md)
+// ตัวสำรองความจำยังคงทำงานครบในเครื่อง (IndexedDB) และส่งออกไป Cloud Webhook / NAS ได้เหมือนเดิม
 export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
     id: 'google_drive',
-    name: 'Google Drive (OAuth Cloud Backup)',
+    name: 'Google Drive (ยังไม่พร้อมใช้ในเวอร์ชันนี้)',
     shortLabel: 'Google Drive',
-    status: 'ready',
-    description: 'สำรองไฟล์ MotorBoy-AI-Memory-Backup.json ขึ้น Google Drive ส่วนตัวอัตโนมัติเมื่อเชื่อมต่อบัญชี',
-    supportsPush: true,
+    status: 'planned_adapter',
+    description: 'ปิดการใช้งานชั่วคราว — ใช้ "ฐานความรู้ในเครื่อง" หรือ "Cloud Webhook (NAS/Server ร้าน)" แทนได้ทันที',
+    supportsPush: false,
     supportsPull: false,
   },
   async pushBundle(bundle: MemoryExportBundle): Promise<AdapterSyncResult> {
     const now = new Date().toISOString();
-    const token = await getAccessToken();
-
+    // ยังบันทึกก้อนสำรองไว้ในเครื่องเสมอ เผื่อเปิดใช้ Drive อีกครั้งในอนาคตจะได้ไม่เสียข้อมูล
     try {
       localStorage.setItem('motorboy:google_drive_ai_memory_backup', JSON.stringify(bundle));
     } catch {
       // ignore local cache quota
     }
-
-    if (!token) {
-      return {
-        providerId: 'google_drive',
-        success: false,
-        detail: 'ยังไม่ได้เชื่อมต่อสิทธิ์ Google Drive (บันทึกสำรองในเครื่องไว้พร้อมอัปโหลดแล้ว)',
-        syncedAt: now,
-      };
-    }
-
-    if (Date.now() < driveRateLimitUntil) {
-      return {
-        providerId: 'google_drive',
-        success: false,
-        detail: 'พักการอัปโหลด Google Drive ชั่วคราวตาม Free Rate-Limit (บันทึกสำรองในเครื่องแล้ว)',
-        syncedAt: now,
-      };
-    }
-
-    const contentHash = computeMemoriesHash(bundle.memories);
-    const prevHash = localStorage.getItem(GOOGLE_DRIVE_HASH_KEY);
-    const existingId = localStorage.getItem(GOOGLE_DRIVE_FILE_ID_KEY);
-    if (existingId && prevHash === contentHash) {
-      return {
-        providerId: 'google_drive',
-        success: true,
-        detail: `ข้อมูลบน Google Drive เป็นเวอร์ชันล่าสุดแล้ว (${bundle.totalMemories} รายการ — ข้ามการอัปโหลดซ้ำ)`,
-        syncedAt: now,
-      };
-    }
-
-    try {
-      if (existingId) {
-        const res = await fetch(
-          `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`,
-          {
-            method: 'PATCH',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(bundle),
-          }
-        );
-        if (res.status === 429 || res.status === 403) {
-          driveRateLimitUntil = Date.now() + 5 * 60_000;
-          throw new Error(`Drive rate/quota limit (${res.status})`);
-        }
-        if (!res.ok) throw new Error(`Drive update ${res.status}`);
-      } else {
-        const boundary = 'motorboy-memory-boundary';
-        const metadata = { name: 'MotorBoy-AI-Memory-Backup.json', mimeType: 'application/json' };
-        const body =
-          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
-          `${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
-          `${JSON.stringify(bundle)}\r\n--${boundary}--`;
-        const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': `multipart/related; boundary="${boundary}"`,
-          },
-          body,
-        });
-        if (res.status === 429 || res.status === 403) {
-          driveRateLimitUntil = Date.now() + 5 * 60_000;
-          throw new Error(`Drive rate/quota limit (${res.status})`);
-        }
-        if (!res.ok) throw new Error(`Drive upload ${res.status}`);
-        const created = (await res.json().catch(() => null)) as { id?: string } | null;
-        if (created?.id) localStorage.setItem(GOOGLE_DRIVE_FILE_ID_KEY, created.id);
-      }
-      localStorage.setItem(GOOGLE_DRIVE_HASH_KEY, contentHash);
-      return {
-        providerId: 'google_drive',
-        success: true,
-        detail: `อัปโหลดไฟล์ความรู้ ${bundle.totalMemories} รายการขึ้น Google Drive สำเร็จ`,
-        syncedAt: now,
-      };
-    } catch (err: any) {
-      return {
-        providerId: 'google_drive',
-        success: false,
-        detail: err?.message || 'อัปโหลด Google Drive ไม่สำเร็จ',
-        syncedAt: now,
-      };
-    }
+    return {
+      providerId: 'google_drive',
+      success: false,
+      detail: 'Google Drive ไม่พร้อมใช้ในเวอร์ชันนี้ (โปรเจกต์ไม่ผูกกับบัญชี Google แล้ว) — สำรองในเครื่องไว้ให้แล้ว',
+      syncedAt: now,
+    };
   },
 };
+
 
 export const customWebhookMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
