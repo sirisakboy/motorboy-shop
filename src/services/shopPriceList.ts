@@ -173,6 +173,26 @@ export const SHOP_PRICE_LIST: ShopPriceEntry[] = [
   { vehicleType: 'ebike', category: 'ทั่วไป', name: 'มิจาน/โคมป์ยึ๊ก', kind: 'part', defaultPrice: 80, minPrice: 50, maxPrice: 150, unit: 'ตัว', keywords: ['มิจาน', 'โคมป์ยึ๊ก', 'kickstand'], system: 'general' },
   { vehicleType: 'ebike', category: 'ทั่วไป', name: 'แม่เหล็กเซนเซอร์มาวอน', kind: 'part', defaultPrice: 100, minPrice: 60, maxPrice: 200, unit: 'อัน', keywords: ['แม่เหล็ก', 'เซนเซอร์', 'มาวอน', 'หน้าจอมิ่อ'], system: 'general' },
   { vehicleType: 'ebike', category: 'ทั่วไป', name: 'กระแสยางอีไบค์ (เส้น)', kind: 'part', defaultPrice: 80, keywords: ['กระแสยาง', 'tire lever', 'แทงยาง'], system: 'general' },
+
+  // ---- จักรยานไฟฟ้า 350W: ชิ้นส่วนที่เจอบ่อยตอนวินิจฉัยจริง (เพิ่มหมวดใหม่กันไปเบียดตัวชนะเดิม) ----
+  { vehicleType: 'ebike', category: 'เบรกตัดไฟ', name: 'สวิตช์ตัดไฟเบรก (Brake Cut-off)', kind: 'part', defaultPrice: 80, minPrice: 50, maxPrice: 200, unit: 'ตัว', keywords: ['สวิตช์ตัดไฟเบรก', 'เบรกตัดไฟ', 'ตัดไฟเบรก', 'brake cut-off', 'เบรกแล้วไม่ตัด'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'เบรกตัดไฟ', name: 'ค่าแรงเปลี่ยน/ตั้งสวิตช์ตัดไฟเบรก', kind: 'labor', defaultPrice: 100, minPrice: 80, maxPrice: 200, keywords: ['สวิตช์ตัดไฟเบรก', 'เบรกตัดไฟ', 'ตัดไฟเบรก', 'เบรกแล้วไม่วิ่ง', 'เบรกค้าง'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'เซนเซอร์', name: 'ฮอลล์เซนเซอร์มอเตอร์ (Hall Sensor ชุด 3 ตัว)', kind: 'part', defaultPrice: 150, minPrice: 100, maxPrice: 350, unit: 'ชุด', keywords: ['ฮอลล์เซนเซอร์', 'hall sensor', 'เซนเซอร์มอเตอร์', 'ฮอลล์เสีย'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'เซนเซอร์', name: 'ค่าแรงเปลี่ยนฮอลล์เซนเซอร์ (ผ่ามอเตอร์)', kind: 'labor', defaultPrice: 250, minPrice: 200, maxPrice: 400, keywords: ['ฮอลล์เซนเซอร์', 'hall sensor', 'ฮอลล์เสีย', 'ผ่ามอเตอร์'], system: 'motor' },
+  { vehicleType: 'ebike', category: 'ไฟเมน', name: 'ฟิวส์เมน + กล่องฟิวส์ (30-40A)', kind: 'part', defaultPrice: 60, minPrice: 30, maxPrice: 150, unit: 'ชุด', keywords: ['ฟิวส์เมน', 'ฟิวส์ขาด', 'กล่องฟิวส์'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'ไฟเมน', name: 'คอนเนกเตอร์/ปลั๊กกันน้ำ (XT60, หัวจั๊ก 3 ขา)', kind: 'part', defaultPrice: 40, minPrice: 20, maxPrice: 120, unit: 'ชุด', keywords: ['ปลั๊กหลวม', 'คอนเนกเตอร์', 'ปลั๊กกันน้ำ', 'xt60', 'ขั้วหลวม'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'ไฟเมน', name: 'DC-DC Converter 48V ลง 12V (ไฟหน้า/แตร/ไฟเลี้ยว)', kind: 'part', defaultPrice: 250, minPrice: 150, maxPrice: 500, keywords: ['dc-dc', 'แปลงไฟ 12v', 'ไฟหน้าหรี่', 'แตรไม่ดัง'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'ไฟเมน', name: 'ค่าแรงซ่อมชุดสายไฟ/เปลี่ยนปลั๊ก/ไล่สายขาดใน', kind: 'labor', defaultPrice: 150, minPrice: 100, maxPrice: 300, keywords: ['สายไฟขาด', 'ปลั๊กหลวม', 'ขั้วหลวม', 'เดินสายไฟ', 'สายขาดใน'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'BMS', name: 'BMS 48V 13S (บอร์ดป้องกันแบตลิเธียม)', kind: 'part', defaultPrice: 450, minPrice: 300, maxPrice: 900, keywords: ['bms', 'บอร์ดแบต', 'แบตตัดเอง', 'เซลล์ไม่สมดุล'], system: 'battery' },
+  { vehicleType: 'ebike', category: 'BMS', name: 'ค่าแรงเปลี่ยน/บาลานซ์ BMS', kind: 'labor', defaultPrice: 200, minPrice: 150, maxPrice: 400, keywords: ['bms', 'บอร์ดแบต', 'แบตตัดเอง', 'บาลานซ์เซลล์'], system: 'battery' },
+  { vehicleType: 'ebike', category: 'ลูกปืนดุม', name: 'ลูกปืนดุมมอเตอร์ (6000/6200/6201 ซีลกันน้ำ)', kind: 'part', defaultPrice: 120, minPrice: 60, maxPrice: 300, unit: 'ลูก', keywords: ['ลูกปืนดุม', 'ลูกปืนมอเตอร์', 'ดุมล้อดัง', 'ลูกปืนล้อแตก'], system: 'bearing' },
+  { vehicleType: 'ebike', category: 'ลูกปืนดุม', name: 'ค่าแรงอัดลูกปืนดุมมอเตอร์ + ซีลกันน้ำ', kind: 'labor', defaultPrice: 200, minPrice: 150, maxPrice: 350, keywords: ['ลูกปืนดุม', 'ลูกปืนมอเตอร์', 'ดุมล้อดัง'], system: 'bearing' },
+  { vehicleType: 'ebike', category: 'ลูกปืนดุม', name: 'แหวนกันหมุนแกนมอเตอร์ (Torque Washer)', kind: 'part', defaultPrice: 60, minPrice: 30, maxPrice: 150, unit: 'คู่', keywords: ['แหวนกันหมุน', 'torque washer', 'แกนหมุนตาม'], system: 'motor' },
+  { vehicleType: 'ebike', category: 'ชุดสายมอเตอร์', name: 'ชุดสายเฟสมอเตอร์ + สายฮอลล์ (ทนความร้อน)', kind: 'part', defaultPrice: 200, minPrice: 120, maxPrice: 450, unit: 'ชุด', keywords: ['สายเฟส', 'สายมอเตอร์', 'สายฮอลล์', 'สายมอเตอร์ขาด'], system: 'motor' },
+  { vehicleType: 'ebike', category: 'วินิจฉัย', name: 'ค่าแรงวินิจฉัยระบบไฟฟ้า EV ด้วยมิเตอร์ (ไล่สวิตช์เบรก > มือเร่ง > ฮอลล์ > สายเฟส > ขั้วแบต)', kind: 'labor', defaultPrice: 150, minPrice: 100, maxPrice: 300, keywords: ['วิ่งสะดุด', 'ตัดไฟเป็นช่วง', 'สะดุด', 'ดับกลางทาง', 'ไฟติดแต่ไม่วิ่ง', 'บิดไม่ไป', 'ไม่วิ่ง', 'วินิจฉัยรถไฟฟ้า', 'เช็คระบบไฟฟ้า'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'ไฟเมน', name: 'ค่าแรงไล่สายขาดใน/ขั้วหลวมเป็นขี้เกลือ (อาการวิ่งสะดุด)', kind: 'labor', defaultPrice: 150, minPrice: 100, maxPrice: 300, keywords: ['วิ่งสะดุด', 'ตัดไฟเป็นช่วง', 'ขี้เกลือ', 'สายขาดใน'], system: 'electrical' },
+  { vehicleType: 'ebike', category: 'ดูแลรักษา', name: 'สเปรย์ล้างหน้าสัมผัสไฟฟ้า + จารบีทาขั้ว', kind: 'part', defaultPrice: 120, minPrice: 80, maxPrice: 250, unit: 'ชุด', keywords: ['contact cleaner', 'ล้างหน้าสัมผัส', 'ขี้เกลือ', 'จารบีขั้วแบต'], system: 'general' },
+  { vehicleType: 'ebike', category: 'ดูแลรักษา', name: 'ตรวจตามระยะรถไฟฟ้า (เหมา: ยาง+เบรก+แรงขัน+ขั้วแบต+วัดแรงดันแบต)', kind: 'package', defaultPrice: 300, minPrice: 200, maxPrice: 500, keywords: ['เช็คระยะรถไฟฟ้า', 'ตรวจตามระยะรถไฟฟ้า', 'เซอร์วิสรถไฟฟ้า'], system: 'general' },
 ];
 
 /* ---------- normalize ฉบับย่อ (กันวงจรอ้างอิงกับ autoBillService) ---------- */
@@ -189,19 +209,26 @@ export function normShop(s: string): string {
 /** จับกลุ่มรถจากข้อความช่าง — เจอคำเฉพาะทางก่อน ค่าเริ่มต้นมอเตอร์ไซค์ */
 export function detectShopVehicle(text: string): ShopVehicle {
   const t = normShop(text);
+  // 'มอเตอร์สตาร์ท' = ไดสตาร์ทมอเตอร์ไซค์ ห้ามนับเป็นอีไบค์
+  if (t.includes(normShop('มอเตอร์สตาร์ท'))) return 'motorcycle';
+  // ต้องเช็ค "รถไฟฟ้า" ก่อน "จักรยาน" เสมอ — ไม่งั้นคำว่า "จักรยานไฟฟ้า" จะหลุดไปเป็นจักรยานธรรมดา
+  // แล้วบิลจะเสนอโซ่จักรยาน/วีเบรก แทนมอเตอร์ คอนโทรลเลอร์ และแบตเตอรี่
+  const ebikeHints = [
+    'อีไบค์', 'ebike', 'e-bike', 'รถไฟฟ้า', 'จักรยานไฟฟ้า', 'จักรยานยนต์ไฟฟ้า', 'มอเตอร์ไฟฟ้า',
+    'คอนโทรลเลอร์', 'controller', 'กล่องควบคุม', 'แบตลิเธียม', 'แบตตะกั่ว', 'bms',
+    'มอเตอร์ฮับ', 'hub motor', 'มอเตอร์ดุม', 'ดุมมอเตอร์', 'สกู๊ตเตอร์ไฟฟ้า', 'ที่ชาร์จ', 'พอร์ตชาร์จ',
+    '48v', '36v', '60v', '72v',
+    '350w', '350วัต', '250w', '500w', 'เซนเซอร์ความเร็ว', 'จอมิเตอร์', 'ฮอลล์เซนเซอร์',
+    'มือเร่ง', 'คันเร่งไฟฟ้า', 'สวิตช์ตัดไฟเบรก', 'วิ่งไม่ไกล', 'ไฟติดแต่ไม่วิ่ง', 'ชาร์จไม่เข้า',
+    // สำเนียงอีสาน (ร้านเปิดโหมดอีสานได้): บ่ = ไม่
+    'วิ่งบ่ไกล', 'ชาร์จบ่เข้า', 'ไฟติดแต่บ่วิ่ง', 'บิดบ่ไป',
+  ];
+  if (ebikeHints.some((h) => t.includes(normShop(h)))) return 'ebike';
   const bikeHints = [
     'จักรยาน', 'ตีนผี', 'วีเบรก', 'ชิฟเตอร์', 'ชิพเตอร์', 'ซี่ลวด', 'เซร์นิม',
     'แป้นถีบ', 'ดู๊กซ์', 'โซ่จักรยาน', 'เบรกจักรยาน', 'เกียร์จักรยาน',
   ];
   if (bikeHints.some((h) => t.includes(normShop(h)))) return 'bicycle';
-  // 'มอเตอร์สตาร์ท' = ไดสตาร์ทมอเตอร์ไซค์ ห้ามนับเป็นอีไบค์
-  if (t.includes(normShop('มอเตอร์สตาร์ท'))) return 'motorcycle';
-  const ebikeHints = [
-    'อีไบค์', 'รถไฟฟ้า', 'คอนโทรลเลอร์', 'controller', 'แบตลิเธียม', 'แบตตะกั่ว',
-    'มอเตอร์ฮับ', 'ที่ชาร์จ', '48v', '36v', 'เซนเซอร์ความเร็ว', 'จอมิเตอร์',
-    'มือเร่ง', 'วิ่งไม่ไกล', 'ไฟติดแต่ไม่วิ่ง',
-  ];
-  if (ebikeHints.some((h) => t.includes(normShop(h)))) return 'ebike';
   return 'motorcycle';
 }
 

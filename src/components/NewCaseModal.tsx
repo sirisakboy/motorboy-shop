@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { Customer, ActiveJob, PendingSyncItem } from '../types';
 import { aiService } from '../services/aiService';
-import { getSuggestedTools } from '../services/toolSuggestionEngine';
+import { getJobPrecautions, getSuggestedTools } from '../services/toolSuggestionEngine';
+import { EV_QUICK_SYMPTOMS, isEvBikeQuery } from '../data/evBikeDatabase';
 
 interface NewCaseModalProps {
   isOpen: boolean;
@@ -47,7 +48,10 @@ const COMMON_BIKE_MODELS = [
   'Yamaha Grand Filano',
   'Yamaha Aerox 155',
   'Yamaha Finn 115',
+  'จักรยานไฟฟ้า 350W 48V (รุ่นทั่วไป)',
+  'จักรยานไฟฟ้า 350W 36V (รุ่นทั่วไป)',
   'รถมอเตอร์ไซค์ไฟฟ้า (E-Bike)',
+  'สกู๊ตเตอร์ไฟฟ้า 60V-72V',
   'จักรยาน',
 ];
 
@@ -160,6 +164,9 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
   };
 
   const suggestedTools = getSuggestedTools(bikeModel, symptoms);
+  const isEvJob = isEvBikeQuery(`${bikeModel} ${symptoms}`);
+  const safetyNotes = getJobPrecautions(bikeModel, symptoms);
+  const quickSymptoms = isEvJob ? EV_QUICK_SYMPTOMS : QUICK_SYMPTOMS;
 
   const buildActiveJob = (): ActiveJob => {
     return {
@@ -173,6 +180,7 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
       startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status,
       requiredTools: suggestedTools,
+      safetyNotes: safetyNotes.length > 0 ? safetyNotes : undefined,
     };
   };
 
@@ -209,6 +217,10 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
     const job = buildActiveJob();
     saveJobIntake(job);
 
+    const evNoticeText = isEvJob
+      ? `\n- ประเภทรถ: จักรยานไฟฟ้า/รถไฟฟ้า (E-Bike) — ห้ามแนะนำสเปกเครื่องยนต์สันดาป เช่น ระยะห่างวาล์ว เบอร์หัวเทียน น้ำมันเครื่อง หรือสายพาน CVT ให้ตอบเป็นเรื่องมอเตอร์ดุม คอนโทรลเลอร์ แบตเตอรี่ มือเร่ง ฮอลล์เซนเซอร์ และสวิตช์ตัดไฟเบรก พร้อมค่าที่ต้องวัดด้วยมิเตอร์และข้อควรระวังความปลอดภัยงานไฟฟ้า`
+      : '';
+
     const toolSummaryText =
       suggestedTools.length > 0
         ? `\n- เครื่องมือแนะนำสำหรับเคสนี้: ${suggestedTools
@@ -219,7 +231,7 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
     const prompt = `น้อง Racing MotorBoy (RCMB) ครับ เปิดเคสรับรถเข้ามาตรวจซ่อมใหม่ครับ:
 - รุ่นรถ: ${job.bikeModel}
 - ลูกค้า: ${job.customerName || 'ลูกค้าหน้าร้าน'} ${job.licensePlate ? `(ทะเบียน: ${job.licensePlate})` : ''}
-${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม.\n` : ''}- อาการที่แจ้ง: ${job.symptoms}${toolSummaryText}
+${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม.\n` : ''}- อาการที่แจ้ง: ${job.symptoms}${toolSummaryText}${evNoticeText}
 
 ช่วยวิเคราะห์หาสาเหตุหลัก ลำดับจุดตรวจเช็คก่อน-หลัง รายการอะไหล่ที่คาดว่าจะต้องเปลี่ยน และเทคนิคการซ่อมที่รวดเร็วปลอดภัยให้หน่อยครับ! 🛠️`;
 
@@ -460,7 +472,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
 
             {/* Quick symptoms tag buttons */}
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_SYMPTOMS.map((qs) => (
+              {quickSymptoms.map((qs) => (
                 <button
                   key={qs.label}
                   type="button"
@@ -471,6 +483,27 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                 </button>
               ))}
             </div>
+
+            {/* EV safety banner — งานรถไฟฟ้ามีข้อห้ามที่ต่างจากรถน้ำมันโดยสิ้นเชิง */}
+            {isEvJob && safetyNotes.length > 0 && (
+              <div className="pt-2 border-t border-slate-800/80 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-red-300">
+                  <span>⚠️</span>
+                  <span>งานรถไฟฟ้า (EV) — ข้อควรระวังความปลอดภัย:</span>
+                </div>
+                <ul className="space-y-0.5">
+                  {safetyNotes.slice(1, 7).map((n, idx) => (
+                    <li key={idx} className="text-[10px] text-red-200/90 leading-snug pl-1 flex gap-1">
+                      <span className="text-red-400 shrink-0">•</span>
+                      <span>{n}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[10px] text-slate-400">
+                  {safetyNotes[0]} — รถไฟฟ้าไม่มีวาล์ว/หัวเทียน/น้ำมันเครื่อง ค่าทั้งหมดต้องวัดด้วยมิเตอร์ยืนยันก่อนฟันธง
+                </p>
+              </div>
+            )}
 
             {/* Live Suggested Tools Preview */}
             {suggestedTools.length > 0 && (

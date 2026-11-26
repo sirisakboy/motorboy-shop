@@ -29,6 +29,9 @@ jobs:
       - run: npm run test:cf
       # เทสต์ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน): เวลาไทย, เส้นทางสำรอง localStorage, กฎ pending_confirmation ของ AI
       - run: npm run test:cal
+      # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า (E-Bike 350W): จับประเภทรถ, บิล/ค่าแรง/เครื่องมือ EV,
+      # และล็อกกัน "ตอบผิดโลก" — ห้ามสเปกวาล์ว/หัวเทียนหลุดเข้าไปในเคสรถไฟฟ้า
+      - run: npm run test:ev
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle

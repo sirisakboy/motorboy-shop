@@ -476,7 +476,7 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
   initialData,
   customers = [],
   activeJob,
-  availableBikeModels = [],
+  availableBikeModels = FALLBACK_BIKE_MODELS,
   onSave,
 }) => {
   const [symptomTitle, setSymptomTitle] = useState(initialData?.symptomTitle || '');
@@ -1015,6 +1015,26 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
 
 /* ================= TAB COMPONENT: คลังภาพอาการเสีย & คู่มือปฏิบัติจริง (กันลืม) ================= */
 
+/**
+ * รายชื่อรุ่นรถตั้งต้นสำหรับช่อง autocomplete — เดิม prop availableBikeModels ไม่มีใครส่ง
+ * ทำให้ datalist ทั้งสองที่ในไฟล์นี้ว่างเปล่า ช่างจึงต้องพิมพ์เองทุกครั้ง
+ */
+const FALLBACK_BIKE_MODELS = [
+  'Honda Wave 110i',
+  'Honda Wave 125i',
+  'Honda PCX 160',
+  'Honda Click 160',
+  'Honda Scoopy-i',
+  'Yamaha Grand Filano',
+  'Yamaha NMAX 155',
+  'Yamaha Aerox 155',
+  'Yamaha Finn 115',
+  'จักรยานไฟฟ้า 350W 48V (รุ่นทั่วไป)',
+  'จักรยานไฟฟ้า 350W 36V (รุ่นทั่วไป)',
+  'สกู๊ตเตอร์ไฟฟ้า 60V-72V',
+  'จักรยาน',
+];
+
 export const FieldSymptomManualTab: React.FC<{
   cases: VisualSymptomRecord[];
   customers?: Customer[];
@@ -1029,7 +1049,7 @@ export const FieldSymptomManualTab: React.FC<{
   cases,
   customers = [],
   activeJob,
-  availableBikeModels = [],
+  availableBikeModels = FALLBACK_BIKE_MODELS,
   onAddOrUpdateCase,
   onDeleteCase,
   onOpenLoggerWithPreset,

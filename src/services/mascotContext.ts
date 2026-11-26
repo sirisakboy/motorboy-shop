@@ -27,6 +27,7 @@ export type MascotScreenId =
   | 'tool_maintenance'
   | 'notebook'
   | 'calendar'
+  | 'ev_manual'
   | 'sync'
   | 'drive'
   | 'memory'
@@ -123,6 +124,10 @@ const SCREEN_META: Record<MascotScreenId, { title: string; focus: string }> = {
   calendar: {
     title: 'ปฏิทินนัดหมาย',
     focus: 'นัดหมายลูกค้า คิวงาน และการจัดเวลา',
+  },
+  ev_manual: {
+    title: 'คู่มือจักรยานไฟฟ้า',
+    focus: 'งานซ่อมรถไฟฟ้า/จักรยานไฟฟ้า 350W: มอเตอร์ดุม คอนโทรลเลอร์ แบตเตอรี่ มือเร่ง ฮอลล์เซนเซอร์ และความปลอดภัยงานไฟ 48V',
   },
   sync: {
     title: 'คิวซิงค์ / ออฟไลน์',
@@ -269,6 +274,7 @@ export function buildScreenContext(id: MascotScreenId, data: MascotLiveData): Ma
     case 'sound':
     case 'inspector':
     case 'parts_library':
+    case 'ev_manual':
     case 'maintenance': {
       hint = d.model ? `กำลังดู ${meta.title} — ถามของ ${d.model} ได้เลยครับ` : `บอกรุ่นรถมา เดี๋ยวตอบ${meta.title}ตรงรุ่นให้ครับ`;
       break;
@@ -454,6 +460,12 @@ export function buildSuggestions(
       add(d.recentCustomer?.name && `นัด ${shortName(d.recentCustomer.name)} เช็คระยะเมื่อไหร่ดี`, 4);
       add('จัดคิวงานพรุ่งนี้ให้หน่อย', 3);
       add('ร่างข้อความเตือนนัดลูกค้า', 2);
+      break;
+    case 'ev_manual':
+      add(m && `${shortName(m)} เป็นรถไฟฟ้า ต้องเช็คอะไรบ้าง`, 5);
+      add('ไฟติดแต่บิดแล้วไม่วิ่ง ไล่ยังไง', 4);
+      add('แรงดันแบต 48V เต็มชาร์จต้องได้เท่าไหร่', 3);
+      add('ข้อห้ามความปลอดภัยตอนทำงานกับแบตลิเธียม', 3);
       break;
     case 'sync':
     case 'drive':

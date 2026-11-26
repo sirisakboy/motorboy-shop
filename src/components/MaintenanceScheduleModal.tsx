@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { X, Calendar, CheckCircle2 } from 'lucide-react';
+import { X, Calendar, CheckCircle2, Zap } from 'lucide-react';
+import { EV_MAINTENANCE_SCHEDULE } from '../data/evBikeManual';
 
 interface MaintenanceScheduleModalProps {
   isOpen: boolean;
@@ -46,13 +47,38 @@ const SCHEDULES: ScheduleItem[] = [
   }
 ];
 
+const ENGINE_CLASSES = [
+  {
+    id: 'combustion',
+    label: 'รถจักรยานยนต์ 4 จังหวะทั่วไป (Honda / Yamaha)',
+    short: 'เครื่องยนต์น้ำมัน',
+    schedules: SCHEDULES,
+    note: 'งานดูแลหลัก: น้ำมันเครื่อง ไส้กรอง หัวเทียน วาล์ว และชุดขับ (โซ่/สายพาน CVT)',
+  },
+  {
+    id: 'ebike',
+    label: 'จักรยานไฟฟ้า / รถไฟฟ้า (E-Bike) รุ่นทั่วไป 350W',
+    short: 'รถไฟฟ้า 350W',
+    // แปลงตาราง EV จากฐานความรู้กลางให้อยู่รูปเดียวกับตารางเครื่องยนต์
+    schedules: EV_MAINTENANCE_SCHEDULE.map((m) => ({
+      mileage: m.mileage,
+      month: m.month,
+      items: m.items,
+      note: m.note,
+    })),
+    note: 'รถไฟฟ้าไม่มีน้ำมันเครื่อง/ไส้กรอง/หัวเทียน/วาล์ว — งานดูแลคือ ขั้วไฟ เบรก ยาง แรงขัน และสุขภาพแบตเตอรี่',
+  },
+];
+
 export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const [selectedModel, setSelectedModel] = useState('รถจักรยานยนต์ 4 จังหวะทั่วไป (Honda / Yamaha)');
+  const [selectedModel, setSelectedModel] = useState(ENGINE_CLASSES[0].id);
 
   if (!isOpen) return null;
+
+  const activeClass = ENGINE_CLASSES.find((c) => c.id === selectedModel) || ENGINE_CLASSES[0];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs">
@@ -65,7 +91,7 @@ export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> =
             </div>
             <div>
               <h3 className="font-bold text-base text-white">ตารางตรวจเช็คระยะบำรุงรักษา</h3>
-              <p className="text-xs text-slate-400">คู่มือมาตรฐานระยะกิโลเมตรและรายการที่ต้องดูแล</p>
+              <p className="text-xs text-slate-400">เลือกกลุ่มรถก่อน — รถน้ำมันกับรถไฟฟ้ามีรายการดูแลคนละชุดกันโดยสิ้นเชิง</p>
             </div>
           </div>
           <button
@@ -76,16 +102,41 @@ export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> =
           </button>
         </div>
 
+        {/* กลุ่มรถ: เครื่องยนต์สันดาป หรือ รถไฟฟ้า (E-Bike 350W) */}
+        <div className="px-4 pt-3 pb-3 border-b border-slate-800/70 space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {ENGINE_CLASSES.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => setSelectedModel(c.id)}
+                className={`inline-flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-lg border transition cursor-pointer ${
+                  c.id === selectedModel
+                    ? c.id === 'ebike'
+                      ? 'bg-yellow-500/15 border-yellow-500/40 text-yellow-200'
+                      : 'bg-teal-500/15 border-teal-500/40 text-teal-200'
+                    : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {c.id === 'ebike' ? <Zap className="w-3.5 h-3.5" /> : <Calendar className="w-3.5 h-3.5" />}
+                {c.short}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-400 leading-snug">
+            <span className="text-slate-200 font-medium">{activeClass.label}</span> — {activeClass.note}
+          </p>
+        </div>
+
         {/* Schedule List */}
         <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3">
-          {SCHEDULES.map((item, idx) => (
+          {activeClass.schedules.map((item, idx) => (
             <div
               key={idx}
               className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2.5"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-teal-300">{item.mileage}</span>
+                  <span className={`text-sm font-bold ${activeClass.id === 'ebike' ? 'text-yellow-300' : 'text-teal-300'}`}>{item.mileage}</span>
                   <span className="text-xs text-slate-400">({item.month})</span>
                 </div>
                 <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
@@ -96,7 +147,7 @@ export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> =
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
                 {item.items.map((sub, sIdx) => (
                   <li key={sIdx} className="flex items-center gap-2 text-xs text-slate-300">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                    <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${activeClass.id === 'ebike' ? 'text-yellow-400' : 'text-teal-400'}`} />
                     <span>{sub}</span>
                   </li>
                 ))}

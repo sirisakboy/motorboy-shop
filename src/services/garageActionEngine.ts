@@ -58,6 +58,11 @@ export const VALID_OPEN_TOOLS = new Set<string>([
   'memory',
   'calendar',
   'appointment',
+  // คู่มือซ่อมจักรยานไฟฟ้า/รถไฟฟ้า (E-Bike 350W)
+  'ev_manual',
+  'ev',
+  'ebike',
+  'electric_bike',
   'schedule',
 ]);
 

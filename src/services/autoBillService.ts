@@ -624,6 +624,11 @@ interface SymptomRule {
   /** อ้าง id ใน LABOR_CATALOG — ราคา/ชื่อยึดตามตาราง (กันราคา 2 ที่ไม่ตรงกัน) */
   laborId: string;
   system: LaborSystem;
+  /**
+   * จำกัดกลุ่มรถที่ใช้กฎนี้ (ไม่ระบุ = มอเตอร์ไซค์/รถน้ำมันเท่านั้น)
+   * สำคัญมากสำหรับงานรถไฟฟ้า: ถ้าไม่กรอง เคส "จักรยานไฟฟ้าบิดไม่ไป" จะไปดึงหัวเทียน/คลัตช์มาบิล
+   */
+  vehicles?: ShopVehicle[];
 }
 
 /** ดึงชื่อ+ราคาค่าแรงจากตารางกลาง (rule ไม่เก็บราคาเอง) */
@@ -661,7 +666,22 @@ const SYMPTOM_RULES: SymptomRule[] = [
   { symptoms: ['ซีลโช้ค', 'โช้ครั่ว', 'โช้คหน้าซึม', 'น้ำมันโช้ค', 'น้ำมันโช๊ค', 'โช๊ครั่ว'], partTag: 'ซีลโช้ค', laborId: 'labor-forkoil', system: 'suspension' },
   { symptoms: ['คอหลวม', 'แฮนด์ส่าย', 'ลูกปืนคอ'], partTag: 'ลูกปืนคอ', laborId: 'labor-neckbearing', system: 'steering' },
   { symptoms: ['สายคันเร่งขาด', 'สายเบรกขาด', 'สายไมล์ขาด', 'ไมล์ไม่ขึ้น'], laborId: 'labor-cable', system: 'cables' },
-  { symptoms: ['กล่องคอนโทรลเลอร์เสีย', 'กล่องควบคุมเสีย', 'controllerเสีย', 'เปลี่ยนกล่องคอนโทรลเลอร์'], partTag: 'กล่องคอนโทรลเลอร์', laborId: 'labor-controller', system: 'electrical' },
+  { symptoms: ['กล่องคอนโทรลเลอร์เสีย', 'กล่องควบคุมเสีย', 'controllerเสีย', 'เปลี่ยนกล่องคอนโทรลเลอร์'], partTag: 'กล่องคอนโทรลเลอร์', laborId: 'labor-controller', system: 'electrical', vehicles: ['ebike'] },
+  // ---------- จักรยานไฟฟ้า / รถไฟฟ้า (E-Bike) รุ่นทั่วไป 350W ----------
+  // ลำดับสาเหตุยึดตามคู่มือ EV: สวิตช์ตัดไฟเบรกค้าง > มือเร่ง > ฮอลล์ > สายเฟส/ขั้วแบต > คอนโทรลเลอร์
+  { symptoms: ['ไฟติดแต่ไม่วิ่ง', 'บิดไม่ไป', 'รถไม่วิ่ง', 'ไม่วิ่งเลย', 'สตาร์ทไม่ติด'], partTag: 'สวิตช์ตัดไฟเบรก', laborId: 'labor-ebike-diagnose', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['มือเร่งค้าง', 'คันเร่งค้าง', 'มือเร่งเสีย', 'คันเร่งไม่คืน', 'รถพุ่งเอง'], partTag: 'มือเร่ง', laborId: 'labor-ebike-throttle', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['สวิตช์ตัดไฟเบรก', 'เบรกตัดไฟ', 'เบรกแล้วไม่ตัด', 'เบรกค้าง'], partTag: 'สวิตช์ตัดไฟเบรก', laborId: 'labor-ebike-brake-cutoff', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['วิ่งสะดุด', 'ตัดไฟเป็นช่วง', 'สะดุดเป็นช่วง', 'ดับกลางทาง', 'วูบดับ'], partTag: 'คอนเนกเตอร์', laborId: 'labor-ebike-wiring', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['ฮอลล์เซนเซอร์', 'ฮอลล์เสีย', 'hall sensor'], partTag: 'ฮอลล์เซนเซอร์', laborId: 'labor-ebike-hall', system: 'motor', vehicles: ['ebike'] },
+  { symptoms: ['มอเตอร์ดัง', 'มอเตอร์สั่น', 'มอเตอร์ร้อน', 'มอเตอร์หอน', 'มอเตอร์ไม่หมุน'], partTag: 'มอเตอร์ฮับ', laborId: 'labor-ebike-motor', system: 'motor', vehicles: ['ebike'] },
+  { symptoms: ['แบตตัดเอง', 'bms', 'เซลล์ไม่สมดุล', 'บาลานซ์เซลล์'], partTag: 'bms', laborId: 'labor-ebike-bms', system: 'battery', vehicles: ['ebike'] },
+  { symptoms: ['แรงตก', 'วิ่งไม่ไกล', 'ขึ้นเนินไม่ไหว', 'แบตหมดเร็ว', 'วิ่งได้ระยะสั้น'], partTag: 'แบตเตอรี่ลิเธียม', laborId: 'labor-ebike-battery-check', system: 'battery', vehicles: ['ebike'] },
+  { symptoms: ['ชาร์จไม่เข้า', 'ไฟชาร์จไม่เข้า', 'ชาร์จแล้วไฟเขียว', 'ที่ชาร์จเสีย'], partTag: 'ที่ชาร์จ', laborId: 'labor-ebike-charger', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['ลูกปืนดุม', 'ดุมล้อดัง', 'ลูกปืนมอเตอร์'], partTag: 'ลูกปืนดุมมอเตอร์', laborId: 'labor-ebike-hub-bearing', system: 'bearing', vehicles: ['ebike'] },
+  { symptoms: ['จอไม่ติด', 'จอมิเตอร์ดับ', 'หน้าจอดับ', 'กุญแจสวิตช์เสีย'], partTag: 'จอแสดงผล', laborId: 'labor-ebike-display', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['ขั้วแบตหลวม', 'ขี้เกลือ', 'ปลั๊กหลวม', 'สายไฟขาด'], partTag: 'คอนเนกเตอร์', laborId: 'labor-ebike-wiring', system: 'electrical', vehicles: ['ebike'] },
+  { symptoms: ['เช็คระยะรถไฟฟ้า', 'ตรวจตามระยะรถไฟฟ้า', 'เซอร์วิสรถไฟฟ้า'], laborId: 'labor-ebike-service', system: 'general', vehicles: ['ebike'] },
 ];
 
 /**
@@ -720,6 +740,34 @@ const PART_CATEGORY_SYSTEM: Record<string, LaborSystem> = {
 };
 
 /**
+ * ระบบงาน "รายตัว" ของอะไหล่รถไฟฟ้า — หมวด 'รถไฟฟ้า' ใน catalog มีทั้งแบต มอเตอร์ ไฟฟ้า ลูกปืน ยาง เบรก
+ * ถ้าเคลมระดับหมวดอย่างเดียว ตารางร้านที่เสนอ BMS/แบตลิเธียม ไปแล้ว (system battery)
+ * จะกันไม่ได้ เพราะแมประดับหมวดเป็น electrical → BMS จาก catalog โผล่ซ้ำในบิลใบเดียวกัน
+ */
+const EV_PART_SYSTEM: Record<string, LaborSystem> = {
+  'bg-59': 'electrical', // กล่องคอนโทรลเลอร์
+  'bg-66': 'motor',      // มอเตอร์ฮับ 350W
+  'bg-67': 'battery',    // แบตลิเธียม 48V
+  'bg-68': 'battery',    // แบตตะกั่ว 48V
+  'bg-69': 'electrical', // ที่ชาร์จ 48V
+  'bg-70': 'electrical', // มือเร่ง
+  'bg-71': 'motor',      // ฮอลล์เซนเซอร์
+  'bg-72': 'electrical', // สวิตช์ตัดไฟเบรก
+  'bg-73': 'electrical', // จอแสดงผล
+  'bg-74': 'battery',    // BMS
+  'bg-75': 'bearing',    // ลูกปืนดุมมอเตอร์
+  'bg-76': 'motor',      // แหวนกันหมุน
+  'bg-77': 'electrical', // คอนเนกเตอร์กันน้ำ
+  'bg-78': 'electrical', // DC-DC converter
+  'bg-79': 'motor',      // ชุดสายเฟส+สายฮอลล์
+  'bg-80': 'tire-wheel', // ยางนอกรถไฟฟ้า
+  'bg-81': 'brake',      // ผ้าเบรกรถไฟฟ้า
+  'bg-82': 'electrical', // กุญแจสวิตช์
+  'bg-83': 'electrical', // พอร์ตชาร์จ
+  'bg-84': 'electrical', // ฟิวส์เมน
+};
+
+/**
  * ชั้นที่ 1: ค้น service_catalog ด้วยอาการ + ชื่ออะไหล่ที่ช่างพูด
  * คืน items พร้อมราคา (sync — เรียกตอนช่างพูด "ออกบิล" ได้ทันที)
  *
@@ -771,8 +819,11 @@ export function searchServiceCatalog(symptoms: string, _vehicleType = 'motorcycl
   // 1b. กฎอาการ -> อะไหล่ + ค่าแรง (เช่น "เบรกไม่อยู่" -> ผ้าเบรกหน้า 180 + ค่าแรง 40)
   // ราคา/ชื่อค่าแรงยึดตาม LABOR_CATALOG — จำระบบงานที่จับได้แล้วไว้กันดึงซ้ำในขั้น 1d
   const firedSystems = new Set<LaborSystem>();
+  const isEBike = vehicle === 'ebike';
   for (const rule of SYMPTOM_RULES) {
     if (isBicycle && rule.system !== 'bicycle') continue;
+    // รถไฟฟ้า/รถน้ำมันแยกโลกกันเด็ดขาด: กฎที่ไม่ระบุ vehicles ถือเป็นกฎเครื่องยนต์สันดาป
+    if (isEBike !== Boolean(rule.vehicles?.includes('ebike'))) continue;
     if (claimedAll.has(rule.system)) continue;
     if (!rule.symptoms.some((s) => lower.includes(normText(s)))) continue;
     firedSystems.add(rule.system);
@@ -804,7 +855,7 @@ export function searchServiceCatalog(symptoms: string, _vehicleType = 'motorcycl
       if (vehicle === 'motorcycle' && (part.category === 'จักรยาน' || part.category === 'รถไฟฟ้า')) continue;
       if (seenPart.has(part.name.toLowerCase())) continue;
       // ตารางร้านเคลมระบบนี้แล้ว — ข้าม (กันดึงซ้ำ)
-      const sys = PART_CATEGORY_SYSTEM[part.category];
+      const sys = EV_PART_SYSTEM[part.id] || PART_CATEGORY_SYSTEM[part.category];
       if (sys && (claimedParts.has(sys) || claimedAll.has(sys))) continue;
       const hitTag = (part.tags || [])
         .filter((t) => {
