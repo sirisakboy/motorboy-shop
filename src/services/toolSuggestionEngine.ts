@@ -1,4 +1,5 @@
 import { SuggestedToolItem } from '../types/job';
+import { EV_SAFETY_RULES, findEvBikeSpec, isEvBikeQuery } from '../data/evBikeDatabase';
 
 /**
  * Intelligent motorcycle repair tool suggestion engine.
@@ -44,14 +45,101 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
     symLower.includes('โซ่') || 
     symLower.includes('สเตอร์');
 
-  const isEBike = 
-    modelLower.includes('e-bike') || 
-    modelLower.includes('จักรยานไฟฟ้า') || 
-    modelLower.includes('ev') || 
-    symLower.includes('แบตเตอรี่') && symLower.includes('48v');
+  // รถไฟฟ้า / จักรยานไฟฟ้า (E-Bike) — เดิมบล็อกนี้ประกาศไว้แต่ไม่เคยถูกใช้
+  // ทำให้เคสรถไฟฟ้าได้คำแนะนำเครื่องมือเครื่องยนต์สันดาป (เช่น ฟิลเลอร์เกจตั้งวาล์ว) ซึ่งผิด
+  const isEBike = isEvBikeQuery(`${bikeModel || ''} ${symptoms || ''}`);
+
+  // คลาส EV ที่ตรงที่สุด (เช่น "จักรยานไฟฟ้า 350W ทั่วไป (ระบบ 48V)") — อาจเป็น null ถ้าข้อมูลไม่พอ
+  const evSpec = isEBike ? findEvBikeSpec(`${bikeModel || ''} ${symptoms || ''}`) : null;
+
+  // --- 0. Electric Bike / EV drivetrain (จักรยานไฟฟ้า 350W: มอเตอร์ดุม, คอนโทรลเลอร์, แบต, มือเร่ง) ---
+  if (isEBike) {
+    addTool({
+      name: 'มัลติมิเตอร์ดิจิทัล (Digital Multimeter)',
+      category: 'measuring',
+      spec: 'วัด DCV ได้ถึง 200V ขึ้นไป + โหมดโอห์ม/ทดสอบไดโอด + สายวัดแบบเขี้ยว',
+      importance: 'essential',
+      tip: 'เครื่องมืออันดับ 1 ของงาน EV: วัดไฟเลี้ยงมือเร่ง 4.5-5.5V, สัญญาณมือเร่ง 0.8V (ปล่อย) → 3.5-4.2V (บิดสุด), ไฟเลี้ยงฮอลล์ ~5V, โอห์มสายเฟส 3 เส้น (0.1-1.0 โอห์ม และต้องไม่ลงกราวด์ตัวมอเตอร์)',
+    });
+
+    addTool({
+      name: 'เครื่องวัดแรงดัน/ความจุแบตเตอรี่ (Battery Capacity Tester)',
+      category: 'measuring',
+      spec: evSpec && evSpec.id === 'ev-350w-36v' ? 'รองรับ 36V / กระแสโหลด 10-15A' : 'รองรับ 48V / กระแสโหลด 10-15A',
+      importance: 'essential',
+      tip: 'วัดแรงดัน "ขณะมีโหลด" เทียบตอนหยุดนิ่ง — ต่างกันเกิน 3-5V แปลว่าแบตเสื่อม/ขั้วหลวม ไม่ใช่คอนโทรลเลอร์เสีย และใช้จับเซลล์ไม่สมดุล (ลิเธียมต่างเกิน 0.3V = เริ่มมีปัญหา)',
+    });
+
+    addTool({
+      name: 'ประแจปอนด์ (Torque Wrench)',
+      category: 'measuring',
+      spec: 'ช่วง 20-110 N.m พร้อมลูกบล็อกเบอร์ 15/17/19mm (น็อตแกนมอเตอร์มักเบอร์ 15 หรือ 17)',
+      importance: 'essential',
+      tip: evSpec
+        ? `ขันน็อตแกนมอเตอร์ตามสเปก: ${(evSpec.torqueSpecs[0] || { value: '40-60 N.m' }).value} — ขันหลวมไปแกนจะหมุนในดรอปเอาท์และกินสายไฟ ขันแน่นไปเกลียวเสียหาย`
+        : 'น็อตแกนมอเตอร์รุ่น 350W ทั่วไปใช้ 40-60 N.m — ขันหลวมไปแกนจะหมุนในดรอปเอาท์และกินสายไฟ',
+    });
+
+    addTool({
+      name: 'แหวนกันหมุนแกนมอเตอร์ (Torque Washer / แหวนร่อง)',
+      category: 'special',
+      spec: 'ชุดสำหรับดุมล้อ 350W ตรวจว่าร่องยังไม่สึก/ไม่คด',
+      importance: 'essential',
+      tip: 'ต้องใส่ให้เข้าร่องสวิงอาร์มทั้งสองข้าง (ล้อหน้ายิ่งสำคัญ) — ถ้าลืมใส่หรือร่องสึก แกนมอเตอร์จะหมุนตามแล้วบิดสายเฟสจนขาด',
+    });
+
+    addTool({
+      name: 'ชุดประแจบล็อก/แหวนเบอร์เล็ก + ไขควงแฉกหัวเล็ก',
+      category: 'general',
+      spec: 'เบอร์ 8, 10, 12, 13, 14, 15, 17mm + ไขควงแฉก PH1/PH2 + ประแจหกเหลี่ยม 2.5-6mm',
+      importance: 'essential',
+      tip: 'รถ EV ใช้น็อตเบอร์เล็กและหกเหลี่ยมเยอะ (ฝาครอบคอนโทรลเลอร์ จอ ปลั๊ก เบรก) — เตรียมหกเหลี่ยมให้ครบก่อนเริ่มงาน',
+    });
+
+    addTool({
+      name: 'เครื่องมือฉนวนกันไฟฟ้า + ถุงมือฉนวน + แว่นตานิรภัย',
+      category: 'safety',
+      spec: 'ประแจ/ไขควงหุ้มฉนวน 1000V + ถอดแหวนและนาฬิกาโลหะออกก่อนทำงาน',
+      importance: 'essential',
+      tip: 'ทำงานกับขั้วแบตและคอนโทรลเลอร์ต้องมีฉนวน — ห้ามใช้เครื่องมือโลหะเปลือยพาดข้ามขั้วแบตเด็ดขาด (กระแสลัดวงจรสูงมาก เกิดประกายไฟและทำให้เครื่องมือเชื่อมติด)',
+    });
+
+    addTool({
+      name: 'ที่ชาร์จทดสอบตรงสเปก + สายต่อขั้วแบตสำรอง',
+      category: 'special',
+      spec: evSpec && evSpec.id === 'ev-350w-36v' ? 'ลิเธียม 10S 42.0V / 2A หรือตะกั่ว 36V' : 'ลิเธียม 13S 54.6V / 2A หรือตะกั่ว 48V ~58.8V',
+      importance: 'recommended',
+      tip: 'ใช้วัดว่าปัญหาอยู่ที่ "ที่ชาร์จของลูกค้า" หรือ "แบต/พอร์ตชาร์จของรถ" — ต้องตรงชนิดแบตเสมอ ลิเธียมกับตะกั่วกรดใช้แทนกันไม่ได้',
+    });
+
+    addTool({
+      name: 'สเปรย์ล้างหน้าสัมผัสไฟฟ้า (Contact Cleaner) + จารบีไดอิเล็กทริก',
+      category: 'general',
+      spec: 'ชนิดไม่ติดไฟ แห้งเร็ว ไม่ทิ้งคราบ + จารบีทาขั้วกันความชื้น',
+      importance: 'essential',
+      tip: 'ขั้วแบตและปลั๊กหลวมเป็นขี้เกลือคือสาเหตุ "วิ่งสะดุด/ตัดไฟเป็นช่วง" อันดับต้นๆ — ล้างแล้วทาจารบีกันชื้นทุกครั้งก่อนประกอบกลับ',
+    });
+
+    addTool({
+      name: 'อุปกรณ์ถอดยาง + เครื่องถ่วงล้อ/ตรวจซี่ลวด',
+      category: 'special',
+      spec: 'ที่งัดยางไนลอน (ห้ามใช้โลหะกับขอบล้ออลูมิเนียม) + ประแจซี่ลวด + เกจวัดลม 30-40 psi',
+      importance: 'recommended',
+      tip: 'ล้อมอเตอร์หนักและแรงบิดสูง ซี่ลวดคลายเป็นประจำ — ตรวจทุกครั้งที่ถอดยาง และอย่าให้สายเฟสถูกที่งัดยางบาด',
+    });
+
+    addTool({
+      name: 'สายวัดสัญญาณฮอลล์/ชุดทดสอบคอนโทรลเลอร์ (Controller Tester)',
+      category: 'special',
+      spec: 'ชุดทดสอบฮอลล์ 5 เส้น + ไฟ LED ตรวจเฟส (ถ้าร้านมี) หรือใช้มิเตอร์วัดแทน',
+      importance: 'recommended',
+      tip: 'หมุนล้อช้าๆ แล้ววัดสัญญาณฮอลล์แต่ละเส้น ต้องสลับ 0V↔5V ครบ 3 เส้น — เส้นใดค้าง = ฮอลล์เสีย (มักจากความร้อนหรือน้ำเข้า) ช่วยแยก "ฮอลล์เสีย" ออกจาก "คอนโทรลเลอร์เสีย" ได้ก่อนสั่งของแพง',
+    });
+
+  }
 
   // --- 1. CVT Transmission / Belt / Clutch / Rollers (ชุดข้าง ออโต้) ---
-  if (
+  if (!isEBike && 
     isScooterAT && (
       symLower.includes('สายพาน') ||
       symLower.includes('สั่น') ||
@@ -117,7 +205,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 2. Valve Clearance / Engine Tappet (ตั้งวาล์ว / วาล์วยัน / เสียงวาล์วดัง) ---
-  if (
+  if (!isEBike && 
     symLower.includes('วาล์ว') ||
     symLower.includes('เสียงดังแกร๊ก') ||
     symLower.includes('เดินเบาดับ') ||
@@ -160,7 +248,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 3. Spark Plug & Ignition / No Start (หัวเทียน / สตาร์ทไม่ติด / ไฟไม่ออก) ---
-  if (
+  if (!isEBike && 
     symLower.includes('หัวเทียน') ||
     symLower.includes('สตาร์ทไม่ติด') ||
     symLower.includes('ไฟไม่ออก') ||
@@ -195,7 +283,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 4. Fuel Injection (PGM-FI), Fuel Pump, Throttle Body (หัวฉีด, ปั๊มติ๊ก, ลิ้นเร่ง) ---
-  if (
+  if (!isEBike && 
     symLower.includes('หัวฉีด') ||
     symLower.includes('ปั๊มติ๊ก') ||
     symLower.includes('แรงดันน้ำมัน') ||
@@ -239,7 +327,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 5. Chain & Sprockets (โซ่-สเตอร์, สวิงอาร์ม) ---
-  if (
+  if (!isEBike && 
     isMopedGear ||
     symLower.includes('โซ่') ||
     symLower.includes('สเตอร์') ||
@@ -307,7 +395,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 7. Engine Overhaul / Cylinder / Piston / Crankcase (ผ่าเครื่อง, คว้าน, ฟิตเครื่อง) ---
-  if (
+  if (!isEBike && 
     symLower.includes('ควันขาว') ||
     symLower.includes('ผ่าเครื่อง') ||
     symLower.includes('ฟิตเครื่อง') ||
@@ -360,7 +448,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 8. Front Fork & Suspension (โช้คหน้า, ซีลโช้ค, น้ำมันโช้ค) ---
-  if (
+  if (!isEBike && 
     symLower.includes('โช้ค') ||
     symLower.includes('ซีลโช้ค') ||
     symLower.includes('น้ำมันโช้ค') ||
@@ -393,7 +481,7 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   }
 
   // --- 9. Oil Change & Standard Service (ถ่ายน้ำมันเครื่อง / ไส้กรอง) ---
-  if (
+  if (!isEBike && 
     symLower.includes('น้ำมันเครื่อง') ||
     symLower.includes('ถ่ายน้ำมัน') ||
     symLower.includes('ไส้กรอง') ||
@@ -436,6 +524,29 @@ export function getSuggestedTools(bikeModel: string = '', symptoms: string = '')
   });
 
   return tools;
+}
+
+/**
+ * ข้อควรระวังความปลอดภัยของงาน (ตอนนี้มีของงานรถไฟฟ้า/EV)
+ * ใช้คู่กับ getSuggestedTools ในหน้าต่างสร้างเคสและประวัติลูกค้า
+ */
+export function getJobPrecautions(bikeModel: string = '', symptoms: string = ''): string[] {
+  const all = `${bikeModel || ''} ${symptoms || ''}`;
+  if (!isEvBikeQuery(all)) return [];
+  const spec = findEvBikeSpec(all);
+  const axleTorque = spec ? (spec.torqueSpecs[0] || { value: '40-60 N.m' }).value : '40-60 N.m';
+  return [
+    spec ? `งานรถไฟฟ้า: ${spec.className}` : 'งานรถไฟฟ้า (ระบุแรงดันระบบและชนิดแบตเตอรี่ก่อนเริ่มงานเสมอ)',
+    EV_SAFETY_RULES[0],
+    EV_SAFETY_RULES[1],
+    EV_SAFETY_RULES[2],
+    EV_SAFETY_RULES[3],
+    EV_SAFETY_RULES[4],
+    EV_SAFETY_RULES[5],
+    EV_SAFETY_RULES[6],
+    `หลังซ่อมต้องทดสอบก่อนส่งรถ: บิดแล้วปล่อยรถหยุดทันที · บีบเบรกแล้วมอเตอร์ตัด · น็อตแกนล้อขัน ${axleTorque} และมีแหวนกันหมุนครบ`,
+    'รถไฟฟ้าไม่มีวาล์ว/หัวเทียน/น้ำมันเครื่อง/สายพาน CVT — อย่าเตรียมเครื่องมือเครื่องยนต์สันดาปมาเกะกะงาน',
+  ];
 }
 
 /**

@@ -246,6 +246,72 @@ async function main() {
     check('prompt: ไม่ถูกตัดจนกฎบิล/การ์ดหาย (ต้องจบด้วยแท็ก SUGGESTIONS)', captured.trimEnd().endsWith('-->') || captured.includes('SUGGESTIONS'));
   }
 
+  // ===== 7b) เคสรถไฟฟ้า (E-Bike 350W): prompt ต้องห้ามตอบด้วยสเปกเครื่องยนต์สันดาป =====
+  {
+    let captured = '';
+    const envAi = {
+      ...envNoAi,
+      AI: {
+        run: async (_model: string, inputs: any) => {
+          // นี่คือข้อความที่ Workers AI ได้รับจริง = ผ่านการ slice(0, 9000) แล้ว
+          captured = String(inputs?.messages?.[0]?.content || '');
+          return { response: 'รับทราบครับ' };
+        },
+      },
+    };
+    const res: any = await chat(makeCtx(envAi, {
+      method: 'POST',
+      body: {
+        message: 'จักรยานไฟฟ้า รุ่นทั่วไป 350 วัต ไฟติดแต่บิดแล้วไม่วิ่ง',
+        storeContext: { lowStock: 3, openJobs: 1 },
+      },
+    }));
+    await readSse(res);
+    check('EV prompt: ระบุชัดว่าเป็นงานรถไฟฟ้า', captured.includes('งานรถไฟฟ้า') || captured.includes('E-Bike'));
+    check('EV prompt: ห้ามใช้สเปกเครื่องยนต์สันดาป (วาล์ว/หัวเทียน/CVT)', captured.includes('ไม่มีระยะห่างวาล์ว') && captured.includes('ไม่มีหัวเทียน'));
+    check('EV prompt: มีค่ามาตรฐาน 350W/48V ให้เทียบตอนวัด', captured.includes('350W') && captured.includes('54.6V'));
+    check('EV prompt: มีลำดับวินิจฉัยมาตรฐาน (สวิตช์เบรก > มือเร่ง > ฮอลล์ > คอนโทรลเลอร์)', captured.includes('สวิตช์ตัดไฟเบรก') && captured.includes('มือเร่ง') && captured.includes('ฮอลล์เซนเซอร์'));
+    check('EV prompt: แนบความปลอดภัยงานไฟ (ถอดปลั๊กแบต/สายเฟสห้ามแตะกัน)', captured.includes('ถอดปลั๊กแบตหลัก') && captured.includes('MOSFET'));
+    check('EV prompt: เตือนว่าสีสายไฟ/โค้ดจอ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยัน', captured.includes('ไม่มีมาตรฐานกลาง'));
+    check('EV prompt: บอก tool ev_manual ให้เปิดคู่มือได้', captured.includes('ev_manual'));
+    check('EV prompt: whitelist tool มี ev_manual จริง', captured.includes('ev_manual'));
+    check('EV prompt: ไม่ยาวเกินเพดาน 9000 ตัวอักษรของโมเดลฟรี', captured.length <= 9000);
+    check('EV prompt: กฎ EV รอดจากการตัด 9000 ตัวอักษร (ไม่หายไปท้าย prompt)', captured.includes('บิดแล้วปล่อยรถหยุด') || captured.includes('มือเร่งค้าง'));
+  }
+  {
+    // เคสรถน้ำมันปกติ ต้องไม่ยัดกฎ EV เข้าไปให้เปลือง prompt
+    let captured = '';
+    const envAi = {
+      ...envNoAi,
+      AI: { run: async (_m: string, inputs: any) => { captured = String(inputs?.messages?.[0]?.content || ''); return { response: 'ok' }; } },
+    };
+    const res: any = await chat(makeCtx(envAi, {
+      method: 'POST',
+      body: { message: 'Wave 110i วาล์วดัง ตั้งเท่าไหร่', storeContext: { lowStock: 1, openJobs: 1 } },
+    }));
+    await readSse(res);
+    check('prompt รถน้ำมัน: ไม่ยัดกฎ EV (กัน prompt บวมโดยไม่จำเป็น)', !captured.includes('กฎงานรถไฟฟ้า'));
+    check('prompt รถน้ำมัน: ยังตอบสเปกวาล์วได้ปกติ', captured.includes('วาล์ว'));
+  }
+  {
+    // AI ล่มทั้งคู่ (ไม่มีคีย์ ไม่มี Workers AI) → โหมดสำรองต้องตอบงาน EV ได้ ไม่ใช่ตอบมั่วเรื่องเครื่องยนต์
+    const res: any = await chat(makeCtx(envNoAi, {
+      method: 'POST',
+      body: { message: 'จักรยานไฟฟ้า 48V ชาร์จไม่เข้า ไฟที่ชาร์จเขียวตลอด' },
+    }));
+    check('EV fallback: ยังตอบ 200 แม้ AI ล่มทั้งคู่', res.status === 200, `status=${res.status}`);
+    const { texts, done } = await readSse(res);
+    const body = texts.join('');
+    check('EV fallback: ปิด [DONE] ครบ', done);
+    check('EV fallback: ระบุว่าเป็นงานรถไฟฟ้า', body.includes('งานรถไฟฟ้า'));
+    check('EV fallback: ให้ลำดับวินิจฉัยจริง (สวิตช์เบรก/มือเร่ง/ฮอลล์/สายเฟส)', body.includes('สวิตช์ตัดไฟเบรก') && body.includes('มือเร่ง') && body.includes('สายเฟส'));
+    check('EV fallback: ให้ค่ามาตรฐานไว้เทียบ (54.6V / 40-60 N.m)', body.includes('54.6V') && body.includes('40-60 N.m'));
+    check('EV fallback: แนบความปลอดภัยงานไฟฟ้า', body.includes('ถอดปลั๊กแบตหลัก') && body.includes('MOSFET'));
+    check('EV fallback: ไม่ฟันธงว่าเสียอะไร (ต้องวัดก่อน)', body.includes('ยังไม่ฟันธง'));
+    check('EV fallback: ไม่เอาจักรยานยนต์/หัวเทียน/วาล์วมาตอบ', !body.includes('หัวเทียน') && !body.includes('ระยะห่างวาล์ว'));
+    check('EV fallback: ชี้ทางไปเครื่องมือออฟไลน์ในแอป', body.includes('คู่มือซ่อมจักรยานไฟฟ้า'));
+  }
+
   // ===== 8) health / status endpoints (หน้าตั้งค่า + หน้าโน๊ตเสียงพึ่งพวกนี้) =====
   {
     const res: any = await health(makeCtx(envNoAi));

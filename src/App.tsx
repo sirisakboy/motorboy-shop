@@ -68,6 +68,7 @@ const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) =
 const ToolMaintenanceModal = lazy(() => import('./components/ToolMaintenanceModal').then((m) => ({ default: m.ToolMaintenanceModal })));
 const ValveSpecsModal = lazy(() => import('./components/modals/ValveSpecsModal').then((m) => ({ default: m.ValveSpecsModal })));
 const WiringDiagramModal = lazy(() => import('./components/modals/WiringDiagramModal').then((m) => ({ default: m.WiringDiagramModal })));
+const EvBikeManualModal = lazy(() => import('./components/EvBikeManualModal').then((m) => ({ default: m.EvBikeManualModal })));
 const AIMemoryModal = lazy(() => import('./components/AIMemoryModal').then((m) => ({ default: m.AIMemoryModal })));
 const Dashboard = lazy(() => import('./components/Dashboard').then((m) => ({ default: m.Dashboard })));
 
@@ -162,6 +163,9 @@ export default function App() {
   const [isToolMaintenanceOpen, setIsToolMaintenanceOpen] = useState(false);
   const [isValveSpecsOpen, setIsValveSpecsOpen] = useState(false);
   const [isWiringDiagramOpen, setIsWiringDiagramOpen] = useState(false);
+  // คู่มือซ่อมจักรยานไฟฟ้า/รถไฟฟ้า (E-Bike 350W) — ค่าสเปก EV, ลำดับวินิจฉัย, ความปลอดภัยงานไฟ 48V
+  const [isEvManualOpen, setIsEvManualOpen] = useState(false);
+  const [evManualTab, setEvManualTab] = useState<'spec' | 'diagnose' | 'safety' | 'schedule' | 'wiring' | 'codes'>('spec');
   const [isAIMemoryOpen, setIsAIMemoryOpen] = useState(false);
   const [memoryCount, setMemoryCount] = useState(() => aiMemoryService.getMemories().length);
   const [selectedInvoicePart, setSelectedInvoicePart] = useState<{ name: string; price: number; cost?: number; type?: 'part' | 'labor' } | null>(null);
@@ -1206,6 +1210,18 @@ export default function App() {
             setIsCalendarOpen(true);
             showToast('📅 เปิดปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน) ให้แล้วจ้า', 'success');
             break;
+          case 'ev_manual':
+          case 'ev':
+          case 'ebike':
+          case 'electric_bike': {
+            // AI เจาะจงหัวข้อได้ เช่น tool: 'ev_manual', tab: 'safety'
+            const wantTab = String((action.data as { tab?: unknown })?.tab || '');
+            const knownTabs = ['spec', 'diagnose', 'safety', 'schedule', 'wiring', 'codes'];
+            setEvManualTab(knownTabs.includes(wantTab) ? (wantTab as typeof evManualTab) : 'spec');
+            setIsEvManualOpen(true);
+            showToast('⚡ เปิดคู่มือซ่อมจักรยานไฟฟ้า (E-Bike 350W) ให้แล้วจ้า', 'success');
+            break;
+          }
           case 'tool_maintenance':
             setIsToolMaintenanceOpen(true);
             showToast('🛠️ เปิดแนวทางบำรุงรักษาเครื่องมือช่างให้แล้วจ้า', 'success');
@@ -1327,6 +1343,7 @@ export default function App() {
     : isPartsLibraryOpen ? 'parts_library'
     : isValveSpecsOpen ? 'valve'
     : isWiringDiagramOpen ? 'wiring'
+    : isEvManualOpen ? 'ev_manual'
     : isSoundAnalyzerOpen ? 'sound'
     : isPartInspectorOpen ? 'inspector'
     : isHistoryOpen ? 'history'
@@ -1781,6 +1798,7 @@ export default function App() {
       onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
       onOpenValveSpecs={() => setIsValveSpecsOpen(true)}
       onOpenWiringDiagram={() => setIsWiringDiagramOpen(true)}
+      onOpenEvManual={() => { setEvManualTab('spec'); setIsEvManualOpen(true); }}
       onOpenSoundAnalyzer={() => setIsSoundAnalyzerOpen(true)}
       onOpenPartInspector={() => setIsPartInspectorOpen(true)}
       onOpenPartsLibrary={() => setIsPartsLibraryOpen(true)}
@@ -2175,6 +2193,16 @@ export default function App() {
         isOpen={isWiringDiagramOpen}
         onClose={() => setIsWiringDiagramOpen(false)}
         onAskAI={(prompt) => handleSendMessage(prompt)}
+      />
+
+      <EvBikeManualModal
+        isOpen={isEvManualOpen}
+        onClose={() => setIsEvManualOpen(false)}
+        initialTab={evManualTab}
+        onAskAI={(prompt) => {
+          handleSendMessage(prompt);
+          openMascot();
+        }}
       />
 
       <AIMemoryModal

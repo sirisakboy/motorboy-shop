@@ -19,7 +19,7 @@ const WORKERS_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct';
 // เพื่อไม่ให้ bundle ของ Functions บวม (garageActionEngine ลาก autoBillService + แคตตาล็อกอะไหล่เข้ามาทั้งก้อน)
 // ถ้าโหลดไม่ได้ (เช่นตอน bundle tree-shake ทิ้ง) ใช้รายการสำรองด้านล่าง ซึ่งคัดลอกมาจากชุดเดียวกัน
 const FALLBACK_ACTIONS = ['create_job', 'create_invoice', 'update_stock', 'add_customer', 'update_job_status', 'schedule_calendar', 'sync_store', 'scan_low_stock', 'open_tool'];
-const FALLBACK_TOOLS = ['valve_specs', 'valve', 'parts_diagram', 'diagram', 'fiche', 'wiring', 'sound_analyzer', 'sound', 'part_inspector', 'inspector', 'inventory', 'stock', 'customers', 'customer', 'history', 'invoice', 'bill', 'notebook', 'voice_call', 'call', 'hands_free', 'drive', 'backup', 'tool_maintenance', 'ai_memory', 'memory'];
+const FALLBACK_TOOLS = ['valve_specs', 'valve', 'parts_diagram', 'diagram', 'fiche', 'wiring', 'sound_analyzer', 'sound', 'part_inspector', 'inspector', 'inventory', 'stock', 'customers', 'customer', 'history', 'invoice', 'bill', 'notebook', 'voice_call', 'call', 'hands_free', 'drive', 'backup', 'tool_maintenance', 'ai_memory', 'memory', 'calendar', 'appointment', 'schedule', 'ev_manual', 'ev', 'ebike', 'electric_bike'];
 
 let actionLists: { actions: string[]; tools: string[] } | null = null;
 async function loadActionLists(): Promise<{ actions: string[]; tools: string[] }> {
@@ -37,6 +37,40 @@ async function loadActionLists(): Promise<{ actions: string[]; tools: string[] }
   }
   return actionLists;
 }
+
+/**
+ * งานรถไฟฟ้า (E-Bike) ฉบับย่อสำหรับฝั่ง Cloudflare Functions
+ * เหตุผลที่ไม่ import src/data/evBikeDatabase ตรงๆ: กัน bundle ของ Pages Function บวม
+ * (บทเรียนเดิมจากการ static-import garageActionEngine) — ค่าทั้งหมดคัดมาจากไฟล์เดียวกัน
+ */
+const EV_HINTS = [
+  'จักรยานไฟฟ้า', 'รถไฟฟ้า', 'อีไบค์', 'ebike', 'e-bike', 'มอเตอร์ฮับ', 'hub motor', 'มอเตอร์ดุม',
+  'คอนโทรลเลอร์', 'controller', 'กล่องควบคุม', 'แบตลิเธียม', 'แบตตะกั่ว', 'bms', 'มือเร่ง',
+  'คันเร่งไฟฟ้า', 'throttle', 'ฮอลล์เซนเซอร์', 'hall sensor', 'สวิตช์ตัดไฟเบรก', 'เบรกตัดไฟ',
+  '350w', '350วัต', '48v', '36v', '60v', '72v', 'ไฟติดแต่ไม่วิ่ง', 'ชาร์จไม่เข้า', 'วิ่งไม่ไกล',
+];
+
+function isEvText(...parts: Array<unknown>): boolean {
+  const text = parts
+    .map((x) => (typeof x === 'string' ? x : x && typeof x === 'object' ? JSON.stringify(x) : ''))
+    .join(' ')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+  if (!text) return false;
+  return EV_HINTS.some((h) => text.includes(h.replace(/\s+/g, '').toLowerCase()));
+}
+
+const EV_PROMPT_RULES = `
+กฎงานรถไฟฟ้า/จักรยานไฟฟ้า (E-Bike) — เคสนี้เป็นงาน EV ห้ามใช้ความรู้เครื่องยนต์สันดาป:
+- รถไฟฟ้าไม่มีระยะห่างวาล์ว ไม่มีหัวเทียน ไม่มีการถ่ายน้ำมันเครื่อง ไม่มีความดันกระบอกสูบ และไม่มีสายพาน CVT — ถ้าช่างถามค่าเหล่านั้นในเคส EV ให้บอกตรงๆ ว่ารถไฟฟ้าไม่มี แล้วพาไปที่ถูกต้อง (มอเตอร์ดุม คอนโทรลเลอร์ แบตเตอรี่ มือเร่ง ฮอลล์เซนเซอร์ สวิตช์ตัดไฟเบรก)
+- สเปกทั่วไปรุ่น 350W: มอเตอร์ดุม BLDC 350W (พิกัด ~10A พีค ~15A) · ระบบ 48V (มีรุ่น 36V) · แบตตะกั่ว 48V 12Ah เต็ม ~52-55V ตัดต่ำ ~42V หรือลิเธียม 13S เต็ม 54.6V · คอนโทรลเลอร์ 48V 350W จำกัดกระแส 12-18A · มือเร่งฮอลล์ 3 เส้น (ปล่อย ~0.8-1.0V บิดสุด ~3.5-4.2V) · ไฟเลี้ยงฮอลล์ ~5V · สายเฟส 3 เส้นโอห์มต่ำใกล้เคียงกัน (0.1-1.0 โอห์ม) และไม่ลงกราวด์ตัวมอเตอร์ · ยาง 14x2.125/16x2.125 ลม 30-40 psi · วิ่งได้ ~35-50 กม./ชาร์จ · น็อตแกนมอเตอร์ 40-60 N.m
+- ลำดับวินิจฉัยมาตรฐาน (ถูกและง่ายไปแพง): สวิตช์ตัดไฟเบรกค้าง → มือเร่ง → ฮอลล์เซนเซอร์ → สายเฟส/ขั้วแบต → ฟิวส์เมน → คอนโทรลเลอร์ (สงสัยเป็นลำดับสุดท้าย)
+- ค่าที่ต้องวัด ห้ามเดา: ให้บอกค่ามาตรฐานที่ใช้เทียบและสั่งให้วัดด้วยมิเตอร์เสมอ ถ้าไม่รู้แรงดันระบบ/ชนิดแบต/ตำแหน่งมอเตอร์ ให้ถามกลับก่อนตอบ
+- ความปลอดภัยต้องแนบ: ถอดปลั๊กแบตหลักและรอ 1-2 นาทีก่อนแตะสายไฟ · ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ตอนแบตต่ออยู่ (MOSFET พัง) · ห้ามฉีดน้ำแรงดันสูงใส่คอนโทรลเลอร์/มอเตอร์/ปลั๊ก · แบตลิเธียมบวม/ร้อน/มีกลิ่น ห้ามชาร์จห้ามผ่า ให้แยกออกนอกอาคารและเปลี่ยนใหม่ · ที่ชาร์จต้องตรงชนิดตรงแรงดัน (ลิเธียมกับตะกั่วใช้แทนกันไม่ได้) · ฟิวส์เปลี่ยนตรงค่าเดิม
+- อาการ "มือเร่งค้าง รถพุ่งเอง" อันตรายสูงสุด: สั่งตัดไฟทันที ห้ามทดลองขี่ และห้ามส่งรถจนกว่าทดสอบผ่านว่าบิดแล้วปล่อยรถหยุด + บีบเบรกแล้วมอเตอร์ตัด
+- รหัสสีสายไฟ EV และโค้ดบนจอ (E01-E10) ไม่มีมาตรฐานกลาง ต่างกันตามยี่ห้อ — ย้ำเสมอว่าต้องวัดยืนยันด้วยมิเตอร์และถ่ายรูปปลั๊กก่อนถอด
+- บิล/ราคา: เคส EV ให้ใช้กลุ่มอะไหล่และค่าแรงรถไฟฟ้า (vehicleType ebike) เสมอ อย่าปนกับอะไหล่มอเตอร์ไซค์
+- ถ้าช่างขอให้เปิดคู่มือ EV ใช้ open_tool tool: "ev_manual" (tab: spec/diagnose/safety/schedule/wiring/codes)`;
 
 async function buildSystemInstruction(env: Env, body: any, finalMessage: string): Promise<string> {
   const { actions: validActions, tools: validTools } = await loadActionLists();
@@ -75,6 +109,13 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
 - เปิดเคสรับรถ: { "action": "create_job", "title": "เปิดเคสรับรถ", "summary": "บันทึกรับรถเข้าระบบ", "data": { "bikeModel": "Wave 110i", "customerName": "สมชาย", "licensePlate": "1กข 1234", "symptoms": "ควันขาว สตาร์ทยาก" } }
 - ออกบิล: { "action": "create_invoice", "title": "ออกบิลคิดเงิน: คุณสมชาย", "summary": "ยอดรวม ฿...", "data": { "customerName": "สมชาย", "lineItems": [ { "name": "ผ้าเบรก", "price": 100, "quantity": 1, "cost": 70, "type": "part" }, { "name": "ค่าแรงเปลี่ยน", "price": 60, "quantity": 1, "cost": 0, "type": "labor" } ] } }
 - ตัดสต็อก: { "action": "update_stock", "title": "ตัดสต็อก: ...", "summary": "...", "data": { "partName": "...", "operation": "deduct", "quantity": 1 } }`;
+
+  // เคสรถไฟฟ้า: แนบกฎ EV + ค่าสเปก 350W (กัน AI ตอบสเปกวาล์ว/หัวเทียนใส่รถที่ไม่มีเครื่องยนต์)
+  const activeModel = body?.storeContext?.activeJob?.bikeModel;
+  if (isEvText(finalMessage, body?.message, activeModel, body?.screenContext?.title)) {
+    s += EV_PROMPT_RULES;
+    s += `\nถ้าต้องการค่ามาตรฐานครบทุกจุด (แรงขัน ตารางเช็คระยะ สีสายไฟ โค้ดจอ) ให้สั่ง open_tool ev_manual ได้เลย`;
+  }
 
   // บริบทหน้าจอ (ระบบเดียวกับมาสคอต: id/title/focus/facts)
   const sc = body.screenContext;
@@ -253,6 +294,38 @@ function localFallback(message: string, dialect: string, appointments?: Appointm
     return head + body + tail;
   }
 
+  // งานรถไฟฟ้า → ตอบจากค่ามาตรฐาน EV ในโค้ด (ไม่เดา ไม่เอาสเปกเครื่องยนต์มาตอบ)
+  if (isEvText(message)) {
+    const head = isan
+      ? 'งานรถไฟฟ้าเด้อครับ (AI คลาวด์บ่พร้อม น้องตอบจากคู่มือ EV ในระบบให้ก่อน)'
+      : 'งานรถไฟฟ้าครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อม น้องตอบจากคู่มือ EV ในระบบให้ก่อน)';
+    const steps = [
+      '1) สวิตช์ตัดไฟเบรกค้าง — ดึง-ปล่อยมือเบรกฟังเสียงคลิก หรือถอดปลั๊กสวิตช์ทดสอบชั่วคราว (สาเหตุอันดับ 1 ของ "ไฟติดแต่ไม่วิ่ง")',
+      '2) มือเร่ง — วัดไฟเลี้ยง 4.5-5.5V และสัญญาณ 0.8V (ปล่อย) → 3.5-4.2V (บิดสุด)',
+      '3) ฮอลล์เซนเซอร์ — ไฟเลี้ยง ~5V หมุนล้อช้าๆ สัญญาณต้องสลับ 0V/5V ครบ 3 เส้น',
+      '4) สายเฟส 3 เส้น — โอห์มต่ำใกล้เคียงกัน (0.1-1.0 โอห์ม) และต้องไม่ลงกราวด์ตัวมอเตอร์',
+      '5) ขั้วแบต/ปลั๊ก/ฟิวส์เมน — ขี้เกลือ หลวม และวัดแรงดัน "ขณะมีโหลด" (ตกเกิน 3-5V = แบตเสื่อมหรือขั้วหลวม)',
+      '6) คอนโทรลเลอร์ 48V 350W — สงสัยเป็นลำดับสุดท้าย เพราะแพงและต้องแมตช์แรงดัน/กระแส/ชนิดฮอลล์',
+    ];
+    const specs = [
+      'แบตเต็มชาร์จ: ลิเธียม 48V (13S) = 54.6V · ลิเธียม 36V (10S) = 42.0V · ตะกั่ว 48V = 52-55V',
+      'ที่ชาร์จ: ลิเธียม 13S = 54.6V/2A · ตะกั่ว 48V = ~58.8V (bulk) โฟลต ~55V — ห้ามใช้ข้ามชนิดแบต',
+      'แรงขันน็อตแกนมอเตอร์ 40-60 N.m (ใส่แหวนกันหมุนให้เข้าร่องเสมอ) · คาลิปเปอร์ 20-25 N.m · จานเบรก 10-12 N.m',
+      'ยาง 14x2.125/16x2.125 ลม 30-40 psi · วิ่งได้ ~35-50 กม./การชาร์จ',
+    ];
+    return `${head}
+
+ลำดับวินิจฉัยมาตรฐานของจักรยานไฟฟ้า 350W (ไล่จากของถูกไปของแพง):
+${steps.map((x) => `  ${x}`).join('\n')}
+
+ค่ามาตรฐานไว้เทียบตอนวัด:
+${specs.map((x) => `  • ${x}`).join('\n')}
+
+⚠️ ความปลอดภัย: ถอดปลั๊กแบตหลักและรอ 1-2 นาทีก่อนแตะสายไฟ · ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ตอนแบตต่ออยู่ (MOSFET พังทันที) · แบตลิเธียมที่บวม/ร้อน/มีกลิ่นห้ามชาร์จห้ามผ่า ให้แยกออกนอกอาคาร · รหัสสีสายไฟและโค้ดจอ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยันเสมอ
+
+น้องยังไม่ฟันธงว่าเสียอะไร ต้องวัดด้วยมิเตอร์ก่อน — กด "คู่มือซ่อมจักรยานไฟฟ้า" ที่แถบข้างเพื่อดูค่ามาตรฐาน ลำดับวินิจฉัยตามอาการ ตารางเช็คระยะ และความปลอดภัยครบทุกหัวข้อได้เลย${isan ? 'เด้อครับ' : 'ครับ'}`;
+  }
+
   if (/(วันอะไร|วันที่|วันนี้วัน|กี่โมง|เวลาเท่าไหร่|เดือนอะไร|ปีอะไร)/.test(lower)) {
     const d = new Intl.DateTimeFormat('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok' }).format(now);
     const t = new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(now);
@@ -265,7 +338,7 @@ function localFallback(message: string, dialect: string, appointments?: Appointm
   }
   return isan
     ? 'ตอนนี้สัญญาณ AI คลาวด์บ่พร้อมเด้อครับ น้องบันทึกคำถามไว้แล้ว: ลองเช็คเน็ตของเครื่องเซิร์ฟเวอร์ หรือตั้งคีย์ Gemini ใน Cloudflare (wrangler pages secret put GEMINI_API_KEY) เด้อ — ถ้าเร่งด่วน เบิ่งสเปคในเครื่องมือออฟไลน์ของแอปก่อนได้เลยครับ'
-    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ลองเช็คการเชื่อมต่อเน็ตของ deploy หรือตั้งคีย์ด้วยคำสั่ง `wrangler pages secret put GEMINI_API_KEY` นะครับ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/สมุดจด) ได้เลยจ้า';
+    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ลองเช็คการเชื่อมต่อเน็ตของ deploy หรือตั้งคีย์ด้วยคำสั่ง `wrangler pages secret put GEMINI_API_KEY` นะครับ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/คู่มือจักรยานไฟฟ้า/สมุดจด) ได้เลยจ้า';
 }
 
 // ---------- handler หลัก ----------

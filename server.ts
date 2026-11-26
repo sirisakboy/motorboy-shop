@@ -3,6 +3,17 @@ import fs from "fs";
 import path from "path";
 import dotenv from "dotenv";
 import { findModelSpec } from "./src/data/brandDatabase.ts";
+import {
+  EV_BIKE_DATABASE,
+  buildEvSpecText,
+  findEvBikeSpec,
+  isEvBikeQuery,
+} from "./src/data/evBikeDatabase.ts";
+import {
+  EV_AI_RULES,
+  buildEvPromptBlock,
+  pickEvDiagnosticFlow,
+} from "./src/data/evBikeManual.ts";
 import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
@@ -235,6 +246,11 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`garage_action
 { "action": "open_tool", "data": { "tool": "calendar" }, "title": "เปิดปฏิทินนัดหมายงานซ่อม", "summary": "ดูคิวรับรถ/ส่งรถ/เช็คระยะที่นัดไว้" }
 \`\`\`
+• เปิดคู่มือซ่อมจักรยานไฟฟ้า/รถไฟฟ้า (E-Bike 350W) — ใช้เมื่อเคสเป็นรถไฟฟ้า หรือช่างถามค่าสเปก/ลำดับวินิจฉัย/ความปลอดภัยงาน EV:
+\`\`\`garage_action
+{ "action": "open_tool", "data": { "tool": "ev_manual", "tab": "diagnose" }, "title": "เปิดคู่มือซ่อมจักรยานไฟฟ้า", "summary": "สเปก 350W, ลำดับวินิจฉัย, ความปลอดภัยงานไฟ 48V" }
+\`\`\`
+(tab เลือกได้: spec = สเปก/แรงขัน, diagnose = ลำดับวินิจฉัยตามอาการ, safety = ข้อห้ามงานไฟฟ้า, schedule = ตารางเช็คระยะ EV, wiring = สีสายไฟ EV, codes = โค้ดบนจอ)
 • นัดหมายงานซ่อม (Schedule Calendar — ใส่ date/time ให้ครบ ระบบจะเติมฟอร์มให้ช่างตรวจแล้วกดยืนยันเอง):
 \`\`\`garage_action
 { "action": "schedule_calendar", "title": "นัดรับรถ: คุณสมชาย", "summary": "นัดพรุ่งนี้ 09:00 น. รับรถ Wave 110i", "data": { "date": "YYYY-MM-DD", "time": "09:00", "customerName": "สมชาย", "phone": "0812345678", "licensePlate": "1กข 1234", "bikeModel": "Wave 110i", "kind": "drop_off", "note": "รออะไหล่ผ้าเบรกมาส่ง" } }
@@ -269,7 +285,9 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 - date ต้องเป็นรูปแบบ YYYY-MM-DD และ time เป็น HH:mm แบบ 24 ชั่วโมง ตามเวลาไทยเสมอ
 - ถ้าช่างพูดเป็นคำสัมพัทธ์ (เช่น "พรุ่งนี้บ่ายสอง", "ศุกร์หน้า", "อีก 3 วัน") ให้แปลงเป็นวันที่จริงโดยนับจากวัน/เวลาในหัวข้อ [วันเวลาปัจจุบันประจำอู่] ที่ระบบแนบมาให้ท้ายข้อความนี้ ห้ามเดาปีหรือเดือนเอง
 - kind เลือกได้แค่: drop_off (รับรถเข้าอู่), pick_up (ส่งรถให้ลูกค้า), service (เช็คระยะ/บำรุงรักษา), follow_up (ซ่อมต่อ/รออะไหล่), warranty (เคลม/รับประกัน), other
-- ถ้าช่างไม่ได้บอกเวลา ให้เว้น time ว่างไว้ (อย่าใส่เวลามั่ว) และห้ามสร้างนัดซ้อนหลายรายการใน action เดียว`;
+- ถ้าช่างไม่ได้บอกเวลา ให้เว้น time ว่างไว้ (อย่าใส่เวลามั่ว) และห้ามสร้างนัดซ้อนหลายรายการใน action เดียว
+
+${EV_AI_RULES}`;
 
 function routeIntent(text: string): "VALIDATE_BILL" | "ADD_LABOR" | "ADD_PART_SELLING_PRICE" | "SEARCH_ONLY" {
   if (/(ตรวจสอบ|เช็ค.*อีกที|ย้อนกลับ|ผิดปกติ|ถูกต้องไหม|สรุป)/.test(text)) {
@@ -658,9 +676,17 @@ app.post("/api/chat", async (req, res) => {
       : '';
 
   // Check local brand database if specific model is mentioned (raw or voice-normalized)
-  const matchedSpec =
-    findModelSpec(normalizedVoiceText || sanitizedMessage || "") ||
-    findModelSpec(sanitizedMessage || "");
+  const evProbeText = `${sanitizedMessage || ""} ${normalizedVoiceText || ""} ${
+    storeContext && typeof storeContext === "object" && (storeContext as any)?.activeJob?.bikeModel
+      ? String((storeContext as any).activeJob.bikeModel)
+      : ""
+  }`;
+  const isEvJob = isEvBikeQuery(evProbeText);
+  // รถไฟฟ้าไม่มี displacement/valveClearance/sparkPlug — ถ้าเป็นเคส EV ต้องไม่ดึงสเปกเครื่องยนต์มาตอบ
+  const matchedSpec = isEvJob
+    ? null
+    : findModelSpec(normalizedVoiceText || sanitizedMessage || "") ||
+      findModelSpec(sanitizedMessage || "");
   
   let systemInstruction = SYSTEM_INSTRUCTION;
 
@@ -752,6 +778,14 @@ app.post("/api/chat", async (req, res) => {
     systemInstruction += `\n\n[ข้อกำหนดภาษา (บังคับ)]: ขณะนี้ลูกพี่เปิดโหมด "ภาษาอีสาน (ช่างบอย หนองตาไก้)" ให้ตอบกลับเป็นภาษาอีสานแท้ๆ ที่เป็นกันเอง อบอุ่น ซื่อสัตย์ และชัดเจนเสมอ เช่น "สวัสดีเด้อครับลูกพี่", "รถเป็นหยังมาน้อ เดี๋ยวข้อยเบิ่งให้", "บ่ต้องห่วง จัดการให้งามๆ เลย"`;
   } else if (dialect === "central") {
     systemInstruction += `\n\n[ข้อกำหนดภาษา (บังคับ)]: ขณะนี้เปิดโหมด "ภาษาไทยกลาง" ให้ตอบกลับเป็นภาษาไทยกลางมาตรฐานอย่างสุภาพและเป็นกันเอง`;
+  }
+
+  if (isEvJob) {
+    // เคสรถไฟฟ้า: ฉีดสเปก EV + ลำดับวินิจฉัย + ข้อห้ามความปลอดภัย แทนสเปกเครื่องยนต์สันดาป
+    systemInstruction += `\n\n${buildEvPromptBlock(evProbeText)}`;
+    systemInstruction += `\n\n[คลาสรถไฟฟ้าในฐานข้อมูลช่างบอย (เลือกให้ตรงแรงดันระบบของลูกค้า ถ้าไม่แน่ใจให้ถามก่อน)]:\n${EV_BIKE_DATABASE.map(
+      (s) => `- ${s.className}: ${s.voltage} · ${s.motor}`
+    ).join("\n")}`;
   }
 
   if (matchedSpec) {
@@ -918,13 +952,16 @@ function generateLocalMechanicFallback(
     return `สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่ครับ วันนี้มีรถเข้ามาตรวจเช็คคันไหน หรือต้องการเช็คสเปกและขั้นตอนการซ่อม ปรึกษาผมได้ทันทีครับ! 🏁`;
   }
 
-  const matchedSpec = findModelSpec(message || "");
+  const isEvJob = isEvBikeQuery(message || "");
+  const evSpec = isEvJob ? findEvBikeSpec(message || "") || EV_BIKE_DATABASE[0] : null;
+  const evFlow = isEvJob ? pickEvDiagnosticFlow(message || "") : null;
+  const matchedSpec = isEvJob ? null : findModelSpec(message || "");
   const isBrake = lowerMsg.includes("เบรก") || lowerMsg.includes("ผ้าเบรก") || lowerMsg.includes("จานเบรก");
   const isChainBelt = lowerMsg.includes("โซ่") || lowerMsg.includes("สเตอร์") || lowerMsg.includes("สายพาน") || lowerMsg.includes("ชาม") || lowerMsg.includes("เม็ด");
   const isElectrical = lowerMsg.includes("ไฟ") || lowerMsg.includes("แบต") || lowerMsg.includes("สตาร์ท") || lowerMsg.includes("ได") || lowerMsg.includes("ฟิวส์");
   const isValveEngine = lowerMsg.includes("วาล์ว") || lowerMsg.includes("ฝาสูบ") || lowerMsg.includes("แคม") || lowerMsg.includes("ลูกสูบ") || lowerMsg.includes("ทอร์ค") || lowerMsg.includes("ปอนด์") || lowerMsg.includes("ขัน");
   const isFuel = lowerMsg.includes("น้ำมัน") || lowerMsg.includes("ปั๊มติ๊ก") || lowerMsg.includes("หัวฉีด") || lowerMsg.includes("คาบู") || lowerMsg.includes("เบาดับ");
-  const isGeneralVehicle = matchedSpec || /(?:รถ|ซ่อม|เครื่อง|ควัน|ดัง|อู่|เคส|บิล|สต็อก|ลูกค้า|ตรวจ|เช็ค|ฮั่ว|รั่ว|หลวม|สะดุด|ติดยาก)/i.test(lowerMsg);
+  const isGeneralVehicle = isEvJob || matchedSpec || /(?:รถ|ซ่อม|เครื่อง|ควัน|ดัง|อู่|เคส|บิล|สต็อก|ลูกค้า|ตรวจ|เช็ค|ฮั่ว|รั่ว|หลวม|สะดุด|ติดยาก)/i.test(lowerMsg);
 
   // 3. Non-vehicle general queries (must NOT force vehicle overhaul diagnosis or parts)
   if (!isBrake && !isChainBelt && !isElectrical && !isValveEngine && !isFuel && !isGeneralVehicle) {
@@ -942,6 +979,49 @@ function generateLocalMechanicFallback(
   let diagnosisPoints: string[] = [];
   let specText = "";
   let recommendedParts: string[] = [];
+
+  if (evSpec) {
+    // ---- งานรถไฟฟ้า (E-Bike 350W): แยกโลกจากเครื่องยนต์สันดาปโดยสิ้นเชิง ----
+    modelName = evSpec.className;
+    diagnosisPoints = evFlow
+      ? evFlow.steps.slice(0, 5)
+      : [
+          "ตรวจสวิตช์ตัดไฟเบรกที่มือเบรกทั้งสองข้าง (ค้าง = รถไม่วิ่ง) — ดึง-ปล่อยฟังเสียงคลิก หรือถอดปลั๊กสวิตช์ทดสอบชั่วคราว",
+          "วัดไฟเลี้ยงมือเร่ง 4.5 - 5.5V และสัญญาณมือเร่ง 0.8V (ปล่อย) ไล่ถึง 3.5 - 4.2V (บิดสุด)",
+          "วัดไฟเลี้ยงฮอลล์เซนเซอร์ ~5V แล้วหมุนล้อช้าๆ สัญญาณต้องสลับ 0V/5V ครบทั้ง 3 เส้น",
+          "วัดโอห์มสายเฟส 3 เส้น (เหลือง/เขียว/น้ำเงิน) ต้องได้ค่าต่ำใกล้เคียงกันประมาณ 0.1 - 1.0 โอห์ม และต้องไม่ลงกราวด์ตัวมอเตอร์",
+          "ตรวจขั้วแบต/ปลั๊ก/ฟิวส์เมน แล้ววัดแรงดันแบตขณะมีโหลด — ตกเกิน 3 - 5V จากตอนหยุดนิ่งแปลว่าแบตเสื่อมหรือขั้วหลวม",
+          "สงสัยคอนโทรลเลอร์เป็นลำดับสุดท้าย (แพง และต้องแมตช์แรงดัน/กระแส/ชนิดฮอลล์ก่อนสลับกล่อง)"
+        ];
+    specText = buildEvSpecText(evSpec);
+    recommendedParts = evFlow
+      ? evFlow.relatedParts
+      : ["กล่องคอนโทรลเลอร์ 48V 350W", "มือเร่งไฟฟ้า 3 สาย", "ชุดฮอลล์เซนเซอร์มอเตอร์", "สวิตช์ตัดไฟเบรก", "แบตเตอรี่ลิเธียม 48V 12Ah"];
+    return `${greeting}
+
+🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
+สำหรับ "${(message || "").slice(0, 60)}" ใน ${modelName}:
+${diagnosisPoints.map((d) => `- ${d}`).join("\n")}
+${evFlow ? `\nสาเหตุที่พบบ่อยของอาการนี้: ${evFlow.likelyCauses.join(" · ")}` : ""}
+
+⚙️ **2. ข้อมูลสเปกช่างรถไฟฟ้า (Technical Specs):**
+${specText}
+
+📦 **3. รายการอะไหล่/จุดที่คาดว่าเกี่ยวข้อง:**
+${recommendedParts.map((r) => `- ${r}`).join("\n")}
+
+🛡️ **4. ความปลอดภัยงานไฟฟ้า (ห้ามข้าม):**
+- ถอดปลั๊กแบตหลักและรอ 1 - 2 นาทีก่อนแตะสายไฟทุกครั้ง
+- ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ขณะแบตต่ออยู่ (MOSFET ในคอนโทรลเลอร์พังทันที)
+- แบตลิเธียมที่บวม/ร้อน/มีกลิ่น ห้ามชาร์จและห้ามผ่า — แยกออกนอกอาคารและแจ้งลูกค้าว่าต้องเปลี่ยน
+- รหัสสีสายไฟ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยันด้วยมิเตอร์และถ่ายรูปปลั๊กก่อนถอดเสมอ
+- ก่อนส่งรถ: บิดแล้วปล่อยรถต้องหยุดทันที · บีบเบรกแล้วมอเตอร์ต้องตัด · น็อตแกนล้อขันตามแรงขันและมีแหวนกันหมุนครบ
+
+🛠️ **5. การจัดการในระบบร้าน:**
+- สั่ง "เปิดเคสรับรถ" (เลือกกลุ่มรถไฟฟ้าเพื่อให้บิลใช้อะไหล่/ค่าแรง EV) หรือ "เปิดคู่มือซ่อมจักรยานไฟฟ้า" เพื่อดูค่ามาตรฐานครบทุกจุดได้เลยครับลูกพี่!${
+      recommendedParts.length > 0 ? `\n\n<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->` : ""
+    }`;
+  }
 
   if (isBrake) {
     diagnosisPoints = [

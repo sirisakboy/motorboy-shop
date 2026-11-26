@@ -18,6 +18,7 @@ import {
   Mic,
   LayoutDashboard,
   Zap,
+  BatteryCharging,
   Sliders,
   Volume2,
   Camera,
@@ -54,6 +55,7 @@ interface GarageLayoutProps {
   onOpenHandsFree: () => void;
   onOpenToolMaintenance?: () => void;
   onOpenValveSpecs?: () => void;
+  onOpenEvManual?: () => void;
   onOpenWiringDiagram?: () => void;
   onOpenSoundAnalyzer?: () => void;
   onOpenPartInspector?: () => void;
@@ -88,6 +90,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   onOpenHandsFree,
   onOpenToolMaintenance,
   onOpenValveSpecs,
+  onOpenEvManual,
   onOpenWiringDiagram,
   onOpenSoundAnalyzer,
   onOpenPartInspector,
@@ -106,7 +109,10 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
     'Yamaha Grand Filano',
     'Yamaha NMAX 155',
     'Yamaha Aerox 155',
+    'จักรยานไฟฟ้า 350W 48V (รุ่นทั่วไป)',
+    'จักรยานไฟฟ้า 350W 36V (รุ่นทั่วไป)',
     'E-Bike / จักรยานไฟฟ้า',
+    'สกู๊ตเตอร์ไฟฟ้า 60V-72V',
   ];
 
   const NavItem = ({
@@ -240,6 +246,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <NavItem onClick={() => { onOpenSoundAnalyzer?.(); onCloseSidebar(); }} icon={Volume2} label="วิเคราะห์เสียงเครื่อง" />
               <NavItem onClick={() => { onOpenPartInspector?.(); onCloseSidebar(); }} icon={Camera} label="ตรวจสอบสภาพอะไหล่" />
               <NavItem onClick={() => { onOpenPartsLibrary?.(); onCloseSidebar(); }} icon={Layers} label="ผังอะไหล่แท้" />
+              <NavItem onClick={() => { onOpenEvManual?.(); onCloseSidebar(); }} icon={BatteryCharging} label="คู่มือซ่อมจักรยานไฟฟ้า" />
               <NavItem onClick={() => { onOpenToolMaintenance?.(); onCloseSidebar(); }} icon={Wrench} label="บำรุงเครื่องมือ" />
             </div>
           </div>

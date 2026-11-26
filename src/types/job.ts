@@ -46,6 +46,8 @@ export interface ActiveJob {
   notes?: string;
   status: 'pending' | 'repairing' | 'waiting_for_parts' | 'completed';
   requiredTools?: SuggestedToolItem[];
+  /** ข้อควรระวังความปลอดภัยของงาน (ตอนนี้มีของงานรถไฟฟ้า/EV) */
+  safetyNotes?: string[];
   partsUsed?: JobPartItem[];
   laborItems?: JobLaborItem[];
   totalPartsCost?: number;
