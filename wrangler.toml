@@ -14,7 +14,7 @@
 #                                            = ฝั่ง Cloudflare ยัง sync ไม่เสร็จ ให้รอ 30-60 วินาทีแล้วรันใหม่)
 
 name = "motorboy-shop"
-compatibility_date = "2026-11-26"
+compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 

@@ -89,14 +89,34 @@ database_name = "motorboy-db"
 database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 ```
 
-**คัดลอกเฉพาะ `database_id`** (ชุดตัวเลข-ตัวอักษร 36 ตัว) ไปแทนที่ `PUT_YOUR_D1_ID_HERE` ในไฟล์ `wrangler.toml`:
+**คัดลอกเฉพาะ `database_id`** (ชุดตัวเลข-ตัวอักษร 36 ตัว) แล้วเซฟลงเครื่องด้วยคำสั่งนี้:
 
-```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "motorboy-db"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"   # ← ใส่ของจริงตรงนี้
+```bash
+npm run cf:d1:save -- xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
+
+ค่าจะถูกเก็บในไฟล์ `.cf.local.json` (อยู่ใน `.gitignore` — ไม่มีวันหลุดขึ้น repo)
+และสคริปต์จะเขียนลง `wrangler.toml` ให้เองทุกครั้งที่ deploy / migrate
+
+ไม่อยากใช้ไฟล์ (เช่นรันใน CI หรืออยากสลับไปฐานทดสอบชั่วคราว) ตั้ง env แทนก็ได้ — **env ชนะไฟล์เสมอ**:
+
+```bash
+D1_DATABASE_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx npm run cf:deploy
+```
+
+```bash
+npm run cf:d1:show      # ดูว่าเครื่องนี้มี id อะไร บันทึกไว้ที่ไหน
+npm run cf:d1:apply     # เขียน id ที่บันทึกไว้ลง wrangler.toml อีกครั้ง (cf:deploy เรียกให้อัตโนมัติ)
+```
+
+> ⚠️ **อย่าพิมพ์ id ลง `wrangler.toml` ด้วยมือ** — ไฟล์นั้น git ติดตามอยู่
+> พอ repo แก้ `wrangler.toml` ครั้งถัดไป (เช่นขยับ `compatibility_date`) เครื่องที่พิมพ์เองจะ `git pull` ไม่ผ่าน:
+> ```
+> error: Your local changes to the following files would be overwritten by merge: wrangler.toml
+> Please commit your changes or stash them before you merge.  Aborting
+> ```
+> แล้วเครื่องจะ**ค้างอยู่บนโค้ดเก่าโดยไม่รู้ตัว** (เคยเจอจริง: `cf:deploy` ไปวิ่งสคริปต์รุ่นเก่า)
+> เก็บใน `.cf.local.json` ผ่าน `cf:d1:save` จะไม่ชนอีกเลย
 
 ### ขั้นที่ 4 — สร้างตารางใน D1
 
@@ -250,13 +270,34 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-git pull
-npm ci          # เฉพาะเมื่อ package-lock.json เปลี่ยน
-npm run build
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 4 ชุด → build → deploy
+```
+
+จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
+
+ถ้าอยากแยกเป็นสองจังหวะ (เช่น อยากอ่านผลเทสต์ก่อนค่อยกด deploy):
+
+```bash
+npm run cf:update      # เก็บ database_id → คืน wrangler.toml → git pull → npm ci (ถ้าจำเป็น) → build → ใส่ id กลับ
 npm run cf:deploy
 ```
 
-จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที)
+flag ที่ใช้กับ `cf:update` ได้: `--test` (รันเทสต์ก่อน) · `--deploy` (deploy ต่อท้าย) — `cf:release` คือ `--test --deploy`
+
+`cf:update` มีไว้กันเคสที่เคยเจอจริง: เครื่องที่แก้ `wrangler.toml` เองจะ `git pull` ไม่ผ่าน
+สคริปต์จะเซฟ `database_id` ลง `.cf.local.json` ก่อนเสมอ **จึงไม่มีทางเสียค่าเดิม** แล้วค่อยทิ้งการแก้
+`wrangler.toml` / `package-lock.json` (สองไฟล์ที่ repo เป็นเจ้าของ) ก่อน pull
+
+ถ้าอยากทำมือก็ได้ แต่ต้องคืนไฟล์ก่อนเสมอ:
+
+```bash
+git checkout -- wrangler.toml package-lock.json
+git pull
+npm ci          # เฉพาะเมื่อ package-lock.json เปลี่ยน
+npm run build
+npm run cf:d1:apply
+npm run cf:deploy
+```
 
 ---
 
@@ -277,7 +318,9 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 
 | อาการ | สาเหตุ | วิธีแก้ |
 |---|---|---|
-| `npm run cf:deploy` บอก "ยังไม่ได้ใส่ database_id" | ยังไม่ได้ทำขั้นที่ 3–4 | รัน `npx wrangler d1 create motorboy-db` แล้วคัดลอก id ใส่ `wrangler.toml` |
+| `npm run cf:deploy` บอก "ยังไม่ได้ใส่ database_id" | ยังไม่ได้ทำขั้นที่ 3–4 | รัน `npx wrangler d1 create motorboy-db` แล้ว `npm run cf:d1:save -- <id>` |
+| `git pull` ค้าง: `Your local changes ... would be overwritten by merge: wrangler.toml` | พิมพ์ `database_id` ลง `wrangler.toml` ด้วยมือ (ไฟล์นี้ repo เป็นเจ้าของ) | รัน `npm run cf:update` — จะเซฟ id ลง `.cf.local.json` ก่อน แล้วคืนไฟล์ + pull + build + ใส่ id กลับให้ (หรือแก้เฉพาะหน้า: `git checkout -- wrangler.toml && git pull && npm run cf:d1:apply`) |
+| pull ผ่านแล้วแต่ `cf:deploy` ยังวิ่งแบบเก่า | ยังอยู่บน commit เก่า | `git log --oneline -1` เทียบกับ GitHub — ถ้าไม่ตรงให้รัน `npm run cf:update` ใหม่ |
 | เปิดเว็บแล้วขาว/เข้าหน้าลึกแล้ว 404 | `dist/_redirects` หาย | รัน `npm run build` ใหม่ (ไฟล์ต้นทางคือ `public/_redirects`) |
 | แชทตอบเป็น "AI คลาวด์ยังไม่พร้อมตอบ" | ไม่มีคีย์ Gemini **และ** Workers AI ไม่ตอบ | `npm run cf:secret:gemini` แล้วดู `/api/public-ai/status` ว่าตัวไหนแดง |
 | `429 คำขอมากเกินไป` | ยิงเกิน rate limit | รอ 1–10 นาทีตามหน้าต่างของ endpoint นั้น (กันโควต้า AI ฟรีหมดเร็ว) |
@@ -289,7 +332,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `▲ [WARNING] A fetch request failed` แล้ว `✘ [ERROR] fetch failed` | เน็ต/พร็อกซี/VPN ขัดจังหวะตอนอัปโหลด | รัน `npm run cf:deploy` ใหม่ได้เลย (deploy ซ้ำไม่เสียโควต้าอะไร) ถ้าเป็นซ้ำให้ปิด VPN หรือลองเน็ตอีกเส้น |
 | `npm warn install-scripts ... esbuild/workerd postinstall blocked` | npm ในเครื่องตั้ง `allowScripts` บล็อกสคริปต์ติดตั้ง | `vite build` ยังทำงานได้ปกติ แต่ถ้า `npm run cf:dev` (workerd) พัง ให้อนุญาตด้วย `npm install-scripts approve workerd` แล้ว `npm rebuild` |
 | `npm audit` รายงาน 7 vulnerabilities | ช่องโหว่ใน dependency ทางอ้อมของ express/vite (ไม่กระทบ Pages เพราะฝั่งนั้นรัน Workers) | **ห้ามรัน `npm audit fix --force`** (จะดึง major version มาพัง build) — ดูรายละเอียดด้วย `npm audit` แล้วอัปเดตทีละตัวเมื่อมีเวลา |
-| `wrangler` บอก `Authentication error` | ยังไม่ล็อกอิน/โทเคนหมดอายุ | `npx wrangler login` ใหม่ |
+| `wrangler` บอก `Authentication error` หรือ `In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN` | ยังไม่ล็อกอิน/โทเคนหมดอายุ (สคริปต์จะหยุดทันที ไม่ retry เปลืองเวลา) | `npx wrangler login` ใหม่ แล้ว `npm run cf:deploy` |
 | ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
 
 ---
@@ -323,8 +366,12 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `functions/api/health.ts` | เช็คระบบ + โควต้ารายวัน |
 | `public/_redirects` | SPA fallback (ทุกเส้นทางที่ไม่ใช่ไฟล์/API → `index.html`) |
 | `public/_headers` | แคชถาวรให้ asset ที่มี hash + หัวความปลอดภัยพื้นฐาน |
+| `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
+| `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 4 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions 78 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว) |
+| `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 176 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -340,19 +387,33 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 npx wrangler login
 npm ci                                       # หรือ npm install
 npm run build
-npx wrangler d1 create motorboy-db          # → คัดลอก database_id ใส่ wrangler.toml
+npx wrangler d1 create motorboy-db          # → คัดลอก database_id ที่ได้
+npm run cf:d1:save -- <database_id>         # เซฟลงเครื่อง (.cf.local.json) — อย่าพิมพ์ลง wrangler.toml เอง
 npm run cf:db:migrate:remote
 npm run cf:deploy                            # สร้าง Pages project ให้เอง + รอ sync + retry เมื่อเจอ 8000007
 npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม) — ต้อง deploy หนึ่งรอบก่อนเพื่อสร้าง project
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
-# ครั้งถัดไป
+# ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 4 ชุด → build → deploy
+
+# ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
+npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
+npm run cf:deploy
+
+# ครั้งถัดไป (โค้ดเดิม แค่แก้ในเครื่องตัวเอง)
 npm run build && npm run cf:deploy
+
+# เรื่อง database_id ประจำเครื่อง
+npm run cf:d1:save -- <database_id>          # บันทึกครั้งแรก
+npm run cf:d1:show                           # ดูว่าเครื่องนี้มีอะไร
+npm run cf:d1:apply                          # เขียนลง wrangler.toml ใหม่ (หลัง git checkout -- wrangler.toml)
+D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั้งผ่าน env (ชนะ .cf.local.json) ใช้ใน CI ได้
 
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy 118 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy 176 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
