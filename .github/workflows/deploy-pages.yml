@@ -33,34 +33,35 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - name: แจ้งเมื่อยังไม่ตั้ง token (ข้าม deploy ไม่ให้_jobแดงมั่ว)
-        if: env.CLOUDFLARE_API_TOKEN == ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN == '' }}
         run: |
           echo "::notice::ยังไม่มี CLOUDFLARE_API_TOKEN ใน GitHub secrets ของ repo นี้ — ข้ามการ deploy อัตโนมัติ"
           echo "::notice::ตั้งครั้งเดียวจบด้วยคำสั่ง: npm run cf:ci:setup (รันในเครื่องที่มีสิทธิ์ Cloudflare + GitHub)"
           echo "::notice::ระหว่างนั้นยังdeployมือได้จากเครื่องร้าน: npm run cf:release"
 
       - uses: actions/checkout@v4
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
 
       - uses: actions/setup-node@v4
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         with:
           node-version: '22'
           cache: npm
 
       # .npmrc ใน repo มี ignore-scripts=true อยู่แล้ว — กัน npm ci พังตอน NODE_ENV=production แบบที่เคยเจอ
       - name: npm ci
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: npm ci --no-audit --no-fund
 
       - name: lint (tsc --noEmit)
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: npm run lint
 
       - name: เทสต์ 5 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: |
           npm run test:bill
           npm run test:cf
@@ -69,25 +70,24 @@ jobs:
           npm run test:key
 
       - name: build เว็บ (dist/)
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: npm run build
 
       - name: มิกเรต D1 (เฉพาะ migration ที่ยังไม่ถูก_apply — รันซ้ำปลอดภัย)
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: npx wrangler d1 migrations apply motorboy-db --remote
 
       - name: ใส่ GEMINI_API_KEY เป็น Pages secret (ถ้าตั้ง secret ไว้ให้)
-        if: env.CLOUDFLARE_API_TOKEN != '' && secrets.GEMINI_API_KEY != ''
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.GEMINI_API_KEY != '' }}
+        run: |
+          printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop
 
       - name: Deploy ขึ้น Cloudflare Pages (production)
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: npx wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true
 
       - name: Health check หลัง deploy (retry 5 ครั้ง เว้น 10 วิ)
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: |
           for i in 1 2 3 4 5; do
             code=$(curl -sS -o /tmp/health.json -w '%{http_code}' https://motorboy-shop.pages.dev/api/health || true)
@@ -103,6 +103,6 @@ jobs:
           exit 1
 
       - name: สรุปสถานะสาย AI หลัง deploy
-        if: env.CLOUDFLARE_API_TOKEN != ''
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
         run: |
           curl -sS https://motorboy-shop.pages.dev/api/public-ai/status | head -c 600; echo

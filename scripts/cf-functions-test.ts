@@ -833,9 +833,10 @@ async function main() {
     check('เวิร์กโฟลว์มิกเรต D1 แบบ idempotent ก่อน deploy', wf.includes('wrangler d1 migrations apply motorboy-db --remote'));
     check('เวิร์กโฟลว์ deploy ขึ้น production ของโปรเจกต์จริง', wf.includes('wrangler pages deploy dist --project-name motorboy-shop'));
     check('เวิร์กโฟลว์ health check หลัง deploy พร้อม retry', wf.includes('/api/health') && wf.includes('sleep 10'));
-    check('เวิร์กโฟลว์ไม่มี token แล้วต้อง "ข้ามอย่างสุภาพ" ไม่แดงมั่ว', wf.includes("if: env.CLOUDFLARE_API_TOKEN == ''") && wf.includes('npm run cf:ci:setup'));
+    check('เวิร์กโฟลว์ไม่มี token แล้วต้อง "ข้ามอย่างสุภาพ" ไม่แดงมั่ว', wf.includes("if: ${{ env.CLOUDFLARE_API_TOKEN == '' }}") && wf.includes('npm run cf:ci:setup'));
     check('เวิร์กโฟลว์ส่งโทเคนให้ wrangler ทาง env ไม่ใช่ argv', wf.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}') && !wf.includes('--token'));
     check('เวิร์กโฟลว์ตั้ง GEMINI secret ให้เองทาง stdin (ถ้ามี)', wf.includes('printf \'%s\' "$GEMINI_API_KEY" | npx wrangler pages secret put'));
+    check('เวิร์กโฟลว์ไม่ใช้ secrets ใน if ของ step (ต้นเหตุ startup failure) — อ่านผ่าน env แทน', !wf.split('\n').some((l) => l.trim().startsWith('if:') && l.includes('secrets.')) && wf.includes('GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}'));
 
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
     check('package.json มีคำสั่งตั้งครั้งเดียวจบ cf:ci:setup', pkg.scripts['cf:ci:setup'] === 'node scripts/cf-ci-setup.mjs');
