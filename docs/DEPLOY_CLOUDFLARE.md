@@ -672,7 +672,7 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI สร้าง APK ให้เอง — ไม่ต้องบิลด์มือบนเครื่องไหนอีก:
 
 - **ทริกเกอร์:** push เข้า main ที่แตะ `app/**` / ไฟล์ Gradle / ตัวเวิร์กโฟลว์ · และรัน**เทสต์ก่อน merge** ทุก PR ที่แตะ path เดียวกัน · กดเองได้จาก Actions → *Build Android APK* → Run workflow
-- **สิ่งที่รัน:** JDK 21 → Android SDK (setup-android รับ license ให้) → Gradle 8.11.1 → `gradle :app:assembleDebug`
+- **สิ่งที่รัน:** JDK 21 → Android SDK ที่ติดมากับ runner ubuntu-latest (license รับไว้แล้ว) → Gradle 8.11.1 → `gradle :app:assembleDebug`
   โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
 - **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 30 วัน — โหลดจากแท็บ Artifacts ของ run
   แล้ว sideload ได้เลย (debug build เซ็นอัตโนมัติ) · ขึ้นข้อความสรุปวิธีติดตั้งไว้ใน job summary

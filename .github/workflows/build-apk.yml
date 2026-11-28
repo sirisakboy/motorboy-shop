@@ -44,8 +44,13 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # ติดตั้ง Android SDK cmdline-tools + รับ license ให้เอง (AGP จะดึง platform/build-tools เพิ่มอัตโนมัติ)
-      - uses: android-actions/setup-android@v3
+      # ubuntu-latest มี Android SDK + license ที่รับไว้แล้วติดมากับ image — ใช้ตัวที่มี (ANDROID_HOME)
+      # ถ้า AGP ต้องการ platform/build-tools เวอร์ชันอื่นเพิ่ม มันดึงเองได้ภายใต้ license เดิม
+      - name: ตรวจ SDK ที่มีใน runner
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
 
       - uses: gradle/actions/setup-gradle@v4
         with:

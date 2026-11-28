@@ -911,7 +911,7 @@ async function main() {
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
-    check('เวิร์กโฟลว์ APK ใช้ JDK21 + Android SDK + Gradle ตรงเวอร์ชันแคตตาล็อก', apkWf.includes("java-version: '21'") && apkWf.includes('android-actions/setup-android@v3') && apkWf.includes('gradle/actions/setup-gradle@v4'));
+    check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 30 วัน', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 30') && apkWf.includes('if-no-files-found: error'));
     const settings = fs.readFileSync(new URL('../settings.gradle.kts', import.meta.url), 'utf-8');
     check('Gradle root มี settings ครบ (repo google/maven + include :app)', settings.includes('include(":app")') && settings.includes('google()') && settings.includes('gradlePluginPortal()'));
