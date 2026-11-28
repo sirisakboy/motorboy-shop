@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
+import { AiSourceBadge } from './AiSourceBadge';
 import { GarageActionCard } from './GarageActionCard';
 import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
@@ -216,7 +217,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
       ref={containerRef}
       className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 custom-scrollbar"
     >
-      {messages.map((msg) => (
+      {messages.map((msg, idx) => (
         <div
           key={msg.id}
           className={`w-fit max-w-[94%] p-3.5 rounded-2xl text-sm leading-relaxed shadow-lg animate-fadeIn ${
@@ -244,28 +245,13 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                   </>
                 )}
               </div>
-              {(() => {
-                const source = msg.aiSource || (msg.provider === 'public' ? 'backup_ai' : 'gemini');
-                const modelLabel =
-                  source === 'gemini'
-                    ? msg.aiModel
-                      ? `Gemini (${msg.aiModel})`
-                      : 'Gemini'
-                    : source === 'backup_ai'
-                    ? `AI สำรอง${msg.aiModel ? ` (${msg.aiModel})` : ''} · ข้อความเท่านั้น`
-                    : 'โหมดออฟไลน์ · คู่มือในเครื่อง';
-                const colorClass =
-                  source === 'gemini'
-                    ? 'text-emerald-300'
-                    : source === 'backup_ai'
-                    ? 'text-sky-300'
-                    : 'text-amber-300';
-                return (
-                  <span className={`text-[11px] font-mono shrink-0 ${colorClass}`} title={msg.aiNotice || modelLabel}>
-                    {modelLabel}
-                  </span>
-                );
-              })()}
+              <AiSourceBadge
+                source={msg.aiSource || (msg.provider === 'public' ? 'backup_ai' : 'gemini')}
+                model={msg.aiModel}
+                mediaAnalyzed={msg.mediaAnalyzed}
+                notice={msg.aiNotice}
+                probing={loading && idx === messages.length - 1 && !msg.aiSource}
+              />
             </div>
           )}
 

@@ -48,6 +48,7 @@ import {
   CASCADE_TIERS,
 } from '../src/lib/aiModelCatalog';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../src/lib/offlineIsanAi';
+import { personaForMeta, AI_TIER_RANK_ORDER } from '../src/lib/aiTierPersona';
 import {
   classifyDeployFailure,
   isRetryable,
@@ -947,6 +948,21 @@ async function main() {
     const statusTs = fs.readFileSync(new URL('../functions/api/public-ai/status.ts', import.meta.url), 'utf-8');
     check('health + status ประกาศชั้นออฟไลน์อีสานให้หน้าตั้งค่าเห็น', health.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_LABEL'));
     check('น้องบอยออฟไลน์ใช้ชื่อโมเดล Local-0.1 ทุกจุด (meta/health/status/แคสเคด)', OFFLINE_AI_MODEL === 'Local-0.1' && chatTs.includes('model: OFFLINE_AI_MODEL') && srv.includes('model: OFFLINE_AI_MODEL') && health.includes('model: OFFLINE_AI_MODEL') && statusTs.includes('model: OFFLINE_AI_MODEL'));
+  }
+
+  // ===== 25) ป้ายมาสคอตสลับท่าตามชั้น AI (ลูกเล่นแอนิเมชันบอกใครตอบ) =====
+  {
+    check('จับคู่ท่าถูกต้อง: Gemini=นิ้วโป้ง, Workers=ลุยงาน, สาธารณะ=หาว, ออฟไลน์=เขิน', personaForMeta({ source: 'gemini' }).poseKey === 'gemini' && personaForMeta({ source: 'workers_ai' }).poseKey === 'workers' && personaForMeta({ source: 'backup_ai' }).poseKey === 'public' && personaForMeta({ source: 'offline_isan' }).poseKey === 'offline');
+    check('ออฟไลน์ + แนบสื่อแต่วิเคราะห์ไม่ได้ = นางงอน (pose offline-media)', personaForMeta({ source: 'offline_isan', mediaAnalyzed: false }).poseKey === 'offline-media' && personaForMeta({ source: 'offline_fallback', mediaAnalyzed: false }).poseKey === 'offline-media');
+    check('ดาวเรียงชั้นดีที่สุด→ท้ายสุด: gemini 1 → offline 4 และ source แปลก = ถ่อมตัว', personaForMeta({ source: 'gemini' }).rank === 1 && personaForMeta({ source: 'offline_isan' }).rank === 4 && personaForMeta({ source: 'whatever' }).poseKey === 'offline' && AI_TIER_RANK_ORDER.map((x) => x.rank).join(',') === '1,2,3,4');
+    const personaLib = fs.readFileSync(new URL('../src/lib/aiTierPersona.ts', import.meta.url), 'utf-8');
+    check('aiTierPersona ไม่มี import (ใช้ร่วมได้ทั้งแอปและเทสต์)', !personaLib.split('\n').some((l) => l.startsWith('import ')));
+    const badge = fs.readFileSync(new URL('../src/components/chat/AiSourceBadge.tsx', import.meta.url), 'utf-8');
+    const badgeCss = fs.readFileSync(new URL('../src/components/chat/aiSourceBadge.css', import.meta.url), 'utf-8');
+    check('ป้ายครบ 5 ท่า + สถานะสอบถามตอนสตรีม + เคารพ prefers-reduced-motion', ['pose-gemini.webp', 'pose-workers.webp', 'pose-public.webp', 'pose-offline.webp', 'pose-offline-media.webp'].every((f) => badge.includes(f)) && badge.includes('ai-src-probe') && badgeCss.includes('prefers-reduced-motion'));
+    check('ไฟล์ท่าทั้ง 5 มีจริงใน assets (webp ขนาดย่อม)', ['pose-gemini.webp', 'pose-workers.webp', 'pose-public.webp', 'pose-offline.webp', 'pose-offline-media.webp'].every((f) => fs.existsSync(new URL(`../src/assets/images/ai-poses/${f}`, import.meta.url))));
+    const analyzer = fs.readFileSync(new URL('../src/components/chat/AIChatAnalyzer.tsx', import.meta.url), 'utf-8');
+    check('แชทฝังป้ายในหัวข้อความผู้ช่วย + probing ตอนสตรีมยังไม่รู้ตัวผู้ตอบ', analyzer.includes('<AiSourceBadge') && analyzer.includes('probing={loading && idx === messages.length - 1 && !msg.aiSource}'));
   }
 
   // ---------- สรุป ----------

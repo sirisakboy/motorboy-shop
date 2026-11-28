@@ -1,0 +1,85 @@
+/* ป้าย "ใครกำลังตอบ" —มาสคอตสลับท่าอัตโนมัติตามชั้น AI พร้อมแอนิเมชันตอนเปลี่ยนท่า */
+
+.ai-src-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.ai-src-pose-wrap {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.9);
+  animation: ai-src-float 2.8s ease-in-out infinite;
+}
+.ai-src-pose {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+  /* key = poseKey บังคับ React สร้าง node ใหม่ทุกครั้งที่เปลี่ยนท่า → แอนิเมชัน pop เล่นใหม่เสมอ */
+  animation: ai-src-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.ai-src-text { display: flex; flex-direction: column; min-width: 0; }
+.ai-src-name { font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-src-rank { font-size: 10px; opacity: 0.85; white-space: nowrap; }
+.ai-src-model { font-size: 10px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.tone-emerald .ai-src-name { color: #6ee7b7; }
+.tone-emerald .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.55); }
+.tone-violet .ai-src-name { color: #c4b5fd; }
+.tone-violet .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.55); }
+.tone-sky .ai-src-name { color: #7dd3fc; }
+.tone-sky .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.55); }
+.tone-amber .ai-src-name { color: #fcd34d; }
+.tone-amber .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.6); }
+
+/* ท่าทางตอนยังไม่รู้ว่าชั้นไหนตอบ (กำลังสตรีม) — จุดวิ่ง 3 จุด + วงแหวนหมุนบางๆ */
+.ai-src-probe .ai-src-pose-wrap {
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px rgba(148, 163, 184, 0.4);
+  animation: ai-src-spin-ring 1.6s linear infinite;
+}
+.ai-src-probe .ai-src-name { color: #cbd5e1; }
+.ai-src-dots::after {
+  content: '';
+  animation: ai-src-dots 1.2s steps(4, end) infinite;
+}
+
+@keyframes ai-src-pop {
+  0% { transform: scale(0.55) rotate(-8deg); opacity: 0; }
+  60% { transform: scale(1.1) rotate(2deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes ai-src-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes ai-src-spin-ring {
+  to { transform: rotate(360deg); }
+}
+@keyframes ai-src-dots {
+  0% { content: ''; }
+  25% { content: '.'; }
+  50% { content: '..'; }
+  75% { content: '...'; }
+}
+
+/* เคารพผู้ใช้ปิดแอนิเมชัน: แสดงท่าคงที่เลย ไม่ pop ไม่ลอย */
+@media (prefers-reduced-motion: reduce) {
+  .ai-src-pose,
+  .ai-src-pose-wrap,
+  .ai-src-probe .ai-src-pose-wrap { animation: none; }
+  .ai-src-dots::after { content: '...'; animation: none; }
+}
