@@ -19,6 +19,19 @@ import { onRequestGet as biggo } from '../functions/api/parts/biggo';
 import { onRequestGet as ficheModels } from '../functions/api/parts/fiche/models';
 import { onRequest as apiCatchAll } from '../functions/api/[[path]]';
 import fs from 'node:fs';
+import os from 'node:os';
+import { join } from 'node:path';
+import {
+  applyD1IdToWrangler,
+  D1_PLACEHOLDER,
+  isValidD1Id,
+  parseLocalFile,
+  readWranglerD1Id,
+  resolveD1Id,
+  wranglerHasRealD1Id,
+} from '../scripts/cf-local-id.mjs';
+import { OWNED_FILES, parseDirtyFiles, parseFlags, RELEASE_TESTS } from '../scripts/cf-update.mjs';
+import { classifyApiKey, GEMINI_KEY_RE, maskSecret, normalizeSecretInput, SECRET_NAME } from '../scripts/cf-secret.mjs';
 import {
   classifyDeployFailure,
   isRetryable,
@@ -486,6 +499,9 @@ async function main() {
     // เรื่องล็อกอิน retry ไปก็เสียเวลา — ต้องหยุดแล้วบอกทางแก้
     check('deploy: Authentication error = ห้าม retry', classifyDeployFailure('✘ [ERROR] Authentication error [code: 10000]') === 'auth');
     check('deploy: token หมดอายุ = ห้าม retry', classifyDeployFailure('Your token is invalid or expired') === 'auth');
+    // ข้อความจริงที่เจอใน sandbox: wrangler ในโหมด non-interactive ต้องการ CLOUDFLARE_API_TOKEN
+    check('deploy: "ต้องตั้ง CLOUDFLARE_API_TOKEN" = ปัญหาล็อกอิน ห้าม retry', classifyDeployFailure("✘ [ERROR] In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN environment variable for wrangler to work. Please go to https://developers.cloudflare.com/fundamentals/api/get-started/create-token/") === 'auth');
+    check('deploy: ไม่พบ account ที่เลือก = ปัญหาล็อกอิน ห้าม retry', classifyDeployFailure('Could not find the selected account') === 'auth');
     check('deploy: project มีอยู่แล้วไม่ใช่ความผิดพลาด', classifyDeployFailure('A project with this name already exists') === 'exists');
     check('deploy: error แปลกๆ = fatal (ต้องให้ช่างอ่าน)', classifyDeployFailure('database_id is not valid') === 'fatal');
     check('deploy: ข้อความว่าง = fatal', classifyDeployFailure('') === 'fatal');
@@ -504,6 +520,196 @@ async function main() {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
     check('package.json: cf:deploy วิ่งผ่าน scripts/cf-deploy.mjs', String(pkg.scripts?.['cf:deploy'] || '').includes('scripts/cf-deploy.mjs'));
     check('package.json: มี cf:project:create ไว้สร้างมือกรณีจำเป็น', String(pkg.scripts?.['cf:project:create'] || '').includes('pages project create'));
+  }
+
+  // ===== 16) database_id ประจำเครื่อง: เก็บใน .cf.local.json แทนการแก้ wrangler.toml =====
+  // เคยเกิดจริง: เครื่องร้านแก้ wrangler.toml ใส่ database_id แล้ว git pull ไม่ผ่าน
+  // "Your local changes ... would be overwritten by merge" → เครื่องค้างบนโค้ดเก่าโดยไม่รู้ตัว
+  {
+    const REAL_ID = 'bb9c94c0-9113-4717-90b5-75b4044ad795';
+    const OTHER_ID = '11111111-2222-3333-4444-555555555555';
+    const sampleToml = [
+      'name = "motorboy-shop"',
+      'compatibility_date = "2026-11-26"',
+      '[[d1_databases]]',
+      'binding = "DB"',
+      'database_name = "motorboy-db"',
+      `database_id = "${D1_PLACEHOLDER}"`,
+      '[vars]',
+      'APP_NAME = "MotorBoy"',
+    ].join('\n');
+
+    check('d1: ตรวจรูปแบบ UUID ของ Cloudflare ได้', isValidD1Id(REAL_ID) === true);
+    check('d1: UUID ตัวพิมพ์ใหญ่ก็ผ่าน', isValidD1Id(REAL_ID.toUpperCase()) === true);
+    check('d1: มีช่องว่างหัวท้ายยังอ่านได้', isValidD1Id(`  ${REAL_ID}\n`) === true);
+    check('d1: placeholder ไม่ใช่ id ที่ใช้ได้', isValidD1Id(D1_PLACEHOLDER) === false);
+    check('d1: ข้อความมั่วไม่ใช่ id', isValidD1Id('ไม่ใช่-uuid') === false);
+    check('d1: ค่าว่างไม่ใช่ id', isValidD1Id('') === false && isValidD1Id(undefined) === false);
+    check('d1: UUID สั้นเกินไม่ผ่าน', isValidD1Id('bb9c94c0-9113-4717-90b5') === false);
+
+    check('d1: อ่าน database_id จาก wrangler.toml ได้', readWranglerD1Id(sampleToml) === D1_PLACEHOLDER);
+    check('d1: wrangler.toml ที่มี id จริงต้องรู้ว่าเป็น id จริง', wranglerHasRealD1Id(sampleToml.replace(D1_PLACEHOLDER, REAL_ID)) === true);
+    check('d1: ยังเป็น placeholder = ยังไม่ได้ตั้ง', wranglerHasRealD1Id(sampleToml) === false);
+    check('d1: ไฟล์ที่ไม่มีบรรทัด database_id ต้องได้ null', readWranglerD1Id('name = "x"') === null);
+
+    const patched = applyD1IdToWrangler(sampleToml, REAL_ID);
+    check('d1: เขียน id ลง wrangler.toml ได้', readWranglerD1Id(patched || '') === REAL_ID);
+    check('d1: เขียนแล้วบรรทัดอื่นต้องไม่หาย', Boolean(patched) && patched.includes('binding = "DB"') && patched.includes('[vars]') && patched.includes('compatibility_date = "2026-11-26"'));
+    check('d1: เขียนซ้ำต้องได้ผลเหมือนเดิม (idempotent)', applyD1IdToWrangler(patched || '', REAL_ID) === patched);
+    check('d1: id เพี้ยนต้องไม่ถูกเขียนทับ', applyD1IdToWrangler(sampleToml, 'มั่ว') === null);
+    check('d1: ไฟล์ไม่มีบรรทัด database_id ต้องคืน null ไม่เดามั่ว', applyD1IdToWrangler('name = "x"', REAL_ID) === null);
+    check('d1: แทนที่เฉพาะค่าในเครื่องหมายคำพูด ไม่กินทั้งบรรทัด', /^database_id = "[0-9a-f-]{36}"$/m.test(patched || '') === true);
+
+    check('d1: อ่าน .cf.local.json ที่ถูกต้องได้', parseLocalFile(JSON.stringify({ database_id: REAL_ID }))?.database_id === REAL_ID);
+    check('d1: .cf.local.json พังต้องไม่ทำให้ deploy พังตาม', parseLocalFile('{"database_id": "bb9c') === null);
+    check('d1: .cf.local.json ว่าง/ไม่มีค่า = null', parseLocalFile('') === null && parseLocalFile('{}') === null);
+    check('d1: .cf.local.json ที่มี id มั่ว = null', parseLocalFile(JSON.stringify({ database_id: 'ไม่ใช่' })) === null);
+
+    // id ประจำเครื่องต้องไม่มีวันขึ้น repo
+    const gitignore = fs.readFileSync(new URL('../.gitignore', import.meta.url), 'utf-8');
+    check('.gitignore: ต้องซ่อน .cf.local.json (กัน database_id หลุดขึ้น repo)', /^\.cf\.local\.json$/m.test(gitignore) === true);
+
+    // สคริปต์ต้องถูกต่อสายไว้จริง ไม่อย่างนั้นที่แก้มาไม่ได้ถูกใช้ตอน deploy
+    const pkgScripts = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts;
+    for (const [name, must] of [
+      ['cf:d1:save', 'cf-local-id.mjs save'],
+      ['cf:d1:apply', 'cf-local-id.mjs apply'],
+      ['cf:d1:show', 'cf-local-id.mjs show'],
+      ['cf:update', 'cf-update.mjs'],
+    ] as const) {
+      check(`package.json: มี ${name}`, String(pkgScripts?.[name] || '').includes(must));
+    }
+    check('package.json: migrate remote ต้องใส่ id ของเครื่องก่อนเสมอ', String(pkgScripts?.['cf:db:migrate:remote'] || '').includes('cf-local-id.mjs apply'));
+    check('cf:deploy: ต้องฉีด id ของเครื่องลง wrangler.toml ก่อนตรวจความพร้อม', fs.readFileSync(new URL('../scripts/cf-deploy.mjs', import.meta.url), 'utf-8').includes('syncWranglerFromLocal'));
+
+    // บั๊กที่เคยเจอ: ผลของ `git status --porcelain` ถูก trim ทั้งก้อน → บรรทัดแรก (" M package-lock.json")
+    // เสียช่องว่างนำหน้า ทำให้ regex จับไม่ได้และไฟล์นั้นไม่ถูกคืนก่อน pull
+    const updateSrc = fs.readFileSync(new URL('../scripts/cf-update.mjs', import.meta.url), 'utf-8');
+    check('cf:update: ห้าม trim ผล git ทั้งก้อน (กินช่องว่างนำหน้าของ porcelain)', updateSrc.includes('output: out.trim()') === false);
+    check('cf:update: อ่านชื่อไฟล์จาก porcelain ด้วย regex ที่ทนช่องว่างนำหน้า', updateSrc.includes('[MADRCU?!]{1,2}'));
+    check('cf:update: node_modules หายต้อง npm ci แม้ lock ไม่เปลี่ยน', updateSrc.includes("node_modules', 'vite', 'package.json"));
+    check('cf:update: ต้องเซฟ database_id ไว้ก่อนทิ้งการแก้ในเครื่องเสมอ', updateSrc.indexOf('writeLocalD1Id(id, root)') > -1 && updateSrc.indexOf('writeLocalD1Id(id, root)') < updateSrc.indexOf("'checkout', '--', ...OWNED_FILES"));
+    // ลำดับสำคัญที่สุด: ต้องมั่นใจว่า pull/merge ได้จริง (fast-forward) ก่อนค่อยทิ้งไฟล์ในเครื่อง
+    // เคยพลาด: คืนไฟล์ก่อนเช็คว่า pull จะผ่านไหม → ถ้า pull พัง เครื่องเสียการแก้ไปเปล่าๆ
+    check('cf:update: เช็ค diverged ก่อนทิ้งไฟล์ในเครื่อง', updateSrc.indexOf("'--count', '@{u}..HEAD'") > -1 && updateSrc.indexOf("'--count', '@{u}..HEAD'") < updateSrc.indexOf("'checkout', '--', ...OWNED_FILES"));
+    check('cf:update: fetch ก่อนนับ commit ที่ตามหลัง', updateSrc.indexOf("'fetch', 'origin'") < updateSrc.indexOf("'rev-list', '--count', 'HEAD..@{u}'"));
+    check('cf:update: ห้าม merge ถ้าเครื่องมี commit ของตัวเอง', updateSrc.includes('diverged') && updateSrc.includes('git reset --hard @{u}'));
+    check('cf:update: merge ต้องเป็นแบบ fast-forward เท่านั้น (ไม่สร้าง merge commit ในเครื่องร้าน)', updateSrc.includes("'merge', '--ff-only', '@{u}'"));
+
+    // บั๊กที่เคยเจอ: ผล --porcelain ถูก trim ทั้งก้อน → บรรทัดแรก (" M package-lock.json") เสียช่องว่างนำหน้า
+    // แล้ว regex จับไม่ได้ ทำให้ไฟล์นั้นไม่ถูกคืนก่อน pull (และ pull ก็พังอยู่ดี)
+    check('cf:update: อ่านชื่อไฟล์จาก porcelain ได้ครบทุกบรรทัด', JSON.stringify(parseDirtyFiles(' M package-lock.json\n M wrangler.toml')) === JSON.stringify(['package-lock.json', 'wrangler.toml']));
+    check('cf:update: อ่านไฟล์ที่ staged แล้วก็เจอ', JSON.stringify(parseDirtyFiles('M  wrangler.toml\n?? dist/x.js')) === JSON.stringify(['wrangler.toml', 'dist/x.js']));
+    check('cf:update: ผลว่างต้องได้ array ว่าง', parseDirtyFiles('').length === 0 && parseDirtyFiles('\n').length === 0);
+    check('cf:update: ชื่อไฟล์ที่มีช่องว่างต้องไม่ถูกตัด', parseDirtyFiles(' M docs/my file.md')[0] === 'docs/my file.md');
+
+    // ----- env D1_DATABASE_ID: ตั้งข้ามไฟล์ได้ (ใช้ใน CI หรือสลับฐานทดสอบชั่วคราว) -----
+    const tmp = fs.mkdtempSync(join(os.tmpdir(), 'mb-d1-'));
+    const tmpToml = join(tmp, 'wrangler.toml');
+    fs.writeFileSync(tmpToml, `[[d1_databases]]\nbinding = "DB"\ndatabase_id = "${D1_PLACEHOLDER}"\n`, 'utf-8');
+    check('d1: ไม่มีทั้ง env/ไฟล์/wrangler = ยังไม่พร้อม (null)', resolveD1Id(tmp, {}) === null);
+    check('d1: env ที่ใช้ได้ชนะเสมอ', resolveD1Id(tmp, { D1_DATABASE_ID: REAL_ID }) === REAL_ID);
+    check('d1: env มั่วต้องถูกเมิน (ไม่พัง deploy)', resolveD1Id(tmp, { D1_DATABASE_ID: 'ไม่ใช่-uuid' }) === null);
+    fs.writeFileSync(join(tmp, '.cf.local.json'), JSON.stringify({ database_id: OTHER_ID }), 'utf-8');
+    check('d1: ไม่มี env ใช้ .cf.local.json', resolveD1Id(tmp, {}) === OTHER_ID);
+    check('d1: env ชนะ .cf.local.json', resolveD1Id(tmp, { D1_DATABASE_ID: REAL_ID }) === REAL_ID);
+    fs.writeFileSync(tmpToml, `[[d1_databases]]\nbinding = "DB"\ndatabase_id = "${REAL_ID}"\n`, 'utf-8');
+    fs.rmSync(join(tmp, '.cf.local.json'));
+    check('d1: เหลือแต่ค่าใน wrangler.toml ก็ใช้ได้', resolveD1Id(tmp, {}) === REAL_ID);
+    fs.rmSync(tmp, { recursive: true, force: true });
+
+    // ----- cf:release: คำสั่งเดียว = pull + เทสต์ + build + deploy -----
+    check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
+    check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
+    check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 4 ชุด', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev']));
+    check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
+    check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
+    check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
+    check('cf:update: เทสต์ตกต้องหยุด ไม่ปล่อยขึ้น production', updateSrc.includes('ไม่ปล่อยขึ้น production'));
+    check('cf:update: deploy ผ่าน npm run cf:deploy (ได้ retry + สร้าง project ต่อเนื่อง)', updateSrc.includes("'run', 'cf:deploy'"));
+    check('cf:update: deploy ต้องเป็นขั้นสุดท้ายเสมอ', updateSrc.lastIndexOf('stepDeploy') > updateSrc.lastIndexOf('stepApplyId'));
+
+  }
+
+  // ===== 17) ตั้งคีย์ Gemini ปลอดภัย: ล้าง escape, จับคีย์ผิดเจ้า, คีย์ต้องไม่ลงไฟล์/ไม่โผล่ใน ps =====
+  {
+    const GOOD = 'AIza' + 'SyD-tE5t_kEy' + 'x'.repeat(23); // AIza + 35 ตัว = 39 ตัว ตามรูปแบบจริงของ Gemini
+    check('secret: คีย์ Gemini จริงต้องยาว 39 ตัว', GOOD.length === 39 && GEMINI_KEY_RE.test(GOOD) === true);
+
+    // คีย์ที่คัดลอกมาจากแชท/เว็บมักติดขยะมาด้วย — ถ้าไม่ล้างจะได้คีย์เพี้ยนที่ตั้งสำเร็จแต่ใช้ไม่ได้
+    check('secret: ตัดช่องว่าง/ขึ้นบรรทัดใหม่หัวท้าย', normalizeSecretInput(`  ${GOOD}\n`) === GOOD);
+    check('secret: บีบช่องว่างกลางค่า (วางสลับบรรทัด)', normalizeSecretInput(`${GOOD.slice(0, 20)}\n  ${GOOD.slice(20)}`) === GOOD);
+    check('secret: แก้ markdown escape \\_ และ \\- ที่ติดมาจากแชท', normalizeSecretInput(GOOD.replace(/-/g, '\\-').replace(/_/g, '\\_')) === GOOD);
+    check('secret: แก้ markdown escape \\* \\. \\`', normalizeSecretInput('a\\*b\\.c\\`d') === 'a*b.c`d');
+    check('secret: ถอดเครื่องหมายคำพูด/จุลภาคที่ติดมาจาก JSON', normalizeSecretInput(`"${GOOD}",`) === GOOD);
+    check('secret: ค่าว่างต้องได้ค่าว่าง', normalizeSecretInput('   ') === '' && normalizeSecretInput(undefined) === '');
+
+    check('secret: คีย์ Gemini ถูกต้องผ่าน', classifyApiKey(GOOD).ok === true && classifyApiKey(GOOD).kind === 'gemini');
+    check('secret: คีย์ที่ติด escape ก็ยังผ่าน (เพราะล้างก่อนตรวจ)', classifyApiKey(GOOD.replace(/_/g, '\\_')).ok === true);
+    for (const [bad, kind] of [
+      ['sk-ant-api03-abcdefghijklmnopqrstuvwxyz', 'anthropic'],
+      ['sk-proj-abcdefghijklmnopqrstuvwxyz1234', 'openai'],
+      ['ghp_abcdefghijklmnopqrstuvwxyz123456', 'github'],
+      ['xoxb-123456789012-abcdefghijklmnopqrstuvwxyz', 'slack'],
+      ['4/0AfJohxn-abcdefghijklmnopqrstuvwxyz', 'oauth-code'],
+      ['ya29.a0AbCdEfGhIjKlMnOpQrStUvWxYz', 'google-access-token'],
+      [GOOD.slice(0, 30), 'gemini-malformed'],
+      ['AQ.Ab8RN6LuRdqHKPga-dzsM8pb_fyeVCW14eyq', 'unknown'],
+      ['', 'empty'],
+    ] as const) {
+      const v = classifyApiKey(bad);
+      check(`secret: คีย์ชนิด ${kind} ต้องถูกปฏิเสธพร้อมคำอธิบาย`, v.ok === false && v.kind === kind && v.help.length > 10);
+    }
+    check('secret: คีย์ AIza แต่ความยาวผิดต้องบอกจำนวนตัวที่ได้', classifyApiKey(GOOD.slice(0, 30)).help.includes('30'));
+
+    // คีย์ต้องไม่โผล่เต็มในข้อความใดๆ ที่พิมพ์ออกจอ
+    const masked = maskSecret(GOOD);
+    check('secret: maskSecret ต้องไม่เผยคีย์เต็ม', masked.includes(GOOD) === false && masked.length < GOOD.length);
+    check('secret: maskSecret ยังบอกความยาวให้ตรวจได้', masked.includes('39'));
+    check('secret: คีย์สั้น mask แล้วต้องไม่เหลือเนื้อหา', maskSecret('abc').includes('abc') === false);
+
+    // ตัวสคริปต์ต้องไม่เขียนคีย์ลงไฟล์ใดๆ และต้องส่งคีย์ทาง stdin (ไม่ใช่ argument ที่โผล่ใน `ps`)
+    const secretSrc = fs.readFileSync(new URL('../scripts/cf-secret.mjs', import.meta.url), 'utf-8');
+    check('cf-secret: ห้ามเขียนไฟล์ (คีย์ต้องไม่แตะดิสก์)', secretSrc.includes('writeFileSync') === false && secretSrc.includes('appendFile') === false);
+    check('cf-secret: ส่งคีย์ทาง stdin ไม่ใส่ใน argument', secretSrc.includes('input: `${key}\\n`') && secretSrc.includes("'put', SECRET_NAME, '--project-name', PROJECT_NAME]") && !secretSrc.includes("'put', SECRET_NAME, key"));
+    check('cf-secret: ถามแบบซ่อนตัวอักษร (ไม่ echo คีย์ลงจอ)', secretSrc.includes('setRawMode'));
+    check('cf-secret: มี --dry-run ให้ตรวจรูปแบบโดยไม่ส่งขึ้นคลาวด์', secretSrc.includes('--dry-run'));
+    check('cf-secret: เตือนถ้าเจอคีย์ฝังในไฟล์ repo', secretSrc.includes('warnIfSecretInRepo'));
+    check('cf-secret: ชื่อ secret ต้องเป็น GEMINI_API_KEY', SECRET_NAME === 'GEMINI_API_KEY');
+
+    const secretScripts = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts;
+    check('package.json: cf:secret:gemini ต้องผ่านสคริปต์ (ไม่ใช่เรียก wrangler ตรงๆ)', String(secretScripts?.['cf:secret:gemini'] || '').includes('scripts/cf-secret.mjs'));
+    check('package.json: มี cf:secret:list ไว้เช็คว่าตั้งอะไรไว้บ้าง', String(secretScripts?.['cf:secret:list'] || '').includes('cf-secret.mjs list'));
+    // ตัวตรวจความพร้อมก่อน deploy ต้องสแกนคีย์รั่วครอบคลุมทุกเจ้า
+    const checkSrc = fs.readFileSync(new URL('../scripts/check-cf-deploy.mjs', import.meta.url), 'utf-8');
+    check('cf:check: สแกนคีย์รั่วครอบ Gemini/OpenAI/Anthropic', checkSrc.includes('AIza[0-9A-Za-z') && checkSrc.includes('sk-ant-'));
+    // compatibility_date ที่เป็นอดีตต้องไม่โดนเตือน — เดิมเตือนทุกวัน ทำให้ repo แก้ wrangler.toml เรื่อยๆ
+    // ซึ่งเป็นต้นเหตุให้เครื่องร้านที่แก้ไฟล์นี้ไว้ (ใส่ database_id) git pull ไม่ผ่าน
+    check('cf:check: วันที่เป็นอดีตต้องไม่ถูกเตือน (เลิกไล่ตามวันที่)', checkSrc.includes('เป็นอดีตอีก') === false && checkSrc.includes('ตั้งตายตัวไว้'));
+    check('cf:check: เตือนเฉพาะวันที่เป็นอนาคต (Cloudflare อาจยังไม่รู้จัก)', checkSrc.includes('daysAhead > 0'));
+  }
+
+  // ===== 18) Cloudflare Pages แบบ Git integration: build ฝั่งคลาวด์ต้องไม่พังเพราะ config ใน repo =====
+  // เจอจริง: check "Cloudflare Pages" บน GitHub ขึ้น failure ทั้งบน main และบน branch
+  // เพราะ wrangler.toml ที่ commit ไว้ยังค้าง database_id = "PUT_YOUR_D1_ID_HERE"
+  // (เครื่องร้าน deploy เองผ่าน เพราะ wrangler.toml ในเครื่องมี id จริง — แต่ฝั่งคลาวด์อ่านจาก repo)
+  {
+    const wranglerInRepo = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf-8');
+    check('wrangler.toml ใน repo ต้องมี database_id เป็น UUID จริง (ไม่ใช่ placeholder)', /database_id\s*=\s*"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/i.test(wranglerInRepo) === true);
+    check('wrangler.toml ใน repo ต้องไม่ค้าง PUT_YOUR_D1_ID_HERE (build ฝั่งคลาวด์จะพัง)', wranglerInRepo.includes('PUT_YOUR_D1_ID_HERE') === false);
+    check('wrangler.toml ต้องบอกชัดว่า database_id ไม่ใช่ความลับ', wranglerInRepo.includes('ไม่ใช่ความลับ'));
+    check('wrangler.toml ต้องชี้ output ไป dist/ ให้ Cloudflare build', /pages_build_output_dir\s*=\s*"dist"/.test(wranglerInRepo) === true);
+    check('wrangler.toml ต้องไม่มีคีย์ AI ฝังอยู่', /AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{20,}/.test(wranglerInRepo) === false);
+
+    // ล็อก Node ให้ build ฝั่งคลาวด์ตรงกับที่เทสต์ในเครื่อง/CI — ไม่งั้นพังแบบไม่ซ้ำรอย
+    const nvmrc = fs.readFileSync(new URL('../.nvmrc', import.meta.url), 'utf-8').trim();
+    const ciYml = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
+    const ciNode = (ciYml.match(/node-version:\s*'?(\d+)'?/) || [])[1];
+    check('.nvmrc ต้องมีและล็อก Node รุ่นใหญ่', /^\d+$/.test(nvmrc) && Number(nvmrc) >= 20);
+    check(`.nvmrc (${nvmrc}) ต้องตรงกับ Node ที่ใช้ใน CI (${ciNode})`, nvmrc === ciNode);
+    const repoPkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+    check('package.json ต้องมี engines.node', typeof repoPkg.engines?.node === 'string' && repoPkg.engines.node.length > 0);
   }
 
   // ---------- สรุป ----------

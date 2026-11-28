@@ -13,6 +13,8 @@ coverage/
 
 # Cloudflare (Pages Functions / D1) — ของที่สร้างตอนรันในเครื่อง ไม่ใช่ซอร์สโค้ด
 .wrangler/
+# database_id ของ D1 ประจำเครื่อง — เก็บที่นี่แทนการแก้ wrangler.toml จะได้ไม่ชนตอน git pull
+.cf.local.json
 .dev.vars
 .dev.vars.*
 !.dev.vars.example

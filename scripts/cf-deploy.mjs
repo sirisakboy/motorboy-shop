@@ -21,6 +21,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { syncWranglerFromLocal, readLocalD1Id, LOCAL_FILE } from './cf-local-id.mjs';
 
 const PROJECT_NAME = 'motorboy-shop';
 const PRODUCTION_BRANCH = 'main';
@@ -40,8 +41,13 @@ export function classifyDeployFailure(output = '') {
   const text = String(output || '');
   if (!text.trim()) return 'fatal';
   // ยังไม่ล็อกอิน/โทเคนหมดอายุ — retry ไปก็เสียเวลา ต้องให้ช่างรัน wrangler login เอง
+  // ข้อความจริงของ wrangler ตอนยังไม่ล็อกอิน/โทเคนหมดอายุ (เก็บจากเครื่องจริงทั้ง 2 แบบ)
+  //   "✘ [ERROR] Authentication error [code: 10000]"
+  //   "✘ [ERROR] In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN
+  //              environment variable for wrangler to work. Please go to https://developers.cloudflare.com/..."
+  // ทั้งสองอย่าง retry ไปก็เสียเวลา — ต้องให้ช่างล็อกอินใหม่เท่านั้น
   if (
-    /authentication error|error 10000|invalid (?:api )?token|token is invalid|token.{0,20}expired|expired.{0,20}token|not authorized|unauthorized|authentication \w* failed|wrangler login|must be logged in/i.test(
+    /authentication error|error 10000|invalid (?:api )?token|token is invalid|token.{0,20}expired|expired.{0,20}token|not authorized|unauthorized|authentication \w* failed|wrangler login|must be logged in|cloudflare_api_token|non-interactive environment|create-token|could not find the selected account|no accounts|account.{0,20}not found/i.test(
       text,
     )
   ) {
@@ -118,8 +124,29 @@ function countdown(sec, label) {
 
 // ---------- ขั้นตอน ----------
 
+/**
+ * database_id ของ D1 เก็บในเครื่อง (.cf.local.json — git ไม่ติดตาม) เพื่อไม่ให้ git pull ชนกับ wrangler.toml
+ * ต้องฉีดลง wrangler.toml ก่อนเสมอ ไม่งั้น wrangler จะ deploy ด้วยค่า placeholder แล้ว Functions เข้า D1 ไม่ได้
+ */
+function applyLocalD1Id() {
+  const state = syncWranglerFromLocal();
+  if (state === 'applied') {
+    process.stdout.write(`   ✅ ใส่ database_id จาก ${LOCAL_FILE} ลง wrangler.toml แล้ว\n`);
+  } else if (state === 'already') {
+    process.stdout.write('   ✅ wrangler.toml มี database_id ของเครื่องนี้อยู่แล้ว\n');
+  } else if (state === 'no-local') {
+    const inWrangler = readLocalD1Id();
+    if (!inWrangler) {
+      process.stdout.write(`   ⚠️  ยังไม่มี ${LOCAL_FILE} — ถ้าใส่ database_id ไว้ใน wrangler.toml เองก็ยัง deploy ได้\n`);
+      process.stdout.write('      (แต่ git pull ครั้งหน้าจะชน แนะนำ: npm run cf:d1:save -- <database_id>)\n');
+    }
+  }
+  return state;
+}
+
 function preflight() {
   process.stdout.write('\n🔎 ขั้นที่ 1/4 — ตรวจความพร้อมในเครื่อง\n');
+  applyLocalD1Id();
   const res = spawnSync(process.execPath, [join('scripts', 'check-cf-deploy.mjs')], {
     cwd: process.cwd(),
     stdio: 'inherit',

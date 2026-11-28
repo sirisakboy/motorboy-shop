@@ -76,6 +76,10 @@ npm run build
 
 ### ขั้นที่ 3 — สร้างฐานข้อมูล D1
 
+> ✅ **ร้านนี้ทำขั้นนี้เสร็จแล้ว** — `motorboy-db` มีอยู่จริง (id `bb9c94c0-9113-4717-90b5-75b4044ad795`)
+> migrate ตารางครบแล้ว และ id ถูก commit ไว้ใน `wrangler.toml` เพื่อให้ Cloudflare build ฝั่งคลาวด์ได้ด้วย
+> **ข้ามขั้นนี้ได้เลย** (ข้างล่างนี้สำหรับคนที่ fork ไปเปิดร้านใหม่/สร้างฐานข้อมูลใหม่เท่านั้น)
+
 ```bash
 npx wrangler d1 create motorboy-db
 ```
@@ -89,14 +93,34 @@ database_name = "motorboy-db"
 database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 ```
 
-**คัดลอกเฉพาะ `database_id`** (ชุดตัวเลข-ตัวอักษร 36 ตัว) ไปแทนที่ `PUT_YOUR_D1_ID_HERE` ในไฟล์ `wrangler.toml`:
+**คัดลอกเฉพาะ `database_id`** (ชุดตัวเลข-ตัวอักษร 36 ตัว) แล้วเซฟลงเครื่องด้วยคำสั่งนี้:
 
-```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "motorboy-db"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"   # ← ใส่ของจริงตรงนี้
+```bash
+npm run cf:d1:save -- xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
+
+ค่าจะถูกเก็บในไฟล์ `.cf.local.json` (อยู่ใน `.gitignore` — ไม่มีวันหลุดขึ้น repo)
+และสคริปต์จะเขียนลง `wrangler.toml` ให้เองทุกครั้งที่ deploy / migrate
+
+ไม่อยากใช้ไฟล์ (เช่นรันใน CI หรืออยากสลับไปฐานทดสอบชั่วคราว) ตั้ง env แทนก็ได้ — **env ชนะไฟล์เสมอ**:
+
+```bash
+D1_DATABASE_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx npm run cf:deploy
+```
+
+```bash
+npm run cf:d1:show      # ดูว่าเครื่องนี้มี id อะไร บันทึกไว้ที่ไหน
+npm run cf:d1:apply     # เขียน id ที่บันทึกไว้ลง wrangler.toml อีกครั้ง (cf:deploy เรียกให้อัตโนมัติ)
+```
+
+> ⚠️ **อย่าพิมพ์ id ลง `wrangler.toml` ด้วยมือ** — ไฟล์นั้น git ติดตามอยู่
+> พอ repo แก้ `wrangler.toml` ครั้งถัดไป (เช่นขยับ `compatibility_date`) เครื่องที่พิมพ์เองจะ `git pull` ไม่ผ่าน:
+> ```
+> error: Your local changes to the following files would be overwritten by merge: wrangler.toml
+> Please commit your changes or stash them before you merge.  Aborting
+> ```
+> แล้วเครื่องจะ**ค้างอยู่บนโค้ดเก่าโดยไม่รู้ตัว** (เคยเจอจริง: `cf:deploy` ไปวิ่งสคริปต์รุ่นเก่า)
+> เก็บใน `.cf.local.json` ผ่าน `cf:d1:save` จะไม่ชนอีกเลย
 
 ### ขั้นที่ 4 — สร้างตารางใน D1
 
@@ -137,14 +161,35 @@ npm run cf:project:list        # เช็คว่าขึ้นรายก�
 ### ขั้นที่ 6 — ตั้งคีย์ Gemini (แนะนำ แต่ถ้ายังไม่มีก็ข้ามได้)
 
 ```bash
-npm run cf:secret:gemini
+npm run cf:secret:gemini          # ถามคีย์แบบซ่อนตัวอักษร (ไม่ echo ลงจอ)
+npm run cf:secret:gemini -- --dry-run   # ตรวจรูปแบบคีย์อย่างเดียว ไม่ส่งขึ้น Cloudflare
+npm run cf:secret:list            # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น ไม่โชว์ค่า)
 ```
 
-จะถามให้วางคีย์ → คีย์ได้จาก https://aistudio.google.com/app/apikey (ฟรี)
+คีย์ได้จาก https://aistudio.google.com/app/apikey (ฟรี) — ต้องขึ้นต้น **`AIza`** แล้วตามด้วย 35 ตัว (รวม 39 ตัว)
+
+สคริปต์ทำให้ก่อนส่งขึ้น Cloudflare เสมอ:
+
+| ทำอะไร | เพราะอะไร |
+|---|---|
+| ล้าง escape ที่ติดมาจากแชท/เว็บ (`\_` → `_`, `\-` → `-`) + บีบช่องว่าง/ขึ้นบรรทัดใหม่กลางค่า + ถอด `"..."`/`,` | คีย์เพี้ยนจะ**ตั้งสำเร็จแต่ใช้ไม่ได้** แล้ว AI ก็เงียบโดยไม่บอกสาเหตุ — ไล่ยากมาก |
+| ตรวจว่าเป็นคีย์ Gemini จริง | จับเคสวางคีย์ผิดเจ้า (OpenAI `sk-…`, Anthropic `sk-ant-…`, GitHub `ghp_…`, Slack `xox…`) และวาง OAuth code (`4/…`) หรือ access token (`ya29.…`) แทนคีย์ |
+| ถามยืนยันก่อนถ้ารูปแบบไม่รู้จัก | ไม่เดามั่ว แต่ก็ไม่กันคนที่ได้คีย์รูปแบบใหม่จริง |
+| ส่งคีย์เข้า wrangler ทาง **stdin** ไม่ใส่ใน argument | คีย์จะได้ไม่โผล่ใน `ps` และ shell history ของเครื่อง |
+| ไม่เขียนคีย์ลงไฟล์ใดๆ ในโปรเจกต์ | กันหลุดขึ้น git |
 
 > **ไม่มีคีย์ก็ไม่เป็นไร** — ระบบจะใช้ Workers AI (ฟรี ไม่ต้องมีคีย์) เป็นตัวหลักแทน
 > แค่จะตอบเรื่องช่างได้แม่นน้อยกว่า Gemini เท่านั้น
-> **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml` หรือไฟล์ใดๆ ใน repo เด็ดขาด (สคริปต์ `npm run cf:check` จะดักให้)
+
+#### กฎเรื่องคีย์ที่ห้ามพลาด
+
+1. **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml`, `.cf.local.json`, `.dev.vars` หรือไฟล์ใดๆ ใน repo —
+   สคริปต์ `npm run cf:check` สแกนคีย์รั่ว (Gemini/OpenAI/Anthropic) ก่อน deploy ทุกครั้ง และ `cf:secret:gemini` จะเตือนถ้าเจอ
+2. **ห้ามวางคีย์ในแชท** (ไลน์/เฟซ/แชทบอท/อีเมล) และห้ามส่งให้ใครดู — คีย์ที่หลุดออกจากเครื่องถือว่ารั่วแล้ว
+3. ถ้า lỡรั่ว (commit ขึ้น git, วางในแชท, ถ่ายรูปจอ) → **ไป revoke ที่ https://aistudio.google.com/app/apikey ทันที** แล้วสร้างคีย์ใหม่
+   การลบ commit ออกไม่ได้ช่วยให้ปลอดภัย เพราะคีย์ยังอยู่ในประวัติของ GitHub และแคชต่างๆ
+4. ตั้งคีย์แล้ว **ต้อง deploy ใหม่หนึ่งรอบ** คีย์ถึงจะมีผล: `npm run cf:deploy`
+5. ตรวจผลหลัง deploy: `curl https://motorboy-shop.pages.dev/api/public-ai/status` (Gemini ต้องเขียว)
 
 ### ขั้นที่ 7 — Deploy (คำสั่งเดียวจบ)
 
@@ -250,13 +295,76 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-git pull
-npm ci          # เฉพาะเมื่อ package-lock.json เปลี่ยน
-npm run build
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 4 ชุด → build → deploy
+```
+
+จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
+
+ถ้าอยากแยกเป็นสองจังหวะ (เช่น อยากอ่านผลเทสต์ก่อนค่อยกด deploy):
+
+```bash
+npm run cf:update      # เก็บ database_id → คืน wrangler.toml → git pull → npm ci (ถ้าจำเป็น) → build → ใส่ id กลับ
 npm run cf:deploy
 ```
 
-จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที)
+flag ที่ใช้กับ `cf:update` ได้: `--test` (รันเทสต์ก่อน) · `--deploy` (deploy ต่อท้าย) — `cf:release` คือ `--test --deploy`
+
+`cf:update` มีไว้กันเคสที่เคยเจอจริง: เครื่องที่แก้ `wrangler.toml` เองจะ `git pull` ไม่ผ่าน
+สคริปต์จะเซฟ `database_id` ลง `.cf.local.json` ก่อนเสมอ **จึงไม่มีทางเสียค่าเดิม** แล้วค่อยทิ้งการแก้
+`wrangler.toml` / `package-lock.json` (สองไฟล์ที่ repo เป็นเจ้าของ) ก่อน pull
+
+ถ้าอยากทำมือก็ได้ แต่ต้องคืนไฟล์ก่อนเสมอ:
+
+```bash
+git checkout -- wrangler.toml package-lock.json
+git pull
+npm ci          # เฉพาะเมื่อ package-lock.json เปลี่ยน
+npm run build
+npm run cf:d1:apply
+npm run cf:deploy
+```
+
+### 7.1 ถ้าเชื่อม Cloudflare Pages กับ GitHub ไว้ (Git integration)
+
+project `motorboy-shop` ถูกเชื่อมกับ repo นี้แล้ว — ทุกครั้งที่ push ขึ้น GitHub
+Cloudflare จะ **build บนเครื่องของมันเอง** แล้ว deploy ให้ โดยไม่ต้องรันอะไรในเครื่องร้านเลย
+(ดูได้จาก check ชื่อ **"Cloudflare Pages"** ที่ขึ้นใต้ commit บน GitHub)
+
+**ต้องตั้งใน Cloudflare dashboard ให้ตรงนี้** (Pages → motorboy-shop → Settings → Builds & deployments):
+
+| ช่อง | ค่าที่ต้องใส่ |
+|---|---|
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Node version | อ่านจาก `.nvmrc` ใน repo (ล็อกไว้ที่ 22) หรือตั้ง env `NODE_VERSION=22` |
+
+> ถ้า Build command ว่างไว้ Cloudflare จะไม่ build → ไม่มี `dist/` → build failed
+
+**เงื่อนไขสำคัญที่ทำให้ build ฝั่งคลาวด์พัง (เคยเจอจริง):** Cloudflare อ่าน `wrangler.toml`
+**จากใน repo** ไม่ใช่จากเครื่องร้าน ดังนั้น
+
+- `database_id` ต้องเป็นค่าจริงที่ commit ไว้ — ถ้าค้าง `PUT_YOUR_D1_ID_HERE` จะได้
+  check "Cloudflare Pages" = failure ทันที ทั้งที่ `npm run cf:deploy` ในเครื่องผ่านฉลุย
+  (เพราะในเครื่องมี id จริง) → ตอนนี้ repo commit ค่าจริงไว้แล้ว และมีเทสต์กันถอยหลังใน `test:cf`
+- `database_id` **ไม่ใช่ความลับ** (เป็นแค่หมายเลขฐานข้อมูล ต้องล็อกอินบัญชี Cloudflare ถึงจะเข้าถึงได้)
+  ของที่ห้ามหลุดคือ `GEMINI_API_KEY` เท่านั้น ซึ่งตั้งผ่าน `npm run cf:secret:gemini` ไม่เคยอยู่ใน repo
+
+**สองโหมดนี้ใช้ด้วยกันได้ แต่ควรรู้ว่าอันไหนเป็นตัวปล่อยขึ้น production:**
+
+| โหมด | ใคร build | ใช้เมื่อไหร่ |
+|---|---|---|
+| Git integration | Cloudflare (จาก repo) | merge/push ขึ้น `main` แล้วปล่อยให้ deploy เอง — สะดวกที่สุด ไม่ต้องเปิดเทอร์มินัล |
+| Direct Upload (`npm run cf:deploy`) | เครื่องร้าน | อยาก deploy ของที่ยังไม่ push, หรือเน็ตฝั่ง Cloudflare มีปัญหา, หรืออยากคุมจังหวะเอง |
+
+ทั้งสองโหมดสร้าง deployment ใน project เดียวกัน — deployment ของ branch production (`main`) จะได้ URL
+`https://motorboy-shop.pages.dev` ส่วน branch อื่นจะได้ URL แบบ preview (`https://<hash>.motorboy-shop.pages.dev`)
+
+**ถ้า check "Cloudflare Pages" ขึ้น failure:** กดลิงก์ *View logs* ใน check นั้น (พาไป dashboard) แล้วไล่ตามนี้
+
+1. `database_id` ใน `wrangler.toml` เป็น placeholder อยู่หรือเปล่า → ใส่ค่าจริงแล้ว commit
+2. Build command / Build output directory ตั้งถูกไหม (`npm run build` / `dist`)
+3. Node version — repo ล็อก `.nvmrc` = 22 ไว้แล้ว ถ้า dashboard ตั้ง env `NODE_VERSION` เป็นรุ่นเก่ากว่าให้แก้เป็น 22
+4. `npm ci` พังเพราะ lock ไม่ซิงก์ → รัน `npm install` ในเครื่องแล้ว commit `package-lock.json` ที่ซิงก์แล้ว
 
 ---
 
@@ -277,20 +385,27 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 
 | อาการ | สาเหตุ | วิธีแก้ |
 |---|---|---|
-| `npm run cf:deploy` บอก "ยังไม่ได้ใส่ database_id" | ยังไม่ได้ทำขั้นที่ 3–4 | รัน `npx wrangler d1 create motorboy-db` แล้วคัดลอก id ใส่ `wrangler.toml` |
+| `npm run cf:deploy` บอก "ยังไม่ได้ใส่ database_id" | ยังไม่ได้ทำขั้นที่ 3–4 | รัน `npx wrangler d1 create motorboy-db` แล้ว `npm run cf:d1:save -- <id>` |
+| `git pull` ค้าง: `Your local changes ... would be overwritten by merge: wrangler.toml` | พิมพ์ `database_id` ลง `wrangler.toml` ด้วยมือ (ไฟล์นี้ repo เป็นเจ้าของ) | รัน `npm run cf:update` — จะเซฟ id ลง `.cf.local.json` ก่อน แล้วคืนไฟล์ + pull + build + ใส่ id กลับให้ (หรือแก้เฉพาะหน้า: `git checkout -- wrangler.toml && git pull && npm run cf:d1:apply`) |
+| pull ผ่านแล้วแต่ `cf:deploy` ยังวิ่งแบบเก่า | ยังอยู่บน commit เก่า | `git log --oneline -1` เทียบกับ GitHub — ถ้าไม่ตรงให้รัน `npm run cf:update` ใหม่ |
 | เปิดเว็บแล้วขาว/เข้าหน้าลึกแล้ว 404 | `dist/_redirects` หาย | รัน `npm run build` ใหม่ (ไฟล์ต้นทางคือ `public/_redirects`) |
 | แชทตอบเป็น "AI คลาวด์ยังไม่พร้อมตอบ" | ไม่มีคีย์ Gemini **และ** Workers AI ไม่ตอบ | `npm run cf:secret:gemini` แล้วดู `/api/public-ai/status` ว่าตัวไหนแดง |
 | `429 คำขอมากเกินไป` | ยิงเกิน rate limit | รอ 1–10 นาทีตามหน้าต่างของ endpoint นั้น (กันโควต้า AI ฟรีหมดเร็ว) |
 | `503` ทั้งเว็บตอนคนใช้เยอะ | เกิน 100,000 คำขอ/วัน ของ Functions | วันถัดไปหายเอง — ถ้าชนบ่อยให้ดูหัวข้อ 10 |
 | ถอดเสียงไม่ทำงาน | ไม่มีคีย์ Gemini (Workers AI ฟรีไม่มี speech-to-text) | `npm run cf:secret:gemini` หรือพิมพ์โน๊ตเอง |
+| ตั้งคีย์แล้ว แต่ `/api/public-ai/status` ยังบอกว่า Gemini แดง | คีย์เพี้ยน (คัดลอกติด escape/ไม่ครบตัว) หรือตั้งคีย์แล้วยังไม่ได้ deploy ใหม่ | รัน `npm run cf:secret:gemini -- --dry-run` ตรวจรูปแบบคีย์ก่อน → ตั้งใหม่ → `npm run cf:deploy` |
+| `cf:secret:gemini` บอกว่าเป็นคีย์ของเจ้าอื่น (OpenAI/Anthropic/GitHub) | วางคีย์ผิดตัว | ไปสร้างคีย์ Gemini ที่ https://aistudio.google.com/app/apikey (ต้องขึ้นต้น `AIza`) |
+| สงสัยว่าคีย์รั่ว (เคยวางในแชท / เคย commit ขึ้น repo) | คีย์ที่หลุดออกจากเครื่องถือว่ารั่วแล้ว | ไป revoke ที่ https://aistudio.google.com/app/apikey → สร้างคีย์ใหม่ → `npm run cf:secret:gemini` → `npm run cf:deploy` |
 | ผังอะไหล่แท้ขึ้น "เปิดผังหน้านี้ไม่ได้" | เว็บ suparat.net ล่ม/บล็อค | ไม่ใช่ปัญหาของเรา — ลองใหม่ทีหลัง ใช้ตารางวาล์ว/สต็อกในเครื่องแทนได้ |
 | `Project "motorboy-shop" does not exist.` (ตอน `cf:secret:gemini`) | ยังไม่ได้สร้าง Pages project — ตั้งคีย์ก่อน deploy | รัน `npm run cf:deploy` ก่อนหนึ่งรอบ (สคริปต์สร้าง project ให้) แล้วค่อย `npm run cf:secret:gemini` แล้ว deploy อีกรอบ |
 | `Project not found ... [code: 8000007]` ทั้งที่เพิ่งขึ้น `✨ Successfully created` | Cloudflare สร้าง project กับรับไฟล์อัปโหลดชนกัน (eventual consistency) | `npm run cf:deploy` รุ่นปัจจุบันรอและ retry ให้อัตโนมัติ (20/45/90 วินาที) — ถ้ารัน `wrangler` ด้วยมือให้รอ 30–60 วินาทีแล้วรันใหม่ **ห้ามสร้าง project ซ้ำ** |
 | `▲ [WARNING] A fetch request failed` แล้ว `✘ [ERROR] fetch failed` | เน็ต/พร็อกซี/VPN ขัดจังหวะตอนอัปโหลด | รัน `npm run cf:deploy` ใหม่ได้เลย (deploy ซ้ำไม่เสียโควต้าอะไร) ถ้าเป็นซ้ำให้ปิด VPN หรือลองเน็ตอีกเส้น |
 | `npm warn install-scripts ... esbuild/workerd postinstall blocked` | npm ในเครื่องตั้ง `allowScripts` บล็อกสคริปต์ติดตั้ง | `vite build` ยังทำงานได้ปกติ แต่ถ้า `npm run cf:dev` (workerd) พัง ให้อนุญาตด้วย `npm install-scripts approve workerd` แล้ว `npm rebuild` |
 | `npm audit` รายงาน 7 vulnerabilities | ช่องโหว่ใน dependency ทางอ้อมของ express/vite (ไม่กระทบ Pages เพราะฝั่งนั้นรัน Workers) | **ห้ามรัน `npm audit fix --force`** (จะดึง major version มาพัง build) — ดูรายละเอียดด้วย `npm audit` แล้วอัปเดตทีละตัวเมื่อมีเวลา |
-| `wrangler` บอก `Authentication error` | ยังไม่ล็อกอิน/โทเคนหมดอายุ | `npx wrangler login` ใหม่ |
+| `wrangler` บอก `Authentication error` หรือ `In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN` | ยังไม่ล็อกอิน/โทเคนหมดอายุ (สคริปต์จะหยุดทันที ไม่ retry เปลืองเวลา) | `npx wrangler login` ใหม่ แล้ว `npm run cf:deploy` |
 | ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
+| check "Cloudflare Pages" บน GitHub ขึ้น failure ทั้งที่ `cf:deploy` ในเครื่องผ่าน | Cloudflare build จาก `wrangler.toml` **ใน repo** — มักเป็นเพราะ `database_id` ยังเป็น placeholder หรือ Build command/output ใน dashboard ไม่ตรง | ดูหัวข้อ 7.1: ใส่ `database_id` จริงใน repo, ตั้ง Build command `npm run build` + output `dist`, Node 22 |
+| ตั้งคีย์ Gemini แล้วแต่ Cloudflare build ฝั่ง git ไม่รู้จักคีย์ | Git integration ใช้ secret ของ project นั้นอยู่แล้ว ไม่ต้องทำอะไรเพิ่ม | ถ้ายังแดงให้ `npm run cf:secret:list` เช็คชื่อ secret ว่าคือ `GEMINI_API_KEY` เป๊ะๆ |
 
 ---
 
@@ -323,8 +438,14 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `functions/api/health.ts` | เช็คระบบ + โควต้ารายวัน |
 | `public/_redirects` | SPA fallback (ทุกเส้นทางที่ไม่ใช่ไฟล์/API → `index.html`) |
 | `public/_headers` | แคชถาวรให้ asset ที่มี hash + หัวความปลอดภัยพื้นฐาน |
+| `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
+| `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
+| `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 4 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions 78 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว) |
+| `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
+| `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 217 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -340,19 +461,35 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 npx wrangler login
 npm ci                                       # หรือ npm install
 npm run build
-npx wrangler d1 create motorboy-db          # → คัดลอก database_id ใส่ wrangler.toml
+npx wrangler d1 create motorboy-db          # ร้านนี้ทำแล้ว (id commit ไว้ใน wrangler.toml) — ข้ามได้
+npm run cf:d1:save -- <database_id>         # เฉพาะร้านที่ fork ไปใช้ฐานตัวเอง (เซฟลง .cf.local.json)
 npm run cf:db:migrate:remote
 npm run cf:deploy                            # สร้าง Pages project ให้เอง + รอ sync + retry เมื่อเจอ 8000007
-npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม) — ต้อง deploy หนึ่งรอบก่อนเพื่อสร้าง project
+npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม) — ถามแบบซ่อนตัวอักษร + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง
+npm run cf:secret:gemini -- --dry-run        # ตรวจรูปแบบคีย์อย่างเดียว ไม่ส่งขึ้นคลาวด์
+npm run cf:secret:list                       # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น)
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
-# ครั้งถัดไป
+# ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 4 ชุด → build → deploy
+
+# ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
+npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
+npm run cf:deploy
+
+# ครั้งถัดไป (โค้ดเดิม แค่แก้ในเครื่องตัวเอง)
 npm run build && npm run cf:deploy
+
+# เรื่อง database_id ประจำเครื่อง
+npm run cf:d1:save -- <database_id>          # บันทึกครั้งแรก
+npm run cf:d1:show                           # ดูว่าเครื่องนี้มีอะไร
+npm run cf:d1:apply                          # เขียนลง wrangler.toml ใหม่ (หลัง git checkout -- wrangler.toml)
+D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั้งผ่าน env (ชนะ .cf.local.json) ใช้ใน CI ได้
 
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy 118 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ 217 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health

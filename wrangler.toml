@@ -6,22 +6,33 @@
 #
 # ขั้นตอนสร้างครั้งแรก (ดูฉบับเต็มใน docs/DEPLOY_CLOUDFLARE.md):
 #   1) npm run build
-#   2) npx wrangler d1 create motorboy-db   → คัดลอก database_id ที่ได้มาใส่ข้างล่าง
+#   2) npx wrangler d1 create motorboy-db   → npm run cf:d1:save -- <database_id>
+#      (ร้านนี้ทำแล้ว: database_id จริง commit ไว้ข้างล่าง เพราะ Cloudflare Pages แบบ Git
+#       integration ต้องอ่านค่านี้ตอน build บนเครื่องของมัน ค้าง placeholder จะ build ไม่ผ่าน
+#       ร้านอื่นที่ fork ไปใช้ ให้เซฟ id ของตัวเองด้วย cf:d1:save ซึ่งเก็บใน .cf.local.json
+#       ประจำเครื่องและชนะค่าในไฟล์นี้ → ไม่ต้องแก้ wrangler.toml จึงไม่ชนตอน git pull)
 #   3) npm run cf:db:migrate:remote
 #   4) npm run cf:project:create            → สร้าง Pages project ก่อน (ไม่งั้นขั้น 5/6 จะบอกว่า project ไม่มีอยู่)
-#   5) npm run cf:secret:gemini             (ถ้ามีคีย์ — ไม่มีก็ใช้ Workers AI ฟรีได้)
-#   6) npm run cf:deploy                    (ถ้าเจอ "Project not found [code: 8000007]" ทั้งที่เพิ่งสร้าง
-#                                            = ฝั่ง Cloudflare ยัง sync ไม่เสร็จ ให้รอ 30-60 วินาทีแล้วรันใหม่)
+#   5) npm run cf:secret:gemini             (ถามคีย์แบบซ่อน + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง)
+#   6) npm run cf:deploy                    (สร้าง Pages project ให้เองถ้ายังไม่มี + retry เมื่อเจอ
+#                                            "Project not found [code: 8000007]" = ฝั่ง Cloudflare ยัง sync ไม่เสร็จ)
+#
+# ครั้งถัดไป: npm run cf:release  (pull ปลอดภัย → รันเทสต์ 4 ชุด → build → deploy คำสั่งเดียวจบ)
 
 name = "motorboy-shop"
-compatibility_date = "2026-11-26"
+compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "motorboy-db"
-database_id = "PUT_YOUR_D1_ID_HERE"
+# database_id "ไม่ใช่ความลับ" — เป็นแค่หมายเลขฐานข้อมูล จะเข้าถึงได้ต้องผ่านการล็อกอินบัญชี Cloudflare
+# (ของที่ห้ามหลุดคือ GEMINI_API_KEY ซึ่งตั้งผ่าน npm run cf:secret:gemini ไม่เคยอยู่ในไฟล์นี้)
+# ต้อง commit ค่าจริงไว้ เพราะ Cloudflare Pages แบบ Git integration build จากไฟล์นี้บนเครื่องของมัน
+# ค้าง placeholder ไว้ = build ฝั่งคลาวด์พังทันที (เคยเจอจริง: check "Cloudflare Pages" ขึ้น failure)
+# ร้านอื่นที่ fork ไปใช้: npm run cf:d1:save -- <id ของตัวเอง> → ค่าใน .cf.local.json จะชนะบรรทัดข้างล่าง
+database_id = "bb9c94c0-9113-4717-90b5-75b4044ad795"
 
 [vars]
 APP_NAME = "MotorBoy - บอย อะไหล่ยนต์ PRO"

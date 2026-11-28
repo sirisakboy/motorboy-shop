@@ -35,11 +35,22 @@ npm run build        # ได้ dist/ สำหรับ deploy
 ```bash
 npx wrangler login
 npm run build
-npx wrangler d1 create motorboy-db     # คัดลอก database_id ที่ได้ไปใส่ใน wrangler.toml
+# ร้านนี้สร้าง D1 ไว้แล้ว (database_id commit อยู่ใน wrangler.toml) — ร้านที่ fork ไปใช้ค่อยรันสองบรรทัดนี้
+# npx wrangler d1 create motorboy-db
+# npm run cf:d1:save -- <database_id>   # เซฟลง .cf.local.json ประจำเครื่อง (ชนะค่าใน wrangler.toml)
 npm run cf:db:migrate:remote
-npm run cf:secret:gemini               # ถ้ามีคีย์ Gemini (ไม่มีก็ข้าม — ใช้ Workers AI ฟรีได้)
-npm run cf:deploy                      # ตรวจความพร้อมอัตโนมัติก่อนอัปโหลด
+npm run cf:deploy                      # ตรวจความพร้อม + สร้าง Pages project ให้เอง + retry เมื่อเจอ error 8000007
+npm run cf:secret:gemini               # ถ้ามีคีย์ Gemini (ถามแบบซ่อน + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง)
+npm run cf:deploy                      # อีกรอบเพื่อให้คีย์มีผล
 ```
+
+ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รันเทสต์ 4 ชุด → build → deploy):
+
+```bash
+npm run cf:release
+```
+
+อยากแยกจังหวะ: `npm run cf:update` แล้วค่อย `npm run cf:deploy`
 
 คู่มือฉบับเต็ม (โควต้า, การทดสอบ, โดเมน, ตารางแก้ปัญหา): **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**
 
