@@ -71,6 +71,17 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 5 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
 (เวิร์กโฟลว์ `.github/workflows/deploy-pages.yml` — ยังไม่มีโทเคนจะข้ามการ deploy อย่างสุภาพพร้อมบอกวิธีตั้ง)
 
+### ติดตั้งเป็นแอปบนมือถือ (PWA — ไม่ต้องออก APK ใหม่)
+
+ตัว "แอป" ของร้านคือเว็บนี้เอง: เปิด https://motorboy-shop.pages.dev/ ใน Chrome → เมนู (⋮) → **"ติดตั้งแอป"/"เพิ่มลงในหน้าจอหลัก"**
+ไอคอนบนหน้าจอ = **โลโก้ AI Chat** ตัวเดียวกัน เปิดแล้วเต็มจอแบบ standalone และ **อัปเดทเองทุกครั้งที่เว็บ deploy** (service worker เป็น network-first)
+ฝั่ง iPhone: Safari → แชร์ → เพิ่มไปยังหน้าจอหน้าแรก · คู่มือ: [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 16
+สิทธิ์ไมค์/กล้องถูกขอแบบแอปแท้ตอนใช้ครั้งแรก (ปฏิเสธแล้วเปิดใหม่ได้จากข้อมูลแอป) · UI เว้น safe-area ไม่ให้แถบนำทาง/gesture bar ทับ
+
+### สร้าง APK อัตโนมัติ (CI/CD)
+
+แตะโค้ด Android (`app/`) แล้ว push/เปิด PR → GitHub Actions บิลด์ `app-debug.apk` ให้เป็น artifact (ฝัง URL ร้านไว้ เปิดแล้วเข้าทันที) · ดู [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 17
+
 คู่มือฉบับเต็ม (โควต้า, การทดสอบ, โดเมน, ตารางแก้ปัญหา): **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**
 
 > deploy แบบนี้ **ไม่มีระบบล็อกอิน** ตามนโยบายร้าน — ป้องกันด้วย rate limit ต่อ IP

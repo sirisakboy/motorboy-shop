@@ -21,6 +21,7 @@ import {
   History
 } from 'lucide-react';
 import { aiMemoryService } from '../services/aiMemoryService';
+import { describeDeviceError, requestDeviceStream } from '../lib/devicePermissions';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
 import type { Customer, ActiveJob } from '../types';
@@ -223,18 +224,18 @@ export const LiveCameraCaptureBox: React.FC<{
     setCameraError(null);
     stopCameraStream();
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        cameraInputRef.current?.click();
-        return;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: mode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+      // ผ่านตัวกลางสิทธิ์: ไม่รองรับ/ถูกบล็อก = พุ่งเข้า catch เดียวกันแล้วตกไปโหมดเลือกไฟล์
+      const stream = await requestDeviceStream(
+        {
+          video: {
+            facingMode: { ideal: mode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
         },
-        audio: false,
-      });
+        'camera'
+      );
       streamRef.current = stream;
       setIsStreamActive(true);
       setTimeout(() => {
@@ -243,8 +244,8 @@ export const LiveCameraCaptureBox: React.FC<{
           videoRef.current.play().catch(() => {});
         }
       }, 50);
-    } catch {
-      setCameraError('เบราว์เซอร์ไม่พบกล้องสด หรือยังไม่ได้อนุญาตสิทธิ์กล้อง — ระบบสลับไปใช้โหมดเลือกรูป/กล้องอุปกรณ์แทนได้ทันที');
+    } catch (err) {
+      setCameraError(`${describeDeviceError('camera', err)} — ระบบสลับไปใช้โหมดเลือกรูป/กล้องอุปกรณ์แทนได้ทันที`);
       cameraInputRef.current?.click();
     }
   };

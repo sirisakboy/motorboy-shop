@@ -22,6 +22,16 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// ลงทะเบียน service worker เฉพาะตอน build จริง (dev ไม่แคชกวน HMR)
+// ทำให้เว็บติดตั้งเป็นแอปได้ (PWA) และออฟไลน์เปิดเปลือกแอปได้ — โค้ดใหม่ไหลถึงผู้ใช้ทุก deploy
+if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch((err) => {
+      console.warn('[PWA] ลงทะเบียน service worker ไม่สำเร็จ:', err);
+    });
+  });
+}
+
 // หน้ารวมทุกสถานะของมาสคอต (UI ล้วน ไม่ต่อ backend): เปิดด้วย /?mascot-demo
 const isMascotDemo = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mascot-demo');
 const MascotDemo = React.lazy(() => import('./components/mascot/mascot.demo'));

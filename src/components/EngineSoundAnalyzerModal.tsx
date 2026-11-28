@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, Activity, Mic, Square, Play, Pause, Sparkles, Send, Volume2, AlertCircle, AlertTriangle, RefreshCw, Upload } from 'lucide-react';
 import { prepareAudioFile } from '../lib/mediaExtractor';
+import { requestDeviceStream } from '../lib/devicePermissions';
 
 interface EngineSoundAnalyzerModalProps {
   isOpen: boolean;
@@ -111,11 +112,8 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
     audioChunksRef.current = [];
 
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('อุปกรณ์ไม่รองรับการบันทึกเสียง หรือเปิดในสภาพแวดล้อมที่ไม่ปลอดภัย (ต้องใช้ HTTPS)');
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // ผ่านตัวกลางสิทธิ์: error ทุกชนิด (เมินสิทธิ์/ไม่มีไมค์/ถูกแอปอื่นยึด) เป็นภาษาไทยบอกทางแก้ครบ
+      const stream = await requestDeviceStream({ audio: true }, 'microphone');
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
         : MediaRecorder.isTypeSupported('audio/mp4')
