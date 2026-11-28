@@ -95,12 +95,28 @@ jobs:
           script: |
             const fs = require('fs');
             const log = fs.existsSync('/tmp/gradle.log') ? fs.readFileSync('/tmp/gradle.log', 'utf8') : '(ไม่มี gradle.log)';
-            const tail = log.split('\n').slice(-60).join('\n');
+            const lines = log.split('\n');
+            const errs = lines.filter((l) => /^e: |error:|What went wrong|Caused by:|FAILURE:/.test(l)).slice(0, 40);
+            const tail = lines.slice(-25).join('\n');
+            const body = [
+              '## ❌ build-apk ล้มเหลว',
+              '',
+              '### บรรทัด error',
+              '```',
+              errs.join('\n') || '(ไม่เจอบรรทัด error)',
+              '```',
+              '',
+              '### tail',
+              '```',
+              tail,
+              '```',
+              `(run: ${context.runId})`,
+            ].join('\n');
             await github.rest.repos.createCommitComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               commit_sha: context.sha,
-              body: `## ❌ build-apk ล้มเหลว (tail ของ gradle log)\n\n\`\`\`\n${tail}\n\`\`\`\n(run: ${context.runId})`,
+              body,
             });
 
       - name: สรุปผล + วิธีติดตั้ง
