@@ -403,11 +403,11 @@ export interface PublicAiStatus {
 }
 
 /** เช็คสถานะแบบเบาๆ (ไม่สิ้นเปลือง generation): แค่ทดสอบว่าปลายทางตอบสนอง */
-export async function getPublicAiStatus(): Promise<PublicAiStatus> {
+export async function getPublicAiStatus(timeoutMs = 10_000): Promise<PublicAiStatus> {
   const [pollinationsOk, duckChatOk, duckSearchOk] = await Promise.all([
     (async () => {
       try {
-        const { signal, done } = withTimeout(10_000);
+        const { signal, done } = withTimeout(timeoutMs);
         try {
           const res = await fetch(POLLINATIONS_BASE, { signal, headers: { 'User-Agent': DEFAULT_UA } });
           return res.ok;
@@ -420,7 +420,7 @@ export async function getPublicAiStatus(): Promise<PublicAiStatus> {
     })(),
     (async () => {
       try {
-        const { signal, done } = withTimeout(10_000);
+        const { signal, done } = withTimeout(timeoutMs);
         try {
           const res = await fetch(DUCKCHAT_STATUS_URL, {
             signal,
@@ -437,7 +437,7 @@ export async function getPublicAiStatus(): Promise<PublicAiStatus> {
     })(),
     (async () => {
       try {
-        const { signal, done } = withTimeout(10_000);
+        const { signal, done } = withTimeout(timeoutMs);
         try {
           const res = await fetch(
             `${DUCK_ANSWER_URL}?q=test&format=json&no_html=1`,

@@ -30,7 +30,7 @@ npm run build        # ได้ dist/ สำหรับ deploy
 
 เว็บ + API + ฐานข้อมูลคลาวด์ + AI รันบนแผนฟรีของ Cloudflare ได้ทั้งหมด:
 **Pages** (เว็บ) + **Pages Functions** (API `/api/*` เส้นทางเดิม ไม่ต้องแก้โค้ดฝั่งหน้าเว็บ) + **D1** (ฐานข้อมูลซิงค์ของร้าน)
-+ **Gemini → Workers AI → สำรองในเครื่อง** (สาย AI 3 ชั้น ร้านไม่ตายแม้ AI ล่ม)
++ **Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) → สำรองในเครื่อง** (สาย AI 4 ชั้น ร้านไม่ตายแม้ AI ล่ม)
 
 ### ใส่คีย์ AI ในแอปได้เลย (ไม่ต้องแตะคอมมานด์ไลน์)
 
@@ -61,6 +61,15 @@ npm run cf:release
 ```
 
 อยากแยกจังหวะ: `npm run cf:update` แล้วค่อย `npm run cf:deploy`
+
+### Deploy อัตโนมัติเมื่อ push เข้า main (ตั้งครั้งเดียว)
+
+```bash
+npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อน -> ตรวจสิทธิ์ Pages/D1 จริง -> เก็บเป็น GitHub secret
+```
+
+หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 5 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
+(เวิร์กโฟลว์ `.github/workflows/deploy-pages.yml` — ยังไม่มีโทเคนจะข้ามการ deploy อย่างสุภาพพร้อมบอกวิธีตั้ง)
 
 คู่มือฉบับเต็ม (โควต้า, การทดสอบ, โดเมน, ตารางแก้ปัญหา): **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**
 

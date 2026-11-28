@@ -18,6 +18,7 @@ import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
+import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS } from "./src/lib/aiModelCatalog";
 import {
   getAgentConfigs,
   getAgentStates,
@@ -427,9 +428,31 @@ app.get("/api/public-ai/status", async (req, res) => {
       res.json(publicAiStatusCache.data);
       return;
     }
-    const status = await getPublicAiStatus();
-    const anyReachable = status.providers.some((p) => p.reachable);
-    const payload = { status: anyReachable ? "ok" : "offline", connected: anyReachable, ...status };
+    const status = await getPublicAiStatus(force ? 8_000 : 6_000);
+    // Workers AI ไม่มีในโหมดรันเครื่องตัวเอง — บอกตรงๆ ในรายการแทนการทำเหมือนไม่มีอยู่
+    const providers = [
+      ...status.providers,
+      {
+        id: "workers-ai",
+        name: "Cloudflare Workers AI (ฟรี ไม่ต้องมีคีย์)",
+        reachable: false,
+        note: "สายนี้ผูกอัตโนมัติตอน deploy บน Cloudflare Pages — โหมดรันเครื่องตัวเอง (npm run dev) ไม่มี binding AI ระบบจะข้ามไปชุดสำรองอื่นเอง",
+      },
+      {
+        id: "local-fallback",
+        name: "คำตอบสำรองในเครื่อง",
+        reachable: true,
+        note: "ตอบภาษาไทยได้เสมอแม้เน็ต/AI ล่มทั้งหมด",
+      },
+    ];
+    const anyReachable = providers.some((p) => p.reachable);
+    const payload = {
+      status: anyReachable ? "ok" : "offline",
+      connected: anyReachable,
+      ...status,
+      providers,
+      autoModels: autoModelsSummary(),
+    };
     publicAiStatusCache = { at: Date.now(), data: payload };
     res.json(payload);
   } catch (err: any) {
@@ -669,7 +692,8 @@ app.get("/api/predict-restock", async (req, res) => {
 
 // รายการโมเดลแชท Gemini ตามลำดับที่จะลอง (ตัวแรก = ตัวหลัก)
 function getGeminiChatModels(): string[] {
-  const raw = process.env.GEMINI_FALLBACK_MODELS || "gemini-4-hydrogen,gemini-3.1-flash-lite";
+  // ค่าตั้งต้นมาจากแคตตาล็อกกลาง (ที่เดียวกับ Functions/หน้าตั้งค่า) — env ยังชนะเสมอสำหรับร้านที่อยากล็อกเอง
+  const raw = process.env.GEMINI_FALLBACK_MODELS || GEMINI_FREE_MODELS.chat.join(",");
   const mapped = raw
     .split(",")
     .map((m) => m.trim())
@@ -1148,7 +1172,8 @@ async function streamGeminiWithFallback(
   contents: any[],
   systemInstruction: string,
   onTextChunk: (text: string) => void,
-  preferredModel?: string
+  preferredModel?: string,
+  modelList?: string[]
 ): Promise<boolean> {
   if (Date.now() < geminiAuthBlockedUntil) {
     throw new Error("GEMINI_AUTH_COOLDOWN");
@@ -1159,7 +1184,8 @@ async function streamGeminiWithFallback(
 
   // ลำดับโมเดลมาจาก GEMINI_FALLBACK_MODELS — ถ้าร้านเลือกโมเดลในหน้า "เชื่อมต่อ AI" ให้ลองตัวนั้นก่อน
   // (รับเฉพาะชื่อที่อยู่ในรายการของเซิร์ฟเวอร์ กันส่งชื่อโมเดลแปลกปลอมเข้ามา)
-  const baseModels = getGeminiChatModels();
+  // รายการโมเดลตามชนิดงาน (แคตตาล็อกกลาง) — ถ้าไม่ส่งมาจึงใช้ชุดแชทเดิม
+  const baseModels = modelList && modelList.length > 0 ? modelList : getGeminiChatModels();
   const modelsToTry =
     preferredModel && baseModels.includes(preferredModel)
       ? [preferredModel, ...baseModels.filter((m) => m !== preferredModel)]
@@ -1346,7 +1372,18 @@ async function streamGeminiWithFallback(
         // The client-side is expected to accumulate and then validate, 
         // but we can add a server-side hint or validation if needed.
         res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
-      }, typeof req.body?.model === 'string' ? req.body.model : undefined);
+      }, typeof req.body?.model === 'string' ? req.body.model : undefined,
+        // โมเดลฟรีอัตโนมัติตามฟังก์ชัน: แนบรูป/คลิป = ชุด vision, แชทล้วน = ชุด chat
+        modelCascadeFor(
+          detectAiTask({
+            hasImages: Array.isArray(req.body?.images) && req.body.images.length > 0,
+            hasVideos:
+              (Array.isArray(req.body?.videos) && req.body.videos.length > 0) ||
+              (Array.isArray(req.body?.videoFrames) && req.body.videoFrames.length > 0),
+          }),
+          undefined,
+          getGeminiChatModels()[0]
+        ));
       res.write('data: [DONE]\n\n');
       res.end();
       return;
@@ -1413,7 +1450,8 @@ async function transcribeWithGemini(audioBase64: string, mimeType: string, clien
   const aiClient = ownKey ? geminiClientFor(ownKey) : ai;
   if (Date.now() < geminiAuthBlockedUntil) throw new Error('GEMINI_AUTH_COOLDOWN');
   countQuota('transcribe');
-  const modelsToTry = Array.from(new Set(['gemini-3.5-transcribe', ...getGeminiChatModels()]));
+  // แคสเคดถอดเสียงสายฟรีจากแคตตาล็อกกลาง (ตัวที่เซิร์ฟเวอร์ชอบอยู่หัว) แล้วต่อท้ายด้วยชุดแชท
+  const modelsToTry = Array.from(new Set([...modelCascadeFor('transcribe'), ...getGeminiChatModels()]));
   let lastError: any = null;
   for (const model of modelsToTry) {
     try {
@@ -1765,6 +1803,11 @@ app.get('/api/voice-note/status', (req, res) => {
     geminiReady: Boolean(gemini.key),
     // 'client' = คีย์ที่ตั้งในเมนูตั้งค่าของเครื่องนี้ · 'server' = คีย์ของเซิร์ฟเวอร์
     geminiKeySource: gemini.source || undefined,
+    // แคสเคดโมเดลถอดเสียงสายฟรีที่ระบบจะลองเรียงให้เอง (ที่เดียวกับฝั่ง Functions)
+    models: modelCascadeFor('transcribe'),
+    note: gemini.key
+      ? undefined
+      : 'ยังไม่ได้ตั้งคีย์ Gemini — พิมพ์โน๊ตเองได้ปกติ ถ้าอยากถอดเสียงให้ใส่คีย์ที่ ตั้งค่า > เชื่อมต่อ AI (เก็บในเครื่องร้าน) หรือรัน npm run cf:secret:gemini',
   });
 });
 
@@ -2061,6 +2104,10 @@ app.get("/api/health", (req, res) => {
       geminiAuthBlocked: now < geminiAuthBlockedUntil,
       chatModels: getGeminiChatModels(),
       lastError: lastGeminiError,
+      // โมเดลฟรีอัตโนมัติตามชนิดงาน (แคตตาล็อกกลาง) + สถานะ Workers AI ของรันไทม์นี้
+      autoModels: autoModelsSummary(),
+      workersAiReady: false,
+      workersAiNote: "Workers AI มีเฉพาะตอนรันบน Cloudflare Pages — โหมดเครื่องตัวเองใช้ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) แทน",
     },
   });
 });
