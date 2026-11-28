@@ -42,6 +42,8 @@ if (!wrangler) {
           ? `    พบ id ที่บันทึกไว้ในเครื่องแล้ว (${localId}) — รัน: npm run cf:d1:apply`
           : '    วิธีแก้: รัน  npx wrangler d1 create motorboy-db\n' +
             '    แล้วเซฟลงเครื่องด้วย  npm run cf:d1:save -- <database_id>\n' +
+            '    (ถ้า repo นี้เชื่อม Cloudflare Pages แบบ Git integration ไว้ ต้อง commit ค่าจริงด้วย\n' +
+            '     ไม่งั้น build ฝั่งคลาวด์จะพัง — ดู check "Cloudflare Pages" บน GitHub)\n' +
             '    (ค่าจะถูกเก็บใน .cf.local.json ที่ git ไม่ติดตาม → git pull ไม่ชนอีก\n' +
             '     อย่าแก้ wrangler.toml ด้วยมือ เพราะครั้งหน้าที่ repo แก้ไฟล์นี้ pull จะค้าง)')
     );
@@ -74,6 +76,17 @@ if (!wrangler) {
     } else {
       ok.push(`compatibility_date ${m[1]} ตั้งตายตัวไว้ (เป็นอดีตได้ ไม่เป็นปัญหา — ไม่ต้องไล่ตามวันที่)`);
     }
+  }
+
+  // Cloudflare Pages แบบ Git integration จะ build บนเครื่องของมันเอง — ถ้าไม่ล็อก Node ไว้
+  // จะได้ Node คนละรุ่นกับที่เทสต์ในเครื่อง/CI แล้วพังแบบไม่ซ้ำรอย (Cloudflare อ่าน .nvmrc หรือ env NODE_VERSION)
+  const nvmrc = read('.nvmrc');
+  if (nvmrc && /^\s*\d+/.test(nvmrc)) {
+    ok.push(`.nvmrc ล็อก Node ${nvmrc.trim()} ให้ build ฝั่ง Cloudflare (ตรงกับ CI)`);
+  } else if (pkg.engines?.node) {
+    warns.push(`ไม่มี .nvmrc (มีแค่ engines.node = ${pkg.engines.node}) — Cloudflare Pages อาจใช้ Node คนละรุ่นกับที่เทสต์ไว้`);
+  } else {
+    warns.push('ไม่มีทั้ง .nvmrc และ engines.node — Cloudflare Pages จะเดารุ่น Node เอง เสี่ยง build พังแบบไม่ซ้ำรอย');
   }
 
   if (/GEMINI_API_KEY\s*=\s*"[^"]+"/.test(wrangler)) {

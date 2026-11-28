@@ -57,5 +57,8 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "wrangler": "^4.168.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

@@ -35,8 +35,9 @@ npm run build        # ได้ dist/ สำหรับ deploy
 ```bash
 npx wrangler login
 npm run build
-npx wrangler d1 create motorboy-db     # คัดลอก database_id ที่ได้
-npm run cf:d1:save -- <database_id>    # เซฟลงเครื่อง (.cf.local.json) — อย่าพิมพ์ลง wrangler.toml เอง
+# ร้านนี้สร้าง D1 ไว้แล้ว (database_id commit อยู่ใน wrangler.toml) — ร้านที่ fork ไปใช้ค่อยรันสองบรรทัดนี้
+# npx wrangler d1 create motorboy-db
+# npm run cf:d1:save -- <database_id>   # เซฟลง .cf.local.json ประจำเครื่อง (ชนะค่าใน wrangler.toml)
 npm run cf:db:migrate:remote
 npm run cf:deploy                      # ตรวจความพร้อม + สร้าง Pages project ให้เอง + retry เมื่อเจอ error 8000007
 npm run cf:secret:gemini               # ถ้ามีคีย์ Gemini (ถามแบบซ่อน + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง)

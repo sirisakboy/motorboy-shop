@@ -690,6 +690,28 @@ async function main() {
     check('cf:check: เตือนเฉพาะวันที่เป็นอนาคต (Cloudflare อาจยังไม่รู้จัก)', checkSrc.includes('daysAhead > 0'));
   }
 
+  // ===== 18) Cloudflare Pages แบบ Git integration: build ฝั่งคลาวด์ต้องไม่พังเพราะ config ใน repo =====
+  // เจอจริง: check "Cloudflare Pages" บน GitHub ขึ้น failure ทั้งบน main และบน branch
+  // เพราะ wrangler.toml ที่ commit ไว้ยังค้าง database_id = "PUT_YOUR_D1_ID_HERE"
+  // (เครื่องร้าน deploy เองผ่าน เพราะ wrangler.toml ในเครื่องมี id จริง — แต่ฝั่งคลาวด์อ่านจาก repo)
+  {
+    const wranglerInRepo = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf-8');
+    check('wrangler.toml ใน repo ต้องมี database_id เป็น UUID จริง (ไม่ใช่ placeholder)', /database_id\s*=\s*"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/i.test(wranglerInRepo) === true);
+    check('wrangler.toml ใน repo ต้องไม่ค้าง PUT_YOUR_D1_ID_HERE (build ฝั่งคลาวด์จะพัง)', wranglerInRepo.includes('PUT_YOUR_D1_ID_HERE') === false);
+    check('wrangler.toml ต้องบอกชัดว่า database_id ไม่ใช่ความลับ', wranglerInRepo.includes('ไม่ใช่ความลับ'));
+    check('wrangler.toml ต้องชี้ output ไป dist/ ให้ Cloudflare build', /pages_build_output_dir\s*=\s*"dist"/.test(wranglerInRepo) === true);
+    check('wrangler.toml ต้องไม่มีคีย์ AI ฝังอยู่', /AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{20,}/.test(wranglerInRepo) === false);
+
+    // ล็อก Node ให้ build ฝั่งคลาวด์ตรงกับที่เทสต์ในเครื่อง/CI — ไม่งั้นพังแบบไม่ซ้ำรอย
+    const nvmrc = fs.readFileSync(new URL('../.nvmrc', import.meta.url), 'utf-8').trim();
+    const ciYml = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
+    const ciNode = (ciYml.match(/node-version:\s*'?(\d+)'?/) || [])[1];
+    check('.nvmrc ต้องมีและล็อก Node รุ่นใหญ่', /^\d+$/.test(nvmrc) && Number(nvmrc) >= 20);
+    check(`.nvmrc (${nvmrc}) ต้องตรงกับ Node ที่ใช้ใน CI (${ciNode})`, nvmrc === ciNode);
+    const repoPkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+    check('package.json ต้องมี engines.node', typeof repoPkg.engines?.node === 'string' && repoPkg.engines.node.length > 0);
+  }
+
   // ---------- สรุป ----------
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {
