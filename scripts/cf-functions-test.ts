@@ -921,6 +921,8 @@ async function main() {
     const appBuild = fs.readFileSync(new URL('../app/build.gradle.kts', import.meta.url), 'utf-8');
     check('root build ประกาศปลั๊กอิน apply false และ app module alias จากแคตตาล็อก', rootBuild.includes('apply false') && appBuild.includes('alias(libs.plugins.android.application)'));
     check('APK มี SHOP_WEB_URL เป็น buildConfig (ไม่ตั้ง = หน้าจอพิมพ์ที่อยู่เองครั้งเดียว)', appBuild.includes('buildConfigField("String", "SHOP_WEB_URL"'));
+    const mainActivity = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/MainActivity.kt', import.meta.url), 'utf-8');
+    check('MainActivity ไม่มี columnLp(ค่า Float) ค้าง — ตัวทำขอบเขตรับ Int เท่านั้น', !/columnLp\(\s*\d+(\.\d+)?f\s*\)/.test(mainActivity));
   }
 
   // ---------- สรุป ----------

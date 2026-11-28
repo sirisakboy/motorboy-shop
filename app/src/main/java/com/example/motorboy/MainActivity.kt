@@ -118,7 +118,7 @@ class MainActivity : Activity() {
         col.addView(button("ล้างค่าที่บันทึกไว้", CARD_DARK) {
             prefs.edit().remove(KEY_URL).apply()
             toast("ล้างค่าแล้ว พิมพ์ที่อยู่ใหม่ได้เลย")
-        }, columnLp(0f))
+        }, columnLp(0))
 
         root.addView(col, matchParentLp())
     }
@@ -231,7 +231,7 @@ class MainActivity : Activity() {
             if (!url.isNullOrBlank()) showWebScreen(url) else showSetupScreen()
         }, columnLp(dp(10f)))
 
-        col.addView(button("เปลี่ยนที่อยู่เว็บ", CARD_DARK) { showSetupScreen() }, columnLp(0f)))
+        col.addView(button("เปลี่ยนที่อยู่เว็บ", CARD_DARK) { showSetupScreen() }, columnLp(0))
 
         root.addView(col, matchParentLp())
     }
