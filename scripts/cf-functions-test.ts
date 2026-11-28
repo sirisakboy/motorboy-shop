@@ -710,6 +710,16 @@ async function main() {
     check(`.nvmrc (${nvmrc}) ต้องตรงกับ Node ที่ใช้ใน CI (${ciNode})`, nvmrc === ciNode);
     const repoPkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
     check('package.json ต้องมี engines.node', typeof repoPkg.engines?.node === 'string' && repoPkg.engines.node.length > 0);
+
+    // Cloudflare Pages build ด้วย NODE_ENV=production → npm ตัด devDependencies แล้วเจอบั๊ก npm
+    // ที่ยังไปรัน postinstall ของ esbuild ซ้อนใน tsx (Expected "0.28.1" but got "0.25.12")
+    // → install พังทั้งต้น → node_modules ว่าง → ไม่มี dist/ → "Build failed"
+    // .npmrc ที่ปิด install scripts คือตัวแก้ (ไบนารี esbuild มาจาก @esbuild/linux-x64 อยู่แล้ว ไม่ต้องพึ่ง postinstall)
+    const npmrc = fs.readFileSync(new URL('../.npmrc', import.meta.url), 'utf-8');
+    check('.npmrc ต้องปิด install scripts (กัน Cloudflare Pages build พัง)', /^ignore-scripts=true$/m.test(npmrc) === true);
+    check('.npmrc ต้องอธิบายเหตุผลไว้ (กันคนลบทิ้งแล้วพังอีก)', npmrc.includes('NODE_ENV=production') && npmrc.includes('Cloudflare'));
+    check('.npmrc ต้องบอกทางแก้เรื่อง workerd สำหรับ cf:dev', npmrc.includes('workerd'));
+    check('.npmrc ต้องไม่ปิด gpg/การตรวจสอบความปลอดภัยอื่นๆ ของ npm', npmrc.includes('strict-ssl=false') === false && npmrc.includes('registry=') === false);
   }
 
   // ---------- สรุป ----------
