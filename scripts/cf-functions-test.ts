@@ -47,7 +47,7 @@ import {
   detectAiTask,
   CASCADE_TIERS,
 } from '../src/lib/aiModelCatalog';
-import { answerOfflineIsan } from '../src/lib/offlineIsanAi';
+import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../src/lib/offlineIsanAi';
 import {
   classifyDeployFailure,
   isRetryable,
@@ -224,7 +224,7 @@ async function main() {
     const res: any = await chat(makeCtx(envBadAi, { method: 'POST', body: { message: 'เบรกดังทำไงดี' } }));
     check('chat: Workers AI พังก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
     const { texts, done } = await readSse(res);
-    check('chat: ตกไปน้องบอยออฟไลน์ (ภาษาอีสาน) พร้อมวิธีแก้', texts.join('').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน]') && done, texts.join('').slice(0, 60));
+    check('chat: ตกไปน้องบอยออฟไลน์ (ภาษาอีสาน) พร้อมวิธีแก้', texts.join('').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]') && done, texts.join('').slice(0, 60));
   }
 
   // ===== 6) Gemini พัง (คีย์ผิด/เน็ตไม่ออก) → ต้องไม่ทำร้านตาย =====
@@ -933,7 +933,7 @@ async function main() {
     check('ทุกชั้นออนไลน์มีเพดานเวลา (กันค้างเงียบ) และจังหวะหายใจก่อนเริ่ม', CASCADE_TIERS.slice(0, 3).every((t) => t.timeoutMs > 0) && CASCADE_TIERS.slice(1).every((t) => t.delayBeforeMs > 0));
     const off = fs.readFileSync(new URL('../src/lib/offlineIsanAi.ts', import.meta.url), 'utf-8');
     check('offlineIsanAi ไม่มี import ใด ๆ (รันได้ทั้ง Node/Workers/เบราว์เซอร์)', !off.split('\n').some((l) => l.startsWith('import ')));
-    check('น้องบอยออฟไลน์ทักทายเป็นอีสาน + ชี้ทางเมนูตั้งค่า', answerOfflineIsan('สวัสดีครับ').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน]') && answerOfflineIsan('สวัสดีครับ').includes('เด้อ') && answerOfflineIsan('สวัสดีครับ').includes('เมนูตั้งค่า'));
+    check('น้องบอยออฟไลน์ทักทายเป็นอีสาน + ชี้ทางเมนูตั้งค่า', answerOfflineIsan('สวัสดีครับ').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]') && answerOfflineIsan('สวัสดีครับ').includes('เด้อ') && answerOfflineIsan('สวัสดีครับ').includes('เมนูตั้งค่า'));
     check('น้องบอยออฟไลน์ตอบแนวราคาจากบิลจริงร้าน (150/4400/75)', answerOfflineIsan('ไฟติดแต่บิดไม่ไปเป็นหยัง').includes('150') && answerOfflineIsan('ชาร์จบ่เข้า').includes('4400') && answerOfflineIsan('เบรกไม่อยู่').includes('75'));
     check('น้องบอยออฟไลน์เล่าคิวงานจริงจากเครื่องร้าน (ไม่มโนคิว)', answerOfflineIsan('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 1, next7Days: 0, upcoming: ['สมชาย'] } }).includes('มื้อนี้ 2 คิว') && answerOfflineIsan('มีคิวไหม', { appointments: { today: 0, overdue: 0, next7Days: 0, upcoming: [] } }).includes('บ่มีคิว'));
     check('น้องบอยออฟไลน์งาน EV: แนบความปลอดภัย + ไม่ฟันธง', answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ความปลอดภัย:') && answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ยังไม่ฟันธง'));
@@ -946,6 +946,7 @@ async function main() {
     const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
     const statusTs = fs.readFileSync(new URL('../functions/api/public-ai/status.ts', import.meta.url), 'utf-8');
     check('health + status ประกาศชั้นออฟไลน์อีสานให้หน้าตั้งค่าเห็น', health.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_LABEL'));
+    check('น้องบอยออฟไลน์ใช้ชื่อโมเดล Local-0.1 ทุกจุด (meta/health/status/แคสเคด)', OFFLINE_AI_MODEL === 'Local-0.1' && chatTs.includes('model: OFFLINE_AI_MODEL') && srv.includes('model: OFFLINE_AI_MODEL') && health.includes('model: OFFLINE_AI_MODEL') && statusTs.includes('model: OFFLINE_AI_MODEL'));
   }
 
   // ---------- สรุป ----------

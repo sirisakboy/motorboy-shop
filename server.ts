@@ -20,7 +20,7 @@ import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
-import { answerOfflineIsan, OFFLINE_AI_ID } from "./src/lib/offlineIsanAi.ts";
+import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
 import {
   getAgentConfigs,
   getAgentStates,
@@ -442,6 +442,7 @@ app.get("/api/public-ai/status", async (req, res) => {
       },
       {
         id: OFFLINE_AI_ID,
+        model: OFFLINE_AI_MODEL,
         name: "น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน (ภาษาอีสาน)",
         reachable: true,
         note: "ชั้นท้ายสุดของแคสเคด v2: ตอบภาษาอีสานได้เสมอแม้เน็ต/AI ล่มทั้งหมด (ราคาจากประวัติบิลจริงของร้าน)",
@@ -934,7 +935,7 @@ app.post("/api/chat", async (req, res) => {
       throw new Error("All public AI providers unavailable");
     } catch (publicErr: any) {
       console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
-      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
       res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -1196,7 +1197,7 @@ async function streamGeminiWithFallback(
       } catch (publicErr: any) {
         console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
       }
-      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
       res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -1220,7 +1221,7 @@ async function streamGeminiWithFallback(
     } catch (publicErr: any) {
       console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
     }
-    res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
+    res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
     res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
     res.write('data: [DONE]\n\n');
     res.end();
@@ -1887,7 +1888,7 @@ app.get("/api/health", (req, res) => {
       geminiKeySource: gemini.source || undefined,
     },
     ai: {
-      offline: { id: OFFLINE_AI_ID, ready: true, language: 'th-Isan', name: 'น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน' },
+      offline: { id: OFFLINE_AI_ID, model: OFFLINE_AI_MODEL, ready: true, language: 'th-Isan', name: 'น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน' },
       geminiKeyConfigured: Boolean(gemini.key),
       // คีย์ที่จะถูกใช้จริงมาจากไหน + เห็นคีย์ที่แนบมาจากเครื่องร้านไหม (ส่งกลับเฉพาะสถานะ/ค่าปิดบัง)
       geminiKeySource: gemini.source || undefined,

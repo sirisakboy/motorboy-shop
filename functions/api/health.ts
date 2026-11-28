@@ -3,7 +3,7 @@
 // เซิร์ฟเวอร์เห็นคีย์ที่ลูกพี่ตั้งไว้จริง — ตอบกลับแค่ "มี/ไม่มี + ปกปิดบางส่วน" ไม่เคยส่งตัวคีย์กลับ
 import { json, getQuota, resolveGeminiKey, maskGeminiKey, clientGeminiKey, type Handler } from '../_shared';
 import { autoModelsSummary } from '../../src/lib/aiModelCatalog';
-import { OFFLINE_AI_ID } from '../../src/lib/offlineIsanAi';
+import { OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 
 export const onRequestGet: Handler = async ({ env, request }) => {
   const quota = await getQuota(env);
@@ -31,7 +31,7 @@ export const onRequestGet: Handler = async ({ env, request }) => {
       clientKeyReceived: clientKeyPresent,
       geminiKeyMasked: gemini.key ? maskGeminiKey(gemini.key) : undefined,
       geminiModel: env.GEMINI_MODEL || 'gemini-2.5-flash',
-      offline: { id: OFFLINE_AI_ID, ready: true, language: 'th-Isan' },
+      offline: { id: OFFLINE_AI_ID, model: OFFLINE_AI_MODEL, ready: true, language: 'th-Isan' },
       workersAiReady: Boolean(env.AI),
       chain: gemini.key ? 'gemini -> workers-ai -> local' : 'workers-ai -> local',
       keyNote: clientKeyPresent

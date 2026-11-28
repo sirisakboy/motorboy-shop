@@ -68,7 +68,7 @@ export const CASCADE_TIERS: CascadeTierSpec[] = [
   { id: 'gemini', label: 'Gemini แคสเคดฟรีเรียงตามประสิทธิภาพ (คีย์ร้าน/เซิร์ฟเวอร์)', timeoutMs: 15_000, delayBeforeMs: 0 },
   { id: 'workers-ai', label: 'Cloudflare Workers AI (ฟรี ไม่ต้องใช้คีย์)', timeoutMs: 20_000, delayBeforeMs: 500 },
   { id: 'public-ai', label: 'AI สาธารณะไม่ใช้คีย์ (Pollinations → DuckDuckGo)', timeoutMs: 20_000, delayBeforeMs: 600 },
-  { id: 'offline-isan', label: 'น้องบอยออฟไลน์ — AI ออฟไลน์ภาษาอีสานของร้าน (ตอบเสมอ)', timeoutMs: 0, delayBeforeMs: 200 },
+  { id: 'offline-isan', label: 'น้องบอยออฟไลน์ — AI ออฟไลน์ภาษาอีสานของร้าน โมเดล Local-0.1 (ตอบเสมอ)', timeoutMs: 0, delayBeforeMs: 200 },
 ];
 
 export function cascadeTier(id: CascadeTierSpec['id']): CascadeTierSpec {

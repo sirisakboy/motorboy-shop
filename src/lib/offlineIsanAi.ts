@@ -12,8 +12,10 @@
  */
 
 export const OFFLINE_AI_ID = 'offline-isan';
+/** ชื่อโมเดลอย่างเป็นทางการของ AI ออฟไลน์ร้าน (ตามมติเจ้าของร้าน) — ใช้ใน meta/health/status */
+export const OFFLINE_AI_MODEL = 'Local-0.1';
 export const OFFLINE_AI_LABEL = 'น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน (ภาษาอีสาน)';
-const TAG = '[AI ออฟไลน์ร้าน · ภาษาอีสาน]';
+const TAG = `[AI ออฟไลน์ร้าน · ภาษาอีสาน · ${OFFLINE_AI_MODEL}]`;
 const HONEST_TAIL =
   '\n\n⚠️ อันนี้น้องตอบแบบออฟไลน์เด้อ (บ่ได้ต่ออินเทอร์เน็ต) ราคาเป็นช่วงจากประวัติบิลของร้าน ต้องถอดเบิ่งหน้างานจริงก่อนฟันธงเด้อครับ';
 

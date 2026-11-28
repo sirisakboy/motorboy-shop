@@ -17,7 +17,7 @@ import {
   cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS,
 } from '../../src/lib/aiModelCatalog';
 // ชั้นท้ายสุดของแคสเคด: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
-import { answerOfflineIsan, OFFLINE_AI_ID } from '../../src/lib/offlineIsanAi';
+import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ไฟล์นี้รันได้ทั้ง Node และ Workers (ไม่มี window/document)
 import { tryPublicAiCascade } from '../../src/services/publicAiService';
 
@@ -445,7 +445,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       // [4] น้องบอยออฟไลน์ (ภาษาอีสาน) — ชั้นท้ายสุดของแผนแคสเคด v2 ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งหมด
       if (!answered) {
         await sleep(cascadeTier('offline-isan').delayBeforeMs);
-        send({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } });
+        send({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } });
         send({ response: answerOfflineIsan(message, { appointments: body.storeContext?.appointments || null }) });
       }
 
