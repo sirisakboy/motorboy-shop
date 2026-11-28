@@ -44,13 +44,24 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # ubuntu-latest มี Android SDK + license ที่รับไว้แล้วติดมากับ image — ใช้ตัวที่มี (ANDROID_HOME)
-      # ถ้า AGP ต้องการ platform/build-tools เวอร์ชันอื่นเพิ่ม มันดึงเองได้ภายใต้ license เดิม
-      - name: ตรวจ SDK ที่มีใน runner
+      # SDK จาก image runner ถ้ามีอยู่แล้วใช้เลย — ถ้าไม่มี (image ยุคใหม่ตัดออก) ติดตั้ง cmdline-tools
+      # + platform/build-tools เองตรงๆ จาก dl.google.com และรับ license ในตัวจบในขั้นเดียว
+      - name: เตรียม Android SDK (ใช้ของ runner ถ้ามี มิฉะนั้นติดตั้งเอง)
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
-          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
+          SDK="${ANDROID_HOME:-$HOME/android-sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          mkdir -p "$SDK/cmdline-tools"
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            echo "runner ไม่มี cmdline-tools — ติดตั้งเอง"
+            curl -fsSL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          if [ ! -d "$SDK/platforms/android-35" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          fi
+          ls "$SDK/platforms" "$SDK/build-tools"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -60,7 +71,33 @@ jobs:
         env:
           # ฝังที่อยู่เว็บลง APK — เปิดแอปแล้วเข้าร้านทันทีไม่ต้องพิมพ์
           SHOP_WEB_URL: https://motorboy-shop.pages.dev/
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          gradle :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee /tmp/gradle.log
+          code=${PIPESTATUS[0]}
+          {
+            echo "### gradle log (60 บรรทัดท้าย)"
+            echo '```'
+            tail -n 60 /tmp/gradle.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      # ถ้าพัง: แปะ log ท้ายๆ ไว้เป็น commit comment — อ่านจากที่ไหนก็ได้ไม่ต้องเปิด UI
+      - name: รายงาน log เมื่อบิลด์พัง (commit comment)
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const log = fs.existsSync('/tmp/gradle.log') ? fs.readFileSync('/tmp/gradle.log', 'utf8') : '(ไม่มี gradle.log)';
+            const tail = log.split('\n').slice(-60).join('\n');
+            await github.rest.repos.createCommitComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: context.sha,
+              body: `## ❌ build-apk ล้มเหลว (tail ของ gradle log)\n\n\`\`\`\n${tail}\n\`\`\`\n(run: ${context.runId})`,
+            });
 
       - name: สรุปผล + วิธีติดตั้ง
         run: |
