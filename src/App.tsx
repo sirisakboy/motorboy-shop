@@ -19,6 +19,7 @@ import { parseActionFromText } from './services/garageActionEngine';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { syncManager } from './lib/syncManager';
+import { syncLocalGeminiKey } from './lib/apiKeyStore';
 import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
@@ -109,6 +110,12 @@ export default function App() {
   const [aiConfig, setAiConfig] = useLocalStorage<AIConfig>('motorboy:ai_config', {
     provider: 'gemini',
   });
+
+  // คีย์ AI ที่ลูกพี่ตั้งเองจากเมนูตั้งค่า — เก็บไว้ในเครื่องนี้ (localStorage ก้อนเดียวกับ aiConfig)
+  // ซิงก์เข้าคลังคีย์ไว้ให้ service อื่นๆ (แชท / ถอดเสียง) แนบไปกับคำขอได้โดยไม่ต้องส่ง props ทะลุทุกชั้น
+  useEffect(() => {
+    syncLocalGeminiKey(aiConfig.geminiApiKey);
+  }, [aiConfig.geminiApiKey]);
 
   // มาสคอต AI ลอยอิสระ: พับ / กาง / เต็มจอ — แทนหน้าแชทเดิม ตามช่างไปทุกหน้าต่าง
   const [mascotMode, setMascotMode] = useState<MascotMode>('closed');

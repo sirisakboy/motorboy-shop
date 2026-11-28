@@ -11,6 +11,7 @@
     "test:cf": "tsx scripts/cf-functions-test.ts",
     "test:cal": "tsx scripts/calendar-logic-test.ts",
     "test:ev": "tsx scripts/ev-support-test.ts",
+    "test:key": "tsx scripts/ai-key-test.ts",
     "start": "node server.ts",
     "cf:dev": "wrangler pages dev dist --local",
     "cf:db:migrate:local": "node scripts/cf-local-id.mjs apply && wrangler d1 migrations apply motorboy-db --local",

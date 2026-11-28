@@ -8,6 +8,7 @@
  */
 
 import { speechService } from './speechService';
+import { localKeyHeaders } from '../lib/apiKeyStore';
 
 export type NoteCategory = 'general' | 'broken-tool' | 'need-tool' | 'parts';
 export type NoteSource = 'voice-server' | 'voice-browser' | 'typed';
@@ -227,7 +228,8 @@ export async function transcribeVoiceNote(
   }
   const res = await fetch('/api/voice-note/transcribe', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // คีย์ที่ตั้งไว้ในเครื่อง (เมนูตั้งค่า > เชื่อมต่อ AI) ใช้กับงานถอดเสียงได้ด้วย
+    headers: { 'Content-Type': 'application/json', ...localKeyHeaders() },
     body: JSON.stringify({ audioBase64: btoa(binary), mimeType, provider }),
   });
   const data = await res.json().catch(() => null);

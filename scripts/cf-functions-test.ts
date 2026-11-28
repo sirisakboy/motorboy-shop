@@ -622,7 +622,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 4 ชุด', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 5 ชุด', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));

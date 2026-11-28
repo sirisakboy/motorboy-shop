@@ -53,6 +53,58 @@ export function clientIp(request: Request): string {
   return request.headers.get('CF-Connecting-IP') || 'unknown';
 }
 
+// ---------- คีย์ Gemini ที่ร้านตั้งเองจากเมนูตั้งค่า (เก็บไว้ในเครื่องร้าน) ----------
+// ช่างวางคีย์ในแอป (ตั้งค่า > เชื่อมต่อ AI) คีย์ถูกเก็บใน localStorage ของเครื่องนั้น
+// และแนบมากับคำขอผ่านหัวขอนี้ — ฝั่งเซิร์ฟเวอร์ใช้คีย์นี้เป็น "ตัวเลือกแรก" ก่อนคีย์ env/secret
+// กฎเหล็ก 3 ข้อ: (1) ห้าม log คีย์ (2) ห้ามส่งคีย์กลับไปใน response (3) ใช้ในหน่วยความจำของคำขอนั้นเท่านั้น
+export const CLIENT_KEY_HEADER = 'x-gemini-key';
+
+/** รูปแบบเดียวกับ scripts/cf-secret.mjs และ src/lib/apiKeyUtils.ts — "AIza" + 35 ตัว (รวม 39) */
+export const GEMINI_KEY_RE = /^AIza[0-9A-Za-z_\-]{35}$/;
+
+export type GeminiKeySource = 'client' | 'server' | '';
+
+export interface ResolvedGeminiKey {
+  key: string;
+  /** 'client' = คีย์จากเครื่องร้าน · 'server' = คีย์ที่ตั้งบนเซิร์ฟเวอร์/Cloudflare · '' = ไม่มีเลย */
+  source: GeminiKeySource;
+}
+
+/** อ่านคีย์ที่แนบมากับคำขอ — รับเฉพาะที่รูปแบบถูก คีย์แปลกปลอมถูกละทิ้ง (ไม่เอาไปยิง API ให้เสียโควตา) */
+export function clientGeminiKey(request: Request): string {
+  try {
+    const raw = (request.headers.get(CLIENT_KEY_HEADER) || '').trim();
+    return GEMINI_KEY_RE.test(raw) ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
+/** ลำดับความสำคัญ: คีย์ในเครื่องร้าน → คีย์ของเซิร์ฟเวอร์ → ไม่มี (ตกไปสายสำรอง) */
+export function resolveGeminiKey(env: Env, request: Request): ResolvedGeminiKey {
+  const fromClient = clientGeminiKey(request);
+  if (fromClient) return { key: fromClient, source: 'client' };
+  const fromServer = (env?.GEMINI_API_KEY || '').trim();
+  if (fromServer) return { key: fromServer, source: 'server' };
+  return { key: '', source: '' };
+}
+
+/** ปิดบังคีย์ — ใช้ตอนต้องพูดถึงคีย์ใน log/UI เท่านั้น ห้ามโชว์เต็ม */
+export function maskGeminiKey(key: string): string {
+  const k = (key || '').trim();
+  if (!k) return '(ยังไม่มีคีย์)';
+  if (k.length <= 10) return `${k.slice(0, 2)}…(${k.length} ตัว)`;
+  return `${k.slice(0, 6)}…${k.slice(-4)} (${k.length} ตัว)`;
+}
+
+/**
+ * หัวขอสำหรับเรียก Gemini — แนบคีย์ทางหัวขอ ไม่ใช่ query string
+ * (คีย์ใน URL ค้างอยู่ใน log ของพร็อกซี่/ประวัติการเรียกได้ ตอนนี้คีย์มาจากเครื่องช่างยิ่งต้องระวัง)
+ */
+export function geminiAuthHeaders(key: string): Record<string, string> {
+  return { 'Content-Type': 'application/json', 'x-goog-api-key': key };
+}
+
 /** ตัดอักขระอันตราย/ความยาวเกิน — mirror sanitizeInput ฝั่ง Express */
 export function sanitizeInput(value: unknown): string {
   if (typeof value !== 'string') return '';
