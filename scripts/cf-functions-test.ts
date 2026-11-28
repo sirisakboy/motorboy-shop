@@ -1145,7 +1145,41 @@ async function main() {
       check('health: สายแคสเคดสร้างจากตารางกลางครบ 4 ชั้น (เดิมตกชั้น public-ai)', health.includes('CASCADE_TIERS.map') && health.includes("'offline-isan'].join(' -> ')") && !health.includes("'gemini -> workers-ai -> local'"));
     }
 
-    // 26.10 โควต้าฟรีหมด (429) → ตัดทั้งชั้น + พัก (รันเป็นข้อสุดท้ายเพราะจะตั้ง cooldown ของ isolate)
+    // 26.10 cooldown ต้องเป็น "ต่อคีย์" — คีย์พังของเครื่องหนึ่งต้องไม่ไปขวางคีย์ดีของอีกเครื่อง
+    //      (บน CI มีเน็ตจริง คีย์ผิดในหัวข้อ 6 จะโดน 400 จาก Google จริง ถ้า cooldown เป็นก้อนเดียวจะขวางหัวข้อนี้ทันที)
+    {
+      const BAD_KEY = 'AIzaSyINVALID-invalid-invalid';
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) {
+          return new Response('{"error":{"code":400,"message":"API key not valid"}}', { status: 400 });
+        }
+        return new Response('nope', { status: 503 });
+      };
+      try {
+        await readSse(await chat(makeCtx({ DB: db, GEMINI_API_KEY: BAD_KEY }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สตาร์ทยาก' } })));
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+      let goodCalls = 0;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) { goodCalls++; return geminiSse(['GEMINI_OK_FROM_ANOTHER_KEY']); }
+        return new Response('nope', { status: 503 });
+      };
+      try {
+        const env = { DB: db, GEMINI_API_KEY: KEY_OK, AI: { run: async () => ({ response: 'WORKERS' }) } };
+        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ตั้งวาล์วเท่าไหร่' } })));
+        check('chat: คีย์พังของเครื่องหนึ่งไม่ขวางคีย์ดีของอีกเครื่อง (cooldown ต่อคีย์)', goodCalls === 1 && parseMeta(sse.raw)[0]?.source === 'gemini', `goodCalls=${goodCalls} meta=${JSON.stringify(parseMeta(sse.raw)[0])}`);
+        const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+        check('chat: เก็บ cooldown เป็นลายนิ้วมือของคีย์ ไม่เก็บตัวคีย์จริงค้างในหน่วยความจำ', chatTs.includes('keyFingerprint(key)') && chatTs.includes('new Map<string, number>()') && chatTs.includes('pruneKeyCooldowns'));
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 26.11 โควต้าฟรีหมด (429) → ตัดทั้งชั้น + พัก (รันเป็นข้อสุดท้ายเพราะจะตั้ง cooldown ของคีย์นั้น)
     {
       let calls = 0;
       const realFetch = globalThis.fetch;

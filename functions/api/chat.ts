@@ -27,13 +27,56 @@ const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * cooldown ระดับ isolate (mirror ฝั่ง Express) — คีย์โดนปฏิเสธหรือโควต้าฟรีหมดแล้ว
+ * cooldown "ต่อคีย์" — คีย์โดนปฏิเสธ (400/401/403) หรือโควต้าฟรีหมด (429) แล้ว
  * จะไม่ยิงโมเดลที่เหลือ/ข้อความถัดไปให้เสียเวลาและเสียโควต้าฟรีเปล่าๆ
+ *
+ * ทำไมต้องต่อคีย์ ไม่ใช่ทั้ง isolate: deploy นี้มีหลายเครื่องยิงเข้ามาด้วยคีย์ของตัวเอง (หัวขอ x-gemini-key)
+ * ถ้าเก็บเป็นก้อนเดียว คีย์พังของเครื่อง A จะไปขวางคีย์ดีของเครื่อง B ทั้งที่คนละโควต้ากัน
+ * (และ 429 ก็เป็นโควต้ารายคีย์ ไม่ใช่รายเซิร์ฟเวอร์)
+ *
+ * ความปลอดภัย: เก็บเป็น "ลายนิ้วมือ" (hash 32 บิต) ของคีย์เท่านั้น ห้ามเก็บตัวคีย์จริงค้างในหน่วยความจำ
  */
-let geminiAuthBlockedUntil = 0;
-let geminiRateBlockedUntil = 0;
 const GEMINI_AUTH_COOLDOWN_MS = 60_000;
 const GEMINI_RATE_COOLDOWN_MS = 45_000;
+const KEY_COOLDOWN_MAX_ENTRIES = 64;
+const geminiAuthBlocked = new Map<string, number>();
+const geminiRateBlocked = new Map<string, number>();
+
+/** FNV-1a 32 บิต — ใช้แยกคีย์ออกจากกันเท่านั้น ไม่ใช่ cryptographic และไม่ได้เก็บคีย์ */
+function keyFingerprint(key: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/** กัน Map โตไม่หยุดใน isolate ที่อยู่นาน: ลายนิ้วมือครบเพดานเมื่อไหร่ให้ล้างรายการที่หมดอายุ/เก่าสุดทิ้ง */
+function pruneKeyCooldowns(map: Map<string, number>, now: number): void {
+  if (map.size <= KEY_COOLDOWN_MAX_ENTRIES) return;
+  for (const [fp, until] of map) if (until <= now) map.delete(fp);
+  for (const fp of map.keys()) {
+    if (map.size <= KEY_COOLDOWN_MAX_ENTRIES) break;
+    map.delete(fp); // Map รักษาลำดับที่ใส่เข้ามา = ตัดรายการเก่าสุดก่อน
+  }
+}
+
+function isKeyBlocked(map: Map<string, number>, fp: string): boolean {
+  const until = map.get(fp) || 0;
+  if (until && Date.now() >= until) map.delete(fp);
+  return Date.now() < until;
+}
+
+function blockKey(map: Map<string, number>, fp: string, ms: number): void {
+  pruneKeyCooldowns(map, Date.now());
+  map.set(fp, Date.now() + ms);
+}
+
+function clearKeyCooldowns(fp: string): void {
+  geminiAuthBlocked.delete(fp);
+  geminiRateBlocked.delete(fp);
+}
 
 /** เพดานเวลาต่อหนึ่งชั้น/หนึ่ง attempt — กันอาการค้างเงียบแล้วไม่มีคำตอบถึงร้าน */
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -227,12 +270,13 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
 async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void, startedAt: number): Promise<string> {
   // key มาจาก resolveGeminiKey() — คีย์ของเครื่องร้านก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์ ห้าม log ค่านี้เด็ดขาด
   if (!key) return '';
-  if (Date.now() < geminiAuthBlockedUntil) {
-    console.log('[chat] คีย์ Gemini ยังอยู่ในช่วงพักหลังถูกปฏิเสธ (401/403) — ข้ามชั้นไป AI สำรองทันที');
+  const fp = keyFingerprint(key);
+  if (isKeyBlocked(geminiAuthBlocked, fp)) {
+    console.log('[chat] คีย์ Gemini ดวงนี้ยังอยู่ในช่วงพักหลังถูกปฏิเสธ (400/401/403) — ข้ามชั้นไป AI สำรองทันที');
     return '';
   }
-  if (Date.now() < geminiRateBlockedUntil) {
-    console.log('[chat] โควต้าฟรี Gemini ยังอยู่ในช่วงพัก (429) — ข้ามชั้นไป AI สำรองทันที ไม่ยิงให้โควต้าบวม');
+  if (isKeyBlocked(geminiRateBlocked, fp)) {
+    console.log('[chat] โควต้าฟรีของคีย์ดวงนี้ยังอยู่ในช่วงพัก (429) — ข้ามชั้นไป AI สำรอง ไม่ยิงให้โควต้าบวม');
     return '';
   }
 
@@ -304,13 +348,13 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
       if (!res.ok) {
         // คีย์ผิด/หมดสิทธิ์ (400/401/403): ยิงโมเดลที่เหลือก็แพ้เหมือนกัน — ตัดทั้งชั้น + พักกันยิงซ้ำ
         if (res.status === 400 || res.status === 401 || res.status === 403) {
-          geminiAuthBlockedUntil = Date.now() + GEMINI_AUTH_COOLDOWN_MS;
+          blockKey(geminiAuthBlocked, fp, GEMINI_AUTH_COOLDOWN_MS);
           console.log(`[chat] Gemini key ถูกปฏิเสธ (${res.status}) — ข้ามโมเดลที่เหลือ ไปชั้นถัดไปตามแผนแคสเคด`);
           break;
         }
         // โควต้าฟรีหมด (429): เดิมลองครบทุกโมเดลทุกข้อความ = เผาโควต้าทิ้ง — พักทั้งชั้นแบบฝั่ง Express
         if (res.status === 429) {
-          geminiRateBlockedUntil = Date.now() + GEMINI_RATE_COOLDOWN_MS;
+          blockKey(geminiRateBlocked, fp, GEMINI_RATE_COOLDOWN_MS);
           console.log('[chat] Gemini โควต้าฟรีหมด (429) — ตัดทั้งชั้นและพัก ไม่ยิงโมเดลที่เหลือให้เปลืองโควต้า');
           break;
         }
@@ -354,12 +398,16 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
         }
       }
       if (idleTimer) clearTimeout(idleTimer);
-      if (produced) return model;
+      if (produced) {
+        clearKeyCooldowns(fp); // คีย์ดวงนี้ใช้ได้จริง — ล้างสถานะพักค้างเก่าออก
+        return model;
+      }
     } catch (err: any) {
       if (producedAny) {
         // สตรีมขาดกลางทาง "หลังข้อความถึงร้านแล้ว": ส่งเท่าที่ได้ (เหมือนฝั่ง Express)
         // ถ้าไปชั้นถัดไปจะได้คำตอบสองชั้นปนกันในฟองเดียวและ meta ประกาศชั้นผิด
         console.warn(`[chat] Gemini ${model} ขาดกลางทางหลังส่งข้อความบางส่วนแล้ว — ยึดคำตอบที่ได้ ไม่ไปชั้นถัดไป:`, err?.message || err);
+        clearKeyCooldowns(fp);
         return producedModel || model;
       }
       console.log(`[chat] Gemini model ${model} failed:`, err?.message || err);
