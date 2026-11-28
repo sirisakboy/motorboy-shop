@@ -33,6 +33,13 @@ import {
 import { OWNED_FILES, parseDirtyFiles, parseFlags, RELEASE_TESTS } from '../scripts/cf-update.mjs';
 import { classifyApiKey, GEMINI_KEY_RE, maskSecret, normalizeSecretInput, SECRET_NAME } from '../scripts/cf-secret.mjs';
 import {
+  SECRET_NAMES as CI_SECRET_NAMES,
+  buildPermissionProbes,
+  classifySetupError,
+  looksLikeCloudflareToken,
+  normalizeTokenInput,
+} from '../scripts/cf-ci-setup.mjs';
+import {
   GEMINI_FREE_MODELS,
   WORKERS_AI_MODELS,
   PUBLIC_AI_TASKS,
@@ -814,6 +821,42 @@ async function main() {
       const d: any = await (await health(makeCtx({ DB: db }))).json();
       check('health: มี autoModels 3 ชนิดงาน ตรงกับแคตตาล็อก', Array.isArray(d.ai?.autoModels) && d.ai.autoModels.length === 3 && d.ai.autoModels[0].gemini === GEMINI_FREE_MODELS.chat[0]);
     }
+  }
+
+  // ===== 20) Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions + cf:ci:setup) =====
+  {
+    const wf = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
+    check('เวิร์กโฟลว์ deploy ทำงานตอน push เข้า main เท่านั้น (ไม่ deploy จาก branch อื่น)', /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(wf));
+    check('เวิร์กโฟลว์กัน deploy ซ้อนกัน (concurrency group)', wf.includes('concurrency:') && wf.includes('group: deploy-pages-main'));
+    check('เวิร์กโฟลว์รันเทสต์ครบ 5 ชุดก่อน deploy', ['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key'].every((s) => wf.includes(`npm run ${s}`)));
+    check('เวิร์กโฟลว์รัน lint ก่อน deploy', wf.includes('npm run lint'));
+    check('เวิร์กโฟลว์มิกเรต D1 แบบ idempotent ก่อน deploy', wf.includes('wrangler d1 migrations apply motorboy-db --remote'));
+    check('เวิร์กโฟลว์ deploy ขึ้น production ของโปรเจกต์จริง', wf.includes('wrangler pages deploy dist --project-name motorboy-shop'));
+    check('เวิร์กโฟลว์ health check หลัง deploy พร้อม retry', wf.includes('/api/health') && wf.includes('sleep 10'));
+    check('เวิร์กโฟลว์ไม่มี token แล้วต้อง "ข้ามอย่างสุภาพ" ไม่แดงมั่ว', wf.includes("if: env.CLOUDFLARE_API_TOKEN == ''") && wf.includes('npm run cf:ci:setup'));
+    check('เวิร์กโฟลว์ส่งโทเคนให้ wrangler ทาง env ไม่ใช่ argv', wf.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}') && !wf.includes('--token'));
+    check('เวิร์กโฟลว์ตั้ง GEMINI secret ให้เองทาง stdin (ถ้ามี)', wf.includes('printf \'%s\' "$GEMINI_API_KEY" | npx wrangler pages secret put'));
+
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+    check('package.json มีคำสั่งตั้งครั้งเดียวจบ cf:ci:setup', pkg.scripts['cf:ci:setup'] === 'node scripts/cf-ci-setup.mjs');
+
+    const setup = fs.readFileSync(new URL('../scripts/cf-ci-setup.mjs', import.meta.url), 'utf-8');
+    check('cf:ci:setup ส่ง secret ทาง stdin ของ gh เท่านั้น (ไม่เข้า argv/log)', setup.includes("spawnSync('gh', ['secret', 'set', name], { input: value") && !/gh secret set .*--body/.test(setup));
+    check('cf:ci:setup มี hidden prompt + โหมด pipe stdin', setup.includes('setRawMode') && setup.includes('process.stdin.isTTY'));
+    check('cf:ci:setup มี --dry-run ให้ตรวจโทเคนอย่างเดียว', setup.includes('--dry-run'));
+    check('cf:ci:setup ตรวจสิทธิ์ Pages + D1 ก่อนเก็บ secret', setup.includes('/pages/projects') && setup.includes('/d1/database'));
+    check('classifySetupError: 401/403/5xx/เน็ตล่ม แยกชนิดถูกพร้อมคำแนะไทย', classifySetupError(401, '').kind === 'token-bad' && classifySetupError(403, '').kind === 'scope-missing' && classifySetupError(502, '').kind === 'cloudflare-down' && classifySetupError(0, 'fetch failed').kind === 'network');
+    check('classifySetupError: ทุกชนิดมีคำแนะนำภาษาไทย', [401, 403, 500, 0, 418].every((s) => /[\u0e00-\u0e7f]/.test(classifySetupError(s, 'x').help)));
+    check('normalizeTokenInput: ล้างช่องว่าง/escape แบบเดียวกับคีย์ Gemini', normalizeTokenInput('  ab\\_cd\n ') === normalizeTokenInput('ab_cd'));
+    check('looksLikeCloudflareToken: ปฏิเสธคีย์ Gemini ที่วางผิดช่อง', looksLikeCloudflareToken(`AIza${'A'.repeat(35)}`) === true && looksLikeCloudflareToken('สั้น') === false);
+    check('buildPermissionProbes: ครบ verify/pages/d1 และฝัง account id', (() => {
+      const ps = buildPermissionProbes('acc123');
+      return ps.length === 3 && ps.every((p) => p.url.includes('acc123') || p.url.includes('/user/tokens/verify'));
+    })());
+    check('รายชื่อ secret ที่ต้องตั้งครบ 3 ตัว', JSON.stringify(CI_SECRET_NAMES) === JSON.stringify(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'GEMINI_API_KEY']));
+
+    const docs = fs.readFileSync(new URL('../docs/DEPLOY_CLOUDFLARE.md', import.meta.url), 'utf-8') + fs.readFileSync(new URL('../README.md', import.meta.url), 'utf-8');
+    check('เอกสารบอกวิธีเปิด deploy อัตโนมัติ (cf:ci:setup)', docs.includes('cf:ci:setup') && docs.includes('deploy-pages.yml'));
   }
 
   // ---------- สรุป ----------

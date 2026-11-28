@@ -62,6 +62,15 @@ npm run cf:release
 
 อยากแยกจังหวะ: `npm run cf:update` แล้วค่อย `npm run cf:deploy`
 
+### Deploy อัตโนมัติเมื่อ push เข้า main (ตั้งครั้งเดียว)
+
+```bash
+npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อน -> ตรวจสิทธิ์ Pages/D1 จริง -> เก็บเป็น GitHub secret
+```
+
+หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 5 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
+(เวิร์กโฟลว์ `.github/workflows/deploy-pages.yml` — ยังไม่มีโทเคนจะข้ามการ deploy อย่างสุภาพพร้อมบอกวิธีตั้ง)
+
 คู่มือฉบับเต็ม (โควต้า, การทดสอบ, โดเมน, ตารางแก้ปัญหา): **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**
 
 > deploy แบบนี้ **ไม่มีระบบล็อกอิน** ตามนโยบายร้าน — ป้องกันด้วย rate limit ต่อ IP
