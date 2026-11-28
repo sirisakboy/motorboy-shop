@@ -39,7 +39,7 @@ npx wrangler d1 create motorboy-db     # คัดลอก database_id ที�
 npm run cf:d1:save -- <database_id>    # เซฟลงเครื่อง (.cf.local.json) — อย่าพิมพ์ลง wrangler.toml เอง
 npm run cf:db:migrate:remote
 npm run cf:deploy                      # ตรวจความพร้อม + สร้าง Pages project ให้เอง + retry เมื่อเจอ error 8000007
-npm run cf:secret:gemini               # ถ้ามีคีย์ Gemini (ไม่มีก็ข้าม — ใช้ Workers AI ฟรีได้)
+npm run cf:secret:gemini               # ถ้ามีคีย์ Gemini (ถามแบบซ่อน + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง)
 npm run cf:deploy                      # อีกรอบเพื่อให้คีย์มีผล
 ```
 

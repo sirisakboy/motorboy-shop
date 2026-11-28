@@ -31,6 +31,7 @@ import {
   wranglerHasRealD1Id,
 } from '../scripts/cf-local-id.mjs';
 import { OWNED_FILES, parseDirtyFiles, parseFlags, RELEASE_TESTS } from '../scripts/cf-update.mjs';
+import { classifyApiKey, GEMINI_KEY_RE, maskSecret, normalizeSecretInput, SECRET_NAME } from '../scripts/cf-secret.mjs';
 import {
   classifyDeployFailure,
   isRetryable,
@@ -629,6 +630,64 @@ async function main() {
     check('cf:update: deploy ผ่าน npm run cf:deploy (ได้ retry + สร้าง project ต่อเนื่อง)', updateSrc.includes("'run', 'cf:deploy'"));
     check('cf:update: deploy ต้องเป็นขั้นสุดท้ายเสมอ', updateSrc.lastIndexOf('stepDeploy') > updateSrc.lastIndexOf('stepApplyId'));
 
+  }
+
+  // ===== 17) ตั้งคีย์ Gemini ปลอดภัย: ล้าง escape, จับคีย์ผิดเจ้า, คีย์ต้องไม่ลงไฟล์/ไม่โผล่ใน ps =====
+  {
+    const GOOD = 'AIza' + 'SyD-tE5t_kEy' + 'x'.repeat(23); // AIza + 35 ตัว = 39 ตัว ตามรูปแบบจริงของ Gemini
+    check('secret: คีย์ Gemini จริงต้องยาว 39 ตัว', GOOD.length === 39 && GEMINI_KEY_RE.test(GOOD) === true);
+
+    // คีย์ที่คัดลอกมาจากแชท/เว็บมักติดขยะมาด้วย — ถ้าไม่ล้างจะได้คีย์เพี้ยนที่ตั้งสำเร็จแต่ใช้ไม่ได้
+    check('secret: ตัดช่องว่าง/ขึ้นบรรทัดใหม่หัวท้าย', normalizeSecretInput(`  ${GOOD}\n`) === GOOD);
+    check('secret: บีบช่องว่างกลางค่า (วางสลับบรรทัด)', normalizeSecretInput(`${GOOD.slice(0, 20)}\n  ${GOOD.slice(20)}`) === GOOD);
+    check('secret: แก้ markdown escape \\_ และ \\- ที่ติดมาจากแชท', normalizeSecretInput(GOOD.replace(/-/g, '\\-').replace(/_/g, '\\_')) === GOOD);
+    check('secret: แก้ markdown escape \\* \\. \\`', normalizeSecretInput('a\\*b\\.c\\`d') === 'a*b.c`d');
+    check('secret: ถอดเครื่องหมายคำพูด/จุลภาคที่ติดมาจาก JSON', normalizeSecretInput(`"${GOOD}",`) === GOOD);
+    check('secret: ค่าว่างต้องได้ค่าว่าง', normalizeSecretInput('   ') === '' && normalizeSecretInput(undefined) === '');
+
+    check('secret: คีย์ Gemini ถูกต้องผ่าน', classifyApiKey(GOOD).ok === true && classifyApiKey(GOOD).kind === 'gemini');
+    check('secret: คีย์ที่ติด escape ก็ยังผ่าน (เพราะล้างก่อนตรวจ)', classifyApiKey(GOOD.replace(/_/g, '\\_')).ok === true);
+    for (const [bad, kind] of [
+      ['sk-ant-api03-abcdefghijklmnopqrstuvwxyz', 'anthropic'],
+      ['sk-proj-abcdefghijklmnopqrstuvwxyz1234', 'openai'],
+      ['ghp_abcdefghijklmnopqrstuvwxyz123456', 'github'],
+      ['xoxb-123456789012-abcdefghijklmnopqrstuvwxyz', 'slack'],
+      ['4/0AfJohxn-abcdefghijklmnopqrstuvwxyz', 'oauth-code'],
+      ['ya29.a0AbCdEfGhIjKlMnOpQrStUvWxYz', 'google-access-token'],
+      [GOOD.slice(0, 30), 'gemini-malformed'],
+      ['AQ.Ab8RN6LuRdqHKPga-dzsM8pb_fyeVCW14eyq', 'unknown'],
+      ['', 'empty'],
+    ] as const) {
+      const v = classifyApiKey(bad);
+      check(`secret: คีย์ชนิด ${kind} ต้องถูกปฏิเสธพร้อมคำอธิบาย`, v.ok === false && v.kind === kind && v.help.length > 10);
+    }
+    check('secret: คีย์ AIza แต่ความยาวผิดต้องบอกจำนวนตัวที่ได้', classifyApiKey(GOOD.slice(0, 30)).help.includes('30'));
+
+    // คีย์ต้องไม่โผล่เต็มในข้อความใดๆ ที่พิมพ์ออกจอ
+    const masked = maskSecret(GOOD);
+    check('secret: maskSecret ต้องไม่เผยคีย์เต็ม', masked.includes(GOOD) === false && masked.length < GOOD.length);
+    check('secret: maskSecret ยังบอกความยาวให้ตรวจได้', masked.includes('39'));
+    check('secret: คีย์สั้น mask แล้วต้องไม่เหลือเนื้อหา', maskSecret('abc').includes('abc') === false);
+
+    // ตัวสคริปต์ต้องไม่เขียนคีย์ลงไฟล์ใดๆ และต้องส่งคีย์ทาง stdin (ไม่ใช่ argument ที่โผล่ใน `ps`)
+    const secretSrc = fs.readFileSync(new URL('../scripts/cf-secret.mjs', import.meta.url), 'utf-8');
+    check('cf-secret: ห้ามเขียนไฟล์ (คีย์ต้องไม่แตะดิสก์)', secretSrc.includes('writeFileSync') === false && secretSrc.includes('appendFile') === false);
+    check('cf-secret: ส่งคีย์ทาง stdin ไม่ใส่ใน argument', secretSrc.includes('input: `${key}\\n`') && secretSrc.includes("'put', SECRET_NAME, '--project-name', PROJECT_NAME]") && !secretSrc.includes("'put', SECRET_NAME, key"));
+    check('cf-secret: ถามแบบซ่อนตัวอักษร (ไม่ echo คีย์ลงจอ)', secretSrc.includes('setRawMode'));
+    check('cf-secret: มี --dry-run ให้ตรวจรูปแบบโดยไม่ส่งขึ้นคลาวด์', secretSrc.includes('--dry-run'));
+    check('cf-secret: เตือนถ้าเจอคีย์ฝังในไฟล์ repo', secretSrc.includes('warnIfSecretInRepo'));
+    check('cf-secret: ชื่อ secret ต้องเป็น GEMINI_API_KEY', SECRET_NAME === 'GEMINI_API_KEY');
+
+    const secretScripts = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts;
+    check('package.json: cf:secret:gemini ต้องผ่านสคริปต์ (ไม่ใช่เรียก wrangler ตรงๆ)', String(secretScripts?.['cf:secret:gemini'] || '').includes('scripts/cf-secret.mjs'));
+    check('package.json: มี cf:secret:list ไว้เช็คว่าตั้งอะไรไว้บ้าง', String(secretScripts?.['cf:secret:list'] || '').includes('cf-secret.mjs list'));
+    // ตัวตรวจความพร้อมก่อน deploy ต้องสแกนคีย์รั่วครอบคลุมทุกเจ้า
+    const checkSrc = fs.readFileSync(new URL('../scripts/check-cf-deploy.mjs', import.meta.url), 'utf-8');
+    check('cf:check: สแกนคีย์รั่วครอบ Gemini/OpenAI/Anthropic', checkSrc.includes('AIza[0-9A-Za-z') && checkSrc.includes('sk-ant-'));
+    // compatibility_date ที่เป็นอดีตต้องไม่โดนเตือน — เดิมเตือนทุกวัน ทำให้ repo แก้ wrangler.toml เรื่อยๆ
+    // ซึ่งเป็นต้นเหตุให้เครื่องร้านที่แก้ไฟล์นี้ไว้ (ใส่ database_id) git pull ไม่ผ่าน
+    check('cf:check: วันที่เป็นอดีตต้องไม่ถูกเตือน (เลิกไล่ตามวันที่)', checkSrc.includes('เป็นอดีตอีก') === false && checkSrc.includes('ตั้งตายตัวไว้'));
+    check('cf:check: เตือนเฉพาะวันที่เป็นอนาคต (Cloudflare อาจยังไม่รู้จัก)', checkSrc.includes('daysAhead > 0'));
   }
 
   // ---------- สรุป ----------

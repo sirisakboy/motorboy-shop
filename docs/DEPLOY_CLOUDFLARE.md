@@ -157,14 +157,35 @@ npm run cf:project:list        # เช็คว่าขึ้นรายก�
 ### ขั้นที่ 6 — ตั้งคีย์ Gemini (แนะนำ แต่ถ้ายังไม่มีก็ข้ามได้)
 
 ```bash
-npm run cf:secret:gemini
+npm run cf:secret:gemini          # ถามคีย์แบบซ่อนตัวอักษร (ไม่ echo ลงจอ)
+npm run cf:secret:gemini -- --dry-run   # ตรวจรูปแบบคีย์อย่างเดียว ไม่ส่งขึ้น Cloudflare
+npm run cf:secret:list            # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น ไม่โชว์ค่า)
 ```
 
-จะถามให้วางคีย์ → คีย์ได้จาก https://aistudio.google.com/app/apikey (ฟรี)
+คีย์ได้จาก https://aistudio.google.com/app/apikey (ฟรี) — ต้องขึ้นต้น **`AIza`** แล้วตามด้วย 35 ตัว (รวม 39 ตัว)
+
+สคริปต์ทำให้ก่อนส่งขึ้น Cloudflare เสมอ:
+
+| ทำอะไร | เพราะอะไร |
+|---|---|
+| ล้าง escape ที่ติดมาจากแชท/เว็บ (`\_` → `_`, `\-` → `-`) + บีบช่องว่าง/ขึ้นบรรทัดใหม่กลางค่า + ถอด `"..."`/`,` | คีย์เพี้ยนจะ**ตั้งสำเร็จแต่ใช้ไม่ได้** แล้ว AI ก็เงียบโดยไม่บอกสาเหตุ — ไล่ยากมาก |
+| ตรวจว่าเป็นคีย์ Gemini จริง | จับเคสวางคีย์ผิดเจ้า (OpenAI `sk-…`, Anthropic `sk-ant-…`, GitHub `ghp_…`, Slack `xox…`) และวาง OAuth code (`4/…`) หรือ access token (`ya29.…`) แทนคีย์ |
+| ถามยืนยันก่อนถ้ารูปแบบไม่รู้จัก | ไม่เดามั่ว แต่ก็ไม่กันคนที่ได้คีย์รูปแบบใหม่จริง |
+| ส่งคีย์เข้า wrangler ทาง **stdin** ไม่ใส่ใน argument | คีย์จะได้ไม่โผล่ใน `ps` และ shell history ของเครื่อง |
+| ไม่เขียนคีย์ลงไฟล์ใดๆ ในโปรเจกต์ | กันหลุดขึ้น git |
 
 > **ไม่มีคีย์ก็ไม่เป็นไร** — ระบบจะใช้ Workers AI (ฟรี ไม่ต้องมีคีย์) เป็นตัวหลักแทน
 > แค่จะตอบเรื่องช่างได้แม่นน้อยกว่า Gemini เท่านั้น
-> **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml` หรือไฟล์ใดๆ ใน repo เด็ดขาด (สคริปต์ `npm run cf:check` จะดักให้)
+
+#### กฎเรื่องคีย์ที่ห้ามพลาด
+
+1. **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml`, `.cf.local.json`, `.dev.vars` หรือไฟล์ใดๆ ใน repo —
+   สคริปต์ `npm run cf:check` สแกนคีย์รั่ว (Gemini/OpenAI/Anthropic) ก่อน deploy ทุกครั้ง และ `cf:secret:gemini` จะเตือนถ้าเจอ
+2. **ห้ามวางคีย์ในแชท** (ไลน์/เฟซ/แชทบอท/อีเมล) และห้ามส่งให้ใครดู — คีย์ที่หลุดออกจากเครื่องถือว่ารั่วแล้ว
+3. ถ้า lỡรั่ว (commit ขึ้น git, วางในแชท, ถ่ายรูปจอ) → **ไป revoke ที่ https://aistudio.google.com/app/apikey ทันที** แล้วสร้างคีย์ใหม่
+   การลบ commit ออกไม่ได้ช่วยให้ปลอดภัย เพราะคีย์ยังอยู่ในประวัติของ GitHub และแคชต่างๆ
+4. ตั้งคีย์แล้ว **ต้อง deploy ใหม่หนึ่งรอบ** คีย์ถึงจะมีผล: `npm run cf:deploy`
+5. ตรวจผลหลัง deploy: `curl https://motorboy-shop.pages.dev/api/public-ai/status` (Gemini ต้องเขียว)
 
 ### ขั้นที่ 7 — Deploy (คำสั่งเดียวจบ)
 
@@ -326,6 +347,9 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `429 คำขอมากเกินไป` | ยิงเกิน rate limit | รอ 1–10 นาทีตามหน้าต่างของ endpoint นั้น (กันโควต้า AI ฟรีหมดเร็ว) |
 | `503` ทั้งเว็บตอนคนใช้เยอะ | เกิน 100,000 คำขอ/วัน ของ Functions | วันถัดไปหายเอง — ถ้าชนบ่อยให้ดูหัวข้อ 10 |
 | ถอดเสียงไม่ทำงาน | ไม่มีคีย์ Gemini (Workers AI ฟรีไม่มี speech-to-text) | `npm run cf:secret:gemini` หรือพิมพ์โน๊ตเอง |
+| ตั้งคีย์แล้ว แต่ `/api/public-ai/status` ยังบอกว่า Gemini แดง | คีย์เพี้ยน (คัดลอกติด escape/ไม่ครบตัว) หรือตั้งคีย์แล้วยังไม่ได้ deploy ใหม่ | รัน `npm run cf:secret:gemini -- --dry-run` ตรวจรูปแบบคีย์ก่อน → ตั้งใหม่ → `npm run cf:deploy` |
+| `cf:secret:gemini` บอกว่าเป็นคีย์ของเจ้าอื่น (OpenAI/Anthropic/GitHub) | วางคีย์ผิดตัว | ไปสร้างคีย์ Gemini ที่ https://aistudio.google.com/app/apikey (ต้องขึ้นต้น `AIza`) |
+| สงสัยว่าคีย์รั่ว (เคยวางในแชท / เคย commit ขึ้น repo) | คีย์ที่หลุดออกจากเครื่องถือว่ารั่วแล้ว | ไป revoke ที่ https://aistudio.google.com/app/apikey → สร้างคีย์ใหม่ → `npm run cf:secret:gemini` → `npm run cf:deploy` |
 | ผังอะไหล่แท้ขึ้น "เปิดผังหน้านี้ไม่ได้" | เว็บ suparat.net ล่ม/บล็อค | ไม่ใช่ปัญหาของเรา — ลองใหม่ทีหลัง ใช้ตารางวาล์ว/สต็อกในเครื่องแทนได้ |
 | `Project "motorboy-shop" does not exist.` (ตอน `cf:secret:gemini`) | ยังไม่ได้สร้าง Pages project — ตั้งคีย์ก่อน deploy | รัน `npm run cf:deploy` ก่อนหนึ่งรอบ (สคริปต์สร้าง project ให้) แล้วค่อย `npm run cf:secret:gemini` แล้ว deploy อีกรอบ |
 | `Project not found ... [code: 8000007]` ทั้งที่เพิ่งขึ้น `✨ Successfully created` | Cloudflare สร้าง project กับรับไฟล์อัปโหลดชนกัน (eventual consistency) | `npm run cf:deploy` รุ่นปัจจุบันรอและ retry ให้อัตโนมัติ (20/45/90 วินาที) — ถ้ารัน `wrangler` ด้วยมือให้รอ 30–60 วินาทีแล้วรันใหม่ **ห้ามสร้าง project ซ้ำ** |
@@ -368,10 +392,11 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `public/_headers` | แคชถาวรให้ asset ที่มี hash + หัวความปลอดภัยพื้นฐาน |
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
+| `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
 | `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 4 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 176 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 207 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -391,7 +416,9 @@ npx wrangler d1 create motorboy-db          # → คัดลอก database_id
 npm run cf:d1:save -- <database_id>         # เซฟลงเครื่อง (.cf.local.json) — อย่าพิมพ์ลง wrangler.toml เอง
 npm run cf:db:migrate:remote
 npm run cf:deploy                            # สร้าง Pages project ให้เอง + รอ sync + retry เมื่อเจอ 8000007
-npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม) — ต้อง deploy หนึ่งรอบก่อนเพื่อสร้าง project
+npm run cf:secret:gemini                     # ถ้ามีคีย์ (ไม่มีก็ข้าม) — ถามแบบซ่อนตัวอักษร + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง
+npm run cf:secret:gemini -- --dry-run        # ตรวจรูปแบบคีย์อย่างเดียว ไม่ส่งขึ้นคลาวด์
+npm run cf:secret:list                       # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น)
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
@@ -413,7 +440,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy 176 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย 207 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health

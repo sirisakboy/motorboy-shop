@@ -62,11 +62,18 @@ if (!wrangler) {
     errors.push('wrangler.toml ต้องมี compatibility_date');
   } else {
     const todayStr = new Date().toISOString().slice(0, 10);
-    // เทียบเป็นวัน (YYYY-MM-DD) ตรงๆ — เดิมปัดเศษจากเวลาที่เหลือในวัน ทำให้วันที่ "เท่ากับวันนี้" โดนเตือนว่าเป็นอดีต
+    // เทียบเป็นวัน (YYYY-MM-DD) ตรงๆ ไม่ปัดเศษจากเวลาที่เหลือในวัน
     const daysAhead = Math.round((new Date(m[1] + 'T00:00:00Z') - new Date(todayStr + 'T00:00:00Z')) / 86_400_000);
-    if (m[1] < todayStr) warns.push(`compatibility_date (${m[1]}) เป็นอดีต — ใช้ได้แต่ควรอัปเดตเป็นวันเร็วๆ นี้`);
-    else if (daysAhead > 90) warns.push(`compatibility_date (${m[1]}) อยู่ห่างวันนี้ ${daysAhead} วัน — Cloudflare อาจยังไม่รู้จัก ลองลดให้ใกล้วันนี้`);
-    else ok.push(`compatibility_date ${m[1]} กำลังดี`);
+    // "เป็นอดีต" ไม่ใช่ปัญหา: Cloudflare ให้ตั้ง compatibility_date ตายตัวไว้แล้วปล่อยทิ้ง
+    // (ของเก่าเคยเตือนทุกวัน → ทำให้ repo ต้องแก้ wrangler.toml เรื่อยๆ และเป็นต้นเหตุให้เครื่องร้าน
+    //  ที่แก้ไฟล์นี้ไว้ git pull ไม่ผ่าน) จึงเตือนเฉพาะกรณีที่พังจริงเท่านั้น
+    if (daysAhead > 0) {
+      warns.push(`compatibility_date (${m[1]}) เป็นอนาคตอีก ${daysAhead} วัน — Cloudflare อาจยังไม่รู้จัก runtime วันนี้ ควรใช้วันในอดีต`);
+    } else if (daysAhead < -730) {
+      warns.push(`compatibility_date (${m[1]}) เก่ากว่า 2 ปี — ใช้ได้ แต่ถ้าอยากได้บั๊กฟิกของ Workers runtime ให้อัปเดตเป็นวันใกล้ๆ นี้`);
+    } else {
+      ok.push(`compatibility_date ${m[1]} ตั้งตายตัวไว้ (เป็นอดีตได้ ไม่เป็นปัญหา — ไม่ต้องไล่ตามวันที่)`);
+    }
   }
 
   if (/GEMINI_API_KEY\s*=\s*"[^"]+"/.test(wrangler)) {
@@ -132,7 +139,7 @@ if (!read('functions/_shared.ts')) errors.push('ไม่พบ functions/_share
 
 // ---------- 4) package.json ----------
 const pkg = JSON.parse(read('package.json') || '{}');
-for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev', 'cf:project:create', 'cf:project:list', 'cf:d1:save', 'cf:update', 'cf:release']) {
+for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev', 'cf:project:create', 'cf:project:list', 'cf:d1:save', 'cf:update', 'cf:release', 'cf:secret:gemini', 'cf:secret:list']) {
   if (!pkg.scripts?.[s]) errors.push(`package.json ขาด script "${s}"`);
 }
 if (pkg.scripts?.['cf:project:create']?.includes('pages project create')) {
@@ -190,7 +197,8 @@ const leakFiles = walkTs(join(root, 'functions'))
   .concat(['wrangler.toml'].map((f) => join(root, f)))
   .filter((f) => {
     const t = read(f) || '';
-    return t.includes('AIzaSy');
+    // ครอบคีย์ AI ทุกเจ้าที่เคยเจอรั่วจริง: Gemini (AIza…), OpenAI (sk-…), Anthropic (sk-ant-…)
+    return /AIza[0-9A-Za-z_\-]{20,}|sk-ant-[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{20,}/.test(t);
   });
 if (leakFiles.length) {
   errors.push(`พบ API key จริงฝังในโค้ด: ${leakFiles.join(', ')} — ลบออกแล้วตั้งผ่าน wrangler pages secret put แทน`);
@@ -213,6 +221,8 @@ if (errors.length) {
 console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');
 
 console.log('   📌 npm run cf:release = คำสั่งเดียวจบของร้าน (pull ปลอดภัย → เทสต์ 4 ชุด → build → deploy)');
+console.log('   📌 คีย์ Gemini ห้ามวางในแชท/ห้ามเขียนลงไฟล์ repo — ใช้ npm run cf:secret:gemini (ถามแบบซ่อน + ล้าง escape + ตรวจชนิดคีย์)');
+console.log('      ถ้าคีย์เคยหลุด ให้ไป revoke ที่ https://aistudio.google.com/app/apikey แล้วสร้างใหม่เสมอ');
 console.log('   📌 npm run cf:update   = อัปเดตโค้ดอย่างเดียว (เก็บ database_id → pull → build → ใส่ id กลับ)');
 console.log('   📌 npm run cf:deploy ทำให้เองครบ: ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี');
 console.log('      → รอ 30 วินาทีให้ Cloudflare sync → อัปโหลด dist/ → retry อัตโนมัติ (20/45/90 วินาที)');
