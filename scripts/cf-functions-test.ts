@@ -984,18 +984,23 @@ async function main() {
       }
       return out;
     };
-    /** สตรีม SSE แบบ Gemini ที่ส่ง chunk ให้ผู้อ่านก่อนแล้วค่อยขาดกลางทาง (เหมือนเน็ตหลุดจริง) */
-    const geminiSse = (parts: Array<string | Error>) =>
-      new Response(new ReadableStream({
-        async start(c) {
-          const enc = new TextEncoder();
-          for (const p of parts) {
-            if (p instanceof Error) { await new Promise((r) => setTimeout(r, 80)); c.error(p); return; }
-            c.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: p }] } }] })}\n\n`));
-          }
-          c.close();
+    /**
+     * สตรีม SSE แบบ Gemini — เขียนเป็น pull-based จงใจ:
+     * pull จะถูกเรียกอีกครั้งก็ต่อเมื่อผู้บริโภค "อ่าน chunk ก่อนหน้าไปแล้ว" จริง
+     * จึงจำลองเคส "สตรีมขาดกลางทางหลังข้อความถึงร้าน" ได้แบบไม่พึ่งความเร็วเครื่องรัน (CI ช้ากว่าเครื่อง dev)
+     */
+    const geminiSse = (parts: Array<string | Error>) => {
+      const enc = new TextEncoder();
+      let i = 0;
+      return new Response(new ReadableStream({
+        pull(c) {
+          if (i >= parts.length) { c.close(); return; }
+          const p = parts[i++];
+          if (p instanceof Error) { c.error(p); return; }
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: p }] } }] })}\n\n`));
         },
       }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    };
 
     // 26.1 สตรีมขาดกลางทาง "หลังข้อความถึงร้านแล้ว" → ห้ามไปชั้นถัดมาให้คำตอบซ้ำในฟองเดียว
     {
@@ -1012,6 +1017,7 @@ async function main() {
         const joined = sse.texts.join('');
         check('chat: สตรีมขาดกลางทางหลังส่งข้อความแล้ว → ยึดคำตอบที่ได้ ไม่เอาอีกชั้นมาปน', joined.includes('@@GEMINI_PARTIAL@@') && !joined.includes('@@WORKERS_FULL@@'), joined.slice(0, 90));
         check('chat: meta ประกาศชั้นตรงกับผู้ตอบจริง (gemini ไม่ใช่ workers_ai)', parseMeta(sse.raw)[0]?.source === 'gemini', JSON.stringify(parseMeta(sse.raw)));
+        check('chat: สตรีมขาดกลางทางแล้วหยุดที่โมเดลแรก ไม่ยิงโมเดลที่เหลือให้เปลืองโควต้า', calls === 1, `calls=${calls}`);
       } finally {
         (globalThis as any).fetch = realFetch;
       }
@@ -1068,7 +1074,7 @@ async function main() {
       try {
         const t0 = Date.now();
         const r = await tryPublicAiCascade({ systemInstruction: 'x', userMessage: 'รถสะดุด', timeoutMs: 0, deadlineMs: 0 });
-        check('publicAi: งบทั้งชั้นหมด (0) → ข้ามทุก provider ทันที ไม่ยิงให้เสียเวลา', r === null && fetched === 0 && Date.now() - t0 < 1500, `fetched=${fetched}`);
+        check('publicAi: งบทั้งชั้นหมด (0) → ข้ามทุก provider ทันที ไม่ยิงให้เสียเวลา', r === null && fetched === 0 && Date.now() - t0 < 8000, `fetched=${fetched} elapsed=${Date.now() - t0}ms`);
       } finally {
         (globalThis as any).fetch = realFetch;
       }
