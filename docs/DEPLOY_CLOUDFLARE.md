@@ -33,7 +33,7 @@
    และ **ข้อมูลชื่อ/เบอร์ลูกค้า + บิลที่ค้าง ไม่ถูกส่งขึ้นคลาวด์** (endpoint `push` ทิ้งให้เอง)
 3. **ทุก action ของ AI ต้องให้ช่างกดยืนยัน** — Functions ไม่ได้เปลี่ยนกฎนี้ action block ที่ AI แนบมา
    จะถูกการ์ดในแอปจับไปขึ้นให้กดยืนยันเสมอ (ไม่มีการรันอัตโนมัติ)
-4. **AI ล่มได้ แต่ร้านต้องไม่ล่ม** — สายคำตอบเป็น `Gemini → Workers AI → สำรองในเครื่อง`
+4. **AI ล่มได้ แต่ร้านต้องไม่ล่ม** — สายคำตอบเป็น `Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) → สำรองในเครื่อง` (4 ชั้น)
    ถ้าทั้ง 3 อย่างตายพร้อมกันก็ยังได้ข้อความภาษาไทยที่บอกวิธีแก้ ไม่ใช่หน้าขาว
 
 ---
@@ -255,11 +255,11 @@ npm run cf:deploy
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 78 ข้อ: สาย AI 3 ชั้น, กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 242 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (196 ข้อ)
-npm run test:key     # คีย์ AI ที่ใส่เองในเมนูตั้งค่า: ลำดับคีย์เครื่อง→เซิร์ฟเวอร์, คีย์ไม่รั่วเข้า log/response/URL/cloud-sync (177 ข้อ)
+npm run test:key     # คีย์ AI ที่ใส่เองในเมนูตั้งค่า: ลำดับคีย์เครื่อง→เซิร์ฟเวอร์, คีย์ไม่รั่วเข้า log/response/URL/cloud-sync, สายสำรองฟรีไม่ใช้คีย์ + โมเดลอัตโนมัติตามฟังก์ชัน (192 ข้อ)
 npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
@@ -474,7 +474,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 217 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 242 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -518,7 +518,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ 217 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ 242 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health

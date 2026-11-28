@@ -3,6 +3,8 @@
 // ตอบ: { text, provider: 'gemini', model } — พัง/ไม่มีคีย์: 502 พร้อมข้อความเดียวกับฝั่ง Express
 // คีย์: ใช้คีย์ที่ร้านใส่ไว้ในเมนูตั้งค่า (หัวขอ x-gemini-key) ก่อน แล้วค่อยคีย์ GEMINI_API_KEY ของเซิร์ฟเวอร์
 import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Handler } from '../../_shared';
+// โมเดลถอดเสียงสายฟรีลองเรียงอัตโนมัติ — ที่เดียวกับ server.ts และหน้าตั้งค่า
+import { modelCascadeFor } from '../../../src/lib/aiModelCatalog';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_B64_CHARS = 20_000_000; // ~15MB ดิบ
@@ -31,36 +33,47 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
     return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ — ใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI แล้วลองใหม่ หรือใช้การพิมพ์แทนจ้า' }, 502);
   }
 
-  const model = env.GEMINI_TRANSCRIBE_MODEL || 'gemini-2.5-flash';
-  try {
-    // คีย์แนบทางหัวขอเท่านั้น (ไม่ใส่ใน URL) — คีย์มาจากเครื่องช่าง ยิ่งต้องไม่ให้ค้างใน log
-    const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: geminiAuthHeaders(gemini.key),
-      body: JSON.stringify({
-        contents: [{
-          role: 'user',
-          parts: [
-            { inlineData: { mimeType: mime, data: audioB64 } },
-            { text: 'ถอดเสียงพูดในคลิปนี้เป็นข้อความภาษาไทย (ถ้าเป็นภาษาอีสานให้ถอดเป็นภาษาอีสานตามต้นเสียง) ถอดเฉพาะคำพูด ห้ามเติมความเห็น ห้ามแปล ให้ใช้ตัวสะกดแบบช่างซ่อมมอเตอร์ไซค์ (ชื่ออะไหล่/รุ่นรถทับศัพท์ตามที่ใช้พูดจริง) ตอบเป็นข้อความล้วน' },
-          ],
-        }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 1024 },
-      }),
-    });
-    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
-    const data: any = await res.json();
-    const text = (data?.candidates?.[0]?.content?.parts || [])
-      .filter((p: any) => p?.thought !== true && typeof p?.text === 'string')
-      .map((p: any) => p.text)
-      .join('')
-      .trim();
-    if (!text) throw new Error('empty transcription');
-    waitUntil(bumpQuota(env, 'transcribe'));
-    return json({ text, provider: 'gemini', model });
-  } catch (err: any) {
-    // ห้าม log ตัวคีย์ — บอกแค่ว่าคีย์มาจากไหน
-    console.warn(`[VoiceNote] Gemini failed (key from ${gemini.source}):`, err?.message || err);
-    return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' }, 502);
+  // แคสเคดโมเดลถอดเสียงสายฟรี: ตัวที่เซิร์ฟเวอร์ชอบก่อน แล้วตามด้วยแคตตาล็อก (โควต้าตัวไหนหมดขึ้นตัวถัดไปเอง)
+  const models = modelCascadeFor('transcribe', undefined, env.GEMINI_TRANSCRIBE_MODEL || '');
+  let lastErr = '';
+  for (const model of models) {
+    try {
+      // คีย์แนบทางหัวขอเท่านั้น (ไม่ใส่ใน URL) — คีย์มาจากเครื่องช่าง ยิ่งต้องไม่ให้ค้างใน log
+      const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: geminiAuthHeaders(gemini.key),
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: mime, data: audioB64 } },
+              { text: 'ถอดเสียงพูดในคลิปนี้เป็นข้อความภาษาไทย (ถ้าเป็นภาษาอีสานให้ถอดเป็นภาษาอีสานตามต้นเสียง) ถอดเฉพาะคำพูด ห้ามเติมความเห็น ห้ามแปล ให้ใช้ตัวสะกดแบบช่างซ่อมมอเตอร์ไซค์ (ชื่ออะไหล่/รุ่นรถทับศัพท์ตามที่ใช้พูดจริง) ตอบเป็นข้อความล้วน' },
+            ],
+          }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: 1024 },
+        }),
+      });
+      if (!res.ok) {
+        lastErr = `Gemini HTTP ${res.status}`;
+        continue; // โมเดลนี้ปฏิเสธ (โควต้าเต็ม/ไม่รองรับ) — ลองตัวถัดไปในสายฟรี
+      }
+      const data: any = await res.json();
+      const text = (data?.candidates?.[0]?.content?.parts || [])
+        .filter((p: any) => p?.thought !== true && typeof p?.text === 'string')
+        .map((p: any) => p.text)
+        .join('')
+        .trim();
+      if (!text) {
+        lastErr = 'empty transcription';
+        continue;
+      }
+      waitUntil(bumpQuota(env, 'transcribe'));
+      return json({ text, provider: 'gemini', model });
+    } catch (err: any) {
+      lastErr = err?.message || String(err);
+    }
   }
+  // ห้าม log ตัวคีย์ — บอกแค่ว่าคีย์มาจากไหน
+  console.warn(`[VoiceNote] Gemini failed (key from ${gemini.source}):`, lastErr);
+  return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' }, 502);
 };

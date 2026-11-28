@@ -23,6 +23,7 @@ import {
   KeyRound,
   Trash2,
   ShieldAlert,
+  Cloud,
 } from 'lucide-react';
 import { AIConfig, AIProvider, DialectMode } from '../types';
 import { speechService } from '../services/speechService';
@@ -37,6 +38,7 @@ import {
   testKeyViaServer,
 } from '../lib/apiKeyUtils';
 import { clearLocalGeminiKey, getLocalGeminiKey, saveLocalGeminiKey } from '../lib/apiKeyStore';
+import { autoModelsLine, autoModelsSummary } from '../lib/aiModelCatalog';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -50,7 +52,7 @@ interface SettingsModalProps {
 }
 
 type TabId = 'ai' | 'voice' | 'shop';
-type ConnId = 'gemini' | 'pollinations' | 'duckchat';
+type ConnId = 'gemini' | 'workers' | 'pollinations' | 'duckchat';
 type ConnState = 'unknown' | 'checking' | 'ok' | 'down' | 'nokey';
 
 interface ConnDef {
@@ -61,6 +63,8 @@ interface ConnDef {
   Icon: React.ComponentType<{ className?: string }>;
   tile: string;
   needsKey: boolean;
+  /** false = การ์ดสถานะ/ข้อมูลอย่างเดียว ไม่สลับproviderหลัก (เช่น Workers AI ที่เซิร์ฟเวอร์เลือกให้อัตโนมัติ) */
+  primary?: boolean;
 }
 
 /** ผู้ให้บริการ AI ที่ระบบหลังบ้านรองรับจริง (ไม่ใส่เจ้าที่ยังต่อไม่ได้) */
@@ -73,6 +77,16 @@ const CONNECTIONS: ConnDef[] = [
     Icon: Sparkles,
     tile: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
     needsKey: true,
+  },
+  {
+    id: 'workers',
+    provider: 'public',
+    name: 'Cloudflare Workers AI',
+    hint: 'สำรองฟรีจาก Cloudflare ไม่ต้องใส่คีย์',
+    Icon: Cloud,
+    tile: 'bg-orange-500/15 text-orange-300 border-orange-400/30',
+    needsKey: false,
+    primary: false,
   },
   {
     id: 'pollinations',
@@ -121,6 +135,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // ---- สถานะการเชื่อมต่อ (ถามจากเซิร์ฟเวอร์จริง) ----
   const [connState, setConnState] = useState<Record<ConnId, ConnState>>({
     gemini: 'unknown',
+    workers: 'unknown',
     pollinations: 'unknown',
     duckchat: 'unknown',
   });
@@ -209,6 +224,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, []);
 
+  // Workers AI: ไม่ต้องใส่คีย์ — มี/ไม่มีขึ้นกับรันไทม์ที่รันอยู่ (Cloudflare Pages มีให้เอง, เครื่องตัวเองไม่มี)
+  const checkWorkers = useCallback(async () => {
+    setConnState((s) => ({ ...s, workers: 'checking' }));
+    try {
+      const res = await fetch('/api/health');
+      const data = res.ok ? await res.json() : null;
+      const ready = Boolean(data?.ai?.workersAiReady);
+      if (ready) {
+        setConnState((s) => ({ ...s, workers: 'ok' }));
+        setConnNote((n) => ({
+          ...n,
+          workers: 'ฟรีโควต้ารายวันของ Cloudflare ผูกอัตโนมัติตอน deploy — ระบบใช้เองเมื่อ Gemini เกินโควต้า/ล่ม',
+        }));
+      } else {
+        setConnState((s) => ({ ...s, workers: 'nokey' }));
+        setConnNote((n) => ({
+          ...n,
+          workers: data?.ai?.workersAiNote || 'รันไทม์นี้ไม่มี binding AI (Workers AI มีเฉพาะตอน deploy บน Cloudflare Pages)',
+        }));
+      }
+    } catch {
+      setConnState((s) => ({ ...s, workers: 'down' }));
+      setConnNote((n) => ({ ...n, workers: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้' }));
+    }
+  }, []);
+
   const checkPublic = useCallback(async () => {
     setConnState((s) => ({ ...s, pollinations: 'checking', duckchat: 'checking' }));
     try {
@@ -234,8 +275,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     void checkGemini();
+    void checkWorkers();
     void checkPublic();
-  }, [isOpen, checkGemini, checkPublic]);
+  }, [isOpen, checkGemini, checkWorkers, checkPublic]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -282,13 +324,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     onSaveAIConfig?.({
       ...aiConfig,
-      provider: c.provider,
+      provider: c.primary === false ? aiConfig.provider || 'gemini' : c.provider,
       dialect: selectedDialect,
       geminiApiKey: nextKey,
       geminiModel: c.provider === 'gemini' ? draftModel || undefined : aiConfig.geminiModel,
       connectionNames: { ...aiConfig.connectionNames, [c.provider]: draftName.trim() || undefined },
     });
     setSavedTick(true);
+    if (c.id === 'workers') {
+      void checkWorkers();
+      return;
+    }
     if (c.needsKey && isValidGeminiKey(normalizeApiKey(nextKey || ''))) {
       // ตรวจซ้ำด้วยคีย์ใหม่ที่บันทึก — ให้เห็นทันทีว่าเซิร์ฟเวอร์รับคีย์นี้ไปใช้ได้
       void checkGemini(normalizeApiKey(nextKey || ''));
@@ -349,7 +395,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       case 'ok':
         return { dot: 'bg-emerald-400', cls: 'text-emerald-400', text: 'เชื่อมต่อแล้ว', extra: model };
       case 'nokey':
-        return { dot: 'bg-yellow-400', cls: 'text-yellow-300', text: 'ยังไม่ได้ตั้งคีย์', extra: '' };
+        return c.id === 'workers'
+          ? { dot: 'bg-slate-500', cls: 'text-slate-400', text: 'ไม่มีในรันไทม์นี้', extra: '' }
+          : { dot: 'bg-yellow-400', cls: 'text-yellow-300', text: 'ยังไม่ได้ตั้งคีย์', extra: '' };
       case 'down':
         return { dot: 'bg-rose-400', cls: 'text-rose-300', text: 'ติดต่อไม่ได้', extra: '' };
       case 'checking':
@@ -432,7 +480,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-3">
                   {CONNECTIONS.map((c) => {
                     const st = statusView(c);
-                    const active = provider === c.provider;
+                    const active = c.primary !== false && provider === c.provider;
                     return (
                       <div
                         key={c.id}
@@ -619,10 +667,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
                     </div>
 
-                    {editingDef.provider === 'public' && (
+                    {(editingDef.id === 'pollinations' || editingDef.id === 'duckchat') && (
                       <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
                         Pollinations และ DuckDuckGo ทำงานเป็นชุดสำรองเดียวกัน ระบบจะลองทีละเจ้าแล้วข้ามตัวที่ไม่ตอบให้เอง ชุดนี้วิเคราะห์รูปและถอดเสียงไม่ได้
+                        — {autoModelsLine('public')}
                       </p>
+                    )}
+
+                    {editingDef.id === 'workers' && (
+                      <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                        Workers AI เป็นโควต้าฟรีรายวันที่ Cloudflare ผูกให้เองตอน deploy บน Pages — ไม่ต้องใส่คีย์และตั้งเป็นสายหลักไม่ได้
+                        ระบบจะเรียกเองอัตโนมัติเมื่อ Gemini ตอบไม่ได้ (เช่น เกินลิมิตโทเคน) — {autoModelsLine('workers')}
+                      </p>
+                    )}
+
+                    {editingDef.id !== 'pollinations' && editingDef.id !== 'duckchat' && (
+                      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-3)]/40 p-3 space-y-1">
+                        <div className="text-[11px] font-semibold text-[var(--color-text-primary)]">
+                          โมเดลฟรีที่ระบบเลือกให้อัตโนมัติตามฟังก์ชัน (ไม่ต้องเลือกเอง โควต้าตัวไหนหมดขึ้นตัวถัดไป)
+                        </div>
+                        {autoModelsSummary().map((row) => (
+                          <div key={row.task} className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                            <span className="font-semibold text-[var(--color-text-primary)]/90">{row.label}:</span>{' '}
+                            Gemini <span className="font-mono">{row.gemini}</span>
+                            {editingDef.id === 'workers' && row.workersAi !== '—' && (
+                              <>
+                                {' '}· Workers AI <span className="font-mono">{row.workersAi}</span>
+                              </>
+                            )}
+                            {editingDef.id === 'gemini' && row.publicAi !== '—' && <> · สำรองไม่ใช้คีย์: {row.publicAi}</>}
+                            {row.workersAi === '—' && editingDef.id === 'workers' && <> · สายนี้ไม่มีใน Workers AI (ใช้ Gemini/ไมค์เบราว์เซอร์)</>}
+                          </div>
+                        ))}
+                      </div>
                     )}
 
                     {connNote[editingDef.id] && connState[editingDef.id] !== 'checking' && connState[editingDef.id] !== 'unknown' && (

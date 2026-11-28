@@ -33,6 +33,13 @@ import {
 import { OWNED_FILES, parseDirtyFiles, parseFlags, RELEASE_TESTS } from '../scripts/cf-update.mjs';
 import { classifyApiKey, GEMINI_KEY_RE, maskSecret, normalizeSecretInput, SECRET_NAME } from '../scripts/cf-secret.mjs';
 import {
+  GEMINI_FREE_MODELS,
+  WORKERS_AI_MODELS,
+  PUBLIC_AI_TASKS,
+  modelCascadeFor,
+  detectAiTask,
+} from '../src/lib/aiModelCatalog';
+import {
   classifyDeployFailure,
   isRetryable,
   parseProjectList,
@@ -347,7 +354,9 @@ async function main() {
     check('public-ai/status: มี connected ให้หน้าตั้งค่าอ่าน', typeof d.connected === 'boolean');
     check('public-ai/status: ไม่มีคีย์ก็ต้องไม่บอกว่า needsKey', d.needsKey === false);
     check('public-ai/status: สำรองในเครื่อง reachable เสมอ (ร้านไม่ตาย)', d.providers.some((p: any) => p.id === 'local-fallback' && p.reachable));
-    check('public-ai/status: บอกวิธีตั้งคีย์ให้ช่างแก้เองได้', d.providers.some((p: any) => p.id === 'gemini' && String(p.note).includes('wrangler pages secret put')));
+    check('public-ai/status: บอกทางใส่คีย์ทั้งในแอปและฝั่ง deploy', d.providers.some((p: any) => p.id === 'gemini' && String(p.note).includes('เชื่อมต่อ AI') && String(p.note).includes('cf:secret:gemini')));
+    check('public-ai/status: รายงานชุดสำรองไม่ใช้คีย์ครบ (ไม่ขึ้นแดงค้างทั้งที่ไม่เคยลอง)', ['pollinations', 'duckchat'].every((id) => d.providers.some((p: any) => p.id === id)));
+    check('public-ai/status: รายงาน Workers AI + โมเดลอัตโนมัติตามฟังก์ชัน', d.providers.some((p: any) => p.id === 'workers-ai') && Array.isArray(d.autoModels) && d.autoModels.length === 3);
   }
   {
     const d = await (await publicAiStatus(makeCtx({ ...envNoAi, GEMINI_API_KEY: 'x', AI: { run: async () => ({}) } })) as any).json();
@@ -357,7 +366,8 @@ async function main() {
     const d = await (await voiceStatus(makeCtx(envNoAi)) as any).json();
     check('voice-note/status: primary คือ gemini', d.primary === 'gemini');
     check('voice-note/status: ไม่มีคีย์ต้อง geminiReady=false', d.geminiReady === false);
-    check('voice-note/status: บอกวิธีแก้เป็นภาษาไทย', String(d.note).includes('wrangler pages secret put'));
+    check('voice-note/status: บอกทางแก้เป็นภาษาไทย (ใส่คีย์ในแอปได้)', String(d.note).includes('เชื่อมต่อ AI'));
+    check('voice-note/status: บอกแคสเคดโมเดลถอดเสียงสายฟรี', Array.isArray(d.models) && d.models[0] === GEMINI_FREE_MODELS.transcribe[0]);
   }
   {
     const res: any = await voiceStatus(makeCtx({ ...envNoAi, GEMINI_API_KEY: 'x' }));
@@ -710,6 +720,100 @@ async function main() {
     check(`.nvmrc (${nvmrc}) ต้องตรงกับ Node ที่ใช้ใน CI (${ciNode})`, nvmrc === ciNode);
     const repoPkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
     check('package.json ต้องมี engines.node', typeof repoPkg.engines?.node === 'string' && repoPkg.engines.node.length > 0);
+  }
+
+  // ===== 19) สายสำรองฟรีไม่ใช้คีย์ + โมเดลอัตโนมัติตามฟังก์ชัน =====
+  {
+    // 19.1 แคตตาล็อกกลาง: ฟรีทุกตัว และชื่อโมเดลต้องถูกตระกูล
+    check('แคตตาล็อก: Gemini ฟรีแคสเคดครบ 3 ชนิดงาน', GEMINI_FREE_MODELS.chat.length >= 2 && GEMINI_FREE_MODELS.vision.length >= 2 && GEMINI_FREE_MODELS.transcribe.length >= 2);
+    check('แคตตาล็อก: โมเดล Gemini ทุกตัวขึ้นต้น gemini-', Object.values(GEMINI_FREE_MODELS).flat().every((m) => m.startsWith('gemini-')));
+    check('แคตตาล็อก: Workers AI มีสายแชท+สายรูป (@cf/)', WORKERS_AI_MODELS.chat[0]?.startsWith('@cf/') === true && WORKERS_AI_MODELS.vision[0]?.startsWith('@cf/') === true);
+    check('แคตตาล็อก: ประกาศตรงๆ ว่า Workers AI ไม่มีสายถอดเสียง (ไม่ส่งโค้ดครึ่งๆ กลางๆ)', WORKERS_AI_MODELS.transcribe.length === 0);
+    check('แคตตาล็อก: ชุดสำรองไม่ใช้คีย์ทำได้แค่แชทข้อความ', PUBLIC_AI_TASKS.chat === true && PUBLIC_AI_TASKS.vision === false && PUBLIC_AI_TASKS.transcribe === false);
+    check('modelCascadeFor: โมเดลร้านจิ้ม -> โมเดลเซิร์ฟเวอร์ -> แคตตาล็อก (ไม่ซ้ำ)', JSON.stringify(modelCascadeFor('chat', 'gemini-x', 'gemini-4-hydrogen')) === JSON.stringify(['gemini-x', 'gemini-4-hydrogen', ...GEMINI_FREE_MODELS.chat.filter((m) => m !== 'gemini-4-hydrogen')]));
+    check('detectAiTask: รูป=vision / ล้วน=chat / ถอดเสียงชนะทุกเงื่อนไข', detectAiTask({ hasImages: true }) === 'vision' && detectAiTask({}) === 'chat' && detectAiTask({ isTranscribe: true, hasImages: true }) === 'transcribe');
+    check('ไฟล์แคตตาล็อกต้องบริสุทธิ์: ไม่มี import และไม่มี window/document', (() => {
+      const src = fs.readFileSync(new URL('../src/lib/aiModelCatalog.ts', import.meta.url), 'utf-8');
+      return !/^import /m.test(src) && !src.includes('window.') && !src.includes('document.');
+    })());
+
+    // 19.2 ไม่มีคีย์ Gemini แต่ Workers AI ยังอยู่ -> ต้องตอบจากสายฟรีก่อนชุดสำรอง
+    {
+      const aiCalls: any[] = [];
+      const envAi = { DB: db, AI: { run: async (model: string, inputs: any) => { aiCalls.push({ model, keys: Object.keys(inputs || {}) }); return { response: 'คำตอบจากสาย Workers AI ฟรี' }; } } };
+      const res: any = await chat(makeCtx(envAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สวัสดี' } }));
+      const sse = await readSse(res);
+      check('chat: ไม่มีคีย์ + Workers AI พร้อม -> ตอบจากสายฟรีของ Cloudflare', sse.texts.join('').includes('คำตอบจากสาย Workers AI ฟรี'));
+      check('chat: สายแชทของ Workers AI ใช้โมเดลอัตโนมัติจากแคตตาล็อก', aiCalls[0]?.model === WORKERS_AI_MODELS.chat[0]);
+    }
+
+    // 19.3 งานรูป: Gemini ล่ม -> Workers AI สาย vision (ไม่ใช่โมเดลข้อความที่มองรูปไม่เห็น)
+    {
+      const aiCalls: any[] = [];
+      const envAi = { DB: db, AI: { run: async (model: string, inputs: any) => { aiCalls.push({ model, keys: Object.keys(inputs || {}) }); return { response: 'คำตอบจากสายวิเคราะห์รูป' }; } } };
+      const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const res: any = await chat(makeCtx(envAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ดูรูปนี้ให้หน่อย', images: [tinyPng] } }));
+      const sse = await readSse(res);
+      check('chat: งานรูป + ไม่มีคีย์ -> Workers AI สาย vision ตอบ (ไม่เดาจากรูปที่ไม่เห็น)', sse.texts.join('').includes('คำตอบจากสายวิเคราะห์รูป'));
+      check('chat: สาย vision เลือกโมเดลอัตโนมัติตามฟังก์ชัน', aiCalls.some((c) => c.model === WORKERS_AI_MODELS.vision[0]));
+      check('chat: สาย vision ส่งรูป+prompt ไปจริง', aiCalls.some((c) => c.keys.includes('image') && c.keys.includes('prompt')));
+      check('chat: งานรูปต้องไม่ถูกตอบด้วยโมเดลข้อความของ Workers AI', !aiCalls.some((c) => c.model === WORKERS_AI_MODELS.chat[0]));
+    }
+
+    // 19.4 Gemini/Workers AI ไม่ตอบ -> ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations ก่อน DuckDuckGo)
+    {
+      const pubText = 'ตรวจสอบโซ่สเตอร์และแรงตึงโซ่ก่อน แล้วค่อยดูว่าฟันสเตอร์หน้าแหลมจนต้องเปลี่ยนหรือไม่ครับ';
+      const calls: string[] = [];
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any, init: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        calls.push(url);
+        if (url.includes('text.pollinations.ai/openai')) {
+          return new Response(JSON.stringify({ choices: [{ message: { content: pubText } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('nope', { status: 500 });
+      };
+      try {
+        const res: any = await chat(makeCtx({ DB: db }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'รถสะดุดตอนเร่งต้องดูอะไรก่อน' } }));
+        const sse = await readSse(res);
+        check('chat: Gemini/Workers AI เงียบ -> ชุดสำรองฟรีไม่ใช้คีย์ตอบแทน', sse.texts.join('').includes('ตรวจสอบโซ่สเตอร์'));
+        check('chat: ชุดสำรองลอง Pollinations ก่อน DuckDuckGo', calls.some((u) => u.includes('text.pollinations.ai')) && !calls.some((u) => u.includes('duckduckgo.com/duckchat')));
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 19.5 /api/public-ai/status: probe จริง + แคช 60 วิ + force + รายงานครบทุกสาย
+    {
+      let probes = 0;
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('text.pollinations.ai')) { probes++; return new Response('ok', { status: 200 }); }
+        if (url.includes('duckchat/v1/status')) { probes++; return new Response('ok', { status: 202 }); }
+        if (url.includes('api.duckduckgo.com')) { probes++; return new Response('ok', { status: 200 }); }
+        return new Response('x', { status: 200 });
+      };
+      try {
+        const d1: any = await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status?force=1' }))).json();
+        const firstProbes = probes;
+        check('status: force=1 probe ชุดสำรองครบ 3 ตัว', firstProbes === 3);
+        check('status: Pollinations/DuckDuckGo reachable ตามผล probe จริง', d1.providers.find((p: any) => p.id === 'pollinations')?.reachable === true && d1.providers.find((p: any) => p.id === 'duckchat')?.reachable === true);
+        check('status: มี Workers AI + สำรองในเครื่อง + autoModels', d1.providers.some((p: any) => p.id === 'workers-ai') && d1.providers.some((p: any) => p.id === 'local-fallback' && p.reachable === true) && d1.autoModels?.length === 3);
+        await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status' }))).json();
+        check('status: เปิดหน้าซ้ำใน 60 วิไม่ยิง probe ซ้ำ (แคชใน isolate)', probes === firstProbes);
+        await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status?force=1' }))).json();
+        check('status: force=1 บังคับเช็คใหม่ได้', probes === firstProbes + 3);
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 19.6 /api/health ต้องแถมตารางโมเดลอัตโนมัติให้หน้าตั้งค่า
+    {
+      const d: any = await (await health(makeCtx({ DB: db }))).json();
+      check('health: มี autoModels 3 ชนิดงาน ตรงกับแคตตาล็อก', Array.isArray(d.ai?.autoModels) && d.ai.autoModels.length === 3 && d.ai.autoModels[0].gemini === GEMINI_FREE_MODELS.chat[0]);
+    }
   }
 
   // ---------- สรุป ----------

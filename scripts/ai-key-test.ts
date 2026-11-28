@@ -432,14 +432,16 @@ async function main() {
       // ไม่มีคีย์เลย → สายสำรองยังทำงาน (ฟีเจอร์ใหม่ต้องไม่ทำให้ของเดิมพัง)
       let body = '';
       const calls = await withFetchStub(
-        () => new Response('should not be called', { status: 200 }),
+        // ทุกสายคลาวด์ตอบ 503 — ทั้ง Gemini, Workers AI (ไม่มี binding) และชุดสำรองไม่ใช้คีย์
+        () => new Response('service unavailable', { status: 503 }),
         async () => {
           const res: any = await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
           body = await res.text();
         }
       );
       check('chat: ไม่มีคีย์ → ไม่ยิง Gemini ให้เปลืองเวลา', calls.filter((c) => /generativelanguage/.test(c.url)).length === 0);
-      check('chat: ไม่มีคีย์ → ยังตอบภาษาไทยได้เสมอ', /[\u0e00-\u0e7f]/.test(body) && body.includes('[DONE]'));
+      check('chat: ไม่มีคีย์ + คลาวด์ล่มหมด → ยังตอบภาษาไทยได้เสมอ (สำรองในเครื่อง)', /[\u0e00-\u0e7f]/.test(body) && body.includes('[DONE]'));
+      check('chat: ก่อนตกสำรองในเครื่อง ต้องลองชุดสำรองไม่ใช้คีย์ก่อน', calls.some((c) => /text\.pollinations\.ai/.test(c.url)));
     }
 
     // /api/voice-note/transcribe: คีย์ของร้านใช้ถอดเสียงได้ + ไม่มีคีย์บอกทางแก้ตรงๆ
@@ -558,6 +560,31 @@ async function main() {
     check('เอกสารบอกวิธีใส่คีย์ผ่านเมนูตั้งค่า', /เมนูตั้งค่า/.test(docs) && /x-gemini-key/.test(docs));
     check('เอกสารบอกชัดว่าคีย์ในเครื่องถูกใช้ก่อนคีย์เซิร์ฟเวอร์', /ก่อน/.test(docs) && /localStorage/.test(docs));
     check('เอกสารเตือนเรื่องความเสี่ยงของการเก็บคีย์ในเบราว์เซอร์', /เบราว์เซอร์/.test(docs) && /localStorage/.test(docs));
+  }
+
+  // ===== 9) สายสำรองฟรีไม่ใช้คีย์ + โมเดลอัตโนมัติตามฟังก์ชัน (ต้องเห็นในหน้าตั้งค่า) =====
+  {
+    const ui = read('src/components/SettingsModal.tsx');
+    check('หน้าตั้งค่ามีการ์ด Cloudflare Workers AI (ฟรี ไม่ต้องใส่คีย์)', ui.includes("id: 'workers'") && ui.includes("name: 'Cloudflare Workers AI'"));
+    check('การ์ด Workers AI เป็นสายสำรองอย่างเดียว — ไม่สลับ provider หลัก', ui.includes('primary: false') && ui.includes("c.primary === false ? aiConfig.provider || 'gemini' : c.provider"));
+    check('Workers AI ไม่มี binding ต้องโชว์ "ไม่มีในรันไทม์นี้" ไม่ใช่ "ติดต่อไม่ได้" เทาๆ มั่ว', ui.includes('ไม่มีในรันไทม์นี้'));
+    check('หน้าตั้งค่าโชว์ตารางโมเดลฟรีอัตโนมัติตามฟังก์ชัน', ui.includes('โมเดลฟรีที่ระบบเลือกให้อัตโนมัติตามฟังก์ชัน') && ui.includes('autoModelsSummary()'));
+    check('การ์ดสำรองแต่ละใบบอกโมเดลอัตโนมัติของตัวเอง', ui.includes("autoModelsLine('public')") && ui.includes("autoModelsLine('workers')"));
+    check('เปิดหน้าตั้งค่าแล้วเช็คสถานะ Workers AI ให้ทันที', ui.includes('void checkWorkers();'));
+
+    const server = read('server.ts');
+    check('Express: แชทเลือกโมเดลฟรีตามฟังก์ชันจากแคตตาล็อก', server.includes('modelCascadeFor(') && server.includes('detectAiTask({'));
+    check('Express: ถอดเสียงใช้แคสเคดฟรีจากแคตตาล็อก', server.includes("modelCascadeFor('transcribe')"));
+    check('Express: public-ai/status รายงาน Workers AI + autoModels ตรงๆ', server.includes('id: "workers-ai"') && server.includes('autoModels: autoModelsSummary()'));
+    check('Express: health บอกตรงๆ ว่า Workers AI มีเฉพาะบน Cloudflare', server.includes('workersAiNote'));
+
+    const fnChat = read('functions/api/chat.ts');
+    check('Functions: งานรูปห้ามถูกตอบด้วยโมเดลข้อความที่มองรูปไม่เห็น', fnChat.includes("if (!answered && env.AI && task === 'chat')") && fnChat.includes("if (!answered && env.AI && task === 'vision')"));
+    check('Functions: มีชุดสำรองฟรีไม่ใช้คีย์ในสาย Cloudflare ด้วย', fnChat.includes('tryPublicAiCascade'));
+    check('Functions: ถอดเสียงลองแคสเคดโมเดลฟรีเรียงตัว', read('functions/api/voice-note/transcribe.ts').includes("modelCascadeFor('transcribe'"));
+
+    const docs = read('README.md') + read('docs/DEPLOY_CLOUDFLARE.md');
+    check('เอกสารอัปเดตสายคำตอบเป็น 4 ชั้น (รวมชุดสำรองไม่ใช้คีย์)', /Pollinations/.test(docs) && /4 ชั้น/.test(docs));
   }
 
   // ---------- สรุป ----------

@@ -2,6 +2,7 @@
 // ถ้าคำขอแนบคีย์ของเครื่องร้านมา (x-gemini-key) จะรายงาน geminiKeySource: 'client' ให้หน้าตั้งค่ารู้ว่า
 // เซิร์ฟเวอร์เห็นคีย์ที่ลูกพี่ตั้งไว้จริง — ตอบกลับแค่ "มี/ไม่มี + ปกปิดบางส่วน" ไม่เคยส่งตัวคีย์กลับ
 import { json, getQuota, resolveGeminiKey, maskGeminiKey, clientGeminiKey, type Handler } from '../_shared';
+import { autoModelsSummary } from '../../src/lib/aiModelCatalog';
 
 export const onRequestGet: Handler = async ({ env, request }) => {
   const quota = await getQuota(env);
@@ -34,6 +35,8 @@ export const onRequestGet: Handler = async ({ env, request }) => {
       keyNote: clientKeyPresent
         ? 'ใช้คีย์จากเครื่องนี้ (ตั้งที่เมนูตั้งค่า > เชื่อมต่อ AI) — คีย์ไม่ถูกเก็บไว้บนเซิร์ฟเวอร์'
         : 'ใช้คีย์ของเซิร์ฟเวอร์ หรือสายสำรอง (Workers AI -> โหมดออฟไลน์) ถ้าไม่มีคีย์',
+      // โมเดลฟรีที่ระบบเลือกให้อัตโนมัติตามชนิดงาน — หน้าตั้งค่าโชว์ตารางนี้ให้ลูกพี่เห็นโดยไม่ต้องเลือกเอง
+      autoModels: autoModelsSummary(),
     },
     auth: {
       required: false,

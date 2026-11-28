@@ -1,6 +1,7 @@
 // POST /api/chat — แชท AI แบบ SSE บน Cloudflare แผนฟรี (ไม่ต้องล็อกอิน)
 // สายส่งคำตอบ: [1] Gemini (คีย์ที่ร้านใส่เองในเมนูตั้งค่า — เก็บในเครื่องร้าน ส่งมาทางหัวขอ x-gemini-key
-//               ถ้าไม่มีจึงใช้ secret GEMINI_API_KEY ของ deploy) → [2] Workers AI (โควต้าฟรีรายวัน ไม่ต้องมีคีย์)
+//               ถ้าไม่มีจึงใช้ secret GEMINI_API_KEY ของ deploy) → [2] Workers AI แชท + [2.5] Workers AI วิเคราะห์รูป
+//               (โควต้าฟรีรายวัน ไม่ต้องมีคีย์) → [3] ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations → DuckDuckGo)
 //               → [3] ข้อความสำรองท้องถิ่น (ตอบได้เสมอ แม้ไม่มีเน็ตออก/AI ล่มทั้งหมด)
 // รูปแบบตอบ mirror ฝั่ง Express: `data: {"response":"..."}\n\n` ปิดท้ายด้วย `data: [DONE]\n\n`
 // รองรับสื่อแนบ: images (≤5), audios (≤2), videos (1 คลิป ≤ ~13.5MB), hasVideoFrames, preliminaryEstimate,
@@ -10,10 +11,12 @@ import {
   resolveGeminiKey, geminiAuthHeaders,
   type Handler, type Env,
 } from '../_shared';
+// แคตตาล็อกโมเดลฟรี "อัตโนมัติตามฟังก์ชัน" — ใช้ที่เดียวกับ server.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
+import { detectAiTask, modelCascadeFor, WORKERS_AI_MODELS } from '../../src/lib/aiModelCatalog';
+// ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ไฟล์นี้รันได้ทั้ง Node และ Workers (ไม่มี window/document)
+import { tryPublicAiCascade } from '../../src/services/publicAiService';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MODEL_CASCADE = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-const WORKERS_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct';
 
 // ---------- system prompt (พอร์ตแบบกระชับจาก SYSTEM_INSTRUCTION ฝั่ง Express) ----------
 
@@ -193,7 +196,12 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
   };
 
   const requested = typeof body.model === 'string' && body.model ? body.model : '';
-  const models = [requested, env.GEMINI_MODEL || '', ...MODEL_CASCADE].filter((m, i, arr) => m && arr.indexOf(m) === i);
+  // โมเดลฟรีอัตโนมัติตามฟังก์ชัน: มีรูป/คลิป = ชุด vision, แชทล้วน = ชุด chat (โควต้าตัวไหนหมดขึ้นตัวถัดไปเอง)
+  const task = detectAiTask({
+    hasImages: Array.isArray(body.images) && body.images.length > 0,
+    hasVideos: Array.isArray(body.videos) && body.videos.length > 0,
+  });
+  const models = modelCascadeFor(task, requested, env.GEMINI_MODEL || '');
 
   for (const model of models) {
     try {
@@ -247,11 +255,32 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
 async function workersAi(env: Env, systemInstruction: string, userText: string): Promise<string> {
   if (!env.AI) return '';
   // โมเดลฟรีรองรับบริบทยาว แต่ตัดเพดานกัน prompt บวมผิดปกติ (storeContext ใหญ่เกินควร)
-  const res = await env.AI.run(WORKERS_AI_MODEL, {
+  const res = await env.AI.run(WORKERS_AI_MODELS.chat[0], {
     messages: [
       { role: 'system', content: systemInstruction.slice(0, 9000) },
       { role: 'user', content: userText.slice(0, 6000) },
     ],
+    max_tokens: 700,
+  });
+  const text = typeof res?.response === 'string' ? res.response : '';
+  return text.trim();
+}
+
+/**
+ * Workers AI สายวิเคราะห์รูป (ฟรี ไม่ต้องมีคีย์) — ใช้เมื่อ Gemini เกินโควต้าแต่ยังมีรูปต้องดู
+ * ชุดสำรอง Pollinations/DuckDuckGo อ่านรูปไม่ได้ ขั้นนี้จึงเป็นที่พึ่งเดียวของงานรูปตอน Gemini ล่ม
+ */
+async function workersAiVision(env: Env, systemInstruction: string, userText: string, imageDataUrl: string): Promise<string> {
+  if (!env.AI) return '';
+  const d = parseDataUrl(imageDataUrl);
+  if (!d || !d.mimeType.startsWith('image/')) return '';
+  if (d.data.length > 5_000_000) return ''; // base64 ~3.7MB ดิบ — เกินนี้โมเดล vision ฟรีมักปฏิเสธ
+  const bin = atob(d.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const res = await env.AI.run(WORKERS_AI_MODELS.vision[0], {
+    image: Array.from(bytes),
+    prompt: `${systemInstruction.slice(0, 4000)}\n\n[รูปแนบของผู้ใช้]\n${userText.slice(0, 2000)}`.slice(0, 6000),
     max_tokens: 700,
   });
   const text = typeof res?.response === 'string' ? res.response : '';
@@ -360,6 +389,9 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
     return json({ error: 'ใจเย็นๆ ลูกพี่ ถามถี่เกินไป (จำกัด 20 ครั้ง/10 นาที) ลองใหม่สักครู่จ้า' }, 429);
   }
 
+  // ชนิดงานของคำขอนี้ — ใช้เลือกสายโมเดลฟรีและสายสำรองให้ถูก (มีรูป/คลิป = งาน vision)
+  const task = detectAiTask({ hasImages: images.length > 0, hasVideos: videos.length > 0 });
+
   // ประกอบข้อความสุดท้ายเหมือนฝั่ง Express (บริบทรถ + โน้ตวิดีโอ + โหมดประเมินราคา)
   let finalMessage = message || 'กรุณาตรวจดูสื่อที่แนบและวิเคราะห์อาการเสียหายของชิ้นส่วนนี้';
   if (body.partsCost || body.laborFee) {
@@ -395,8 +427,9 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
         }
       }
 
-      // [2] Workers AI (ฟรี)
-      if (!answered && env.AI) {
+      // [2] Workers AI แชท (ฟรี ไม่ต้องมีคีย์ — โควต้ารายวันของ Cloudflare)
+      //     งานรูปข้ามขั้นนี้: โมเดลข้อความมองรูปไม่เห็น จะตอบเดาเอาไม่ได้ — ไปสาย vision ถัดไป
+      if (!answered && env.AI && task === 'chat') {
         try {
           const text = await workersAi(env, systemInstruction, finalMessage);
           if (text) {
@@ -408,7 +441,48 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
         }
       }
 
-      // [3] สำรองท้องถิ่น
+      // [2.5] Workers AI สายวิเคราะห์รูป — Gemini เกินโควต้า/ล่ม แต่ยังมีรูปของลูกค้าต้องดู
+      if (!answered && env.AI && task === 'vision') {
+        const firstImage = images.find((i: any) => typeof i === 'string' && i.startsWith('data:image/'));
+        if (firstImage) {
+          try {
+            const text = await workersAiVision(env, systemInstruction, finalMessage, firstImage);
+            if (text) {
+              emitInChunks(text, send);
+              answered = true;
+            }
+          } catch (err: any) {
+            console.log('[chat] Workers AI vision error:', err?.message || err);
+          }
+        }
+      }
+
+      // [3] ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ที่พึ่งตอน Gemini/Workers AI ไม่ตอบ
+      //     (เช่น เกินลิมิตโทเคนรายวัน) อ่านรูปไม่ได้ จึงบอกผู้ใช้ตรงๆ ในคำตอบว่าวิเคราะห์จากข้อความเท่านั้น
+      if (!answered) {
+        try {
+          const pub = await tryPublicAiCascade({
+            systemInstruction,
+            history: (Array.isArray(body.history) ? body.history : [])
+              .slice(-6)
+              .map((h: any) => ({
+                role: h?.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+                content: typeof h?.content === 'string' ? h.content : '',
+              })),
+            userMessage: finalMessage,
+            hasMedia: images.length > 0 || audios.length > 0 || videos.length > 0,
+            timeoutMs: 20_000, // เพดานสั้นกว่าฝั่ง Express — สายนี้คือสำรอง ต้องไม่ทำให้ร้านรอนาน
+          });
+          if (pub?.text) {
+            emitInChunks(pub.text, send);
+            answered = true;
+          }
+        } catch (err: any) {
+          console.log('[chat] Public AI error:', err?.message || err);
+        }
+      }
+
+      // [4] สำรองท้องถิ่น (ตอบได้เสมอ แม้เน็ตออก/AI ล่มทั้งหมด)
       if (!answered) {
         send({ response: localFallback(message, String(body.dialect || 'auto'), body.storeContext?.appointments || null) });
       }
