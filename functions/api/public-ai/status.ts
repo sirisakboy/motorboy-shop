@@ -11,6 +11,7 @@
 // กันยิง probe ทุกครั้งที่เปิดหน้าตั้งค่า: แคชผลไว้ 60 วิใน isolate (กด ?force=1 เพื่อบังคับเช็คใหม่)
 import { json, getQuota, type Handler } from '../../_shared';
 import { getPublicAiStatus } from '../../../src/services/publicAiService';
+import { OFFLINE_AI_ID, OFFLINE_AI_LABEL } from '../../../src/lib/offlineIsanAi';
 import { autoModelsSummary, WORKERS_AI_MODELS } from '../../../src/lib/aiModelCatalog';
 
 const CACHE_TTL_MS = 60_000;
@@ -59,10 +60,10 @@ export const onRequestGet: Handler = async ({ request, env }) => {
     },
     ...(publicProviders || []),
     {
-      id: 'local-fallback',
-      name: 'คำตอบสำรองในเครื่อง',
+      id: OFFLINE_AI_ID,
+      name: OFFLINE_AI_LABEL,
       reachable: true,
-      note: 'ตอบภาษาไทยได้เสมอแม้เน็ต/AI ล่มทั้งหมด (วัน-เวลา, ทักทาย, แนะนำเครื่องมือออฟไลน์)',
+      note: 'ชั้นท้ายสุดของแคสเคด v2: ตอบภาษาอีสานได้เสมอแม้เน็ต/AI ล่มทั้งหมด (วัน-เวลา, คิวงาน, แนวราคาจากบิลร้าน, คู่มือ EV)',
     },
   ];
 

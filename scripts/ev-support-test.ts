@@ -308,12 +308,14 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('server.ts: ตรวจจับเคส EV จากข้อความ+รถในเคส', s.includes('isEvBikeQuery(evProbeText)'));
   check('server.ts: เคส EV ต้องไม่ดึงสเปกเครื่องยนต์ (matchedSpec = null)', s.includes('const matchedSpec = isEvJob\n    ? null'));
   check('server.ts: ฉีดบล็อกความรู้ EV เข้า prompt', s.includes('buildEvPromptBlock(evProbeText)'));
-  check('server.ts: โหมดสำรองมีสาขา EV', s.includes('if (evSpec) {'));
-  const evBranch = s.indexOf('if (evSpec) {');
-  const brakeBranch = s.indexOf('if (isBrake) {', evBranch);
-  check('server.ts: สาขา EV ต้องมาก่อนสาขาเบรก/ไฟฟ้า (คำว่า "ไฟ/แบต" ชนกันหมด)', evBranch > 0 && brakeBranch > evBranch);
-  check('server.ts: โหมดสำรอง EV แนบความปลอดภัยงานไฟฟ้า', s.includes('ความปลอดภัยงานไฟฟ้า (ห้ามข้าม)'));
-  check('server.ts: โหมดสำรอง EV ไม่ฟันธงราคา/สาเหตุเอง', s.includes('buildEvSpecText(evSpec)'));
+  const s2 = src('src/lib/offlineIsanAi.ts');
+  check('offlineIsanAi: โหมดสำรองมีสาขา EV (ภาษาอีสาน)', s2.includes('evIsan()'));
+  const iAns = s2.indexOf('export function answerOfflineIsan');
+  const evRun = s2.indexOf('evIsan();', iAns);
+  const billRun = s2.indexOf('BILL_CASES.find', iAns);
+  check('offlineIsanAi: สาขา EV ต้องทำงานก่อนสาขาบิล/เบรก (คำว่า "ไฟ/แบต" ชนกันหมด)', iAns > 0 && evRun > iAns && billRun > evRun);
+  check('offlineIsanAi: โหมดสำรอง EV แนบความปลอดภัยงานไฟฟ้า', s2.includes('ความปลอดภัย:'));
+  check('offlineIsanAi: โหมดสำรอง EV ไม่ฟันธงราคา/สาเหตุเอง', s2.includes('น้องยังไม่ฟันธงว่าเสียอะไรเด้อ'));
 }
 
 // ---------- 11. สาย AI ฝั่ง Cloudflare (functions/api/chat.ts) ----------
@@ -322,7 +324,7 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('CF chat: มีตัวตรวจข้อความ EV', f.includes('function isEvText'));
   check('CF chat: มีกฎ EV ฉบับย่อใน prompt', f.includes('EV_PROMPT_RULES'));
   check('CF chat: whitelist สำรองมี ev_manual', f.includes("'ev_manual'"));
-  check('CF chat: โหมดสำรองออฟไลน์ตอบงาน EV ได้', f.includes('if (isEvText(message)) {'));
+  check('CF chat: โหมดสำรองออฟไลน์ตอบงาน EV ได้', f.includes('answerOfflineIsan(') && src('src/lib/offlineIsanAi.ts').includes('evIsan()'));
   check('CF chat: ไม่ import ก้อนข้อมูลใหญ่เข้า bundle Functions', !/from '\.\.\/\.\.\/src\/data\/evBikeDatabase'/.test(f));
   check('CF chat: กฎ EV ถูกแนบก่อนบล็อกบริบทหน้าจอ (รอดจากการตัด 9000 ตัวอักษร)', f.indexOf('s += EV_PROMPT_RULES') < f.indexOf('[บริบทหน้าจอปัจจุบัน]'));
   eq('open_tool: ev_manual อยู่ใน whitelist กลางของแอป', VALID_OPEN_TOOLS.has('ev_manual') && VALID_OPEN_TOOLS.has('ebike'), true);

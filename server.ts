@@ -18,7 +18,9 @@ import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
-import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS } from "./src/lib/aiModelCatalog";
+import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS } from "./src/lib/aiModelCatalog";
+// ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
+import { answerOfflineIsan, OFFLINE_AI_ID } from "./src/lib/offlineIsanAi.ts";
 import {
   getAgentConfigs,
   getAgentStates,
@@ -439,10 +441,10 @@ app.get("/api/public-ai/status", async (req, res) => {
         note: "สายนี้ผูกอัตโนมัติตอน deploy บน Cloudflare Pages — โหมดรันเครื่องตัวเอง (npm run dev) ไม่มี binding AI ระบบจะข้ามไปชุดสำรองอื่นเอง",
       },
       {
-        id: "local-fallback",
-        name: "คำตอบสำรองในเครื่อง",
+        id: OFFLINE_AI_ID,
+        name: "น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน (ภาษาอีสาน)",
         reachable: true,
-        note: "ตอบภาษาไทยได้เสมอแม้เน็ต/AI ล่มทั้งหมด",
+        note: "ชั้นท้ายสุดของแคสเคด v2: ตอบภาษาอีสานได้เสมอแม้เน็ต/AI ล่มทั้งหมด (ราคาจากประวัติบิลจริงของร้าน)",
       },
     ];
     const anyReachable = providers.some((p) => p.reachable);
@@ -932,239 +934,23 @@ app.post("/api/chat", async (req, res) => {
       throw new Error("All public AI providers unavailable");
     } catch (publicErr: any) {
       console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
-      res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
+      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
       return;
     }
   }
 
+/** เพดานเวลาต่อหนึ่ง attempt — กันอาการค้างเงียบแล้วไม่มีคำตอบถึงร้าน (แผนแคสเคด v2) */
+function withTimeoutMs(p: Promise<unknown>, ms: number, label: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout หลัง ${ms}ms — ตัดไปโมเดล/ชั้นถัดไป`)), ms);
+    p.then(() => { clearTimeout(timer); resolve(); }, (e) => { clearTimeout(timer); reject(e); });
+  });
+}
+
 // Local Intelligent Mechanic Diagnosis Fallback when all cloud AI endpoints are experiencing temporary spikes
-interface AppointmentSnapshot {
-  today?: number;
-  overdue?: number;
-  next7Days?: number;
-  upcoming?: string[];
-}
-
-function generateLocalMechanicFallback(
-  message: string,
-  dialect: string,
-  appointments?: AppointmentSnapshot | null
-): string {
-  const cleanMsg = (message || "").trim();
-  const lowerMsg = cleanMsg.toLowerCase();
-  const isIsan = dialect === "isan" || message.includes("เป็นหยัง") || message.includes("บ่") || message.includes("เบิ่ง") || message.includes("จักบาท");
-
-  // ถามเรื่องคิว/นัดหมาย → ตอบจากข้อมูลจริงในเครื่องร้าน (ไม่เดา ไม่แต่งคิว)
-  if (/(คิว|นัด|นัดหมาย|จอง|พรุ่งนี้มี|วันนี้มี)/.test(message) && appointments) {
-    const today = Number(appointments.today) || 0;
-    const overdue = Number(appointments.overdue) || 0;
-    const next7 = Number(appointments.next7Days) || 0;
-    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
-    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
-      return isIsan
-        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้าง หรือบอกน้องได้เลยเด้อ'
-        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้าง หรือบอกน้องว่า "นัดคุณ... วัน... เวลา..." ได้เลยจ้า';
-    }
-    const head = isIsan
-      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
-      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
-    const body = list.length
-      ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${l}`).join('\n')}`
-      : '';
-    const tail = overdue > 0
-      ? (isIsan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
-      : '';
-    return head + body + tail;
-  }
-
-  const now = new Date();
-  const thaiDateStr = now.toLocaleDateString('th-TH', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    timeZone: 'Asia/Bangkok'
-  });
-  const thaiTimeStr = now.toLocaleTimeString('th-TH', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Bangkok'
-  });
-
-  // 1. Date and Time queries (e.g. "วันนี้ วันอะไร", "กี่โมงแล้ว", "วันที่เท่าไหร่")
-  const isDateOrTimeQuestion = /(?:วันอะไร|วันที่|วันนี้วัน|เวลาเท่าไหร่|กี่โมง|เดือนอะไร|ปีอะไร)/i.test(lowerMsg);
-  if (isDateOrTimeQuestion) {
-    if (isIsan) {
-      return `สวัสดีเด้อครับลูกพี่! มื้อนี้แม่นวัน${thaiDateStr} เวลาประมาณ ${thaiTimeStr} น. ครับ มีงานซ่อมรถหรือต้องการให้เช็คสเปกคันใด บอกน้อง RCMB ได้เลยเด้อครับ! 🛠️`;
-    }
-    return `สวัสดีครับลูกพี่! วันนี้คือวัน${thaiDateStr} เวลาประมาณ ${thaiTimeStr} น. ครับ พร้อมลุยงานซ่อมเสมอ มีเคสตรวจเช็ครถคันไหนหรือต้องการดูสเปกคู่มือ ปรึกษาผมได้ตลอดเลยครับ! 🛠️`;
-  }
-
-  // 2. Pure greetings or casual hello
-  const isGreetingOnly = /^(?:สวัสดี|ดีครับ|ดีจ้า|หวัดดี|hello|hi|สบายดีไหม|ทำอะไรอยู่|กินข้าวยัง|ชื่ออะไร|น้องซิ่ง|rcmb|motorboy|racing motorboy)[\s\.\?!]*$/i.test(lowerMsg);
-  if (isGreetingOnly) {
-    if (isIsan) {
-      return `สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่แล้วครับ มื้อนี้มีรถเข้ามาซ่อมคันใด หรือต้องการให้เบิ่งสเปกหม่องใด เว้าสู่ฟังได้เลยครับ! 🏁`;
-    }
-    return `สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่ครับ วันนี้มีรถเข้ามาตรวจเช็คคันไหน หรือต้องการเช็คสเปกและขั้นตอนการซ่อม ปรึกษาผมได้ทันทีครับ! 🏁`;
-  }
-
-  const isEvJob = isEvBikeQuery(message || "");
-  const evSpec = isEvJob ? findEvBikeSpec(message || "") || EV_BIKE_DATABASE[0] : null;
-  const evFlow = isEvJob ? pickEvDiagnosticFlow(message || "") : null;
-  const matchedSpec = isEvJob ? null : findModelSpec(message || "");
-  const isBrake = lowerMsg.includes("เบรก") || lowerMsg.includes("ผ้าเบรก") || lowerMsg.includes("จานเบรก");
-  const isChainBelt = lowerMsg.includes("โซ่") || lowerMsg.includes("สเตอร์") || lowerMsg.includes("สายพาน") || lowerMsg.includes("ชาม") || lowerMsg.includes("เม็ด");
-  const isElectrical = lowerMsg.includes("ไฟ") || lowerMsg.includes("แบต") || lowerMsg.includes("สตาร์ท") || lowerMsg.includes("ได") || lowerMsg.includes("ฟิวส์");
-  const isValveEngine = lowerMsg.includes("วาล์ว") || lowerMsg.includes("ฝาสูบ") || lowerMsg.includes("แคม") || lowerMsg.includes("ลูกสูบ") || lowerMsg.includes("ทอร์ค") || lowerMsg.includes("ปอนด์") || lowerMsg.includes("ขัน");
-  const isFuel = lowerMsg.includes("น้ำมัน") || lowerMsg.includes("ปั๊มติ๊ก") || lowerMsg.includes("หัวฉีด") || lowerMsg.includes("คาบู") || lowerMsg.includes("เบาดับ");
-  const isGeneralVehicle = isEvJob || matchedSpec || /(?:รถ|ซ่อม|เครื่อง|ควัน|ดัง|อู่|เคส|บิล|สต็อก|ลูกค้า|ตรวจ|เช็ค|ฮั่ว|รั่ว|หลวม|สะดุด|ติดยาก)/i.test(lowerMsg);
-
-  // 3. Non-vehicle general queries (must NOT force vehicle overhaul diagnosis or parts)
-  if (!isBrake && !isChainBelt && !isElectrical && !isValveEngine && !isFuel && !isGeneralVehicle) {
-    if (isIsan) {
-      return `รับทราบเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) พร้อมซอยงานอู่เสมอครับ หากมีข้อสงสัยเรื่องอาการรถ สเปกคู่มือศูนย์ หรือต้องการเปิดบิล สอบถามผมได้ตลอดเลยเด้อครับ! 🛠️`;
-    }
-    return `รับทราบครับลูกพี่! น้อง Racing MotorBoy (RCMB) พร้อมช่วยเหลืองานประจำอู่เสมอครับ หากมีเคสรถมีปัญหา ต้องการเช็คสเปกตั้งวาล์ว วงจรไฟ หรือเปิดบิลค่าซ่อม สอบถามผมได้ตลอดเวลาครับ! 🛠️`;
-  }
-
-  const greeting = isIsan
-    ? "สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงคลังคู่มือช่างในอู่ออกมาวิเคราะห์ให้ลูกพี่ทันทีเด้อครับ!)"
-    : "สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงข้อมูลสเปกจากคู่มือช่างประจำอู่มาวิเคราะห์ให้ลูกพี่ทันทีครับ):";
-
-  let modelName = matchedSpec ? `${matchedSpec.brand} ${matchedSpec.model}` : "รถจักรยานยนต์มาตรฐาน";
-  let diagnosisPoints: string[] = [];
-  let specText = "";
-  let recommendedParts: string[] = [];
-
-  if (evSpec) {
-    // ---- งานรถไฟฟ้า (E-Bike 350W): แยกโลกจากเครื่องยนต์สันดาปโดยสิ้นเชิง ----
-    modelName = evSpec.className;
-    diagnosisPoints = evFlow
-      ? evFlow.steps.slice(0, 5)
-      : [
-          "ตรวจสวิตช์ตัดไฟเบรกที่มือเบรกทั้งสองข้าง (ค้าง = รถไม่วิ่ง) — ดึง-ปล่อยฟังเสียงคลิก หรือถอดปลั๊กสวิตช์ทดสอบชั่วคราว",
-          "วัดไฟเลี้ยงมือเร่ง 4.5 - 5.5V และสัญญาณมือเร่ง 0.8V (ปล่อย) ไล่ถึง 3.5 - 4.2V (บิดสุด)",
-          "วัดไฟเลี้ยงฮอลล์เซนเซอร์ ~5V แล้วหมุนล้อช้าๆ สัญญาณต้องสลับ 0V/5V ครบทั้ง 3 เส้น",
-          "วัดโอห์มสายเฟส 3 เส้น (เหลือง/เขียว/น้ำเงิน) ต้องได้ค่าต่ำใกล้เคียงกันประมาณ 0.1 - 1.0 โอห์ม และต้องไม่ลงกราวด์ตัวมอเตอร์",
-          "ตรวจขั้วแบต/ปลั๊ก/ฟิวส์เมน แล้ววัดแรงดันแบตขณะมีโหลด — ตกเกิน 3 - 5V จากตอนหยุดนิ่งแปลว่าแบตเสื่อมหรือขั้วหลวม",
-          "สงสัยคอนโทรลเลอร์เป็นลำดับสุดท้าย (แพง และต้องแมตช์แรงดัน/กระแส/ชนิดฮอลล์ก่อนสลับกล่อง)"
-        ];
-    specText = buildEvSpecText(evSpec);
-    recommendedParts = evFlow
-      ? evFlow.relatedParts
-      : ["กล่องคอนโทรลเลอร์ 48V 350W", "มือเร่งไฟฟ้า 3 สาย", "ชุดฮอลล์เซนเซอร์มอเตอร์", "สวิตช์ตัดไฟเบรก", "แบตเตอรี่ลิเธียม 48V 12Ah"];
-    return `${greeting}
-
-🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
-สำหรับ "${(message || "").slice(0, 60)}" ใน ${modelName}:
-${diagnosisPoints.map((d) => `- ${d}`).join("\n")}
-${evFlow ? `\nสาเหตุที่พบบ่อยของอาการนี้: ${evFlow.likelyCauses.join(" · ")}` : ""}
-
-⚙️ **2. ข้อมูลสเปกช่างรถไฟฟ้า (Technical Specs):**
-${specText}
-
-📦 **3. รายการอะไหล่/จุดที่คาดว่าเกี่ยวข้อง:**
-${recommendedParts.map((r) => `- ${r}`).join("\n")}
-
-🛡️ **4. ความปลอดภัยงานไฟฟ้า (ห้ามข้าม):**
-- ถอดปลั๊กแบตหลักและรอ 1 - 2 นาทีก่อนแตะสายไฟทุกครั้ง
-- ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ขณะแบตต่ออยู่ (MOSFET ในคอนโทรลเลอร์พังทันที)
-- แบตลิเธียมที่บวม/ร้อน/มีกลิ่น ห้ามชาร์จและห้ามผ่า — แยกออกนอกอาคารและแจ้งลูกค้าว่าต้องเปลี่ยน
-- รหัสสีสายไฟ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยันด้วยมิเตอร์และถ่ายรูปปลั๊กก่อนถอดเสมอ
-- ก่อนส่งรถ: บิดแล้วปล่อยรถต้องหยุดทันที · บีบเบรกแล้วมอเตอร์ต้องตัด · น็อตแกนล้อขันตามแรงขันและมีแหวนกันหมุนครบ
-
-🛠️ **5. การจัดการในระบบร้าน:**
-- สั่ง "เปิดเคสรับรถ" (เลือกกลุ่มรถไฟฟ้าเพื่อให้บิลใช้อะไหล่/ค่าแรง EV) หรือ "เปิดคู่มือซ่อมจักรยานไฟฟ้า" เพื่อดูค่ามาตรฐานครบทุกจุดได้เลยครับลูกพี่!${
-      recommendedParts.length > 0 ? `\n\n<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->` : ""
-    }`;
-  }
-
-  if (isBrake) {
-    diagnosisPoints = [
-      "ตรวจสอบความหนาผ้าเบรก (เกณฑ์ขั้นต่ำ 1.5 - 2.0 mm หากถึงร่องเตือนต้องเปลี่ยนทันที)",
-      "เช็คสภาพจานดิสก์เบรก ไม่ควรมีรอยคลื่นลึกหรือคดงอ เกณฑ์ความหนาไม่ต่ำกว่า 3.0 mm",
-      "ตรวจสอบระดับและสีน้ำมันเบรกในกระปุกปั๊มบน หากมีสีคล้ำหรือมีฟองอากาศให้ไล่น้ำมันเบรกใหม่",
-      "ตรวจดูลูกยางกันฝุ่นและลูกสูบปั๊มเบรกล่าง ไม่ควรมีคราบขี้เกลือจับตายหรือน้ำมันเบรกซึม"
-    ];
-    specText = "- เกรดน้ำมันเบรก: DOT 3 หรือ DOT 4\n- แรงขันน็อตยึดคาลิปเปอร์เบรก: 22 - 26 N.m (2.2 - 2.6 kgf.m)\n- แรงขันน็อตยึดจานดิสก์: 20 N.m (พร้อมหยอดน้ำยากันคลายเกลียว)";
-    recommendedParts = ["ผ้าเบรกหน้า-หลัง", "น้ำมันเบรก DOT 4", "ชุดซ่อมปั๊มเบรก/โอริง"];
-  } else if (isChainBelt) {
-    diagnosisPoints = [
-      "ตรวจสอบระยะหย่อนโซ่ขับเคลื่อน (มาตรฐานรถโซ่ทั่วไป 25 - 35 mm ขณะรถตั้งขาตั้งคู่)",
-      "เช็คปลายฟันสเตอร์หน้า-หลัง หากปลายฟันเริ่มแหลมเป็นฟันปลาหรือบิ่นต้องเปลี่ยนยกชุดโซ่สเตอร์พร้อมกัน",
-      "สำหรับรถสายพาน CVT: ตรวจสอบความกว้างสายพานและรอยแตกลายงา รอยสึกเม็ดตุ้มถ่วง และแผ่นสไลด์ชามหน้า",
-      "ทำความสะอาดคราบผงคลัตช์ในห้องแคร้งก์และเช็คสปริงคลัตช์ก้อนหลัง"
-    ];
-    specText = "- ระยะฟรีโซ่: 25 - 35 mm\n- แรงขันน็อตเพลาล้อหลัง: 59 N.m (Wave) / 88 N.m (สปอร์ต)\n- แรงขันน็อตยึดชามหน้า CVT: 59 - 108 N.m (ตามรุ่นรถ)";
-    recommendedParts = ["ชุดโซ่-สเตอร์ 428", "สายพานขับแท้", "เม็ดตุ้มถ่วงน้ำหนัก", "ชุดผ้าคลัตช์คาร์บอน"];
-  } else if (isElectrical) {
-    diagnosisPoints = [
-      "วัดแรงดันไฟแบตเตอรี่ขณะดับเครื่อง: ต้องได้ 12.4V - 12.8V DC (หากต่ำกว่า 12.0V แบตเสื่อมหรือประจุหมด)",
-      "วัดแรงดันชาร์จขณะติดเครื่องเร่งรอบ 4,000 RPM: แผ่นชาร์จต้องจ่ายไฟ 14.0V - 14.8V DC ไม่เกิน 15.2V",
-      "ตรวจเช็คหัวเทียนและประกายไฟ: สีหัวเทียนที่ดีควรมีสีน้ำตาลอิฐหรือสีเทา ระยะห่างเขี้ยว 0.8 - 0.9 mm",
-      "ตรวจเช็ครหัสไฟเตือนเครื่องยนต์ PGM-FI (MIL Code) ว่ามีกระพริบช้า/เร็วแจ้งรหัสเซนเซอร์ใดหรือไม่"
-    ];
-    specText = "- แรงดันไฟแบตเตอรี่ปกติ: 12.4 - 12.8 VDC\n- แรงดันไฟชาร์จขณะเร่งเครื่อง: 14.0 - 14.8 VDC\n- ระยะเขี้ยวหัวเทียน: 0.8 - 0.9 mm";
-    recommendedParts = ["แบตเตอรี่ 12V 5Ah", "หัวเทียน NGK แท้", "แผ่นชาร์จ/เรกูเลเตอร์", "รีเลย์สตาร์ท"];
-  } else if (isValveEngine) {
-    diagnosisPoints = [
-      "หมุนหาตำแหน่งมาร์คศูนย์ตายบน (TDC) ในจังหวะอัดสุด ให้มาร์ค T ที่จานไฟตรงกับติ่งแคร้งก์",
-      "ตรวจเช็คกระเดื่องวาล์วทั้ง 2 ฝั่ง ต้องมีระยะขยับคลอนได้อิสระเล็กน้อย ไม่ถูกแคมกดยัน",
-      "ใช้ฟิลเลอร์เกจสอดเช็คระยะห่างวาล์ว: แผ่นเกจต้องเลื่อนเข้าออกได้พอมีความหนืดตึงมือ",
-      "เมื่อขันล็อกน็อตตัวเมีย ต้องใช้ตัวจับแกนตั้งประคองไว้ไม่ให้แกนหมุนตาม เพื่อไม่ให้ระยะคลาดเคลื่อน"
-    ];
-    if (matchedSpec) {
-      specText = `- ระยะห่างวาล์วตรงรุ่น ${matchedSpec.model}: ไอดี ${matchedSpec.valveClearance.inlet}, ไอเสีย ${matchedSpec.valveClearance.exhaust}\n- แรงขันน็อตล็อกกระเดื่องวาล์ว: 10 - 14 N.m\n- แรงขันน็อตเสาเสื้อ/ฝาสูบ: 24 - 28 N.m`;
-    } else {
-      specText = "- ระยะห่างวาล์วมาตรฐาน (SOHC 2 วาล์ว): ไอดี 0.10 mm, ไอเสีย 0.10 mm (เครื่องเย็น)\n- แรงขันน็อตล็อกกระเดื่อง: 10 - 14 N.m\n- แรงขันน็อตฝาสูบ: 24 - 28 N.m";
-    }
-    recommendedParts = ["ฟิลเลอร์เกจวัดระยะวาล์ว", "ประเก็นฝาสูบแท้", "ซีลก้านวาล์ว", "โอริงฝาครอบวาล์ว"];
-  } else if (isFuel) {
-    diagnosisPoints = [
-      "ต่อเกจวัดแรงดันน้ำมันเชื้อเพลิง (Fuel Pressure Gauge) ที่สายส่งหัวฉีด แรงดันต้องอยู่ที่ 2.8 - 3.0 Bar (294 kPa)",
-      "ฟังเสียงปั๊มติ๊กในถังทำงาน 2-3 วินาทีแรกตอนเปิดสวิตช์กุญแจ หากเงียบสนิทเช็ครีเลย์และสายไฟปั๊ม",
-      "ถอดหัวฉีดมาทดสอบการสเปรย์ละอองน้ำมัน ต้องเป็นละอองฝอยละเอียด ไม่เป็นหยดไหลเยิ้ม",
-      "ล้างทำความสะอาดเรือนลิ้นเร่ง (Throttle Body) และเซนเซอร์รอบเดินเบา IACV"
-    ];
-    specText = "- แรงดันปั๊มติ๊กเชื้อเพลิง: 2.8 - 3.0 Bar (294 kPa / 43 psi)\n- แรงขันน็อตยึดเรือนลิ้นเร่ง: 10 - 12 N.m";
-    recommendedParts = ["ปั๊มติ๊กเชื้อเพลิง", "ไส้กรองปั๊มติ๊กในถัง", "น้ำยาล้างเรือนลิ้นเร่ง", "หัวฉีดตรงรุ่น"];
-  } else {
-    diagnosisPoints = [
-      "ตรวจเช็คระดับและสภาพน้ำมันเครื่อง (ปริมาณต้องอยู่ระหว่างขีดล่าง-บนของก้านวัด)",
-      "ตรวจสอบระบบไฟจุดระเบิด เขี้ยวหัวเทียน และแรงดันไฟแบตเตอรี่",
-      "ตรวจสอบระบบจ่ายน้ำมันเชื้อเพลิงและการทำงานของปั๊มติ๊ก",
-      "ตรวจสอบเสียงผิดปกติจากระบบส่งกำลัง โซ่ราวลิ้น และชิ้นส่วนหมุน"
-    ];
-    if (matchedSpec) {
-      specText = `- รุ่นรถ: ${matchedSpec.model} (${matchedSpec.brand})\n- เครื่องยนต์: ${matchedSpec.engineType} (${matchedSpec.displacement})\n- ปริมาณน้ำมันเครื่อง: ${matchedSpec.oilCapacity}\n- เบอร์หัวเทียน: ${matchedSpec.sparkPlug}`;
-      recommendedParts = [`หัวเทียน ${matchedSpec.sparkPlug} ${matchedSpec.model}`, `น้ำมันเครื่อง ${matchedSpec.oilCapacity}`, `ไส้กรองอากาศ ${matchedSpec.model}`];
-    } else {
-      specText = "- น้ำมันเครื่อง 4 จังหวะ: มาตรฐาน JASO MA/MA2 (รถเกียร์) หรือ MB (รถออโต้)\n- เบอร์หัวเทียน: NGK CPR6EA-9 / CPR7EA-9 (ระยะเขี้ยว 0.8 - 0.9 mm)";
-      recommendedParts = ["น้ำมันเครื่อง 10W-40 4T", "หัวเทียน NGK", "ไส้กรองอากาศ"];
-    }
-  }
-
-  const partsTag = recommendedParts.length > 0 ? `\n\n<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->` : '';
-
-  return `${greeting}
-
-🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
-สำหรับ "${message.slice(0, 60)}" ใน ${modelName}:
-${diagnosisPoints.map(p => `- ${p}`).join('\n')}
-
-⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น (Technical Specs):**
-${specText}
-
-📦 **3. รายการอะไหล่ & เครื่องมือที่เกี่ยวข้อง:**
-${recommendedParts.map(p => `- ${p}`).join('\n')}
-
-🛠️ **4. การจัดการในระบบร้าน:**
-- ลูกพี่สามารถสั่งงานด่วน เช่น "เปิดเคสรับรถ", "เบิกอะไหล่", หรือ "ออกบิล" ได้ทันทีครับลูกพี่!${partsTag}`;
-}
 
 // Resilient Gemini Stream Generator with Automatic Fallback and Free-Tier Rate-Limit Protection
 async function streamGeminiWithFallback(
@@ -1200,20 +986,24 @@ async function streamGeminiWithFallback(
     const maxRetries = 2; // Up to 2 attempts per model only for transient 503 capacity spikes (never for 429)
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
+      let attemptSettled = false;
       try {
         console.log(`[Gemini Request] Model: ${model} (attempt ${attempt + 1}/${maxRetries}, priority ${i + 1}/${modelsToTry.length})`);
-        const responseStream = await aiClient.models.generateContentStream({
-          model: model,
-          contents: contents,
-          config: { systemInstruction: systemInstruction }
-        });
-
-        for await (const chunk of responseStream) {
-          if (chunk.text) {
-            onTextChunk(chunk.text);
-            streamedAnyChunk = true;
+        // เพดานต่อ attempt ตามแผนแคสเคด v2: คีย์พัง/เน็ตค้าง → ตัดภายในเวลา แล้วไปโมเดล/ชั้นถัดไป
+        const attemptRun = (async () => {
+          const responseStream = await aiClient.models.generateContentStream({
+            model: model,
+            contents: contents,
+            config: { systemInstruction: systemInstruction }
+          });
+          for await (const chunk of responseStream) {
+            if (chunk.text) {
+              if (!attemptSettled) onTextChunk(chunk.text); // attempt ที่โดนตัดแล้วห้ามเขียน_chunk สาย
+              streamedAnyChunk = true;
+            }
           }
-        }
+        })();
+        await withTimeoutMs(attemptRun, GEMINI_PER_MODEL_TIMEOUT_MS, `gemini:${model}`);
 
         if (streamedAnyChunk) {
           lastGeminiError = null;
@@ -1223,6 +1013,7 @@ async function streamGeminiWithFallback(
           return true;
         }
       } catch (err: any) {
+        attemptSettled = true;
         lastError = err;
         if (streamedAnyChunk) {
           // สตรีมขาดกลางทาง: ส่งเท่าที่ได้ ดีกว่าเริ่มใหม่แล้วข้อความซ้ำในแชท
@@ -1275,7 +1066,7 @@ async function streamGeminiWithFallback(
     }
 
     if (i < modelsToTry.length - 1) {
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, GEMINI_BETWEEN_MODELS_DELAY_MS));
     }
   }
 
@@ -1405,8 +1196,8 @@ async function streamGeminiWithFallback(
       } catch (publicErr: any) {
         console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
       }
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
-      res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
+      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
       return;
@@ -1429,8 +1220,8 @@ async function streamGeminiWithFallback(
     } catch (publicErr: any) {
       console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
     }
-    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
-    res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
+    res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
+    res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
     res.write('data: [DONE]\n\n');
     res.end();
   }
@@ -2096,6 +1887,7 @@ app.get("/api/health", (req, res) => {
       geminiKeySource: gemini.source || undefined,
     },
     ai: {
+      offline: { id: OFFLINE_AI_ID, ready: true, language: 'th-Isan', name: 'น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน' },
       geminiKeyConfigured: Boolean(gemini.key),
       // คีย์ที่จะถูกใช้จริงมาจากไหน + เห็นคีย์ที่แนบมาจากเครื่องร้านไหม (ส่งกลับเฉพาะสถานะ/ค่าปิดบัง)
       geminiKeySource: gemini.source || undefined,

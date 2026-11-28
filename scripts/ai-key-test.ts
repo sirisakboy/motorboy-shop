@@ -421,7 +421,7 @@ async function main() {
           body = await res.text();
         }
       );
-      check('chat: คีย์เสีย → ลองทุกโมเดลในแคสเคดแล้วจึงยอมแพ้', calls.filter((c) => /generativelanguage/.test(c.url)).length >= 2);
+      check('chat: คีย์เสีย (400) → ตัดทั้งชั้น Gemini ทันที ไม่ยิงโมเดลที่เหลือให้เสียเวลา', calls.filter((c) => /generativelanguage/.test(c.url)).length === 1);
       check('chat: คีย์เสียก็ยังตอบภาษาไทยได้ (โหมดสำรอง ไม่เงียบ)', /[\u0e00-\u0e7f]/.test(body) && body.includes('[DONE]'));
       check('chat: โหมดสำรองบอกตรงๆ ว่า AI คลาวด์ไม่พร้อม (ไม่หลอกว่าเป็นคำตอบจาก AI)', /คลาวด์|โหมดสำรอง/.test(body));
       check('chat: ข้อความสำรองชี้ทางให้ใส่คีย์เองในเมนูตั้งค่า', /เมนูตั้งค่า/.test(body));

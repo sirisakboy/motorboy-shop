@@ -45,7 +45,9 @@ import {
   PUBLIC_AI_TASKS,
   modelCascadeFor,
   detectAiTask,
+  CASCADE_TIERS,
 } from '../src/lib/aiModelCatalog';
+import { answerOfflineIsan } from '../src/lib/offlineIsanAi';
 import {
   classifyDeployFailure,
   isRetryable,
@@ -222,7 +224,7 @@ async function main() {
     const res: any = await chat(makeCtx(envBadAi, { method: 'POST', body: { message: 'เบรกดังทำไงดี' } }));
     check('chat: Workers AI พังก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
     const { texts, done } = await readSse(res);
-    check('chat: ตกไปสำรองในเครื่องพร้อมวิธีแก้', texts.join('').includes('ยังไม่พร้อมตอบ') && done, texts.join('').slice(0, 60));
+    check('chat: ตกไปน้องบอยออฟไลน์ (ภาษาอีสาน) พร้อมวิธีแก้', texts.join('').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน]') && done, texts.join('').slice(0, 60));
   }
 
   // ===== 6) Gemini พัง (คีย์ผิด/เน็ตไม่ออก) → ต้องไม่ทำร้านตาย =====
@@ -360,7 +362,7 @@ async function main() {
     const d = await (await publicAiStatus(makeCtx(envNoAi)) as any).json();
     check('public-ai/status: มี connected ให้หน้าตั้งค่าอ่าน', typeof d.connected === 'boolean');
     check('public-ai/status: ไม่มีคีย์ก็ต้องไม่บอกว่า needsKey', d.needsKey === false);
-    check('public-ai/status: สำรองในเครื่อง reachable เสมอ (ร้านไม่ตาย)', d.providers.some((p: any) => p.id === 'local-fallback' && p.reachable));
+    check('public-ai/status: สำรองในเครื่อง reachable เสมอ (ร้านไม่ตาย)', d.providers.some((p: any) => p.id === 'offline-isan' && p.reachable));
     check('public-ai/status: บอกทางใส่คีย์ทั้งในแอปและฝั่ง deploy', d.providers.some((p: any) => p.id === 'gemini' && String(p.note).includes('เชื่อมต่อ AI') && String(p.note).includes('cf:secret:gemini')));
     check('public-ai/status: รายงานชุดสำรองไม่ใช้คีย์ครบ (ไม่ขึ้นแดงค้างทั้งที่ไม่เคยลอง)', ['pollinations', 'duckchat'].every((id) => d.providers.some((p: any) => p.id === id)));
     check('public-ai/status: รายงาน Workers AI + โมเดลอัตโนมัติตามฟังก์ชัน', d.providers.some((p: any) => p.id === 'workers-ai') && Array.isArray(d.autoModels) && d.autoModels.length === 3);
@@ -806,7 +808,7 @@ async function main() {
         const firstProbes = probes;
         check('status: force=1 probe ชุดสำรองครบ 3 ตัว', firstProbes === 3);
         check('status: Pollinations/DuckDuckGo reachable ตามผล probe จริง', d1.providers.find((p: any) => p.id === 'pollinations')?.reachable === true && d1.providers.find((p: any) => p.id === 'duckchat')?.reachable === true);
-        check('status: มี Workers AI + สำรองในเครื่อง + autoModels', d1.providers.some((p: any) => p.id === 'workers-ai') && d1.providers.some((p: any) => p.id === 'local-fallback' && p.reachable === true) && d1.autoModels?.length === 3);
+        check('status: มี Workers AI + สำรองในเครื่อง + autoModels', d1.providers.some((p: any) => p.id === 'workers-ai') && d1.providers.some((p: any) => p.id === 'offline-isan' && p.reachable === true) && d1.autoModels?.length === 3);
         await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status' }))).json();
         check('status: เปิดหน้าซ้ำใน 60 วิไม่ยิง probe ซ้ำ (แคชใน isolate)', probes === firstProbes);
         await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status?force=1' }))).json();
@@ -923,6 +925,27 @@ async function main() {
     check('APK มี SHOP_WEB_URL เป็น buildConfig (ไม่ตั้ง = หน้าจอพิมพ์ที่อยู่เองครั้งเดียว)', appBuild.includes('buildConfigField("String", "SHOP_WEB_URL"'));
     const mainActivity = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/MainActivity.kt', import.meta.url), 'utf-8');
     check('MainActivity ไม่มี columnLp(ค่า Float) ค้าง — ตัวทำขอบเขตรับ Int เท่านั้น', !/columnLp\(\s*\d+(\.\d+)?f\s*\)/.test(mainActivity));
+  }
+
+  // ===== 24) แคสเคด v2: เพดานเวลาเรียงตามประสิทธิภาพ + น้องบอยออฟไลน์ (อีสาน) ท้ายสุด =====
+  {
+    check('แผนแคสเคดเรียงลำดับประสิทธิภาพ: Gemini → Workers AI → สาธารณะ → ออฟไลน์อีสานท้ายสุด', JSON.stringify(CASCADE_TIERS.map((t) => t.id)) === JSON.stringify(['gemini', 'workers-ai', 'public-ai', 'offline-isan']) && CASCADE_TIERS[3].timeoutMs === 0);
+    check('ทุกชั้นออนไลน์มีเพดานเวลา (กันค้างเงียบ) และจังหวะหายใจก่อนเริ่ม', CASCADE_TIERS.slice(0, 3).every((t) => t.timeoutMs > 0) && CASCADE_TIERS.slice(1).every((t) => t.delayBeforeMs > 0));
+    const off = fs.readFileSync(new URL('../src/lib/offlineIsanAi.ts', import.meta.url), 'utf-8');
+    check('offlineIsanAi ไม่มี import ใด ๆ (รันได้ทั้ง Node/Workers/เบราว์เซอร์)', !off.split('\n').some((l) => l.startsWith('import ')));
+    check('น้องบอยออฟไลน์ทักทายเป็นอีสาน + ชี้ทางเมนูตั้งค่า', answerOfflineIsan('สวัสดีครับ').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน]') && answerOfflineIsan('สวัสดีครับ').includes('เด้อ') && answerOfflineIsan('สวัสดีครับ').includes('เมนูตั้งค่า'));
+    check('น้องบอยออฟไลน์ตอบแนวราคาจากบิลจริงร้าน (150/4400/75)', answerOfflineIsan('ไฟติดแต่บิดไม่ไปเป็นหยัง').includes('150') && answerOfflineIsan('ชาร์จบ่เข้า').includes('4400') && answerOfflineIsan('เบรกไม่อยู่').includes('75'));
+    check('น้องบอยออฟไลน์เล่าคิวงานจริงจากเครื่องร้าน (ไม่มโนคิว)', answerOfflineIsan('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 1, next7Days: 0, upcoming: ['สมชาย'] } }).includes('มื้อนี้ 2 คิว') && answerOfflineIsan('มีคิวไหม', { appointments: { today: 0, overdue: 0, next7Days: 0, upcoming: [] } }).includes('บ่มีคิว'));
+    check('น้องบอยออฟไลน์งาน EV: แนบความปลอดภัย + ไม่ฟันธง', answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ความปลอดภัย:') && answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ยังไม่ฟันธง'));
+    check('คำถามนอกคลัง → ยังได้คำตอบอีสานเสมอ + บอกตรงว่าออฟไลน์', (() => { const a = answerOfflineIsan('ซอยด์เวอรัสคือหยัง'); return a.length > 50 && a.includes('ออฟไลน์') && a.includes('เด้อ'); })());
+    const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+    check('CF chat: เพดานเวลาต่อโมเดล Gemini + คีย์พังตัดทั้งชั้น + meta บอกชั้นที่ตอบ', chatTs.includes('GEMINI_PER_MODEL_TIMEOUT_MS') && chatTs.includes('AbortController') && chatTs.includes('res.status === 400 || res.status === 401 || res.status === 403') && chatTs.includes("source: 'offline_isan'"));
+    check('CF chat: เดินแผนแคสเคด v2 ครบทุกชั้น (delay + timeout กลาง)', chatTs.includes("cascadeTier('workers-ai').delayBeforeMs") && chatTs.includes("cascadeTier('public-ai').timeoutMs") && chatTs.includes("cascadeTier('offline-isan').delayBeforeMs"));
+    const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+    check('Express: เพดานเวลาต่อ attempt + ตกน้องบอยออฟไลน์พร้อม meta', srv.includes('withTimeoutMs(attemptRun, GEMINI_PER_MODEL_TIMEOUT_MS') && srv.includes("source: 'offline_isan'") && srv.includes('answerOfflineIsan(finalMessage'));
+    const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
+    const statusTs = fs.readFileSync(new URL('../functions/api/public-ai/status.ts', import.meta.url), 'utf-8');
+    check('health + status ประกาศชั้นออฟไลน์อีสานให้หน้าตั้งค่าเห็น', health.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_LABEL'));
   }
 
   // ---------- สรุป ----------

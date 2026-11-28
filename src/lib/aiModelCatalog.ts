@@ -50,6 +50,38 @@ export const PUBLIC_AI_TASKS: Record<AiTask, boolean> = {
   transcribe: false,
 };
 
+/**
+ * แผนแคสเคดกลาง v2 — "เรียงตามประสิทธิภาพ ตัวดีที่สุดก่อน แล้วรองลง/ตัวสำรอง จบที่ออฟไลน์ท้ายสุด"
+ * ทั้งฝั่ง Express และ Pages Functions ต้องเดินตามตารางนี้ที่เดียว (เทสต์ล็อกไว้ใน cf-functions-test):
+ *   timeoutMs   = เพดานเวลาของชั้นนั้น (เกินแล้วตัดไปชั้นถัดไปทันที — กันอาการค้างเงียบไม่มีคำตอบ)
+ *   delayBeforeMs = จังหวะหายใจก่อนเริ่มชั้นนั้น (กันยิงรัวใส่providerที่เพิ่งล้ม + ให้สตรีมตัวก่อนหน้าได้จบ)
+ * ชั้น offline-isan timeout = 0 เพราะรันในเครื่องล้วน ตอบได้เสมอ ไม่มีวันล้ม
+ */
+export interface CascadeTierSpec {
+  id: 'gemini' | 'workers-ai' | 'public-ai' | 'offline-isan';
+  label: string;
+  timeoutMs: number;
+  delayBeforeMs: number;
+}
+
+export const CASCADE_TIERS: CascadeTierSpec[] = [
+  { id: 'gemini', label: 'Gemini แคสเคดฟรีเรียงตามประสิทธิภาพ (คีย์ร้าน/เซิร์ฟเวอร์)', timeoutMs: 15_000, delayBeforeMs: 0 },
+  { id: 'workers-ai', label: 'Cloudflare Workers AI (ฟรี ไม่ต้องใช้คีย์)', timeoutMs: 20_000, delayBeforeMs: 500 },
+  { id: 'public-ai', label: 'AI สาธารณะไม่ใช้คีย์ (Pollinations → DuckDuckGo)', timeoutMs: 20_000, delayBeforeMs: 600 },
+  { id: 'offline-isan', label: 'น้องบอยออฟไลน์ — AI ออฟไลน์ภาษาอีสานของร้าน (ตอบเสมอ)', timeoutMs: 0, delayBeforeMs: 200 },
+];
+
+export function cascadeTier(id: CascadeTierSpec['id']): CascadeTierSpec {
+  const t = CASCADE_TIERS.find((x) => x.id === id);
+  if (!t) throw new Error(`unknown cascade tier: ${id}`);
+  return t;
+}
+
+/** เพดานเวลาต่อ "หนึ่งโมเดล Gemini" — คีย์พัง/เน็ตค้างต้องตัดภายในเวลานี้ แล้วไปตัวถัดไป */
+export const GEMINI_PER_MODEL_TIMEOUT_MS = 15_000;
+/** จังหวะหายใจระหว่างโมเดล Gemini ในแคสเคดเดียวกัน */
+export const GEMINI_BETWEEN_MODELS_DELAY_MS = 350;
+
 /** ดูชนิดงานจากคำขอ — ใช้ทั้งสองฝั่งเซิร์ฟเวอร์เพื่อเลือกชุดโมเดลให้อัตโนมัติ */
 export function detectAiTask(input: {
   hasImages?: boolean;

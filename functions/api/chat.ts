@@ -12,11 +12,26 @@ import {
   type Handler, type Env,
 } from '../_shared';
 // แคตตาล็อกโมเดลฟรี "อัตโนมัติตามฟังก์ชัน" — ใช้ที่เดียวกับ server.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
-import { detectAiTask, modelCascadeFor, WORKERS_AI_MODELS } from '../../src/lib/aiModelCatalog';
+import {
+  detectAiTask, modelCascadeFor, WORKERS_AI_MODELS,
+  cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS,
+} from '../../src/lib/aiModelCatalog';
+// ชั้นท้ายสุดของแคสเคด: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
+import { answerOfflineIsan, OFFLINE_AI_ID } from '../../src/lib/offlineIsanAi';
 // ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ไฟล์นี้รันได้ทั้ง Node และ Workers (ไม่มี window/document)
 import { tryPublicAiCascade } from '../../src/services/publicAiService';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** เพดานเวลาต่อหนึ่งชั้น/หนึ่ง attempt — กันอาการค้างเงียบแล้วไม่มีคำตอบถึงร้าน */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout หลัง ${ms}ms — ตัดไปชั้นถัดไป`)), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+  });
+}
 
 // ---------- system prompt (พอร์ตแบบกระชับจาก SYSTEM_INSTRUCTION ฝั่ง Express) ----------
 
@@ -160,9 +175,9 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
 
 // ---------- Gemini (streaming SSE) ----------
 
-async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void): Promise<boolean> {
+async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void): Promise<string> {
   // key มาจาก resolveGeminiKey() — คีย์ของเครื่องร้านก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์ ห้าม log ค่านี้เด็ดขาด
-  if (!key) return false;
+  if (!key) return '';
 
   const parts: any[] = [{ text: finalMessage }];
   for (const img of Array.isArray(body.images) ? body.images.slice(0, 5) : []) {
@@ -205,21 +220,38 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
 
   for (const model of models) {
     try {
+      // เพดานเวลาต่อโมเดลตามแผนแคสเคด v2: คีย์พัง/เน็ตค้าง ต้องตัดภายใน GEMINI_PER_MODEL_TIMEOUT_MS
+      const ctrl = new AbortController();
+      const connectTimer = setTimeout(() => ctrl.abort(), GEMINI_PER_MODEL_TIMEOUT_MS);
       // คีย์อยู่ในหัวขอเท่านั้น — ไม่ต่อท้าย URL กันคีย์ค้างใน log/ประวัติการเรียกของพร็อกซี่
       const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: geminiAuthHeaders(key),
         body: JSON.stringify(reqBody),
+        signal: ctrl.signal,
       });
-      if (!res.ok || !res.body) continue;
+      clearTimeout(connectTimer);
+      if (!res.ok) {
+        // คีย์ผิด/หมดสิทธิ์ (400/401/403): ยิงโมเดลที่เหลือก็แพ้เหมือนกัน — ตัดทั้งชั้น Gemini ทันทีไปชั้นถัดไป
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          console.log(`[chat] Gemini key ถูกปฏิเสธ (${res.status}) — ข้ามโมเดลที่เหลือ ไปชั้นถัดไปตามแผนแคสเคด`);
+          break;
+        }
+        continue;
+      }
+      if (!res.body) continue;
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let produced = false;
+      // watchdog กลางสตรีม: chunk ห่างกันเกิน 10 วิ = ค้าง → ตัดไปโมเดล/ชั้นถัดไป (กันรอเงียบๆ)
+      let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => ctrl.abort(), 10_000);
 
       while (true) {
         const { done, value } = await reader.read();
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = done ? null : setTimeout(() => ctrl.abort(), 10_000);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -242,12 +274,14 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
           } catch { /* ข้าม chunk ที่ JSON ไม่ครบ */ }
         }
       }
-      if (produced) return true;
+      if (idleTimer) clearTimeout(idleTimer);
+      if (produced) return model;
     } catch (err: any) {
       console.log(`[chat] Gemini model ${model} failed:`, err?.message || err);
     }
+    await sleep(GEMINI_BETWEEN_MODELS_DELAY_MS);
   }
-  return false;
+  return '';
 }
 
 // ---------- Workers AI (โควต้าฟรี ไม่ต้องมีคีย์) ----------
@@ -255,13 +289,13 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
 async function workersAi(env: Env, systemInstruction: string, userText: string): Promise<string> {
   if (!env.AI) return '';
   // โมเดลฟรีรองรับบริบทยาว แต่ตัดเพดานกัน prompt บวมผิดปกติ (storeContext ใหญ่เกินควร)
-  const res = await env.AI.run(WORKERS_AI_MODELS.chat[0], {
+  const res = await withTimeout(env.AI.run(WORKERS_AI_MODELS.chat[0], {
     messages: [
       { role: 'system', content: systemInstruction.slice(0, 9000) },
       { role: 'user', content: userText.slice(0, 6000) },
     ],
     max_tokens: 700,
-  });
+  }), cascadeTier('workers-ai').timeoutMs, 'workers-ai');
   const text = typeof res?.response === 'string' ? res.response : '';
   return text.trim();
 }
@@ -278,99 +312,17 @@ async function workersAiVision(env: Env, systemInstruction: string, userText: st
   const bin = atob(d.data);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const res = await env.AI.run(WORKERS_AI_MODELS.vision[0], {
+  const res = await withTimeout(env.AI.run(WORKERS_AI_MODELS.vision[0], {
     image: Array.from(bytes),
     prompt: `${systemInstruction.slice(0, 4000)}\n\n[รูปแนบของผู้ใช้]\n${userText.slice(0, 2000)}`.slice(0, 6000),
     max_tokens: 700,
-  });
+  }), cascadeTier('workers-ai').timeoutMs, 'workers-ai-vision');
   const text = typeof res?.response === 'string' ? res.response : '';
   return text.trim();
 }
 
 function emitInChunks(text: string, send: (obj: any) => void, size = 400): void {
   for (let i = 0; i < text.length; i += size) send({ response: text.slice(i, i + size) });
-}
-
-// ---------- สำรองท้องถิ่น (ตอบได้เสมอ) ----------
-
-interface AppointmentSnapshot {
-  today?: number;
-  overdue?: number;
-  next7Days?: number;
-  upcoming?: string[];
-}
-
-function localFallback(message: string, dialect: string, appointments?: AppointmentSnapshot | null): string {
-  const isan = dialect === 'isan';
-  const now = new Date();
-  const lower = message.toLowerCase();
-
-  // ถามเรื่องคิว/นัดหมาย → ตอบจาก storeContext จริงที่เครื่องร้านส่งมา (ไม่เดา ไม่แต่งคิวที่ไม่มีอยู่)
-  if (/(คิว|นัด|นัดหมาย|จอง)/.test(lower) && appointments) {
-    const today = Number(appointments.today) || 0;
-    const overdue = Number(appointments.overdue) || 0;
-    const next7 = Number(appointments.next7Days) || 0;
-    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
-    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
-      return isan
-        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้างได้เลยเด้อ'
-        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้างได้เลยจ้า (คิวงานเก็บในเครื่องร้าน ไม่ต้องล็อกอิน)';
-    }
-    const head = isan
-      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
-      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
-    const body = list.length ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${String(l).slice(0, 200)}`).join('\n')}` : '';
-    const tail = overdue > 0
-      ? (isan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
-      : '';
-    return head + body + tail;
-  }
-
-  // งานรถไฟฟ้า → ตอบจากค่ามาตรฐาน EV ในโค้ด (ไม่เดา ไม่เอาสเปกเครื่องยนต์มาตอบ)
-  if (isEvText(message)) {
-    const head = isan
-      ? 'งานรถไฟฟ้าเด้อครับ (AI คลาวด์บ่พร้อม น้องตอบจากคู่มือ EV ในระบบให้ก่อน)'
-      : 'งานรถไฟฟ้าครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อม น้องตอบจากคู่มือ EV ในระบบให้ก่อน)';
-    const steps = [
-      '1) สวิตช์ตัดไฟเบรกค้าง — ดึง-ปล่อยมือเบรกฟังเสียงคลิก หรือถอดปลั๊กสวิตช์ทดสอบชั่วคราว (สาเหตุอันดับ 1 ของ "ไฟติดแต่ไม่วิ่ง")',
-      '2) มือเร่ง — วัดไฟเลี้ยง 4.5-5.5V และสัญญาณ 0.8V (ปล่อย) → 3.5-4.2V (บิดสุด)',
-      '3) ฮอลล์เซนเซอร์ — ไฟเลี้ยง ~5V หมุนล้อช้าๆ สัญญาณต้องสลับ 0V/5V ครบ 3 เส้น',
-      '4) สายเฟส 3 เส้น — โอห์มต่ำใกล้เคียงกัน (0.1-1.0 โอห์ม) และต้องไม่ลงกราวด์ตัวมอเตอร์',
-      '5) ขั้วแบต/ปลั๊ก/ฟิวส์เมน — ขี้เกลือ หลวม และวัดแรงดัน "ขณะมีโหลด" (ตกเกิน 3-5V = แบตเสื่อมหรือขั้วหลวม)',
-      '6) คอนโทรลเลอร์ 48V 350W — สงสัยเป็นลำดับสุดท้าย เพราะแพงและต้องแมตช์แรงดัน/กระแส/ชนิดฮอลล์',
-    ];
-    const specs = [
-      'แบตเต็มชาร์จ: ลิเธียม 48V (13S) = 54.6V · ลิเธียม 36V (10S) = 42.0V · ตะกั่ว 48V = 52-55V',
-      'ที่ชาร์จ: ลิเธียม 13S = 54.6V/2A · ตะกั่ว 48V = ~58.8V (bulk) โฟลต ~55V — ห้ามใช้ข้ามชนิดแบต',
-      'แรงขันน็อตแกนมอเตอร์ 40-60 N.m (ใส่แหวนกันหมุนให้เข้าร่องเสมอ) · คาลิปเปอร์ 20-25 N.m · จานเบรก 10-12 N.m',
-      'ยาง 14x2.125/16x2.125 ลม 30-40 psi · วิ่งได้ ~35-50 กม./การชาร์จ',
-    ];
-    return `${head}
-
-ลำดับวินิจฉัยมาตรฐานของจักรยานไฟฟ้า 350W (ไล่จากของถูกไปของแพง):
-${steps.map((x) => `  ${x}`).join('\n')}
-
-ค่ามาตรฐานไว้เทียบตอนวัด:
-${specs.map((x) => `  • ${x}`).join('\n')}
-
-⚠️ ความปลอดภัย: ถอดปลั๊กแบตหลักและรอ 1-2 นาทีก่อนแตะสายไฟ · ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ตอนแบตต่ออยู่ (MOSFET พังทันที) · แบตลิเธียมที่บวม/ร้อน/มีกลิ่นห้ามชาร์จห้ามผ่า ให้แยกออกนอกอาคาร · รหัสสีสายไฟและโค้ดจอ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยันเสมอ
-
-น้องยังไม่ฟันธงว่าเสียอะไร ต้องวัดด้วยมิเตอร์ก่อน — กด "คู่มือซ่อมจักรยานไฟฟ้า" ที่แถบข้างเพื่อดูค่ามาตรฐาน ลำดับวินิจฉัยตามอาการ ตารางเช็คระยะ และความปลอดภัยครบทุกหัวข้อได้เลย${isan ? 'เด้อครับ' : 'ครับ'}`;
-  }
-
-  if (/(วันอะไร|วันที่|วันนี้วัน|กี่โมง|เวลาเท่าไหร่|เดือนอะไร|ปีอะไร)/.test(lower)) {
-    const d = new Intl.DateTimeFormat('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok' }).format(now);
-    const t = new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(now);
-    return isan ? `มื้อนี้วัน${d} เวลา ${t} น. เด้อครับ` : `วันนี้วัน${d} เวลา ${t} น.ครับ`;
-  }
-  if (/(สวัสดี|หวัดดี|hello|hi|ว่าไง|เป็นไง)/.test(lower)) {
-    return isan
-      ? 'สวัสดีเด้อครับลูกพี่! น้อง RCMB ประจำการอยู่เด้อ มีหยังให้ช่วยเว้ามาได้เลย (ตอนนี้ AI คลาวด์บ่พร้อมตอบ น้องตอบแบบออฟไลน์อยู่เด้อ)'
-      : 'สวัสดีครับลูกพี่! น้อง RCMB ประจำการอยู่ครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบ น้องตอบในโหมดสำรองอยู่นะครับ — เช็คการเชื่อมต่อ หรือใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI ได้เลยครับ)';
-  }
-  return isan
-    ? 'ตอนนี้สัญญาณ AI คลาวด์บ่พร้อมเด้อครับ น้องบันทึกคำถามไว้แล้ว: ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (คีย์สิเก็บไว้ในเครื่องนี้ บ่ขึ้นคลาวด์) หรือเช็คเน็ตของเครื่องเซิร์ฟเวอร์เด้อ — ถ้าเร่งด่วน เบิ่งสเปคในเครื่องมือออฟไลน์ของแอปก่อนได้เลยครับ'
-    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (เก็บไว้ในเครื่องนี้ ไม่ขึ้นคลาวด์) หรือถ้าดูแลฝั่ง deploy เองก็ตั้งคีย์บนเซิร์ฟเวอร์ได้ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/คู่มือจักรยานไฟฟ้า/สมุดจด) ได้เลยจ้า';
 }
 
 // ---------- handler หลัก ----------
@@ -419,8 +371,10 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       const gemini = resolveGeminiKey(env, request);
       if (gemini.key) {
         try {
-          answered = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send);
+          const geminiModel = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send);
+          answered = Boolean(geminiModel);
           usedGemini = answered;
+          if (answered) send({ meta: { source: 'gemini', model: geminiModel } });
         } catch (err: any) {
           // log เฉพาะ "ที่มาของคีย์" กับข้อความผิดพลาด — ห้ามมีตัวคีย์อยู่ใน log
           console.log(`[chat] Gemini error (key from ${gemini.source}):`, err?.message || err);
@@ -430,11 +384,13 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       // [2] Workers AI แชท (ฟรี ไม่ต้องมีคีย์ — โควต้ารายวันของ Cloudflare)
       //     งานรูปข้ามขั้นนี้: โมเดลข้อความมองรูปไม่เห็น จะตอบเดาเอาไม่ได้ — ไปสาย vision ถัดไป
       if (!answered && env.AI && task === 'chat') {
+        await sleep(cascadeTier('workers-ai').delayBeforeMs);
         try {
           const text = await workersAi(env, systemInstruction, finalMessage);
           if (text) {
             emitInChunks(text, send);
             answered = true;
+            send({ meta: { source: 'workers_ai', model: WORKERS_AI_MODELS.chat[0] } });
           }
         } catch (err: any) {
           console.log('[chat] Workers AI error:', err?.message || err);
@@ -445,11 +401,13 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       if (!answered && env.AI && task === 'vision') {
         const firstImage = images.find((i: any) => typeof i === 'string' && i.startsWith('data:image/'));
         if (firstImage) {
+          await sleep(cascadeTier('workers-ai').delayBeforeMs);
           try {
             const text = await workersAiVision(env, systemInstruction, finalMessage, firstImage);
             if (text) {
               emitInChunks(text, send);
               answered = true;
+              send({ meta: { source: 'workers_ai', model: WORKERS_AI_MODELS.vision[0] } });
             }
           } catch (err: any) {
             console.log('[chat] Workers AI vision error:', err?.message || err);
@@ -460,6 +418,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       // [3] ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ที่พึ่งตอน Gemini/Workers AI ไม่ตอบ
       //     (เช่น เกินลิมิตโทเคนรายวัน) อ่านรูปไม่ได้ จึงบอกผู้ใช้ตรงๆ ในคำตอบว่าวิเคราะห์จากข้อความเท่านั้น
       if (!answered) {
+        await sleep(cascadeTier('public-ai').delayBeforeMs);
         try {
           const pub = await tryPublicAiCascade({
             systemInstruction,
@@ -471,20 +430,23 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
               })),
             userMessage: finalMessage,
             hasMedia: images.length > 0 || audios.length > 0 || videos.length > 0,
-            timeoutMs: 20_000, // เพดานสั้นกว่าฝั่ง Express — สายนี้คือสำรอง ต้องไม่ทำให้ร้านรอนาน
+            timeoutMs: cascadeTier('public-ai').timeoutMs, // ตามแผนแคสเคด v2 — สายสำรองต้องไม่ทำให้ร้านรอนาน
           });
           if (pub?.text) {
             emitInChunks(pub.text, send);
             answered = true;
+            send({ meta: { source: 'backup_ai', model: pub.provider } });
           }
         } catch (err: any) {
           console.log('[chat] Public AI error:', err?.message || err);
         }
       }
 
-      // [4] สำรองท้องถิ่น (ตอบได้เสมอ แม้เน็ตออก/AI ล่มทั้งหมด)
+      // [4] น้องบอยออฟไลน์ (ภาษาอีสาน) — ชั้นท้ายสุดของแผนแคสเคด v2 ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งหมด
       if (!answered) {
-        send({ response: localFallback(message, String(body.dialect || 'auto'), body.storeContext?.appointments || null) });
+        await sleep(cascadeTier('offline-isan').delayBeforeMs);
+        send({ meta: { source: 'offline_isan', model: OFFLINE_AI_ID, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } });
+        send({ response: answerOfflineIsan(message, { appointments: body.storeContext?.appointments || null }) });
       }
 
       if (usedGemini) waitUntil(bumpQuota(env, 'chat'));
