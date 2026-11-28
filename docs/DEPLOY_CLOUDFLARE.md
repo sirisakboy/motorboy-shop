@@ -361,10 +361,22 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 
 **ถ้า check "Cloudflare Pages" ขึ้น failure:** กดลิงก์ *View logs* ใน check นั้น (พาไป dashboard) แล้วไล่ตามนี้
 
-1. `database_id` ใน `wrangler.toml` เป็น placeholder อยู่หรือเปล่า → ใส่ค่าจริงแล้ว commit
-2. Build command / Build output directory ตั้งถูกไหม (`npm run build` / `dist`)
-3. Node version — repo ล็อก `.nvmrc` = 22 ไว้แล้ว ถ้า dashboard ตั้ง env `NODE_VERSION` เป็นรุ่นเก่ากว่าให้แก้เป็น 22
-4. `npm ci` พังเพราะ lock ไม่ซิงก์ → รัน `npm install` ในเครื่องแล้ว commit `package-lock.json` ที่ซิงก์แล้ว
+1. **install พังด้วย `Expected "0.28.1" but got "0.25.12"` ที่ `node_modules/tsx/node_modules/esbuild`**
+   → นี่คือสาเหตุที่เจอจริงในโปรเจกต์นี้: Cloudflare ตั้ง `NODE_ENV=production` ทำให้นpm ตัด devDependencies
+   แล้วเจอบั๊ก npm ที่ยังไปรัน postinstall ของ esbuild ตัวที่ซ้อนใน `tsx` → install พังทั้งต้น → `node_modules` ว่าง
+   → ไม่มี `dist/` → Build failed **ทั้งที่ในเครื่องร้าน `npm ci` ผ่านและ build ได้ปกติ** (เพราะเครื่องไม่ได้ตั้ง `NODE_ENV=production`)
+   **ตัวแก้ใน repo คือ `.npmrc` ที่มี `ignore-scripts=true` — ห้ามลบ**
+   (ไบนารีของ esbuild มาจาก optionalDependencies `@esbuild/linux-x64` อยู่แล้ว ไม่ได้มาจาก postinstall
+   จึงปิดได้โดยไม่กระทบ build — ตรวจซ้ำแล้วว่า bundle ที่ได้ออกมา hash เดิมทุกไบต์)
+   เช็คว่ายังอยู่: `grep ignore-scripts .npmrc` และมีเทสต์กันถอยหลังใน `npm run test:cf`
+2. `database_id` ใน `wrangler.toml` เป็น placeholder อยู่หรือเปล่า → ใส่ค่าจริงแล้ว commit
+3. Build command / Build output directory ตั้งถูกไหม (`npm run build` / `dist`) — ถ้า Build command ว่าง Cloudflare จะไม่ build เลย
+4. Node version — repo ล็อก `.nvmrc` = 22 ไว้แล้ว ถ้า dashboard ตั้ง env `NODE_VERSION` เป็นรุ่นเก่ากว่าให้แก้เป็น 22
+5. `npm ci` พังเพราะ lock ไม่ซิงก์ → รัน `npm install` ในเครื่องแล้ว commit `package-lock.json` ที่ซิงก์แล้ว
+
+> **หมายเหตุเรื่อง `npm run cf:dev`** — การปิด install scripts ทำให้ไบนารีของ `workerd` (ตัวจำลอง Workers runtime ในเครื่อง)
+> ไม่ได้ถูกโหลด ถ้า `cf:dev` ฟ้องว่าหา workerd ไม่เจอ ให้รัน `npm rebuild workerd`
+> ส่วน `cf:deploy` / `cf:check` / `pages functions build` ไม่ใช้ workerd จึงไม่กระทบ
 
 ---
 
@@ -404,7 +416,8 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `npm audit` รายงาน 7 vulnerabilities | ช่องโหว่ใน dependency ทางอ้อมของ express/vite (ไม่กระทบ Pages เพราะฝั่งนั้นรัน Workers) | **ห้ามรัน `npm audit fix --force`** (จะดึง major version มาพัง build) — ดูรายละเอียดด้วย `npm audit` แล้วอัปเดตทีละตัวเมื่อมีเวลา |
 | `wrangler` บอก `Authentication error` หรือ `In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN` | ยังไม่ล็อกอิน/โทเคนหมดอายุ (สคริปต์จะหยุดทันที ไม่ retry เปลืองเวลา) | `npx wrangler login` ใหม่ แล้ว `npm run cf:deploy` |
 | ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
-| check "Cloudflare Pages" บน GitHub ขึ้น failure ทั้งที่ `cf:deploy` ในเครื่องผ่าน | Cloudflare build จาก `wrangler.toml` **ใน repo** — มักเป็นเพราะ `database_id` ยังเป็น placeholder หรือ Build command/output ใน dashboard ไม่ตรง | ดูหัวข้อ 7.1: ใส่ `database_id` จริงใน repo, ตั้ง Build command `npm run build` + output `dist`, Node 22 |
+| check "Cloudflare Pages" ขึ้น failure ทั้งที่ `cf:deploy` ในเครื่องผ่าน | Cloudflare ตั้ง `NODE_ENV=production` → npm ตัด devDependencies → เจอบั๊ก npm รัน postinstall ของ esbuild ซ้อนใน tsx (`Expected "0.28.1" but got "0.25.12"`) → install พัง → ไม่มี `dist/` | repo แก้ไว้แล้วด้วย `.npmrc` (`ignore-scripts=true`) — **ห้ามลบไฟล์นี้** ดูหัวข้อ 7.1 ข้อ 1 |
+| check "Cloudflare Pages" ขึ้น failure และ log บอกเรื่อง `database_id` / build command | Cloudflare อ่าน config **จากใน repo** ไม่ใช่จากเครื่องร้าน | ดูหัวข้อ 7.1: `database_id` จริงต้อง commit ไว้, Build command `npm run build`, output `dist`, Node 22 |
 | ตั้งคีย์ Gemini แล้วแต่ Cloudflare build ฝั่ง git ไม่รู้จักคีย์ | Git integration ใช้ secret ของ project นั้นอยู่แล้ว ไม่ต้องทำอะไรเพิ่ม | ถ้ายังแดงให้ `npm run cf:secret:list` เช็คชื่อ secret ว่าคือ `GEMINI_API_KEY` เป๊ะๆ |
 
 ---
@@ -445,7 +458,8 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 217 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
+| `.npmrc` | `ignore-scripts=true` — **จำเป็นต่อ Cloudflare Pages** กัน npm พังตอน `NODE_ENV=production` (ดูหัวข้อ 7.1) ห้ามลบ |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 221 ข้อ รันออฟไลน์ (สาย AI 3 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -489,7 +503,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ 217 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ 221 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
