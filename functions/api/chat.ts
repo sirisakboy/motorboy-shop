@@ -1,11 +1,13 @@
 // POST /api/chat — แชท AI แบบ SSE บน Cloudflare แผนฟรี (ไม่ต้องล็อกอิน)
-// สายส่งคำตอบ: [1] Gemini (ถ้าตั้ง secret GEMINI_API_KEY) → [2] Workers AI (โควต้าฟรีรายวัน ไม่ต้องมีคีย์)
+// สายส่งคำตอบ: [1] Gemini (คีย์ที่ร้านใส่เองในเมนูตั้งค่า — เก็บในเครื่องร้าน ส่งมาทางหัวขอ x-gemini-key
+//               ถ้าไม่มีจึงใช้ secret GEMINI_API_KEY ของ deploy) → [2] Workers AI (โควต้าฟรีรายวัน ไม่ต้องมีคีย์)
 //               → [3] ข้อความสำรองท้องถิ่น (ตอบได้เสมอ แม้ไม่มีเน็ตออก/AI ล่มทั้งหมด)
 // รูปแบบตอบ mirror ฝั่ง Express: `data: {"response":"..."}\n\n` ปิดท้ายด้วย `data: [DONE]\n\n`
 // รองรับสื่อแนบ: images (≤5), audios (≤2), videos (1 คลิป ≤ ~13.5MB), hasVideoFrames, preliminaryEstimate,
 //                screenContext, storeContext, dialect, conciseVoiceMode — เหมือน API เดิมทุกฟิลด์
 import {
   json, readJson, clientIp, rateLimit, sanitizeInput, clip, parseDataUrl, bumpQuota,
+  resolveGeminiKey, geminiAuthHeaders,
   type Handler, type Env,
 } from '../_shared';
 
@@ -155,8 +157,8 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
 
 // ---------- Gemini (streaming SSE) ----------
 
-async function streamGemini(env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void): Promise<boolean> {
-  const key = env.GEMINI_API_KEY;
+async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void): Promise<boolean> {
+  // key มาจาก resolveGeminiKey() — คีย์ของเครื่องร้านก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์ ห้าม log ค่านี้เด็ดขาด
   if (!key) return false;
 
   const parts: any[] = [{ text: finalMessage }];
@@ -195,9 +197,10 @@ async function streamGemini(env: Env, body: any, systemInstruction: string, fina
 
   for (const model of models) {
     try {
-      const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`, {
+      // คีย์อยู่ในหัวขอเท่านั้น — ไม่ต่อท้าย URL กันคีย์ค้างใน log/ประวัติการเรียกของพร็อกซี่
+      const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: geminiAuthHeaders(key),
         body: JSON.stringify(reqBody),
       });
       if (!res.ok || !res.body) continue;
@@ -334,11 +337,11 @@ ${specs.map((x) => `  • ${x}`).join('\n')}
   if (/(สวัสดี|หวัดดี|hello|hi|ว่าไง|เป็นไง)/.test(lower)) {
     return isan
       ? 'สวัสดีเด้อครับลูกพี่! น้อง RCMB ประจำการอยู่เด้อ มีหยังให้ช่วยเว้ามาได้เลย (ตอนนี้ AI คลาวด์บ่พร้อมตอบ น้องตอบแบบออฟไลน์อยู่เด้อ)'
-      : 'สวัสดีครับลูกพี่! น้อง RCMB ประจำการอยู่ครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบ น้องตอบในโหมดสำรองอยู่นะครับ — เช็คการเชื่อมต่อหรือตั้ง GEMINI_API_KEY ในฝั่ง deploy ครับ)';
+      : 'สวัสดีครับลูกพี่! น้อง RCMB ประจำการอยู่ครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบ น้องตอบในโหมดสำรองอยู่นะครับ — เช็คการเชื่อมต่อ หรือใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI ได้เลยครับ)';
   }
   return isan
-    ? 'ตอนนี้สัญญาณ AI คลาวด์บ่พร้อมเด้อครับ น้องบันทึกคำถามไว้แล้ว: ลองเช็คเน็ตของเครื่องเซิร์ฟเวอร์ หรือตั้งคีย์ Gemini ใน Cloudflare (wrangler pages secret put GEMINI_API_KEY) เด้อ — ถ้าเร่งด่วน เบิ่งสเปคในเครื่องมือออฟไลน์ของแอปก่อนได้เลยครับ'
-    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ลองเช็คการเชื่อมต่อเน็ตของ deploy หรือตั้งคีย์ด้วยคำสั่ง `wrangler pages secret put GEMINI_API_KEY` นะครับ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/คู่มือจักรยานไฟฟ้า/สมุดจด) ได้เลยจ้า';
+    ? 'ตอนนี้สัญญาณ AI คลาวด์บ่พร้อมเด้อครับ น้องบันทึกคำถามไว้แล้ว: ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (คีย์สิเก็บไว้ในเครื่องนี้ บ่ขึ้นคลาวด์) หรือเช็คเน็ตของเครื่องเซิร์ฟเวอร์เด้อ — ถ้าเร่งด่วน เบิ่งสเปคในเครื่องมือออฟไลน์ของแอปก่อนได้เลยครับ'
+    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (เก็บไว้ในเครื่องนี้ ไม่ขึ้นคลาวด์) หรือถ้าดูแลฝั่ง deploy เองก็ตั้งคีย์บนเซิร์ฟเวอร์ได้ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/คู่มือจักรยานไฟฟ้า/สมุดจด) ได้เลยจ้า';
 }
 
 // ---------- handler หลัก ----------
@@ -380,13 +383,15 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       let answered = false;
       let usedGemini = false;
 
-      // [1] Gemini
-      if (env.GEMINI_API_KEY) {
+      // [1] Gemini — คีย์จากเครื่องร้าน (เมนูตั้งค่า > เชื่อมต่อ AI) ก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์
+      const gemini = resolveGeminiKey(env, request);
+      if (gemini.key) {
         try {
-          answered = await streamGemini(env, body, systemInstruction, finalMessage, send);
+          answered = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send);
           usedGemini = answered;
         } catch (err: any) {
-          console.log('[chat] Gemini error:', err?.message || err);
+          // log เฉพาะ "ที่มาของคีย์" กับข้อความผิดพลาด — ห้ามมีตัวคีย์อยู่ใน log
+          console.log(`[chat] Gemini error (key from ${gemini.source}):`, err?.message || err);
         }
       }
 

@@ -179,9 +179,17 @@ if (pkg.scripts?.['cf:deploy']?.includes('scripts/cf-deploy.mjs') && deployScrip
 // cf:release คือคำสั่งเดียวจบของร้าน: pull ปลอดภัย + รันเทสต์ก่อน + deploy
 const release = String(pkg.scripts?.['cf:release'] || '');
 if (release.includes('cf-update.mjs') && release.includes('--test') && release.includes('--deploy')) {
-  ok.push('cf:release พร้อมใช้ (pull ปลอดภัย → รันเทสต์ 4 ชุด → build → deploy ในคำสั่งเดียว)');
+  ok.push('cf:release พร้อมใช้ (pull ปลอดภัย → รันเทสต์ 5 ชุด → build → deploy ในคำสั่งเดียว)');
 } else {
   errors.push('cf:release ต้องเป็น "node scripts/cf-update.mjs --test --deploy"');
+}
+
+// คีย์ AI ที่ช่างใส่เองในเมนูตั้งค่า (เก็บในเครื่องร้าน) ต้องมีเทสต์ล็อกพฤติกรรมไว้
+// เพราะพลาดแล้วเสียหายจริง: คีย์รั่วเข้า log/ขึ้นคลาวด์ หรือลำดับคีย์กลับด้านแล้ว AI เงียบโดยไม่บอกสาเหตุ
+if (String(pkg.scripts?.['test:key'] || '').includes('ai-key-test.ts')) {
+  ok.push('test:key พร้อมใช้ (คีย์จากเมนูตั้งค่า: ลำดับคีย์เครื่อง → เซิร์ฟเวอร์, คีย์ไม่รั่วเข้า log/response/URL/cloud-sync)');
+} else {
+  errors.push('package.json ต้องมี "test:key": "tsx scripts/ai-key-test.ts"');
 }
 
 // database_id ประจำเครื่องต้องไม่มีวันหลุดขึ้น repo
@@ -233,8 +241,10 @@ if (errors.length) {
 }
 console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');
 
-console.log('   📌 npm run cf:release = คำสั่งเดียวจบของร้าน (pull ปลอดภัย → เทสต์ 4 ชุด → build → deploy)');
-console.log('   📌 คีย์ Gemini ห้ามวางในแชท/ห้ามเขียนลงไฟล์ repo — ใช้ npm run cf:secret:gemini (ถามแบบซ่อน + ล้าง escape + ตรวจชนิดคีย์)');
+console.log('   📌 npm run cf:release = คำสั่งเดียวจบของร้าน (pull ปลอดภัย → เทสต์ 5 ชุด → build → deploy)');
+console.log('   📌 คีย์ Gemini ใส่ได้ 2 ทาง: (1) ในแอป → ตั้งค่า > เชื่อมต่อ AI (คีย์เก็บในเครื่องนั้น ไม่ขึ้นคลาวด์ ไม่เข้า git)');
+console.log('      (2) ฝั่งเซิร์ฟเวอร์ → npm run cf:secret:gemini (ถามแบบซ่อน + ล้าง escape + ตรวจชนิดคีย์) ทุกเครื่องในร้านใช้ร่วมกัน');
+console.log('      ระบบเลือกคีย์ในเครื่องก่อนเสมอ — ห้ามวางคีย์ในแชท/ห้ามเขียนลงไฟล์ repo');
 console.log('      ถ้าคีย์เคยหลุด ให้ไป revoke ที่ https://aistudio.google.com/app/apikey แล้วสร้างใหม่เสมอ');
 console.log('   📌 npm run cf:update   = อัปเดตโค้ดอย่างเดียว (เก็บ database_id → pull → build → ใส่ id กลับ)');
 console.log('   📌 npm run cf:deploy ทำให้เองครบ: ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี');

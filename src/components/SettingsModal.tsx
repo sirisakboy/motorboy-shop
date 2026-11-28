@@ -20,10 +20,23 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  KeyRound,
+  Trash2,
+  ShieldAlert,
 } from 'lucide-react';
 import { AIConfig, AIProvider, DialectMode } from '../types';
 import { speechService } from '../services/speechService';
 import { MOTORBOY_LOGO } from '../assets/logo';
+import {
+  inspectApiKey,
+  isValidGeminiKey,
+  keyHeaders,
+  maskApiKey,
+  normalizeApiKey,
+  testGeminiKey,
+  testKeyViaServer,
+} from '../lib/apiKeyUtils';
+import { clearLocalGeminiKey, getLocalGeminiKey, saveLocalGeminiKey } from '../lib/apiKeyStore';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -119,6 +132,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draftName, setDraftName] = useState('');
   const [draftModel, setDraftModel] = useState('');
   const [showKey, setShowKey] = useState(false);
+  // คีย์ที่ลูกพี่พิมพ์/วางในช่อง — ยังไม่ได้กดบันทึก (เก็บในเครื่องเท่านั้นเมื่อกดบันทึก)
+  const [draftKey, setDraftKey] = useState('');
+  const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingKey, setTestingKey] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
 
@@ -135,10 +152,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [aiConfig.dialect, isOpen]);
 
-  const checkGemini = useCallback(async () => {
+  const checkGemini = useCallback(async (clientKey?: string) => {
     setConnState((s) => ({ ...s, gemini: 'checking' }));
     try {
-      const res = await fetch('/api/health');
+      // แนบคีย์ที่ตั้งไว้ในเครื่องไปด้วย (ถ้ามี) เซิร์ฟเวอร์จะได้ตอบตรงๆ ว่าเห็นคีย์จากเครื่องนี้ไหม
+      const res = await fetch('/api/health', { headers: keyHeaders(clientKey ?? getLocalGeminiKey()) });
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       const ready = Boolean(data?.ai?.geminiKeyConfigured ?? data?.voiceNote?.geminiReady);
@@ -166,7 +184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setConnState((s) => ({ ...s, gemini: 'nokey' }));
         setConnNote((n) => ({
           ...n,
-          gemini: 'ยังไม่ได้ตั้งคีย์ GEMINI_API_KEY — กรุณาตั้งค่าคีย์ใน Settings > Secrets',
+          gemini: 'ยังไม่มีคีย์ — วางคีย์ Gemini ในช่อง API Key ด้านล่างแล้วกดบันทึกได้เลย (คีย์จะอยู่ในเครื่องนี้) หรือตั้งที่เซิร์ฟเวอร์ด้วย npm run cf:secret:gemini',
         }));
       } else if (isKeyError) {
         setConnState((s) => ({ ...s, gemini: 'down' }));
@@ -178,9 +196,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }));
       } else {
         setConnState((s) => ({ ...s, gemini: 'ok' }));
+        const fromClient = data?.ai?.geminiKeySource === 'client';
         setConnNote((n) => ({
           ...n,
-          gemini: 'เซิร์ฟเวอร์ตอบสนอง และพร้อมใช้งาน Gemini (' + ((data?.ai?.chatModels || [])[0] || 'gemini-4-hydrogen') + ')',
+          gemini: (fromClient ? 'ใช้คีย์ที่ลูกพี่ตั้งไว้ในเครื่องนี้ — ' : 'เซิร์ฟเวอร์ตอบสนอง และ') +
+            'พร้อมใช้งาน Gemini (' + ((data?.ai?.chatModels || [])[0] || 'gemini-4-hydrogen') + ')',
         }));
       }
     } catch {
@@ -234,19 +254,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setEditing(c.id);
     setDraftName(aiConfig.connectionNames?.[c.provider] || '');
     setDraftModel(aiConfig.geminiModel || '');
+    setDraftKey(normalizeApiKey(c.needsKey ? aiConfig.geminiApiKey || getLocalGeminiKey() : ''));
     setShowKey(false);
+    setKeyMsg(null);
     setSavedTick(false);
   };
 
+  /** คีย์ที่เก็บไว้ในเครื่องตอนนี้ (ยังไม่รวมที่ยังพิมพ์ค้างในช่อง) */
+  const storedKey = normalizeApiKey(aiConfig?.geminiApiKey || getLocalGeminiKey());
+  const storedKeySummary = isValidGeminiKey(storedKey) ? maskApiKey(storedKey) : '';
+  const keyVerdict = draftKey.trim() ? inspectApiKey(draftKey) : null;
+
   const handleSaveConnection = (c: ConnDef) => {
+    // คีย์: เก็บเฉพาะที่รูปแบบผ่าน (กันเก็บของที่ใช้ไม่ได้ไว้แล้ว AI เงียบโดยไม่บอกสาเหตุ)
+    // ถ้าช่องว่าง = ไม่แตะคีย์เดิม (ล้างคีย์มีปุ่มแยก)
+    const typedKey = normalizeApiKey(draftKey);
+    let nextKey = aiConfig?.geminiApiKey;
+    if (c.needsKey && typedKey) {
+      const verdict = inspectApiKey(typedKey);
+      if (verdict.ok) {
+        nextKey = typedKey;
+        const saved = saveLocalGeminiKey(typedKey);
+        setKeyMsg({ ok: true, text: saved.saved ? saved.message : `บันทึกไม่สำเร็จ — ${saved.message}` });
+      } else {
+        setKeyMsg({ ok: false, text: `ยังไม่ได้บันทึกคีย์: ${verdict.help}` });
+      }
+    }
     onSaveAIConfig?.({
       ...aiConfig,
       provider: c.provider,
       dialect: selectedDialect,
+      geminiApiKey: nextKey,
       geminiModel: c.provider === 'gemini' ? draftModel || undefined : aiConfig.geminiModel,
       connectionNames: { ...aiConfig.connectionNames, [c.provider]: draftName.trim() || undefined },
     });
     setSavedTick(true);
+    if (c.needsKey && isValidGeminiKey(normalizeApiKey(nextKey || ''))) {
+      // ตรวจซ้ำด้วยคีย์ใหม่ที่บันทึก — ให้เห็นทันทีว่าเซิร์ฟเวอร์รับคีย์นี้ไปใช้ได้
+      void checkGemini(normalizeApiKey(nextKey || ''));
+    }
+  };
+
+  const handleClearKey = () => {
+    const cleared = clearLocalGeminiKey();
+    onSaveAIConfig?.({ ...aiConfig, geminiApiKey: undefined });
+    setDraftKey('');
+    setKeyMsg({ ok: cleared.saved, text: cleared.message });
+    setSavedTick(false);
+  };
+
+  /** ทดสอบคีย์ที่ยังไม่ได้บันทึกด้วย — ยิงตรงไป Google ก่อน ถ้ายิงไม่ถึงให้เซิร์ฟเวอร์ตรวจแทน */
+  const handleTestKey = async () => {
+    const key = normalizeApiKey(draftKey);
+    if (!isValidGeminiKey(key)) {
+      setKeyMsg({ ok: false, text: inspectApiKey(key).help });
+      return;
+    }
+    setTestingKey(true);
+    setKeyMsg(null);
+    try {
+      let result = await testGeminiKey(key);
+      if (result.via === 'network') result = await testKeyViaServer(key);
+      setKeyMsg({ ok: result.ok, text: result.ok ? `${result.message} (กด "บันทึกและใช้งาน" เพื่อใช้คีย์นี้กับแชท)` : result.message });
+    } finally {
+      setTestingKey(false);
+    }
   };
 
   const handleSetDialect = (d: DialectMode) => {
@@ -427,38 +499,103 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
 
                       <label htmlFor="conn-key" className="text-[13px] font-semibold">API Key</label>
-                      <div>
+                      <div className="space-y-2">
                         {editingDef.needsKey ? (
-                          <div className="relative">
-                            <input
-                              id="conn-key"
-                              readOnly
-                              value={
-                                connState.gemini === 'ok'
-                                  ? showKey
-                                    ? 'เก็บไว้บนเซิร์ฟเวอร์ ไม่ส่งมาที่เครื่องนี้'
-                                    : '••••••••••••••••••••••••'
-                                  : 'ยังไม่ได้ตั้งคีย์บนเซิร์ฟเวอร์'
-                              }
-                              className={`${fieldCls} pr-10 text-[var(--color-text-secondary)]`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowKey((v) => !v)}
-                              aria-label="ดูสถานะคีย์"
-                              className="absolute right-1 top-1 w-8 h-8 flex items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
-                            >
-                              {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
+                          <>
+                            <div className="relative">
+                              <input
+                                id="conn-key"
+                                type={showKey ? 'text' : 'password'}
+                                value={draftKey}
+                                onChange={(e) => { setDraftKey(e.target.value.slice(0, 80)); setKeyMsg(null); }}
+                                onPaste={(e) => {
+                                  // คัดลอกมาจากแชท/เว็บมักติด escape หรือขึ้นบรรทัดใหม่มาด้วย — ล้างให้ก่อนวาง
+                                  const pasted = e.clipboardData?.getData('text') || '';
+                                  if (pasted.trim()) {
+                                    e.preventDefault();
+                                    setDraftKey(normalizeApiKey(pasted));
+                                    setKeyMsg(null);
+                                  }
+                                }}
+                                autoComplete="off"
+                                autoCapitalize="off"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                placeholder="วางคีย์ Gemini (ขึ้นต้น AIza รวม 39 ตัว)"
+                                aria-describedby="conn-key-help"
+                                className={`${fieldCls} pr-10 font-mono tracking-wide`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowKey((v) => !v)}
+                                aria-label={showKey ? 'ซ่อนคีย์' : 'ดูคีย์'}
+                                className="absolute right-1 top-1 w-8 h-8 flex items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
+                              >
+                                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                              </button>
+                            </div>
+
+                            <p id="conn-key-help" className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                              ใส่คีย์เองจากหน้านี้ได้เลย — คีย์ถูกเก็บไว้ในเครื่องนี้ (localStorage) และส่งไปเฉพาะตอนที่เราถาม AI ไม่ซิงก์ขึ้นคลาวด์ ไม่เข้า git สร้างคีย์ฟรีที่{' '}
+                              <span className="font-mono">aistudio.google.com/app/apikey</span>
+                              {storedKeySummary && (
+                                <>
+                                  {' '}· คีย์ในเครื่องตอนนี้: <span className="font-mono text-cyan-300">{storedKeySummary}</span>
+                                </>
+                              )}
+                            </p>
+
+                            {keyVerdict && (
+                              <p className={`text-[11px] leading-relaxed ${keyVerdict.ok ? 'text-emerald-300' : 'text-yellow-300'}`}>
+                                {keyVerdict.ok ? '✓ ' : '! '}
+                                {keyVerdict.ok ? keyVerdict.label : `${keyVerdict.label} — ${keyVerdict.help}`}
+                              </p>
+                            )}
+
+                            {keyMsg && (
+                              <div
+                                role="status"
+                                className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${
+                                  keyMsg.ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-rose-400/30 bg-rose-400/10 text-rose-300'
+                                }`}
+                              >
+                                {keyMsg.ok ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />}
+                                <span>{keyMsg.text}</span>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleTestKey()}
+                                disabled={testingKey}
+                                className="h-9 px-3 rounded-lg border border-[var(--color-border)] text-[12px] font-semibold flex items-center gap-2 cursor-pointer hover:bg-[var(--color-surface-3)] disabled:opacity-60 disabled:cursor-wait"
+                              >
+                                {testingKey ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                                {testingKey ? 'กำลังทดสอบคีย์…' : 'ทดสอบคีย์นี้'}
+                              </button>
+                              {storedKeySummary && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearKey}
+                                  className="h-9 px-3 rounded-lg border border-rose-400/40 text-rose-300 text-[12px] font-semibold flex items-center gap-2 cursor-pointer hover:bg-rose-500/10"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                  ล้างคีย์ออกจากเครื่อง
+                                </button>
+                              )}
+                            </div>
+
+                            <p className="flex items-start gap-1.5 text-[11px] text-[var(--color-text-secondary)]/90 leading-relaxed">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-yellow-400" />
+                              <span>
+                                พูดตรงๆ: คีย์ที่เก็บในเบราว์เซอร์เครื่องนี้ ใครที่เปิดเครื่อง/เบราว์เซอร์นี้ดูได้ ถ้าเครื่องร้านมีคนอื่นใช้ด้วย แนะนำตั้งคีย์ไว้ที่เซิร์ฟเวอร์แทน (
+                                <span className="font-mono">npm run cf:secret:gemini</span>) — ทั้งสองทางใช้ได้ ระบบเลือกคีย์ในเครื่องก่อนเสมอ
+                              </span>
+                            </p>
+                          </>
                         ) : (
                           <input id="conn-key" readOnly value="ไม่ต้องใช้คีย์" className={`${fieldCls} text-[var(--color-text-secondary)]`} />
-                        )}
-                        {editingDef.needsKey && (
-                          <p className="text-[11px] text-[var(--color-text-secondary)] mt-1.5 leading-relaxed">
-                            เพื่อความปลอดภัย คีย์ตั้งที่ไฟล์ <span className="font-mono">.env</span> ของเซิร์ฟเวอร์ (
-                            <span className="font-mono">GEMINI_API_KEY</span>) แก้จากหน้านี้ไม่ได้
-                          </p>
                         )}
                       </div>
 

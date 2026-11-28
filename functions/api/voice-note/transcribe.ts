@@ -1,7 +1,8 @@
 // POST /api/voice-note/transcribe — ถอดเสียงเป็นข้อความด้วย Gemini (mirror สัญญาของฝั่ง Express)
 // client (voiceNoteService.ts) ส่ง: { audioBase64: <raw base64>, mimeType: 'audio/webm'|..., provider }
 // ตอบ: { text, provider: 'gemini', model } — พัง/ไม่มีคีย์: 502 พร้อมข้อความเดียวกับฝั่ง Express
-import { json, readJson, clientIp, rateLimit, bumpQuota, type Handler } from '../../_shared';
+// คีย์: ใช้คีย์ที่ร้านใส่ไว้ในเมนูตั้งค่า (หัวขอ x-gemini-key) ก่อน แล้วค่อยคีย์ GEMINI_API_KEY ของเซิร์ฟเวอร์
+import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Handler } from '../../_shared';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_B64_CHARS = 20_000_000; // ~15MB ดิบ
@@ -24,15 +25,18 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   if (audioB64.length > MAX_B64_CHARS) return json({ error: 'คลิปเสียงใหญ่เกินไป (จำกัด ~15MB) อัดสั้นลงหรือแบ่งท่อนจ้า' }, 413);
   if (!/^audio\//.test(mime)) mime = 'audio/webm';
 
-  if (!env.GEMINI_API_KEY) {
-    return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' }, 502);
+  // ลำดับคีย์: เครื่องร้าน -> เซิร์ฟเวอร์ -> ไม่มี (ตอบ 502 ตรงๆ ไม่เดาข้อความถอดเสียงเอง)
+  const gemini = resolveGeminiKey(env, request);
+  if (!gemini.key) {
+    return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ — ใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI แล้วลองใหม่ หรือใช้การพิมพ์แทนจ้า' }, 502);
   }
 
   const model = env.GEMINI_TRANSCRIBE_MODEL || 'gemini-2.5-flash';
   try {
-    const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`, {
+    // คีย์แนบทางหัวขอเท่านั้น (ไม่ใส่ใน URL) — คีย์มาจากเครื่องช่าง ยิ่งต้องไม่ให้ค้างใน log
+    const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: geminiAuthHeaders(gemini.key),
       body: JSON.stringify({
         contents: [{
           role: 'user',
@@ -55,7 +59,8 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
     waitUntil(bumpQuota(env, 'transcribe'));
     return json({ text, provider: 'gemini', model });
   } catch (err: any) {
-    console.warn('[VoiceNote] Gemini failed:', err?.message || err);
+    // ห้าม log ตัวคีย์ — บอกแค่ว่าคีย์มาจากไหน
+    console.warn(`[VoiceNote] Gemini failed (key from ${gemini.source}):`, err?.message || err);
     return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' }, 502);
   }
 };

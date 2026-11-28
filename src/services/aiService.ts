@@ -2,6 +2,8 @@ import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../
 import { biggoService } from './biggoService';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
+import { keyHeaders } from '../lib/apiKeyUtils';
+import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
 
 export interface AIResponseMeta {
@@ -111,9 +113,12 @@ export const aiService = {
         ...(Array.isArray(videoFrames) ? videoFrames.slice(0, 4) : []),
       ];
 
+      // คีย์ที่ลูกพี่ตั้งเองในเมนูตั้งค่า (เก็บในเครื่องนี้) ถูกส่งไปให้เซิร์ฟเวอร์ของเราเท่านั้น
+      // เพื่อใช้เรียก Gemini แทนคีย์ของเซิร์ฟเวอร์ — ถ้าไม่มีคีย์ ระบบยังใช้สายสำรองตามเดิม
+      const localApiKey = config?.geminiApiKey || getLocalGeminiKey();
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...keyHeaders(localApiKey) },
         body: JSON.stringify({
           message,
           images: mergedImages.slice(0, 5),

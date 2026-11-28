@@ -32,6 +32,9 @@ jobs:
       # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า (E-Bike 350W): จับประเภทรถ, บิล/ค่าแรง/เครื่องมือ EV,
       # และล็อกกัน "ตอบผิดโลก" — ห้ามสเปกวาล์ว/หัวเทียนหลุดเข้าไปในเคสรถไฟฟ้า
       - run: npm run test:ev
+      # เทสต์คีย์ AI ที่ช่างใส่เองในเมนูตั้งค่า (เก็บในเครื่องร้าน): ลำดับคีย์ เครื่อง->เซิร์ฟเวอร์,
+      # คีย์ต้องไม่รั่วเข้า log/response/cloud-sync และกฎรูปแบบคีย์ต้องตรงกันทั้ง 3 ที่
+      - run: npm run test:key
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle

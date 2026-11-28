@@ -109,6 +109,42 @@ function sanitizeInput(input: string): string {
 
 // Initialize Google Gemini Client lazily or safely
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+
+// ---------- คีย์ที่ร้านตั้งเองจากเมนูตั้งค่า (เก็บไว้ในเครื่องร้าน ไม่ขึ้นคลาวด์) ----------
+// แอปแนบคีย์มากับคำขอผ่านหัวขอนี้ — ลำดับความสำคัญ: คีย์ของเครื่องร้าน -> GEMINI_API_KEY ของเซิร์ฟเวอร์
+// -> ไม่มีทั้งคู่ (ตกไปสายสำรอง: Public AI / โหมดช่างท้องถิ่น ซึ่งตอบได้เสมอและไม่เดามั่ว)
+// กฎเหล็ก: ห้าม log ตัวคีย์ ห้ามส่งคีย์กลับไปใน response
+const CLIENT_KEY_HEADER = 'x-gemini-key';
+/** รูปแบบเดียวกับ scripts/cf-secret.mjs และ src/lib/apiKeyUtils.ts: "AIza" + 35 ตัว (รวม 39) */
+const GEMINI_KEY_RE = /^AIza[0-9A-Za-z_\-]{35}$/;
+
+function clientGeminiKeyFrom(req: any): string {
+  const raw = String(req?.headers?.[CLIENT_KEY_HEADER] || '').trim();
+  // รับเฉพาะที่รูปแบบถูก — คีย์แปลกปลอม/คีย์เจ้านอื่นที่วางผิดช่องจะถูกละทิ้ง ไม่เอาไปยิง API
+  return GEMINI_KEY_RE.test(raw) ? raw : '';
+}
+
+function resolveGeminiKeyFrom(req: any): { key: string; source: 'client' | 'server' | '' } {
+  const fromClient = clientGeminiKeyFrom(req);
+  if (fromClient) return { key: fromClient, source: 'client' };
+  return GEMINI_API_KEY ? { key: GEMINI_API_KEY, source: 'server' } : { key: '', source: '' };
+}
+
+/** ไคลเอนต์ Gemini สำหรับคีย์ของเครื่องร้าน — สร้างต่อคำขอ ไม่เก็บคีย์ค้างไว้ในหน่วยความจำถาวร */
+function geminiClientFor(key: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey: key,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+/** ปิดบังคีย์ไว้พูดถึงใน log/สถานะ — ไม่เคยโชว์เต็ม */
+function maskGeminiKey(key: string): string {
+  const k = (key || '').trim();
+  if (!k) return '';
+  if (k.length <= 10) return `${k.slice(0, 2)}…(${k.length} ตัว)`;
+  return `${k.slice(0, 6)}…${k.slice(-4)} (${k.length} ตัว)`;
+}
 let lastGeminiError: { model: string; status?: number | string; message: string; at: string; isAuthError?: boolean } | null = null;
 // Circuit breaker: when Gemini rejects the API key / bound service account (401/403),
 // avoid hammering fallback models on every request and route seamlessly to backup AI for 5 minutes.
@@ -1222,8 +1258,9 @@ async function streamGeminiWithFallback(
 
   // 2. ROUTE TO GEMINI API (Cloud Multimodal with Auto-Failover & Free-Tier RPM Guard)
   try {
-    if (!GEMINI_API_KEY) {
-      // ไม่มีคีย์ — ไม่ต้องเสียเวลายิง Gemini ให้ล้มก่อน ข้ามไป AI สำรองทันที
+    const geminiKey = resolveGeminiKeyFrom(req);
+    if (!geminiKey.key) {
+      // ไม่มีคีย์ทั้งของเครื่องร้านและของเซิร์ฟเวอร์ — ข้ามไป AI สำรองทันที ไม่ต้องยิงให้ล้มก่อน
       throw new Error('GEMINI_API_KEY not set');
     }
     if (Date.now() < geminiAuthBlockedUntil) {
@@ -1301,7 +1338,9 @@ async function streamGeminiWithFallback(
     const contents = [{ role: 'user', parts }];
 
     try {
-      await streamGeminiWithFallback(ai, contents, systemInstruction, (chunkText) => {
+      // คีย์จากเครื่องร้าน -> สร้างไคลเอนต์ของคำขอนั้น / คีย์เซิร์ฟเวอร์ -> ใช้ไคลเอนต์กลางตัวเดิม
+      const aiClientForKey = geminiKey.source === 'client' ? geminiClientFor(geminiKey.key) : ai;
+      await streamGeminiWithFallback(aiClientForKey, contents, systemInstruction, (chunkText) => {
         // Validate and process garage_action as the stream arrives
         // Note: For streaming, the full block might not be present in a single chunk.
         // The client-side is expected to accumulate and then validate, 
@@ -1368,15 +1407,17 @@ const NOTE_TRANSCRIBE_PROMPT =
   'เก็บชื่ออะไหล่ ตัวเลข หน่วย และศัพท์ช่างไว้ตามที่ได้ยิน ' +
   '(เช่น โซ่สเตอร์ ผ้าเบรก วาล์ว ปั๊มติ๊ก) ตอบเฉพาะข้อความที่ถอดได้เท่านั้น';
 
-async function transcribeWithGemini(audioBase64: string, mimeType: string): Promise<{ text: string; model: string }> {
-  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not set');
+async function transcribeWithGemini(audioBase64: string, mimeType: string, clientKey?: string): Promise<{ text: string; model: string }> {
+  const ownKey = GEMINI_KEY_RE.test((clientKey || '').trim()) ? (clientKey || '').trim() : '';
+  if (!ownKey && !GEMINI_API_KEY) throw new Error('GEMINI_API_KEY not set');
+  const aiClient = ownKey ? geminiClientFor(ownKey) : ai;
   if (Date.now() < geminiAuthBlockedUntil) throw new Error('GEMINI_AUTH_COOLDOWN');
   countQuota('transcribe');
   const modelsToTry = Array.from(new Set(['gemini-3.5-transcribe', ...getGeminiChatModels()]));
   let lastError: any = null;
   for (const model of modelsToTry) {
     try {
-      const response = await ai.models.generateContent({
+      const response = await aiClient.models.generateContent({
         model,
         contents: [
           {
@@ -1717,10 +1758,13 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
 });
 
 // สถานะ provider ถอดเสียง — ให้หน้าสมุดโน๊ตโชว์สถานะ Gemini
-app.get('/api/voice-note/status', (_req, res) => {
+app.get('/api/voice-note/status', (req, res) => {
+  const gemini = resolveGeminiKeyFrom(req);
   res.json({
     primary: 'gemini',
-    geminiReady: Boolean(GEMINI_API_KEY),
+    geminiReady: Boolean(gemini.key),
+    // 'client' = คีย์ที่ตั้งในเมนูตั้งค่าของเครื่องนี้ · 'server' = คีย์ของเซิร์ฟเวอร์
+    geminiKeySource: gemini.source || undefined,
   });
 });
 
@@ -1740,7 +1784,7 @@ app.post('/api/voice-note/transcribe', async (req, res) => {
       : 'audio/webm';
 
     try {
-      const { text, model } = await transcribeWithGemini(audioBase64, cleanMime);
+      const { text, model } = await transcribeWithGemini(audioBase64, cleanMime, clientGeminiKeyFrom(req));
       res.json({ text, provider: 'gemini', model });
     } catch (geminiErr: any) {
       const isAuth = isGeminiAuthFailure(geminiErr) || geminiErr?.message === 'GEMINI_AUTH_COOLDOWN';
@@ -1749,8 +1793,10 @@ app.post('/api/voice-note/transcribe', async (req, res) => {
       }
       res.status(502).json({
         error: isAuth
-          ? 'คีย์ Gemini ใช้งานไม่ได้ชั่วคราว (401/403) กรุณาใช้การพิมพ์หรือไมค์เบราว์เซอร์แทนจ้า'
-          : 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า',
+          ? 'คีย์ Gemini ใช้งานไม่ได้ชั่วคราว (401/403) — ตรวจคีย์ที่เมนูตั้งค่า > เชื่อมต่อ AI หรือใช้การพิมพ์/ไมค์เบราว์เซอร์แทนจ้า'
+          : geminiErr?.message === 'GEMINI_API_KEY not set'
+            ? 'ยังไม่มีคีย์ Gemini — ใส่คีย์เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (คีย์เก็บไว้ในเครื่องนี้) หรือใช้การพิมพ์/ไมค์เบราว์เซอร์แทนจ้า'
+            : 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า',
       });
     }
   } catch (err: any) {
@@ -1982,8 +2028,10 @@ app.get("/api/cloud-sync/pull", async (req, res) => {
 });
 
 // Health check endpoint
-app.get("/api/health", (_req, res) => {
+app.get("/api/health", (req, res) => {
   const now = Date.now();
+  const gemini = resolveGeminiKeyFrom(req);
+  const clientKeyReceived = Boolean(clientGeminiKeyFrom(req));
   const rpmUsedLastMinute = geminiMinuteCallTimestamps.filter((ts) => now - ts <= 60_000).length;
   res.json({
     status: "ok",
@@ -2001,10 +2049,15 @@ app.get("/api/health", (_req, res) => {
     },
     voiceNote: {
       primary: 'gemini',
-      geminiReady: Boolean(GEMINI_API_KEY),
+      geminiReady: Boolean(gemini.key),
+      geminiKeySource: gemini.source || undefined,
     },
     ai: {
-      geminiKeyConfigured: Boolean(GEMINI_API_KEY),
+      geminiKeyConfigured: Boolean(gemini.key),
+      // คีย์ที่จะถูกใช้จริงมาจากไหน + เห็นคีย์ที่แนบมาจากเครื่องร้านไหม (ส่งกลับเฉพาะสถานะ/ค่าปิดบัง)
+      geminiKeySource: gemini.source || undefined,
+      clientKeyReceived,
+      geminiKeyMasked: gemini.key ? maskGeminiKey(gemini.key) : undefined,
       geminiAuthBlocked: now < geminiAuthBlockedUntil,
       chatModels: getGeminiChatModels(),
       lastError: lastGeminiError,
