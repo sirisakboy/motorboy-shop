@@ -1428,8 +1428,11 @@ export default function App() {
     if (lastAssistantMsg.aiSource === 'backup_ai') {
       return `ใช้ AI สำรอง (${lastAssistantMsg.aiModel || 'ข้อความเท่านั้น'})`;
     }
-    if (lastAssistantMsg.aiSource === 'offline_fallback') {
-      return 'โหมดออฟไลน์ · ตอบจากคู่มือช่างในเครื่อง';
+    if (lastAssistantMsg.aiSource === 'offline_isan' || lastAssistantMsg.aiSource === 'offline_fallback') {
+      return `โหมดออฟไลน์ · Local-0.1 ตอบจากคลังความรู้ในเครื่องร้าน${lastAssistantMsg.aiModel ? ` (${lastAssistantMsg.aiModel})` : ''}`;
+    }
+    if (lastAssistantMsg.aiSource === 'workers_ai') {
+      return `Workers AI สำรอง 1 (${lastAssistantMsg.aiModel || 'ฟรี ไม่ต้องใช้คีย์'})`;
     }
     return undefined;
   }, [mascotShowsReply, lastAssistantMsg]);

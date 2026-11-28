@@ -17,16 +17,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&family=Rajdhani:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Kanit:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <script>
-      window.addEventListener('unhandledrejection', function (e) {
-        var reason = e && (e.reason || e);
-        var msg = (typeof reason === 'string') ? reason : (reason && reason.message) || '';
-        if (msg.indexOf('WebSocket') !== -1 || msg.indexOf('websocket') !== -1) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-        }
-      });
-    </script>
+    <!-- ตัวกรอง unhandledrejection ของ Vite/HMR ย้ายไปอยู่ใน src/main.tsx แล้ว
+         (เดิมซ้ำกันสองที่ และ inline script ขวางนโยบาย CSP script-src 'self') -->
   </head>
   <body class="bg-[#0f172a] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200 overflow-hidden select-none">
     <div id="root" class="h-dvh w-screen overflow-hidden flex flex-col"></div>

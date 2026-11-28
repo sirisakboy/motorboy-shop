@@ -1,10 +1,7 @@
 import React from 'react';
 import { personaForMeta, type AiPoseKey } from '../../lib/aiTierPersona';
-import poseGemini from '../../assets/images/ai-poses/pose-gemini.webp';
-import poseWorkers from '../../assets/images/ai-poses/pose-workers.webp';
-import posePublic from '../../assets/images/ai-poses/pose-public.webp';
-import poseOffline from '../../assets/images/ai-poses/pose-offline.webp';
-import poseOfflineMedia from '../../assets/images/ai-poses/pose-offline-media.webp';
+// URL รูปท่ามาจากแหล่งเดียว (src/lib/aiPoseAssets.ts) — ตัวแคชล่วงหน้าตอนออนไลน์ใช้อ้างไฟล์ชุดเดียวกัน
+import { AI_POSE_URLS } from '../../lib/aiPoseAssets';
 import './aiSourceBadge.css';
 
 /**
@@ -13,13 +10,7 @@ import './aiSourceBadge.css';
  * ตอนยังไม่รู้ (กำลังสตรีม) จะแสดงวงแหวนสอบถาม + จุดวิ่ง แล้ว "pop" เป็นท่าจริงตอน meta มา
  */
 
-const POSE_IMG: Record<AiPoseKey, string> = {
-  gemini: poseGemini,
-  workers: poseWorkers,
-  public: posePublic,
-  offline: poseOffline,
-  'offline-media': poseOfflineMedia,
-};
+const POSE_IMG: Record<AiPoseKey, string> = AI_POSE_URLS;
 
 const POSE_ALT: Record<AiPoseKey, string> = {
   gemini: 'มาสคอต wink ยกนิ้วโป้ง — Gemini สายหลัก',
@@ -45,7 +36,8 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
   notice,
   probing,
 }) => {
-  if (probing || !source) {
+  // กำลังสตรีมและยังไม่รู้ชั้นผู้ตอบ → สถานะสอบถาม (วงแหวนหมุน + จุดวิ่ง)
+  if (probing) {
     return (
       <span className="ai-src-badge ai-src-probe" title="กำลังระบุว่า AI ชั้นไหนตอบข้อความนี้">
         <span className="ai-src-pose-wrap" aria-hidden="true" />
@@ -54,6 +46,23 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
             กำลังระบุตัว AI<span className="ai-src-dots" />
           </span>
           <span className="ai-src-rank">สตรีมอยู่ · รู้ตัวผู้ตอบเมื่อไหร่จะสลับท่าให้</span>
+        </span>
+      </span>
+    );
+  }
+
+  // คำตอบที่จบแล้วแต่ไม่มี meta บอกที่มา (เช่นข้อความเก่า/รันไทม์ที่ไม่ส่ง meta)
+  // ต้องไม่ค้างสถานะ "กำลังสอบถาม" ตลอดไป และต้องไม่เดาว่าเป็นชั้นดีที่สุด
+  if (!source) {
+    return (
+      <span
+        className="ai-src-badge tone-unknown"
+        title="คำตอบนี้ไม่ได้แนบข้อมูลที่มา (meta) — ระบบไม่เดาว่าเป็น AI ชั้นไหน"
+      >
+        <span className="ai-src-pose-wrap ai-src-pose-none" aria-hidden="true">?</span>
+        <span className="ai-src-text">
+          <span className="ai-src-name">ไม่ระบุชั้น AI</span>
+          <span className="ai-src-rank">คำตอบนี้ไม่มี meta บอกที่มา</span>
         </span>
       </span>
     );

@@ -108,7 +108,12 @@ export function geminiAuthHeaders(key: string): Record<string, string> {
 /** ตัดอักขระอันตราย/ความยาวเกิน — mirror sanitizeInput ฝั่ง Express */
 export function sanitizeInput(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/[<>]/g, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, 20000);
+  return value
+    // ตัดเฉพาะ "<" ที่เปิดแท็ก/คอมเมนต์ HTML จริง (ตามด้วยตัวอักษร / ! ? หรือ /) —
+    // เดิมลบ '<' '>' ทุกตัว ทำให้ข้อความช่างเพี้ยน เช่น "ระยะฟรีต้อง <25 มม." กลายเป็น "ต้อง 25 มม."
+    .replace(/<(?=[a-zA-Z!/?])/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .slice(0, 20000);
 }
 
 export function clip(value: unknown, max: number): string {

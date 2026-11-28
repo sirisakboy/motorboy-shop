@@ -4,7 +4,7 @@
 // คีย์: ใช้คีย์ที่ร้านใส่ไว้ในเมนูตั้งค่า (หัวขอ x-gemini-key) ก่อน แล้วค่อยคีย์ GEMINI_API_KEY ของเซิร์ฟเวอร์
 import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Handler } from '../../_shared';
 // โมเดลถอดเสียงสายฟรีลองเรียงอัตโนมัติ — ที่เดียวกับ server.ts และหน้าตั้งค่า
-import { modelCascadeFor } from '../../../src/lib/aiModelCatalog';
+import { modelCascadeFor, GEMINI_PER_MODEL_TIMEOUT_MS, attemptBudget } from '../../../src/lib/aiModelCatalog';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_B64_CHARS = 20_000_000; // ~15MB ดิบ
@@ -36,11 +36,21 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   // แคสเคดโมเดลถอดเสียงสายฟรี: ตัวที่เซิร์ฟเวอร์ชอบก่อน แล้วตามด้วยแคตตาล็อก (โควต้าตัวไหนหมดขึ้นตัวถัดไปเอง)
   const models = modelCascadeFor('transcribe', undefined, env.GEMINI_TRANSCRIBE_MODEL || '');
   let lastErr = '';
+  // แผนแคสเคด v2 ต้องคลุมสายถอดเสียงด้วย (เดิมสายนี้ไม่มีเพดานเวลาเลย — เน็ตค้างคือคำขอค้าง)
+  const startedAt = Date.now();
   for (const model of models) {
+    const budget = attemptBudget(startedAt, GEMINI_PER_MODEL_TIMEOUT_MS);
+    if (!budget) {
+      lastErr = `หมดงบเวลารวมของสายถอดเสียง (${GEMINI_PER_MODEL_TIMEOUT_MS}ms/โมเดล)`;
+      break;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), budget);
     try {
       // คีย์แนบทางหัวขอเท่านั้น (ไม่ใส่ใน URL) — คีย์มาจากเครื่องช่าง ยิ่งต้องไม่ให้ค้างใน log
       const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
+        signal: ctrl.signal,
         headers: geminiAuthHeaders(gemini.key),
         body: JSON.stringify({
           contents: [{
@@ -53,9 +63,16 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
           generationConfig: { temperature: 0.1, maxOutputTokens: 1024 },
         }),
       });
+      clearTimeout(timer);
       if (!res.ok) {
         lastErr = `Gemini HTTP ${res.status}`;
-        continue; // โมเดลนี้ปฏิเสธ (โควต้าเต็ม/ไม่รองรับ) — ลองตัวถัดไปในสายฟรี
+        // คีย์ถูกปฏิเสธ (400/401/403) หรือโควต้าฟรีหมด (429): ยิงโมเดลที่เหลือก็แพ้เหมือนกัน
+        // เดิมสายนี้ continue ครบทุกโมเดล = เสียเวลาและเผาโควต้าฟรีเปล่าๆ
+        if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 429) {
+          console.warn(`[VoiceNote] คีย์/โควต้าถูกปฏิเสธ (${res.status}) — หยุดลองโมเดลที่เหลือ`);
+          break;
+        }
+        continue; // โมเดลนี้ไม่รองรับงานถอดเสียง — ลองตัวถัดไปในสายฟรี
       }
       const data: any = await res.json();
       const text = (data?.candidates?.[0]?.content?.parts || [])
@@ -70,6 +87,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       waitUntil(bumpQuota(env, 'transcribe'));
       return json({ text, provider: 'gemini', model });
     } catch (err: any) {
+      clearTimeout(timer);
       lastErr = err?.message || String(err);
     }
   }

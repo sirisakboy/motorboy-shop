@@ -18,7 +18,7 @@ import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
-import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS } from "./src/lib/aiModelCatalog";
+import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
 import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
 import {
@@ -106,8 +106,20 @@ function sanitizeInput(input: string): string {
   return input
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/on\w+\s*=\s*["'][^"']*["']/gi, '')
+    // ตัดเฉพาะ "<" ที่เปิดแท็ก/คอมเมนต์จริง — กฎเดียวกับ functions/_shared.ts
+    // (เดิมสองฝั่งกฎไม่เหมือนกัน: Functions ลบ '<' '>' ทุกตัวทำให้ข้อความช่างอย่าง "ระยะฟรี <25 มม." เพี้ยน)
+    .replace(/<(?=[a-zA-Z!/?])/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .trim()
-    .slice(0, 10_000); // Cap at 10k chars
+    .slice(0, 20_000); // เพดานเดียวกับฝั่ง Functions
+}
+
+/** เพดานเวลาต่อหนึ่งงาน (กันค้างเงียบตามแผนแคสเคด v2) — ใช้กับสายที่ไม่มี AbortSignal ให้จับ */
+function withTimeoutValue<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout หลัง ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+  });
 }
 
 // Initialize Google Gemini Client lazily or safely
@@ -731,6 +743,9 @@ app.post("/api/chat", async (req, res) => {
     return;
   }
 
+  // งบเวลารวม "ทั้งสายแคสเคด" (แผน v2) — เกินนี้ให้ Local-0.1 ตอบทันที ไม่ให้หน้าร้านรอเป็นนาที
+  const cascadeStartedAt = Date.now();
+
   // Sanitize all text inputs
   const sanitizedMessage = typeof message === 'string' ? sanitizeInput(message) : '';
   const normalizedVoiceText =
@@ -770,6 +785,31 @@ app.post("/api/chat", async (req, res) => {
   systemInstruction += `\n\n[วันเวลาปัจจุบันประจำอู่: วัน${thaiDateStr} เวลา ${thaiTimeStr} น. เขตเวลา Asia/Bangkok]`;
 
   // Inject persistent memories จาก AI Memory ในเครื่องร้าน (IndexedDB) — ไม่ใช่ Google Drive แล้ว
+  // ความรู้กลางไร้ชื่อร้าน (client ส่งมาทุกคำขอ — เดิมฝั่งนี้ไม่ได้อ่านเลย เสียแบนด์วิธเปล่า)
+  const centralKnowledge = Array.isArray(req.body?.centralKnowledge) ? req.body.centralKnowledge : [];
+  if (centralKnowledge.length > 0) {
+    const kbLines = centralKnowledge.slice(0, 8).map((k: any) => {
+      if (typeof k === 'string') return sanitizeInput(k).slice(0, 200);
+      if (!k || typeof k !== 'object') return '';
+      const parts = Array.isArray(k.recommendedParts)
+        ? k.recommendedParts.slice(0, 4).map((x: unknown) => sanitizeInput(String(x ?? '')).slice(0, 60)).filter(Boolean).join(', ')
+        : '';
+      const price = Number(k.estimatedPartsMin) || Number(k.estimatedPartsMax)
+        ? `อะไหล่ ~${k.estimatedPartsMin ?? '?'}-${k.estimatedPartsMax ?? '?'} บาท / ค่าแรง ~${k.estimatedLaborMin ?? '?'}-${k.estimatedLaborMax ?? '?'} บาท`
+        : '';
+      return [
+        sanitizeInput(String(k.bikeModel ?? '')).slice(0, 60),
+        sanitizeInput(String(k.symptomPattern ?? '')).slice(0, 160),
+        parts ? `อะไหล่ที่มักเปลี่ยน: ${parts}` : '',
+        price,
+        Number(k.frequency) ? `พบบ่อย ${k.frequency} ครั้ง` : '',
+      ].filter(Boolean).join(' | ');
+    }).filter(Boolean);
+    if (kbLines.length) {
+      systemInstruction += `\n\n[ความรู้กลางไร้ชื่อร้าน (รูปแบบงานซ่อมที่เจอบ่อย — ไม่มีข้อมูลลูกค้า)]:\n${kbLines.map((k: string) => `- ${k}`).join('\n')}\nใช้เทียบเคียงตอนประเมินราคาได้ แต่ต้องย้ำเสมอว่าเป็นราคาประเมินเบื้องต้นและต้องถอดเช็คหน้างานจริง`;
+    }
+  }
+
   if (memories && typeof memories === "string" && memories.trim()) {
     systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จากเครื่องร้าน (AI Memory ใน IndexedDB — ไม่ผูกกับบัญชีภายนอก)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
   }
@@ -916,18 +956,54 @@ app.post("/api/chat", async (req, res) => {
   const writePublicChunk = (chunkText: string) => {
     res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
   };
+  /**
+   * เขียน meta บอก "ชั้น AI ที่ตอบจริง" — แผนแคสเคด v2 กำหนดให้ทุกชั้นที่ตอบสำเร็จต้องบอกที่มา
+   * เดิมฝั่ง Express ส่ง meta เฉพาะชั้นออฟไลน์ ทำให้ UI เดาเองและบอกชั้นผิด (เช่น AI สาธารณะตอบ
+   * แต่ป้ายขึ้นว่า Gemini ★★★★) และป้ายมาสคอตค้างที่สถานะ "กำลังระบุตัว AI"
+   */
+  const writeMeta = (meta: Record<string, unknown>) => {
+    res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+  };
+  /** เพดานเวลา "ทั้งชั้น" AI สาธารณะ (ไม่ใช่ต่อ provider) — เหลือไม่พอจะได้ 0 = ข้ามชั้นไป Local-0.1 */
+  const publicTierBudget = () => attemptBudget(cascadeStartedAt, cascadeTier('public-ai').timeoutMs);
+  const runPublicTier = async () => {
+    const budget = publicTierBudget();
+    await new Promise((r) => setTimeout(r, cascadeTier('public-ai').delayBeforeMs));
+    return tryPublicAiCascade({
+      systemInstruction,
+      history: buildPublicHistory(),
+      userMessage: finalMessage,
+      hasMedia: hasPublicMedia,
+      onChunk: writePublicChunk,
+      timeoutMs: budget,
+      deadlineMs: budget,
+    });
+  };
+  /** ชั้นท้ายสุดของแคสเคด: Local-0.1 (ภาษาอีสาน) ตอบเสมอ ล้มไม่ได้ */
+  const answerFromLocal = () => {
+    const outOfTime = !hasBudget(cascadeStartedAt);
+    writeMeta({
+      source: 'offline_isan',
+      model: OFFLINE_AI_MODEL,
+      // ซื่อสัตย์เรื่องสื่อแนบ: ชั้นออฟไลน์อ่านรูป/เสียง/วิดีโอไม่ได้ → ให้ UI เตือนและมาสคอตขึ้นท่างอน
+      ...(hasPublicMedia ? { mediaAnalyzed: false } : {}),
+      reason: outOfTime
+        ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${AI_TOTAL_BUDGET_MS / 1000} วิ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+        : 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+    });
+    // ใช้ข้อความดิบของช่าง (เหมือนฝั่ง Functions) — finalMessage มีบล็อกคำสั่งระบบต่อท้าย
+    // ซึ่งอาจทำให้ตัวจับคีย์เวิร์ดของ Local-0.1 ตีความเจตนาผิดได้
+    res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(sanitizedMessage, { appointments: storeContext?.appointments || null, mediaAttached: hasPublicMedia }) })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  };
 
   // 1b. ROUTE TO PUBLIC AI (ฟรี ไม่ใช้คีย์: Pollinations → DuckChat → DuckSearch)
   if (provider === "public") {
     try {
-      const result = await tryPublicAiCascade({
-        systemInstruction,
-        history: buildPublicHistory(),
-        userMessage: finalMessage,
-        hasMedia: hasPublicMedia,
-        onChunk: writePublicChunk,
-      });
+      const result = await runPublicTier();
       if (result) {
+        writeMeta({ source: 'backup_ai', model: result.provider });
         res.write('data: [DONE]\n\n');
         res.end();
         return;
@@ -935,10 +1011,7 @@ app.post("/api/chat", async (req, res) => {
       throw new Error("All public AI providers unavailable");
     } catch (publicErr: any) {
       console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
-      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
-      res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
-      res.write('data: [DONE]\n\n');
-      res.end();
+      answerFromLocal();
       return;
     }
   }
@@ -961,7 +1034,7 @@ async function streamGeminiWithFallback(
   onTextChunk: (text: string) => void,
   preferredModel?: string,
   modelList?: string[]
-): Promise<boolean> {
+): Promise<string> {
   if (Date.now() < geminiAuthBlockedUntil) {
     throw new Error("GEMINI_AUTH_COOLDOWN");
   }
@@ -984,6 +1057,12 @@ async function streamGeminiWithFallback(
 
   for (let i = 0; i < modelsToTry.length; i++) {
     const model = modelsToTry[i];
+    // งบเวลารวมทั้งสาย (แผน v2): เหลือไม่พออย่าเริ่มโมเดลใหม่ — ให้ชั้นถัดไปได้ตอบไวขึ้น
+    const attemptBudgetMs = attemptBudget(cascadeStartedAt, GEMINI_PER_MODEL_TIMEOUT_MS);
+    if (!attemptBudgetMs) {
+      console.log(`[Gemini] หมดงบเวลารวม ${AI_TOTAL_BUDGET_MS / 1000} วิของทั้งสาย — หยุดลองโมเดลที่เหลือ`);
+      break;
+    }
     const maxRetries = 2; // Up to 2 attempts per model only for transient 503 capacity spikes (never for 429)
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -1004,14 +1083,14 @@ async function streamGeminiWithFallback(
             }
           }
         })();
-        await withTimeoutMs(attemptRun, GEMINI_PER_MODEL_TIMEOUT_MS, `gemini:${model}`);
+        await withTimeoutMs(attemptRun, attemptBudgetMs, `gemini:${model}`);
 
         if (streamedAnyChunk) {
           lastGeminiError = null;
           geminiAuthBlockedUntil = 0;
           geminiRateBlockedUntil = 0;
           console.log(`[Gemini Success] Stream completed with model: ${model}`);
-          return true;
+          return model;
         }
       } catch (err: any) {
         attemptSettled = true;
@@ -1019,7 +1098,7 @@ async function streamGeminiWithFallback(
         if (streamedAnyChunk) {
           // สตรีมขาดกลางทาง: ส่งเท่าที่ได้ ดีกว่าเริ่มใหม่แล้วข้อความซ้ำในแชท
           console.warn(`[Gemini] Stream from ${model} interrupted after partial output:`, err?.message || err);
-          return true;
+          return model;
         }
         const errMsg = err?.message || String(err);
         const errStatus = extractGeminiErrorStatus(err, errMsg) || '';
@@ -1158,7 +1237,7 @@ async function streamGeminiWithFallback(
     try {
       // คีย์จากเครื่องร้าน -> สร้างไคลเอนต์ของคำขอนั้น / คีย์เซิร์ฟเวอร์ -> ใช้ไคลเอนต์กลางตัวเดิม
       const aiClientForKey = geminiKey.source === 'client' ? geminiClientFor(geminiKey.key) : ai;
-      await streamGeminiWithFallback(aiClientForKey, contents, systemInstruction, (chunkText) => {
+      const usedGeminiModel = await streamGeminiWithFallback(aiClientForKey, contents, systemInstruction, (chunkText) => {
         // Validate and process garage_action as the stream arrives
         // Note: For streaming, the full block might not be present in a single chunk.
         // The client-side is expected to accumulate and then validate, 
@@ -1176,20 +1255,17 @@ async function streamGeminiWithFallback(
           undefined,
           getGeminiChatModels()[0]
         ));
+      // บอก UI ตรงๆ ว่าชั้นไหนตอบ (เดิมฝั่งนี้ไม่ส่ง meta เลยสำหรับชั้น Gemini)
+      writeMeta({ source: 'gemini', model: usedGeminiModel });
       res.write('data: [DONE]\n\n');
       res.end();
       return;
     } catch (streamErr: any) {
       console.log("Cloud Gemini models currently at capacity. Seamlessly failing over to public AI backup...");
       try {
-        const publicResult = await tryPublicAiCascade({
-          systemInstruction,
-          history: buildPublicHistory(),
-          userMessage: finalMessage,
-          hasMedia: hasPublicMedia,
-          onChunk: writePublicChunk,
-        });
+        const publicResult = await runPublicTier();
         if (publicResult) {
+          writeMeta({ source: 'backup_ai', model: publicResult.provider });
           res.write('data: [DONE]\n\n');
           res.end();
           return;
@@ -1197,23 +1273,15 @@ async function streamGeminiWithFallback(
       } catch (publicErr: any) {
         console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
       }
-      res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
-      res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
-      res.write('data: [DONE]\n\n');
-      res.end();
+      answerFromLocal();
       return;
     }
   } catch (apiErr: any) {
     console.log("Gemini API handler error, trying public AI backup...");
     try {
-      const publicResult = await tryPublicAiCascade({
-        systemInstruction,
-        history: buildPublicHistory(),
-        userMessage: finalMessage,
-        hasMedia: hasPublicMedia,
-        onChunk: writePublicChunk,
-      });
+      const publicResult = await runPublicTier();
       if (publicResult) {
+        writeMeta({ source: 'backup_ai', model: publicResult.provider });
         res.write('data: [DONE]\n\n');
         res.end();
         return;
@@ -1221,10 +1289,7 @@ async function streamGeminiWithFallback(
     } catch (publicErr: any) {
       console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
     }
-    res.write(`data: ${JSON.stringify({ meta: { source: 'offline_isan', model: OFFLINE_AI_MODEL, reason: 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)' } })}\n\n`);
-    res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(finalMessage, { appointments: storeContext?.appointments || null }) })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    answerFromLocal();
   }
 });
 
@@ -1247,7 +1312,8 @@ async function transcribeWithGemini(audioBase64: string, mimeType: string, clien
   let lastError: any = null;
   for (const model of modelsToTry) {
     try {
-      const response = await aiClient.models.generateContent({
+      // เพดานเวลาต่อโมเดล (เดิมสายถอดเสียงฝั่งนี้ไม่มีเพดานเลย — เน็ตค้างคือคำขอค้าง)
+      const response = await withTimeoutValue(aiClient.models.generateContent({
         model,
         contents: [
           {
@@ -1258,7 +1324,7 @@ async function transcribeWithGemini(audioBase64: string, mimeType: string, clien
             ],
           },
         ],
-      });
+      }), GEMINI_PER_MODEL_TIMEOUT_MS, `transcribe:${model}`);
       const text = (response as any)?.text?.trim();
       if (text) {
         lastGeminiError = null;

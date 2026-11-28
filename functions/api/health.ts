@@ -2,7 +2,7 @@
 // ถ้าคำขอแนบคีย์ของเครื่องร้านมา (x-gemini-key) จะรายงาน geminiKeySource: 'client' ให้หน้าตั้งค่ารู้ว่า
 // เซิร์ฟเวอร์เห็นคีย์ที่ลูกพี่ตั้งไว้จริง — ตอบกลับแค่ "มี/ไม่มี + ปกปิดบางส่วน" ไม่เคยส่งตัวคีย์กลับ
 import { json, getQuota, resolveGeminiKey, maskGeminiKey, clientGeminiKey, type Handler } from '../_shared';
-import { autoModelsSummary } from '../../src/lib/aiModelCatalog';
+import { autoModelsSummary, CASCADE_TIERS, AI_TOTAL_BUDGET_MS } from '../../src/lib/aiModelCatalog';
 import { OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 
 export const onRequestGet: Handler = async ({ env, request }) => {
@@ -33,7 +33,17 @@ export const onRequestGet: Handler = async ({ env, request }) => {
       geminiModel: env.GEMINI_MODEL || 'gemini-2.5-flash',
       offline: { id: OFFLINE_AI_ID, model: OFFLINE_AI_MODEL, ready: true, language: 'th-Isan' },
       workersAiReady: Boolean(env.AI),
-      chain: gemini.key ? 'gemini -> workers-ai -> local' : 'workers-ai -> local',
+      // สร้างจากตารางแคสเคดแหล่งเดียว (เดิมเขียนตายตัวและตกชั้น AI สาธารณะไปชั้นหนึ่ง
+      // ทั้งยังเรียกชั้นสุดท้ายว่า local แทนชื่อจริงคือ offline-isan / Local-0.1)
+      chain: [...(gemini.key ? ['gemini'] : []), 'workers-ai', 'public-ai', 'offline-isan'].join(' -> '),
+      cascade: CASCADE_TIERS.map((t) => ({
+        id: t.id,
+        label: t.label,
+        timeoutMs: t.timeoutMs,
+        delayBeforeMs: t.delayBeforeMs,
+        ready: t.id === 'gemini' ? Boolean(gemini.key) : t.id === 'workers-ai' ? Boolean(env.AI) : true,
+      })),
+      totalBudgetMs: AI_TOTAL_BUDGET_MS,
       keyNote: clientKeyPresent
         ? 'ใช้คีย์จากเครื่องนี้ (ตั้งที่เมนูตั้งค่า > เชื่อมต่อ AI) — คีย์ไม่ถูกเก็บไว้บนเซิร์ฟเวอร์'
         : 'ใช้คีย์ของเซิร์ฟเวอร์ หรือสายสำรอง (Workers AI -> โหมดออฟไลน์) ถ้าไม่มีคีย์',

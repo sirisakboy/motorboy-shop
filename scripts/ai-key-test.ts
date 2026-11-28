@@ -380,7 +380,9 @@ async function main() {
     {
       const res: any = await health(makeCtx(env));
       const data = await res.json();
-      check('health: ไม่มีคีย์เลย → geminiKeyConfigured เท็จ + สายสำรอง workers-ai -> local', data.ai.geminiKeyConfigured === false && /workers-ai -> local/.test(data.ai.chain));
+      check('health: ไม่มีคีย์เลย → geminiKeyConfigured เท็จ + สายสำรองเริ่มที่ workers-ai', data.ai.geminiKeyConfigured === false && /^workers-ai -> /.test(data.ai.chain));
+      check('health: ประกาศสายแคสเคดครบ 4 ชั้นจากตารางเดียว + มีงบเวลารวมทั้งสาย', /workers-ai -> public-ai -> offline-isan/.test(data.ai.chain) && Array.isArray(data.ai.cascade) && data.ai.cascade.length === 4 && data.ai.totalBudgetMs > 0);
+      check('health: ไม่มีคีย์ = ชั้น gemini พร้อมใช้เท็จ แต่ชั้นออฟไลน์พร้อมเสมอ', data.ai.cascade.find((c: any) => c.id === 'gemini')?.ready === false && data.ai.cascade.find((c: any) => c.id === 'offline-isan')?.ready === true);
     }
 
     // /api/chat: คีย์จากเครื่องต้องถูกใช้จริง และส่งออกไปทางหัวขอเท่านั้น
@@ -579,7 +581,7 @@ async function main() {
     check('Express: health บอกตรงๆ ว่า Workers AI มีเฉพาะบน Cloudflare', server.includes('workersAiNote'));
 
     const fnChat = read('functions/api/chat.ts');
-    check('Functions: งานรูปห้ามถูกตอบด้วยโมเดลข้อความที่มองรูปไม่เห็น', fnChat.includes("if (!answered && env.AI && task === 'chat')") && fnChat.includes("if (!answered && env.AI && task === 'vision')"));
+    check('Functions: งานรูปห้ามถูกตอบด้วยโมเดลข้อความที่มองรูปไม่เห็น', /if \(!answered && env\.AI && task === 'chat'[^)]*\)/.test(fnChat) && /if \(!answered && env\.AI && task === 'vision'[^)]*\)/.test(fnChat) && !/task === 'chat'[\s\S]{0,400}workersAiVision/.test(fnChat));
     check('Functions: มีชุดสำรองฟรีไม่ใช้คีย์ในสาย Cloudflare ด้วย', fnChat.includes('tryPublicAiCascade'));
     check('Functions: ถอดเสียงลองแคสเคดโมเดลฟรีเรียงตัว', read('functions/api/voice-note/transcribe.ts').includes("modelCascadeFor('transcribe'"));
 

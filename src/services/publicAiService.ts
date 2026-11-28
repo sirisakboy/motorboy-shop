@@ -297,7 +297,13 @@ export interface PublicAiCascadeOptions {
   searchQuery?: string;
   /** รองรับรูป/เสียงไหม — public AI เป็นข้อความล้วน จะเติมโน้ตเตือนให้ AI ตอบตามข้อความ */
   hasMedia?: boolean;
+  /** เพดานต่อ "หนึ่ง provider" (ค่าเดิม 45 วิ) */
   timeoutMs?: number;
+  /**
+   * เพดานระดับ "ทั้งชั้น" (Pollinations + DuckChat + DuckSearch รวมกัน)
+   * แผนแคสเคด v2 กำหนดเพดานต่อชั้น ไม่ใช่ต่อ provider — ไม่ส่งค่านี้จะได้พฤติกรรมเดิม
+   */
+  deadlineMs?: number;
   onBeforeEmit?: (provider: PublicAiProvider) => void;
   onChunk?: (text: string) => void;
 }
@@ -324,9 +330,20 @@ export async function tryPublicAiCascade(
     searchQuery,
     hasMedia = false,
     timeoutMs = 45_000,
+    deadlineMs,
     onBeforeEmit,
     onChunk,
   } = options;
+
+  // เพดานระดับชั้น: แต่ละ provider ได้เวลา = min(เพดานของตัวเอง, เวลาที่เหลือของทั้งชั้น)
+  // เหลือต่ำกว่า AI_MIN_ATTEMPT_MS ถือว่าไม่คุ้มจะเริ่ม → ข้ามไปชั้นออฟไลน์ให้ร้านได้คำตอบไว
+  const tierStartedAt = Date.now();
+  const providerBudget = (own: number): number => {
+    // ส่ง deadlineMs มาเมื่อไหร่ถือเป็นเพดานขาดตัว (รวม 0 = หมดงบแล้ว ห้ามตีความว่าไม่จำกัด)
+    const left = deadlineMs === undefined ? Infinity : Math.max(0, deadlineMs - (Date.now() - tierStartedAt));
+    const budget = Math.min(own, timeoutMs, left);
+    return budget >= 2_000 ? budget : 0;
+  };
 
   const mediaNote = hasMedia
     ? '\n[หมายเหตุระบบ: ผู้ใช้แนบรูปภาพ/เสียงมาด้วย แต่ช่องทางสำรองนี้อ่านไฟล์แนบไม่ได้ ให้ตอบจากข้อความและบริบทเท่านั้น แล้วแนะนำให้สลับไป Gemini เพื่อวิเคราะห์รูป]'
@@ -346,8 +363,10 @@ export async function tryPublicAiCascade(
 
   // 1) Pollinations AI
   try {
+    const budget = providerBudget(timeoutMs);
+    if (!budget) throw new Error('หมดเพดานเวลาของชั้น AI สาธารณะก่อนเริ่ม Pollinations');
     console.log('[PublicAI] Trying Pollinations (no key)...');
-    const text = await fetchPollinationsChat(messages, timeoutMs);
+    const text = await fetchPollinationsChat(messages, budget);
     const check = validateThaiPublicAiResponse(text, userMessage);
     if (!check.valid) {
       throw new Error(`Pollinations failed quality filter: ${check.reason}`);
@@ -362,8 +381,10 @@ export async function tryPublicAiCascade(
 
   // 2) DuckDuckGo AI Chat
   try {
+    const budget = providerBudget(Math.min(timeoutMs, 30_000));
+    if (!budget) throw new Error('หมดเพดานเวลาของชั้น AI สาธารณะก่อนเริ่ม DuckChat');
     console.log('[PublicAI] Trying DuckDuckGo Chat (no key)...');
-    const text = await fetchDuckChat(messages, Math.min(timeoutMs, 30_000));
+    const text = await fetchDuckChat(messages, budget);
     const check = validateThaiPublicAiResponse(text, userMessage);
     if (!check.valid) {
       throw new Error(`DuckChat failed quality filter: ${check.reason}`);
@@ -378,7 +399,10 @@ export async function tryPublicAiCascade(
 
   // 3) DuckDuckGo ค้นหาความรู้
   try {
-    const text = await fetchDuckInstantAnswer(searchQuery || userMessage);
+    // เดิมไม่ส่ง timeout ให้ขั้นนี้เลย (ใช้ default 12 วิ ของตัวเอง) — เพดานชั้นจึงคุมไม่ถึง
+    const budget = providerBudget(12_000);
+    if (!budget) throw new Error('หมดเพดานเวลาของชั้น AI สาธารณะก่อนเริ่ม DuckSearch');
+    const text = await fetchDuckInstantAnswer(searchQuery || userMessage, budget);
     if (text) {
       console.log('[PublicAI] DuckSearch success');
       onBeforeEmit?.('ducksearch');

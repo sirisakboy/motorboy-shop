@@ -18,6 +18,7 @@ import {
   findEvBikeSpec,
   isEvBikeQuery,
 } from '../src/data/evBikeDatabase.ts';
+import { answerOfflineIsan } from '../src/lib/offlineIsanAi.ts';
 import {
   EV_AI_RULES,
   EV_DIAGNOSTIC_FLOWS,
@@ -310,10 +311,12 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('server.ts: ฉีดบล็อกความรู้ EV เข้า prompt', s.includes('buildEvPromptBlock(evProbeText)'));
   const s2 = src('src/lib/offlineIsanAi.ts');
   check('offlineIsanAi: โหมดสำรองมีสาขา EV (ภาษาอีสาน)', s2.includes('evIsan()'));
-  const iAns = s2.indexOf('export function answerOfflineIsan');
+  // สาขาต่างๆ อยู่ในกลุ่ม composeOfflineIsan (answerOfflineIsan เป็นแค่ตัวครอบแท็ก/คำเตือน)
+  const iAns = s2.indexOf('function composeOfflineIsan');
   const evRun = s2.indexOf('evIsan();', iAns);
   const billRun = s2.indexOf('BILL_CASES.find', iAns);
   check('offlineIsanAi: สาขา EV ต้องทำงานก่อนสาขาบิล/เบรก (คำว่า "ไฟ/แบต" ชนกันหมด)', iAns > 0 && evRun > iAns && billRun > evRun);
+  check('offlineIsanAi: คำตอบ EV จริงยังขึ้นด้วยคู่มือ EV ไม่ใช่ราคาบิล', answerOfflineIsan('แบตเตอรี่ลิเธียมชาร์จไม่เข้า').includes('ลำดับวินิจฉัยมาตรฐาน 350W'));
   check('offlineIsanAi: โหมดสำรอง EV แนบความปลอดภัยงานไฟฟ้า', s2.includes('ความปลอดภัย:'));
   check('offlineIsanAi: โหมดสำรอง EV ไม่ฟันธงราคา/สาเหตุเอง', s2.includes('น้องยังไม่ฟันธงว่าเสียอะไรเด้อ'));
 }

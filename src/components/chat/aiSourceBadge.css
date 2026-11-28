@@ -44,6 +44,17 @@
 .tone-amber .ai-src-name { color: #fcd34d; }
 .tone-amber .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.6); }
 
+/* ไม่ทราบชั้น (ไม่มี meta) — สีเทากลาง ไม่ใส่ดาว ไม่เดาว่าเป็นตัวท็อป */
+.tone-unknown .ai-src-name { color: #94a3b8; }
+.tone-unknown .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(100, 116, 139, 0.45); }
+.ai-src-pose-none {
+  display: grid;
+  place-items: center;
+  color: #94a3b8;
+  font-weight: 700;
+  animation: none;
+}
+
 /* ท่าทางตอนยังไม่รู้ว่าชั้นไหนตอบ (กำลังสตรีม) — จุดวิ่ง 3 จุด + วงแหวนหมุนบางๆ */
 .ai-src-probe .ai-src-pose-wrap {
   display: grid;
