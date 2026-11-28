@@ -31,6 +31,10 @@ concurrency:
   group: build-apk-${{ github.ref }}
   cancel-in-progress: true
 
+# ให้ step รายงานผลตอนล้มเหลวแปะ commit comment ได้ (contents: write)
+permissions:
+  contents: write
+
 jobs:
   apk:
     name: assembleDebug + upload artifact
