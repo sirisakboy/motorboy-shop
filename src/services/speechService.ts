@@ -1,5 +1,6 @@
 import { DialectMode } from '../types';
 import { pickBestWorkshopTranscript } from './voiceTranslationBridge';
+import { speechErrorThai } from '../lib/devicePermissions';
 
 /**
  * Speech Recognition and Audio Synthesis Service for Workshop Hands-Free
@@ -16,6 +17,7 @@ export class SpeechService {
   private latestTranscript: string = '';
   private onResultCallback: SpeechResultCallback | null = null;
   private onStateChangeCallback: SpeechStateCallback | null = null;
+  private onSpeechErrorCallback: ((message: string) => void) | null = null;
 
   // Dialect state (Isan vs Central Thai vs Auto)
   private currentDialect: DialectMode = 'auto';
@@ -89,6 +91,8 @@ export class SpeechService {
             console.warn('Speech recognition error:', event.error);
             this.isListening = false;
             this.onStateChangeCallback?.(false);
+            const thai = speechErrorThai(String(event?.error ?? ''));
+            if (thai) this.onSpeechErrorCallback?.(thai);
           };
 
           this.recognition.onresult = (event: any) => {
@@ -256,10 +260,11 @@ export class SpeechService {
   public startListening(
     onResult: SpeechResultCallback,
     onStateChange?: SpeechStateCallback,
-    options?: { continuous?: boolean }
+    options?: { continuous?: boolean; onError?: (message: string) => void }
   ) {
     this.onResultCallback = onResult;
     if (onStateChange) this.onStateChangeCallback = onStateChange;
+    this.onSpeechErrorCallback = options?.onError ?? null;
 
     if (!this.recognition) {
       console.warn('Web Speech API is not supported in this browser.');

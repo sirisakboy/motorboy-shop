@@ -1,0 +1,77 @@
+# สร้าง APK อัตโนมัติทุกครั้งที่แตะโค้ด Android (app/) — push เข้า main หรือเปิด PR
+#
+# ทำไมต้องมี: shell Android เป็นเพียง WebView เปิดเว็บร้าน — โค้ดแทบไม่เปลี่ยน
+# แต่ตอนเปลี่ยน (เช่น เพิ่มสิทธิ์/แก้ไอคอน) ไม่ควรต้องบิลด์มือบนเครื่องใดเครื่องหนึ่ง
+# CI ออก APK เป็น artifact ให้โหลดไปติดตั้งได้ทันที และ build ทดสอบบน PR ก่อน merge เสมอ
+#
+# ผลลัพธ์: artifact ชื่อ motorboy-shell-debug-apk (app-debug.apk) เก็บ 30 วัน
+# หมายเหตุ: เป็น debug build (เซ็นด้วย debug keystore อัตโนมัติ) ติดตั้ง sideload ได้เลย —
+#           ถ้าวันหนึ่งต้องการขึ้น store ค่อยเพิ่ม signing config ของ release ทีหลัง
+name: Build Android APK (WebView shell)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/build-apk.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch: {}
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: assembleDebug + upload artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # ติดตั้ง Android SDK cmdline-tools + รับ license ให้เอง (AGP จะดึง platform/build-tools เพิ่มอัตโนมัติ)
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: สร้าง debug APK
+        env:
+          # ฝังที่อยู่เว็บลง APK — เปิดแอปแล้วเข้าร้านทันทีไม่ต้องพิมพ์
+          SHOP_WEB_URL: https://motorboy-shop.pages.dev/
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: สรุปผล + วิธีติดตั้ง
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          ls -la "$APK"
+          {
+            echo "## APK พร้อมติดตั้ง"
+            echo "- ดาวน์โหลดจากแท็บ Artifacts ของ run นี้: **motorboy-shell-debug-apk**"
+            echo "- ขนาด: $(du -h "$APK" | cut -f1)"
+            echo "- ติดตั้ง: ก๊อปลงเครื่อง Android → เปิดไฟล์ → อนุญาตติดตั้งจากแหล่งนี้ (apk เป็น debug build เซ็นอัตโนมัติ)"
+            echo "- ตัวแอปเป็น WebView เปิด https://motorboy-shop.pages.dev/ → แก้เว็บแล้วไม่ต้องออก APK ใหม่"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: motorboy-shell-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error

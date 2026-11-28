@@ -30,8 +30,8 @@ android {
         applicationId = "com.aistudio.motorboy.rxmtkp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0-webview"
+        versionCode = 3
+        versionName = "3.0-webview-pwa"
 
         buildConfigField("String", "SHOP_WEB_URL", "\"$shopWebUrl\"")
     }

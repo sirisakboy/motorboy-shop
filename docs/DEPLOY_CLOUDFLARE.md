@@ -255,7 +255,7 @@ npm run cf:deploy
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 265 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 290 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (196 ข้อ)
@@ -498,7 +498,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 265 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 290 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -542,7 +542,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 265 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 290 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
@@ -631,3 +631,54 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 > ถ้าอยากได้ Google Calendar/Contacts/Drive กลับมาจริงๆ ให้สร้างโครงการ Google Cloud ใหม่
 > (OAuth consent screen + เปิด API ที่ต้องการ) แล้วค่อยเขียน adapter กลับเข้ามา —
 > โครง `MemoryStorageAdapter` ใน `src/services/memoryAdapters.ts` ยังรองรับการเสียบ provider ใหม่ไว้เหมือนเดิม
+
+## 16. เว็บแอป (PWA) — ติดตั้งเว็บเป็นแอป ไม่ต้องออก APK ใหม่
+
+หลักการ: "แอป" ของร้านคือเว็บที่ https://motorboy-shop.pages.dev/ เอง — แก้โค้ดฝั่งเว็บแล้ว deploy จบ
+ทุกคนได้เวอร์ชันใหม่ทันที **ไม่ต้องอัปเดทแอป** และไอคอนแอป = **โลโก้ AI Chat** ตัวเดียวกันทั้งเว็บและหน้าจอหลัก
+
+**ติดตั้งบน Android (Chrome):** เปิดเว็บ → เมนู (⋮) → "ติดตั้งแอป" หรือ "เพิ่มลงในหน้าจอหลัก"
+→ ไอคอนโลโก้ขึ้นหน้าจอ เปิดแล้วเป็นโหมด standalone (ไม่มีแถบที่อยู่ เหมือนแอปแท้)
+**ติดตั้งบน iPhone (Safari):** ปุ่มแชร์ → "เพิ่มไปยังหน้าจอหน้าแรก" (apple-touch-icon เตรียมไว้ที่ `/icons/apple-touch-icon.png`)
+
+**ทำไมได้เวอร์ชันใหม่เสมอ:**
+
+- `public/sw.js` (service worker) ใช้ **network-first** กับหน้าเว็บ → deploy ใหม่เสร็จ ครั้งถัดไปที่เปิดแอปได้โค้ดใหม่ทันที
+- แคชถาวรเฉพาะไฟล์ชื่อ hash (`/assets/*`) + ไอคอน — ชื่อไฟล์เปลี่ยนทุก build จึงไม่มีวันเก่าค้าง
+- `/api/*` **ไม่เข้าแคชเด็ดขาด** — ข้อมูลสด rate limit และความเป็นส่วนตัวเหมือนเดิมทุกประการ
+- ออฟไลน์: เปิดเปลือกแอปที่แคชไว้ได้ โหมดสำรองในเครื่องของแอปทำงานต่อตามปกติ
+- `sw.js` ถูกกันไม่ให้ค้างแคชเบราว์เซอร์ (`public/_headers` บังคับ must-revalidate) ดังนั้นกลไกอัปเดทอัตโนมัติไม่ติดล็อกแคชเก่า
+
+**ไฟล์ที่เกี่ยวข้อง:** `public/manifest.webmanifest` (ชื่อ/standalone/ไอคอน 192+512+maskable), `public/sw.js`,
+`public/icons/*` (เจนจาก `public/logo.webp`), ลงทะเบียนใน `src/main.tsx` เฉพาะ build จริง, เกณฑ์ทั้งหมดล็อกด้วยเทสต์หัวข้อ 21
+
+**Android WebView shell (`app/`)** ลดบทบาทเป็นทางเลือกเสริมสำหรับเครื่องที่ต้องการอนุมัติไมค์/กล้องครั้งเดียวยกระดับสิทธิ์ระดับแอป —
+ทางหลักคือ PWA · shell โหลดเว็บจาก URL อยู่แล้ว (`SHOP_WEB_URL` หรือพิมพ์ครั้งแรกรับค่า) จึงไม่ต้องออก APK ใหม่เมื่อเว็บเปลี่ยนเหมือนกัน
+
+### สิทธิ์ไมค์/กล้อง/เสียงพูดในโหมดเว็บแอป (และแถบนำทางไม่ทับ UI)
+
+- **ครั้งแรกที่ใช้ฟีเจอร์ไมค์/กล้อง** Chrome จะเด้งขอสิทธิ์เอง (เหมือนแอปแท้) — ปฏิเสธไปแล้วเปิดใหม่ได้ 3 ทางตามโหมดที่รัน:
+  เว็บแอปที่ติดตั้งไว้ → แตะค้างไอคอน → *ข้อมูลแอป → สิทธิ์* · แท็บ Chrome → ไอคอนล็อกซ้ายช่องที่อยู่ → *การตั้งค่าเว็บไซต์* ·
+  แอป WebView (`app/`) → ขอสิทธิ์ Android ครั้งเดียวแล้วส่งต่อให้เว็บอัตโนมัติ
+- ข้อความปฏิเสธสิทธิ์ทุกจุด (อัดเสียงวิเคราะห์เครื่องยนต์, กล้องวินิจฉัยภาคสนาม, โน๊ตเสียง, วอล์คกี้-talkie)
+  เป็น**ภาษาไทยบอกทางเปิดสิทธิ์ครบทุกโหมด** ผ่านตัวกลาง `src/lib/devicePermissions.ts` (ล็อกด้วยเทสต์หัวข้อ 22)
+- **แถบนำทาง/gesture bar/รอยบากไม่ทับ UI:** `index.html` ตั้ง `viewport-fit=cover` และ `#root` เว้น padding ตาม
+  `env(safe-area-inset-*)` ทั้งสี่ด้าน — โหมด standalone และ WebView edge-to-edge จึงไม่มีปุ่มแชท/แถบล่างจมใต้แถบนำทาง
+  (เบราว์เซอร์ปกติค่า inset = 0 ไม่เห็นความต่าง)
+- สิทธิ์อื่น: ตำแหน่งที่ตั้ง `geolocation=()` ปิดถาวรตามนโยบายความเป็นส่วนตัว · คลิปบอร์ด/อัปโหลดไฟล์ใช้ได้ปกติใน PWA
+
+## 17. สร้าง APK อัตโนมัติด้วย CI/CD (GitHub Actions)
+
+shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI สร้าง APK ให้เอง — ไม่ต้องบิลด์มือบนเครื่องไหนอีก:
+
+- **ทริกเกอร์:** push เข้า main ที่แตะ `app/**` / ไฟล์ Gradle / ตัวเวิร์กโฟลว์ · และรัน**เทสต์ก่อน merge** ทุก PR ที่แตะ path เดียวกัน · กดเองได้จาก Actions → *Build Android APK* → Run workflow
+- **สิ่งที่รัน:** JDK 21 → Android SDK (setup-android รับ license ให้) → Gradle 8.11.1 → `gradle :app:assembleDebug`
+  โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
+- **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 30 วัน — โหลดจากแท็บ Artifacts ของ run
+  แล้ว sideload ได้เลย (debug build เซ็นอัตโนมัติ) · ขึ้นข้อความสรุปวิธีติดตั้งไว้ใน job summary
+- **เวอร์ชัน:** `versionCode 3 / 3.0-webview-pwa` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
+- Gradle root ครบชุดใน repo: `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`
+  (คู่เวอร์ชันล็อกที่เดียวในแคตตาล็อก: AGP 8.8.2 + Kotlin 2.1.10 จับคู่ Gradle 8.11.1 ในเวิร์กโฟลว์) · สัญญาทั้งหมดล็อกด้วยเทสต์หัวข้อ 23
+
+> หลักการใช้จริง: PWA คือทางหลัก (อัปเดทเองทุก deploy) — APK มีไว้สำหรับเครื่องที่ต้องการ
+> สิทธิ์ไมค์/กล้องระดับแอปครั้งเดียวหรือทางลัดบนหน้าจอเท่านั้น นานๆ จะแตะทีและ CI ออกให้เอง

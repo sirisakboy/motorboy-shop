@@ -7,3 +7,11 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(self), microphone=(self), geolocation=()
+
+# sw.js ต้องไม่ค้างแคช — เบราว์เซอร์ต้องถามหาตัวใหม่ทุกครั้งที่เปิดแอป
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+# manifest เปลี่ยนนานๆ ครั้ง แต่ต้องไม่เก่าค้างจนไอคอน/ชื่อไม่อัปเดท
+/manifest.webmanifest
+  Cache-Control: public, max-age=3600, must-revalidate

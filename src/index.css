@@ -258,3 +258,14 @@ code,
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 .mascot-chat .pill-btn:hover { background: rgba(138, 43, 226, 0.15); transform: none; }
+
+/* ---------- PWA / WebView: เว้นขอบจอตาม safe-area ----------
+   โหมด standalone และ WebView edge-to-edge อาจลาก UI ไปใต้แถบนำทาง/gesture bar/รอยบาก
+   (index.html ตั้ง viewport-fit=cover ไว้) — จึงเว้น padding ตาม env() ทุกด้าน
+   ค่าเป็น 0px อัตโนมัติเมื่อรันในแท็บเบราว์เซอร์ปกติ ไม่กระทบเลย์เอาต์เดิม */
+#root {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}

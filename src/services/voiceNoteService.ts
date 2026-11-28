@@ -9,6 +9,7 @@
 
 import { speechService } from './speechService';
 import { localKeyHeaders } from '../lib/apiKeyStore';
+import { requestDeviceStream } from '../lib/devicePermissions';
 
 export type NoteCategory = 'general' | 'broken-tool' | 'need-tool' | 'parts';
 export type NoteSource = 'voice-server' | 'voice-browser' | 'typed';
@@ -105,10 +106,8 @@ export async function startVoiceNoteRecording(opts: {
   onStopPhrase?: (interimText: string) => void;
   onError?: (message: string) => void;
 } = {}): Promise<RecordingController> {
-  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-    throw new Error('อุปกรณ์นี้อัดเสียงไม่ได้ (ต้องเปิดผ่าน HTTPS หรือ localhost)');
-  }
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  // ผ่านตัวกลางสิทธิ์: ข้อความบอกช่างเป็นไทยทุกกรณี (เมินสิทธิ์/ไม่มีไมค์/HTTPS)
+  const stream = await requestDeviceStream({ audio: true }, 'microphone');
   const mimeType = pickMimeType();
   const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const chunks: Blob[] = [];

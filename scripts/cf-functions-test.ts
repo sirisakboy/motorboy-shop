@@ -860,6 +860,69 @@ async function main() {
     check('เอกสารบอกวิธีเปิด deploy อัตโนมัติ (cf:ci:setup)', docs.includes('cf:ci:setup') && docs.includes('deploy-pages.yml'));
   }
 
+  // ===== 21) PWA — เว็บติดตั้งเป็นแอปได้ ไอคอนโลโก้ AI Chat อัปเดทเองทุก deploy =====
+  {
+    const manifest = JSON.parse(fs.readFileSync(new URL('../public/manifest.webmanifest', import.meta.url), 'utf-8'));
+    check('manifest ครบฟิลด์ติดตั้งเป็นแอป (standalone + start_url + ชื่อไทย)', manifest.display === 'standalone' && manifest.start_url === '/' && manifest.scope === '/' && /[\u0e00-\u0e7f]/.test(manifest.name) && manifest.short_name === 'MotorBoy');
+    check('manifest มีไอคอน 192 + 512 (any) และ maskable ตามเกณฑ์ติดตั้งของ Chrome', (() => {
+      const sizes = manifest.icons.map((i: { sizes: string; purpose?: string }) => `${i.sizes}:${i.purpose ?? 'any'}`);
+      return sizes.includes('192x192:any') && sizes.includes('512x512:any') && sizes.includes('512x512:maskable');
+    })());
+    check('ไฟล์ไอคอนทุกตัวใน manifest มีอยู่จริงและขนาดพิกเซลตรงที่ประกาศ (โลโก้ AI Chat)', manifest.icons.every((i: { src: string; sizes: string }) => {
+      const buf = fs.readFileSync(new URL(`../public${i.src}`, import.meta.url));
+      const [w, h] = i.sizes.split('x').map(Number);
+      return buf.readUInt32BE(16) === w && buf.readUInt32BE(20) === h;
+    }));
+    const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
+    check('index.html ผูก manifest + apple-touch-icon แบบ png + theme-color', html.includes('rel="manifest"') && html.includes('/icons/apple-touch-icon.png') && html.includes('name="theme-color"'));
+    const sw = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf-8');
+    check('sw.js ไม่แคช /api/ เด็ดขาด (ข้อมูลสด + ความเป็นส่วนตัว)', sw.includes("startsWith('/api/')") && sw.includes('return;'));
+    check('sw.js หน้าเว็บเป็น network-first ได้เวอร์ชันใหม่ทุก deploy ออฟไลน์ค่อยใช้ shell แคช', sw.includes("request.mode === 'navigate'") && sw.includes("caches.match('/')") && sw.includes('fetch(request)'));
+    check('sw.js แคชถาวรเฉพาะ asset ชื่อ hash + ไอคอน (ไม่เก่าค้าง)', sw.includes("'/assets/'") && sw.includes("'/icons/'"));
+    const mainTs = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
+    check('main.tsx ลงทะเบียน sw.js เฉพาะ build จริง (dev ไม่กวน HMR)', mainTs.includes("import.meta.env.PROD") && mainTs.includes("navigator.serviceWorker.register('/sw.js')"));
+    const headers = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+    check('_headers กัน sw.js ค้างแคชเบราว์เซอร์ (must-revalidate)', headers.includes('/sw.js') && headers.includes('must-revalidate'));
+  }
+
+  // ===== 22) สิทธิ์อุปกรณ์ (ไมค์/กล้อง/เสียงพูด) + ขอบจอ safe-area ในโหมดเว็บแอป =====
+  {
+    const perm = fs.readFileSync(new URL('../src/lib/devicePermissions.ts', import.meta.url), 'utf-8');
+    check('ตัวกลางสิทธิ์บอกวิธีเปิดใหม่ครบ 3 โหมด (PWA/แท็บ Chrome/WebView)', perm.includes('ข้อมูลแอป') && perm.includes('การตั้งค่าเว็บไซต์') && perm.includes('WebView'));
+    check('describeDeviceError: เมินสิทธิ์ = ไทย + ทางแก้, ไม่มีอุปกรณ์/ถูกยึด/HTTPS แยกชนิด', perm.includes('NotAllowedError') && perm.includes('NotFoundError') && perm.includes('NotReadableError') && perm.includes('SecurityError') && perm.includes('UnsupportedError'));
+    check('requestDeviceStream: จุดเปิดไมค์/กล้องเดียว แปลง error เป็น Error ไทย', perm.includes('export async function requestDeviceStream') && perm.includes('navigator.mediaDevices.getUserMedia'));
+    check('speechErrorThai: not-allowed/no-speech/network มีข้อความไทย', perm.includes("case 'not-allowed'") && perm.includes("case 'no-speech'") && perm.includes("case 'network'"));
+    const micCamFiles = ['../src/components/EngineSoundAnalyzerModal.tsx', '../src/components/FieldSymptomManual.tsx', '../src/services/voiceNoteService.ts'];
+    check('ทุกจุดเรียก getUserMedia ผ่านตัวกลางสิทธิ์ (ไม่เหลือเรียกดิบ)', micCamFiles.every((f) => {
+      const src = fs.readFileSync(new URL(f, import.meta.url), 'utf-8');
+      return src.includes('requestDeviceStream') && !src.includes('navigator.mediaDevices.getUserMedia');
+    }));
+    const speech = fs.readFileSync(new URL('../src/services/speechService.ts', import.meta.url), 'utf-8');
+    check('speechService ส่งต่อ error ฟังเสียงพูดเป็นไทยผ่าน options.onError', speech.includes('speechErrorThai') && speech.includes('onSpeechErrorCallback') && speech.includes('onError?: (message: string) => void'));
+    const walkie = fs.readFileSync(new URL('../src/components/chat/WalkieTalkieButton.tsx', import.meta.url), 'utf-8');
+    check('ปุ่มวอล์คกี้-talkie โชว์ toast ไทยเมื่อสิทธิ์ไมค์ถูกบล็อก', walkie.includes('onError: (msg) => showToast(msg, \'error\')'));
+    const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf-8');
+    check('#root เว้น safe-area ทั้ง 4 ด้าน กัน UI ทับแถบนำทาง/gesture bar/รอยบาก', css.includes('#root') && css.includes('env(safe-area-inset-bottom, 0px)') && css.includes('env(safe-area-inset-top, 0px)'));
+    const html2 = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
+    check('viewport ตั้ง viewport-fit=cover เพื่อให้ env() มีผลในโหมด standalone', html2.includes('viewport-fit=cover'));
+  }
+
+  // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
+  {
+    const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
+    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
+    check('เวิร์กโฟลว์ APK ใช้ JDK21 + Android SDK + Gradle ตรงเวอร์ชันแคตตาล็อก', apkWf.includes("java-version: '21'") && apkWf.includes('android-actions/setup-android@v3') && apkWf.includes('gradle/actions/setup-gradle@v4'));
+    check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 30 วัน', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 30') && apkWf.includes('if-no-files-found: error'));
+    const settings = fs.readFileSync(new URL('../settings.gradle.kts', import.meta.url), 'utf-8');
+    check('Gradle root มี settings ครบ (repo google/maven + include :app)', settings.includes('include(":app")') && settings.includes('google()') && settings.includes('gradlePluginPortal()'));
+    const catalog = fs.readFileSync(new URL('../gradle/libs.versions.toml', import.meta.url), 'utf-8');
+    check('version catalog กลางประกาศ AGP + Kotlin ตัวเดียวจบ', catalog.includes('com.android.application') && catalog.includes('org.jetbrains.kotlin.android'));
+    const rootBuild = fs.readFileSync(new URL('../build.gradle.kts', import.meta.url), 'utf-8');
+    const appBuild = fs.readFileSync(new URL('../app/build.gradle.kts', import.meta.url), 'utf-8');
+    check('root build ประกาศปลั๊กอิน apply false และ app module alias จากแคตตาล็อก', rootBuild.includes('apply false') && appBuild.includes('alias(libs.plugins.android.application)'));
+    check('APK มี SHOP_WEB_URL เป็น buildConfig (ไม่ตั้ง = หน้าจอพิมพ์ที่อยู่เองครั้งเดียว)', appBuild.includes('buildConfigField("String", "SHOP_WEB_URL"'));
+  }
+
   // ---------- สรุป ----------
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Mic, Radio } from 'lucide-react';
 import { speechService } from '../../services/speechService';
+import { useToast } from '../../contexts/ToastContext';
 import { DialectMode } from '../../types';
 
 interface WalkieTalkieButtonProps {
@@ -15,6 +16,7 @@ export const WalkieTalkieButton: React.FC<WalkieTalkieButtonProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [isSupported, setIsSupported] = useState(true);
   const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
+  const { showToast } = useToast();
   const holdTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isHoldingRef = useRef(false);
 
@@ -31,7 +33,8 @@ export const WalkieTalkieButton: React.FC<WalkieTalkieButtonProps> = ({
       },
       (listening) => {
         setIsListening(listening);
-      }
+      },
+      { onError: (msg) => showToast(msg, 'error') }
     );
 
     if (started) {

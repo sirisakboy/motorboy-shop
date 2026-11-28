@@ -1,0 +1,32 @@
+{
+  "name": "MotorBoy (RCMB) - ผู้ช่วยช่างซ่อมมอเตอร์ไซค์",
+  "short_name": "MotorBoy",
+  "description": "ผู้ช่วย AI เฉพาะทางสำหรับช่างซ่อมมอเตอร์ไซค์ - Racing MotorBoy (ช่างบอย หนองตาไก้)",
+  "lang": "th",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0b0d12",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
