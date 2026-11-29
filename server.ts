@@ -17,6 +17,8 @@ import {
 import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
+import { base64ToBytes, biggoConfigured, biggoSearchByImage, BigGoApiError } from "./src/lib/biggoOpenApi";
+import crypto from "crypto";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
@@ -62,7 +64,7 @@ app.disable('x-powered-by');
 // รับ body ใหญ่ (รูป/เสียง base64) เฉพาะเส้นทางที่ต้องใช้ — ที่เหลือจำกัด 2MB กันยิงข้อมูลก้อนโตใส่เซิร์ฟเวอร์
 const largeJson = express.json({ limit: "25mb" });
 const smallJson = express.json({ limit: "2mb" });
-const LARGE_BODY_PATHS = ["/api/chat", "/api/voice-note/transcribe", "/api/cloud-sync/push"];
+const LARGE_BODY_PATHS = ["/api/chat", "/api/voice-note/transcribe", "/api/cloud-sync/push", "/api/parts/biggo/search"];
 app.use((req, res, next) => (LARGE_BODY_PATHS.includes(req.path) ? largeJson : smallJson)(req, res, next));
 
 // --- Rate Limiter (in-memory, per IP) ---
@@ -398,15 +400,24 @@ function extractAndValidateGarageAction(text: string) {
 app.get("/api/parts/biggo", async (req, res) => {
   const rawQuery = ((req.query.q as string) || "").trim();
   const query = rawQuery.toLowerCase();
+  // ตอบ { configured, query, items } เหมือน Cloudflare Functions เป๊ะ — configured = ตั้งใบรับรอง BigGo ไว้แล้ว
+  const biggoCreds = {
+    clientId: String(process.env.BIGGO_CLIENT_ID || ""),
+    clientSecret: String(process.env.BIGGO_CLIENT_SECRET || ""),
+    apiDomain: process.env.BIGGO_API_DOMAIN || undefined,
+    authDomain: process.env.BIGGO_AUTH_DOMAIN || undefined,
+  };
+  const configured = biggoConfigured(biggoCreds);
+  const reply = (items: any[]) => res.json({ configured, query, items });
 
   if (!query) {
-    res.json([]);
+    reply([]);
     return;
   }
 
   // Intent Routing: If validate or check summary, do not search
   if (routeIntent(rawQuery) === "VALIDATE_BILL") {
-    res.json([]);
+    reply([]);
     return;
   }
 
@@ -418,12 +429,12 @@ app.get("/api/parts/biggo", async (req, res) => {
   
   const hasNoise = noiseWords.some(w => query.includes(w));
   if (hasNoise && query.length > 20) {
-    res.json([]);
+    reply([]);
     return;
   }
 
   if (noiseWords.includes(query)) {
-    res.json([]);
+    reply([]);
     return;
   }
 
@@ -435,12 +446,76 @@ app.get("/api/parts/biggo", async (req, res) => {
   });
 
   if (matched.length > 0) {
-    res.json(matched);
+    reply(matched);
     return;
   }
 
   // Rule 5: ห้ามสร้างอะไหล่ราคา 0 บาท หรือชื่อขึ้นต้นด้วย "ค้นหาอะไหล่:" เด็ดขาด
-  res.json([]);
+  reply([]);
+});
+
+// POST /api/parts/biggo/search — ค้นราคาตลาดจากรูปถ่ายอะไหล่ผ่านใบรับรองทางการของร้าน (mirror CF Functions)
+// body: { image: base64, mime?, limit? } · secret อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น ไม่เคยออกไปถึงเบราว์เซอร์
+const BIGGO_SEARCH_CACHE = new Map<string, { at: number; data: any }>();
+const BIGGO_SEARCH_TTL_MS = 10 * 60_000;
+const BIGGO_MAX_IMAGE_BYTES = 2_000_000;
+
+app.post("/api/parts/biggo/search", async (req, res) => {
+  const creds = {
+    clientId: String(process.env.BIGGO_CLIENT_ID || ""),
+    clientSecret: String(process.env.BIGGO_CLIENT_SECRET || ""),
+    apiDomain: process.env.BIGGO_API_DOMAIN || undefined,
+    authDomain: process.env.BIGGO_AUTH_DOMAIN || undefined,
+  };
+  if (!biggoConfigured(creds)) {
+    res.status(503).json({
+      ok: false,
+      reason: "not_configured",
+      message: "ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์ — ตั้ง BIGGO_CLIENT_ID และ BIGGO_CLIENT_SECRET ใน .env แล้วรีสตาร์ท",
+    });
+    return;
+  }
+  const payload: any = req.body || {};
+  const base64 = String(payload.image || "").replace(/^data:[^;]+;base64,/, "");
+  if (!base64 || base64.length < 64) {
+    res.status(400).json({ ok: false, reason: "bad_image", message: "ไม่มีรูปอะไหล่ส่งมาค้น" });
+    return;
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = base64ToBytes(base64);
+  } catch {
+    res.status(400).json({ ok: false, reason: "bad_image", message: "รูปที่ส่งมาไม่ใช่ base64 ที่ถอดได้" });
+    return;
+  }
+  if (bytes.length > BIGGO_MAX_IMAGE_BYTES) {
+    res.status(413).json({ ok: false, reason: "too_large", message: "รูปใหญ่เกิน 2 MB — ถ่ายใหม่ให้ใกล้ชิ้นงานขึ้นจ้า" });
+    return;
+  }
+  const mime = String(payload.mime || "image/jpeg");
+  const limit = Math.min(Math.max(Number(payload.limit) || 24, 1), 40);
+  const searchType = process.env.BIGGO_SEARCH_TYPE || undefined;
+
+  // แคชด้วยลายนิ้วมือ SHA-256 ของรูป — ถ่ายซ้ำใบเดิมไม่เผาโควตาใบรับรอง
+  const key = `biggo:search:${crypto.createHash("sha256").update(Buffer.from(bytes)).digest("hex")}:${limit}`;
+  const cached = BIGGO_SEARCH_CACHE.get(key);
+  if (cached && Date.now() - cached.at < BIGGO_SEARCH_TTL_MS) {
+    res.json({ ...cached.data, cached: true });
+    return;
+  }
+  try {
+    const items = await biggoSearchByImage(creds, bytes, mime, { limit, type: searchType });
+    const out = { ok: true, source: "biggo", items, cachedAt: Date.now() };
+    BIGGO_SEARCH_CACHE.set(key, { at: Date.now(), data: out });
+    res.json(out);
+  } catch (err) {
+    if (err instanceof BigGoApiError) {
+      const status = err.reason === "auth" || err.reason === "bad_response" ? 502 : 503;
+      res.status(status).json({ ok: false, reason: err.reason, message: err.message });
+      return;
+    }
+    res.status(503).json({ ok: false, reason: "upstream", message: `ค้น BigGo ไม่ได้: ${String(err)}` });
+  }
 });
 
 // Public AI status check — ฟรี ไม่ใช้คีย์ (Pollinations + DuckDuckGo) พร้อมแคช 60 วินาทีลดการยิงซ้ำ

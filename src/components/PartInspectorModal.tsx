@@ -142,7 +142,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs">
+    <div className="fixed inset-0 z-90 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between">
@@ -205,7 +205,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
           )}
 
           {isExtracting ? (
-            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-8 flex flex-col items-center justify-center gap-2 text-xs text-amber-300">
+            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-4 sm:p-8 flex flex-col items-center justify-center gap-2 text-xs text-amber-300">
               <Loader2 className="w-6 h-6 animate-spin" />
               <span>กำลังเตรียมภาพและเฟรมวิดีโอสำหรับวิเคราะห์...</span>
             </div>
@@ -238,7 +238,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                 {videoResult.frames.map((frame, i) => (
                   <img
                     key={i}
@@ -250,41 +250,47 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
+                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-3 sm:p-4 cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 min-h-[56px] sm:min-h-0 flex flex-row sm:flex-col items-center justify-center gap-2.5 sm:gap-2 text-left sm:text-center"
               >
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
                   <Camera className="w-4 h-4" />
                 </div>
-                <div className="font-bold text-xs text-slate-200">ถ่ายรูปทันที</div>
-                <span className="text-[10px] text-slate-500">กล้องมือถือ</span>
+                <div className="min-w-0">
+                  <div className="font-bold text-xs text-slate-200">ถ่ายรูปทันที</div>
+                  <span className="text-[10px] text-slate-500">กล้องมือถือ</span>
+                </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
+                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-3 sm:p-4 cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 min-h-[56px] sm:min-h-0 flex flex-row sm:flex-col items-center justify-center gap-2.5 sm:gap-2 text-left sm:text-center"
               >
-                <div className="w-9 h-9 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-sky-500/10 text-sky-400 flex items-center justify-center shrink-0">
                   <Upload className="w-4 h-4" />
                 </div>
-                <div className="font-bold text-xs text-slate-200">เลือกรูปภาพ</div>
-                <span className="text-[10px] text-slate-500">หัวเทียน, สายพาน</span>
+                <div className="min-w-0">
+                  <div className="font-bold text-xs text-slate-200">เลือกรูปภาพ</div>
+                  <span className="text-[10px] text-slate-500">หัวเทียน, สายพาน</span>
+                </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => videoInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 flex flex-col items-center justify-center gap-2"
+                className="border-2 border-dashed border-slate-700 hover:border-amber-500/60 rounded-xl p-3 sm:p-4 cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/70 min-h-[56px] sm:min-h-0 flex flex-row sm:flex-col items-center justify-center gap-2.5 sm:gap-2 text-left sm:text-center"
               >
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
                   <Video className="w-4 h-4" />
                 </div>
-                <div className="font-bold text-xs text-slate-200">อัปโหลดวิดีโอ</div>
-                <span className="text-[10px] text-slate-500">ดึง 4 เฟรม+เสียง</span>
+                <div className="min-w-0">
+                  <div className="font-bold text-xs text-slate-200">อัปโหลดวิดีโอ</div>
+                  <span className="text-[10px] text-slate-500">ดึง 4 เฟรม+เสียง</span>
+                </div>
               </button>
             </div>
           )}

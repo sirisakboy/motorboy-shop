@@ -27,6 +27,37 @@ import {
 } from 'lucide-react';
 import { InventoryItem, PendingSyncItem, ActiveJob } from '../types';
 
+/** ปุ่มในแถบเมนูด้านล่างมือถือ: พื้นที่แตะ ≥48dp ตัวหนังสืออ่านออกที่จอ 360dp */
+const MobileTab: React.FC<{
+  icon: any;
+  label: string;
+  onClick: () => void;
+  primary?: boolean;
+  badge?: number;
+}> = ({ icon: Icon, label, onClick, primary = false, badge }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`relative flex flex-col items-center justify-center gap-0.5 h-[3.75rem] cursor-pointer transition active:scale-95 ${
+      primary ? 'text-amber-300' : 'text-slate-300 hover:text-white'
+    }`}
+  >
+    {primary ? (
+      <span className="absolute -top-3 w-11 h-11 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/30 border-2 border-[var(--bg)]">
+        <Icon className="w-5 h-5" />
+      </span>
+    ) : (
+      <Icon className="w-5 h-5" />
+    )}
+    <span className={`text-[10px] font-semibold leading-none ${primary ? 'mt-6' : ''}`}>{label}</span>
+    {badge !== undefined && badge > 0 ? (
+      <span className="absolute top-1.5 right-[18%] min-w-[16px] h-4 px-1 rounded-full bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 text-[9px] font-bold flex items-center justify-center">
+        {badge}
+      </span>
+    ) : null}
+  </button>
+);
+
 interface GarageLayoutProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
@@ -132,7 +163,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   }) => (
     <button
       onClick={onClick}
-      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-xs sm:text-[0.85rem] transition cursor-pointer ${
+      className={`w-full flex items-center justify-between px-3 py-2 min-h-[44px] rounded-lg text-left text-xs sm:text-[0.85rem] transition cursor-pointer active:bg-white/[0.08] ${
         active
           ? 'neo-nav-active font-semibold'
           : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
@@ -170,7 +201,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
 
       {/* Glass Sidebar (Width: 280px) */}
       <aside
-        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-[280px] bg-[var(--surface)] backdrop-blur-2xl border-r border-[var(--border)] flex flex-col transition-transform duration-300 ease-in-out shrink-0 ${
+        className={`fixed lg:static top-0 bottom-0 left-0 z-50 w-[min(280px,86vw)] pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0 bg-[var(--surface)] backdrop-blur-2xl border-r border-[var(--border)] flex flex-col transition-transform duration-300 ease-in-out shrink-0 ${
           isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -427,11 +458,26 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </div>
         </div>
 
-        {/* Children (Chat area) */}
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
+        {/* Children (Chat area) — เว้นล่างเท่ากับแถบเมนูมือถือ + safe-area */}
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
           {children}
         </div>
       </main>
+
+      {/* ---------- แถบเมนูด้านล่างสำหรับมือถือ (ต่ำกว่า lg) ----------
+          เดิมทุกฟังก์ชันซ่อนอยู่หลังปุ่มแฮมเบอร์เกอร์ (17 รายการใน drawer) — บนจอ 360dp ช่างต้องเปิด-ปิดเมนู
+          ทุกครั้งที่จะสลับงาน จึงยก 5 งานที่ใช้บ่อยที่สุดมาไว้ปลายนิ้ว พร้อมปุ่มเปิดเคสตรงกลาง */}
+      <nav
+        className="lg:hidden fixed bottom-0 inset-x-0 z-[60] grid grid-cols-5 bg-[var(--surface)]/97 backdrop-blur-xl border-t border-[var(--border)] shadow-[0_-4px_20px_rgba(0,0,0,0.45)]"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        aria-label="เมนูหลักบนมือถือ"
+      >
+        <MobileTab icon={LayoutDashboard} label="งานร้าน" onClick={onOpenDashboard} />
+        <MobileTab icon={Layers} label="ผังอะไหล่" onClick={() => onOpenPartsLibrary?.()} />
+        <MobileTab icon={PlusCircle} label="เปิดเคส" onClick={onNewCase} primary />
+        <MobileTab icon={Mic} label="มือเลอะ" onClick={onOpenHandsFree} />
+        <MobileTab icon={Menu} label="เมนู" onClick={onToggleSidebar} badge={pendingCount > 0 ? pendingCount : undefined} />
+      </nav>
 
       {/* Floating Details / Right Tool Panel (Width: 320px) */}
       <div className="floating-details hidden xl:flex flex-col w-[300px] 2xl:w-[320px] bg-[var(--surface)] border-l border-[var(--border)] p-6 space-y-6 shrink-0 h-screen overflow-y-auto custom-scrollbar">

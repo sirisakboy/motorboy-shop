@@ -152,7 +152,7 @@ html { color-scheme: dark; }
 body {
   background: var(--bg-0);
   color: var(--text);
-  font-family: 'Inter', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans, 'Inter Variable', 'Noto Sans Thai Variable', -apple-system, BlinkMacSystemFont, sans-serif);
 }
 
 /* ---------- Typography ---------- */
@@ -160,14 +160,14 @@ body {
 .font-kanit-display,
 .font-serif-brand,
 .neo-heading {
-  font-family: 'Rajdhani', 'Kanit', 'Noto Sans Thai', sans-serif;
+  font-family: var(--font-display, 'Rajdhani', 'Kanit', 'Noto Sans Thai Variable', sans-serif);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 /* ตัวเลขหัวข้อใหญ่: Orbitron Bold — ห้ามใช้กับข้อความยาว */
 .neo-display,
 .stat-value {
-  font-family: 'Orbitron', 'Rajdhani', 'Kanit', sans-serif;
+  font-family: 'Orbitron Variable', 'Rajdhani', 'Kanit', 'Noto Sans Thai Variable', sans-serif;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -180,7 +180,8 @@ pre,
 .nav-label,
 .sync-tag,
 .neo-num {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* JetBrains Mono ไม่มี glyph ไทย → ต้องมี Noto Sans Thai ต่อท้ายเสมอ ไม่งั้นไทยเป็นกล่อง */
+  font-family: var(--font-mono, 'JetBrains Mono Variable', 'Noto Sans Thai Variable', ui-monospace, SFMono-Regular, Menlo, monospace);
   font-variant-numeric: tabular-nums;
 }
 

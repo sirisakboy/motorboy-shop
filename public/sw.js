@@ -6,7 +6,8 @@
  *   - /api/*: ไม่แคชเด็ดขาด (ข้อมูลสด rate limit และความเป็นส่วนตัวต้องเหมือนเดิม)
  *   - asset ชื่อ hash (/assets/*) + ไอคอน: cache-first (ชื่อไฟล์เปลี่ยนทุก build จึงไม่เก่าค้าง)
  */
-const CACHE = 'motorboy-pwa-v1';
+// v2: ย้ายฟอนต์มาโฮสต์เอง (ไทย+ละติน+โมโน) → บังคับล้างแคชเก่าที่เก็บ CSS แบบไม่มีฟอนต์ไทย
+const CACHE = 'motorboy-pwa-v2';
 const PRECACHE = [
   '/',
   '/manifest.webmanifest',

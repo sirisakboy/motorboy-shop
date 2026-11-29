@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  นโยบายเครือข่ายของแอป (WebView shell)
+
+  หลักการ: เว็บแอปของร้านวิ่งบน https เสมอ จึง**ปิด** http ธรรมดาไว้เป็นค่าเริ่มต้น
+  แต่เปิดให้เฉพาะ "ชื่อเครื่องในเครือข่ายร้าน" เพราะร้านซิงค์ความจำ/ดึงข้อมูลกับ NAS ในร้านผ่าน
+  http://*.local ได้ (ตรงกับ connect-src ใน public/_headers ที่อนุญาต http://*.local ไว้แล้ว)
+
+  ถ้าไม่ตั้งค่าไฟล์นี้ Android 9+ จะบล็อก http ทั้งหมด ทำให้ร้านที่ใช้ NAS ชื่อ .local ซิงค์ไม่ผ่านเงียบ ๆ
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">lan</domain>
+        <domain includeSubdomains="true">home</domain>
+        <domain includeSubdomains="true">internal</domain>
+    </domain-config>
+</network-security-config>

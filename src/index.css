@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* ชุดฟอนต์ของร้าน — ประกาศที่เดียว ใช้ทั้ง Tailwind (font-sans/font-mono/font-display) และ CSS ข้างล่าง
+   กฎสำคัญ: ทุก stack ต้องมีฟอนต์ที่ "มี glyph ภาษาไทย" ต่อท้ายเสมอ (Noto Sans Thai / Kanit)
+   ไม่งั้นข้อความไทยในที่ที่ใช้ฟอนต์ mono/display จะขึ้นเป็นกล่องสี่เหลี่ยม (เจอจริงในผังอะไหล่แท้) */
+@theme {
+  /* ชื่อครอบครัวฟอนต์ต้องตรงกับที่ @fontsource ลงทะเบียนจริง:
+     แพ็กเกจ variable ลงท้ายด้วย " Variable" (Inter Variable / JetBrains Mono Variable / Noto Sans Thai Variable)
+     แพ็กเกจ static ใช้ชื่อตรง ๆ (Kanit / Rajdhani) — เขียนชื่อผิด = ฟอนต์ไม่จับคู่ = ตกฟอนต์ระบบ = ภาษาไทยพัง */
+  --font-sans: 'Inter Variable', 'Noto Sans Thai Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Noto Sans Thai Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: 'Rajdhani', 'Kanit', 'Noto Sans Thai Variable', sans-serif;
+}
+
 @layer base {
   :root {
     /* Central v4.4 Brand Tokens */
@@ -43,28 +55,31 @@
   body {
     background-color: var(--bg);
     color: var(--ink);
-    font-family: 'Inter', 'Noto Sans Thai', 'Prompt', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
 
   code, pre, .font-mono, .font-geist-mono {
-    font-family: 'Geist Mono', monospace;
+    /* เดิมชี้ไปที่ 'Geist Mono' ซึ่งไม่เคยถูกโหลดในโปรเจกต์ → ตกไป monospace ของระบบ
+       ซึ่งบน WebView Android ไม่มี glyph ไทย = ภาษาไทยพังเป็นกล่อง · ตอนนี้ใช้ชุดกลางที่มีไทยรองรับ */
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .font-kanit-display {
-    font-family: 'Kanit', sans-serif;
+    font-family: var(--font-display);
     font-weight: 800;
   }
 
   .font-serif-brand {
-    font-family: 'Kanit', 'Inter', sans-serif;
+    font-family: var(--font-display);
     font-weight: 800;
   }
 }
 
 /* Variation 3 Utility & Glass Styling */
 .nav-label {
-  font-family: 'Geist Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 0.65rem;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -72,7 +87,7 @@
 }
 
 .stat-value {
-  font-family: 'Kanit', sans-serif;
+  font-family: var(--font-display);
   font-weight: 700;
   font-size: 1.75rem;
   line-height: 1.1;
@@ -80,7 +95,7 @@
 }
 
 .sync-tag {
-  font-family: 'Geist Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 10px;
   background: rgba(0, 229, 255, 0.1);
   color: #00E5FF;

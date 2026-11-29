@@ -13,6 +13,8 @@
     "test:cal": "tsx scripts/calendar-logic-test.ts",
     "test:ev": "tsx scripts/ev-support-test.ts",
     "test:key": "tsx scripts/ai-key-test.ts",
+    "test:biggo": "tsx scripts/biggo-api-test.ts",
+    "test:ux": "tsx scripts/mobile-ux-test.ts",
     "start": "node server.ts",
     "cf:dev": "wrangler pages dev dist --local",
     "cf:db:migrate:local": "node scripts/cf-local-id.mjs apply && wrangler d1 migrations apply motorboy-db --local",
@@ -31,6 +33,12 @@
     "cf:ci:setup": "node scripts/cf-ci-setup.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/noto-sans-thai": "^5.3.0",
+    "@fontsource-variable/orbitron": "^5.3.0",
+    "@fontsource/kanit": "^5.3.0",
+    "@fontsource/rajdhani": "^5.3.0",
     "@google/genai": "3.3.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",

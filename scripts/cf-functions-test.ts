@@ -122,6 +122,39 @@ class FakeD1 {
   }
 }
 
+/**
+ * ตัดคอมเมนต์ของ Kotlin ออกโดย "เข้าใจสตริง" — ใช้ตอนเช็กว่าโค้ดจริงมี/ไม่มีอะไร
+ * (ห้ามใช้ regex ตัดตรง ๆ: โค้ด shell มี "*​/*" ของ MIME type ซึ่ง regex มองว่าเป็น block comment
+ *  แล้วกลืนโค้ดจริงหายไปทั้งยวง ทำให้เทสต์ผ่าน/ตกผิดความจริง)
+ */
+function stripKotlinComments(src: string): string {
+  const TQ = '"'.repeat(3);
+  let out = '';
+  let i = 0;
+  let inStr: string | null = null;
+  let triple = false;
+  while (i < src.length) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (inStr) {
+      if (triple) {
+        if (c === '"' && src.slice(i, i + 3) === TQ) { out += TQ; i += 3; inStr = null; triple = false; continue; }
+        out += c; i++; continue;
+      }
+      if (c === '\\') { out += c + (next ?? ''); i += 2; continue; }
+      out += c;
+      if (c === inStr) inStr = null;
+      i++; continue;
+    }
+    if (c === '/' && next === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && next === '*') { i += 2; while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+    if (c === '"' && src.slice(i, i + 3) === TQ) { inStr = '"'; triple = true; out += TQ; i += 3; continue; }
+    if (c === '"' || c === "'") { inStr = c; out += c; i++; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
 function makeCtx(env: any, { method = 'GET', url = 'https://shop.example.com/api/x', body }: any = {}) {
   return {
     request: new Request(url, {
@@ -478,19 +511,30 @@ async function main() {
   // ===== 13) ค้นอะไหล่ยอดนิยม: กฎกรองคำรบกวนเหมือนฝั่ง Express =====
   {
     const hit: any = await biggo(makeCtx(envNoAi, { url: 'https://x/api/parts/biggo?q=' + encodeURIComponent('โซ่') }));
-    const arr = await hit.json();
+    const hitBody = await hit.json();
+    const arr = hitBody.items;
     check('biggo: ค้น "โซ่" เจออะไหล่จริง', Array.isArray(arr) && arr.length > 0 && String(arr[0].name).includes('โซ่'));
     check('biggo: ทุกตัวต้องมีราคา > 0 (กฎห้ามแต่งอะไหล่ราคา 0)', arr.every((a: any) => Number(a.price) > 0));
+    check('biggo: ตอบรูป { configured, query, items } (ฝั่ง Express ต้องเหมือน)', hitBody && typeof hitBody.configured === 'boolean' && hitBody.query === 'โซ่' && Array.isArray(hitBody.items));
+    check('biggo: ไม่มีใบรับรองใน env → configured=false ไม่มั่วว่าพร้อม', hitBody.configured === false);
   }
   {
     const noise: any = await biggo(makeCtx(envNoAi, { url: 'https://x/api/parts/biggo?q=' + encodeURIComponent('สวัสดีครับลูกพี่ช่วยดูหน่อย') }));
-    const arr = await noise.json();
-    check('biggo: คำถามทักทายต้องไม่คืนอะไหล่', Array.isArray(arr) && arr.length === 0);
+    const body = await noise.json();
+    check('biggo: คำถามทักทายต้องไม่คืนอะไหล่', Array.isArray(body.items) && body.items.length === 0);
   }
   {
     const empty: any = await biggo(makeCtx(envNoAi, { url: 'https://x/api/parts/biggo?q=' }));
-    const arr = await empty.json();
-    check('biggo: q ว่างได้ [] ไม่ใช่ 500', Array.isArray(arr) && arr.length === 0);
+    const body = await empty.json();
+    check('biggo: q ว่างได้ items: [] ไม่ใช่ 500', Array.isArray(body.items) && body.items.length === 0);
+  }
+  {
+    const withCreds: any = await biggo(makeCtx({ ...envNoAi, BIGGO_CLIENT_ID: 'id-test', BIGGO_CLIENT_SECRET: 'secret-test' }, { url: 'https://x/api/parts/biggo?q=' + encodeURIComponent('โซ่') }));
+    const body = await withCreds.json();
+    check('biggo: env มีใบรับรอง → configured=true', body.configured === true);
+    check('biggo: มีใบรับรองก็ยังค้นแคตตาล็อกในเครื่องได้เหมือนเดิม', Array.isArray(body.items) && body.items.length > 0);
+    const raw = JSON.stringify(body);
+    check('biggo: ห้ามมีค่า secret หลุดในคำตอบ', !raw.includes('secret-test'));
   }
 
   // ===== 14) ผังอะไหล่แท้: เว็บต้นทางล่มต้อง 502 สุภาพ =====
@@ -646,7 +690,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 5 ชุด', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 7 ชุด (รวม BigGo Open API + ต้นแบบ UI/UX มือถือ)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
@@ -920,6 +964,15 @@ async function main() {
     check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 30 วัน', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 30') && apkWf.includes('if-no-files-found: error'));
+    // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
+    // (android-ci.yml ตัวเก่าเป็นงานซ้ำ — พังทุกครั้งที่ step ติดตั้ง SDK, รันทุก PR, ไม่อัปโหลด artifact → ลบทิ้งแล้ว)
+    const wfFiles = fs.readdirSync(new URL('../.github/workflows', import.meta.url));
+    check('มีเวิร์กโฟลว์สร้าง APK ตัวเดียว = build-apk.yml (android-ci.yml ตัวซ้ำต้องไม่มีอีก — กินโควตา Actions สองเท่าและพังทุกครั้ง)',
+      wfFiles.includes('build-apk.yml') && !wfFiles.includes('android-ci.yml') && wfFiles.filter((f) => /android|apk/i.test(f)).length === 1);
+    check('trigger บิลด์ APK กรองด้วย paths ทั้ง push และ PR (แก้ฝั่งเว็บอย่างเดียวต้องไม่บิลด์ Gradle)',
+      (apkWf.match(/'app\/\*\*'/g) || []).length >= 2 && apkWf.includes('workflow_dispatch'));
+    check('job สรุปผลพิมพ์ versionCode/versionName + สิทธิ์ที่ประกาศไว้ (เช็กจาก log ได้ว่า artifact คือรุ่นไหน)',
+      apkWf.includes('versionCode') && apkWf.includes('versionName') && apkWf.includes('android.permission'));
     const settings = fs.readFileSync(new URL('../settings.gradle.kts', import.meta.url), 'utf-8');
     check('Gradle root มี settings ครบ (repo google/maven + include :app)', settings.includes('include(":app")') && settings.includes('google()') && settings.includes('gradlePluginPortal()'));
     const catalog = fs.readFileSync(new URL('../gradle/libs.versions.toml', import.meta.url), 'utf-8');
@@ -1135,7 +1188,8 @@ async function main() {
       const headers = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
       const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
       check('มี CSP กันสคริปต์แปลกปลอมขโมยคีย์ใน localStorage + ไม่มี inline script ใน index.html', headers.includes("Content-Security-Policy:") && headers.includes("script-src 'self'") && !/<script(?![^>]*\bsrc=)/.test(indexHtml));
-      check('CSP ไม่พังฟีเจอร์ร้าน: อนุญาต https/wss (Apps Script/NAS), .local, ฟอนต์, พรีวิว Arena', headers.includes('connect-src') && headers.includes('http://*.local') && headers.includes('fonts.gstatic.com') && headers.includes('frame-ancestors') && !headers.includes('upgrade-insecure-requests'));
+      check('CSP ไม่พังฟีเจอร์ร้าน: อนุญาต https/wss (Apps Script/NAS), .local, พรีวิว Arena', headers.includes('connect-src') && headers.includes('http://*.local') && headers.includes('frame-ancestors') && !headers.includes('upgrade-insecure-requests'));
+      check('CSP: ฟอนต์ต้องโฮสต์เองในโปรเจกต์ (font-src \'self\') — ไม่ดึง CDN ที่ WebView/ออฟไลน์โหลดไม่ได้', headers.includes("font-src 'self' data:") && !headers.includes('fonts.gstatic.com') && !headers.includes('fonts.googleapis.com'));
       const main = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
       check('PWA: แคชท่ามาสคอตของชั้นออฟไลน์ล่วงหน้า (ไม่งั้นตอนไม่มีเน็ตจริงรูปไม่ขึ้น)', main.includes('warmOfflinePoseCache()') && fs.readFileSync(new URL('../src/lib/aiPoseAssets.ts', import.meta.url), 'utf-8').includes('OFFLINE_CRITICAL_POSES'));
       const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
@@ -1212,6 +1266,104 @@ async function main() {
         (globalThis as any).fetch = realFetch;
       }
     }
+  }
+
+  // ===== 27) แอป Android (WebView shell) + การจัดเลย์เอาต์สำหรับจอแคบ 360dp =====
+  {
+    const manifest = fs.readFileSync(new URL('../app/src/main/AndroidManifest.xml', import.meta.url), 'utf-8');
+    const activity = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/MainActivity.kt', import.meta.url), 'utf-8');
+    const provider = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/ShellFileProvider.kt', import.meta.url), 'utf-8');
+    const netCfg = fs.readFileSync(new URL('../app/src/main/res/xml/network_security_config.xml', import.meta.url), 'utf-8');
+    const appGradle = fs.readFileSync(new URL('../app/build.gradle.kts', import.meta.url), 'utf-8');
+    const shim = fs.readFileSync(new URL('../src/lib/androidShell.ts', import.meta.url), 'utf-8');
+    const entry = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
+    const viewer = fs.readFileSync(new URL('../src/components/parts/DiagramZoomViewer.tsx', import.meta.url), 'utf-8');
+    const partsLib = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
+    const layout = fs.readFileSync(new URL('../src/layouts/GarageLayout.tsx', import.meta.url), 'utf-8');
+    const dash = fs.readFileSync(new URL('../src/components/Dashboard.tsx', import.meta.url), 'utf-8');
+    const settings = fs.readFileSync(new URL('../src/components/SettingsModal.tsx', import.meta.url), 'utf-8');
+    const syncModal = fs.readFileSync(new URL('../src/components/OfflineSyncModal.tsx', import.meta.url), 'utf-8');
+    const inspector = fs.readFileSync(new URL('../src/components/PartInspectorModal.tsx', import.meta.url), 'utf-8');
+
+    // เช็กแบบ "ต้องไม่มี" ต้องอ่านเฉพาะโค้ดจริง — ไม่งั้นจะไปเจอคำที่เขียนอธิบายไว้ในคอมเมนต์
+    // (เช่น คอมเมนต์อธิบายว่า "จงใจไม่ขอ READ_MEDIA_*" จะทำให้เทสต์คิดว่าขอสิทธิ์นั้นอยู่)
+    const manifestCode = manifest.replace(/<!--[\s\S]*?-->/g, '');
+    const viewerCode = viewer.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/.*$/gm, '$1');
+
+    // ---------- สิทธิ์ของแอปต้องตรงกับฟีเจอร์ที่ใช้จริง ----------
+    check('manifest ขอสิทธิ์ครบตามฟีเจอร์ที่มีในเว็บแอป (เน็ต / สถานะเน็ต / ไมค์ / กล้อง)', [
+      'android.permission.INTERNET',
+      'android.permission.ACCESS_NETWORK_STATE',
+      'android.permission.RECORD_AUDIO',
+      'android.permission.CAMERA',
+    ].every((perm) => manifest.includes(perm)));
+    check('สิทธิ์เขียนไฟล์จำกัดไว้ที่ Android 9 ลงไป (API 29+ ใช้ MediaStore ได้โดยไม่ต้องขอ)', /WRITE_EXTERNAL_STORAGE[\s\S]{0,140}maxSdkVersion="28"/.test(manifest));
+    check('ไม่ขอสิทธิ์ตำแหน่งที่ตั้งตามนโยบายร้าน และ WebView ปฏิเสธเองเมื่อหน้าเว็บขอ', !manifestCode.includes('ACCESS_FINE_LOCATION') && !manifestCode.includes('ACCESS_COARSE_LOCATION') && activity.includes('onGeolocationPermissionsShowPrompt') && activity.includes('invoke(origin, false, false)'));
+    check('ไม่ขอสิทธิ์ที่ไม่มีฟีเจอร์ใช้ (READ_MEDIA_* / POST_NOTIFICATIONS) — ขอเกินจำเป็นทำให้ผู้ใช้กลัวและเสี่ยงถูกร้านค้าแอปปฏิเสธ', !manifestCode.includes('READ_MEDIA_IMAGES') && !manifestCode.includes('POST_NOTIFICATIONS') && !manifestCode.includes('ACCESS_BACKGROUND_LOCATION'));
+    check('ประกาศ <queries> ให้เห็นแอปกล้อง/ตัวแชร์/บริการรู้จำเสียง (Android 11+ กรอง package visibility จน resolveActivity ได้ null)', manifest.includes('<queries>') && manifest.includes('android.media.action.IMAGE_CAPTURE') && manifest.includes('android.speech.RecognitionService') && manifest.includes('android.intent.action.SEND'));
+
+    // ---------- ความสามารถที่ WebView ไม่มี ต้องมีใน shell ----------
+    check('มี FileProvider เขียนเอง (framework ล้วน ไม่เพิ่ม dependency) สำหรับถ่ายรูปและแชร์ไฟล์ข้ามแอป', manifest.includes('android:name=".ShellFileProvider"') && manifest.includes('grantUriPermissions="true"') && provider.includes('override fun openFile') && provider.includes('MODE_CREATE'));
+    check('FileProvider กัน path traversal และจำกัดไฟล์ไว้ในโฟลเดอร์ captures ของแคช', provider.includes('canonicalPath') && provider.includes('".."'));
+    check('เว็บสั่ง capture="environment" แล้วเปิดกล้องจริง (ของเดิม createIntent() มองข้าม capture เสมอ ช่างต้องออกไปถ่ายนอกแอป)', activity.includes('isCaptureEnabled') && activity.includes('MediaStore.ACTION_IMAGE_CAPTURE') && activity.includes('MediaStore.EXTRA_OUTPUT') && activity.includes('ShellFileProvider.newCaptureUri'));
+    check('เลือกรูปได้ทั้งถ่ายใหม่และหยิบจากคลังในหน้าเดียว + รับผลหลายไฟล์', activity.includes('Intent.ACTION_CHOOSER') && activity.includes('EXTRA_INITIAL_INTENTS') && activity.includes('clipData'));
+    check('บันทึกรูปบิล/JSON ความจำ AI ลง Download/MotorBoy ได้จริง (WebView ไม่มี download listener สำหรับ blob:)', ['saveBase64File', 'shareBase64File', 'copyImageBase64', 'copyText', 'startSpeech', 'stopSpeech'].every((m) => activity.includes(`fun ${m}(`)) && activity.includes('MediaStore.Downloads') && activity.includes('sanitizeFileName'));
+    check('แชร์ไฟล์เข้า LINE/Messenger ผ่าน ACTION_SEND + content:// (Web Share API ไม่มีใน WebView)', activity.includes('Intent.ACTION_SEND') && activity.includes('Intent.EXTRA_STREAM') && activity.includes('FLAG_GRANT_READ_URI_PERMISSION') && activity.includes('createChooser'));
+    check('คำสั่งเสียง/โหมดมือเลอะใช้ SpeechRecognizer ของเครื่อง แล้วส่ง event กลับหน้าตาเหมือน Web Speech API', activity.includes('SpeechRecognizer.createSpeechRecognizer') && activity.includes('EXTRA_PARTIAL_RESULTS') && activity.includes('EXTRA_MAX_RESULTS') && activity.includes('onSpeechEvent') && activity.includes('RESULTS_RECOGNITION'));
+    check('โหมด continuous (มือเลอะ) ฟังต่อเองเมื่อไม่ได้ยินเสียง และไม่ค้างไมค์ตอนแอปเข้าเบื้องหลัง', activity.includes('restartSpeech') && activity.includes('ERROR_NO_MATCH') && activity.includes('override fun onStop') && activity.includes('stopSpeechInternal'));
+    check('แผนที่รหัสผิดพลาดเป็นโค้ดมาตรฐานที่ฝั่งเว็บแปลเป็นไทยได้ (no-speech / not-allowed / audio-capture / network)', ['"no-speech"', '"not-allowed"', '"audio-capture"', '"network"'].every((c) => activity.includes(c)));
+
+    // ---------- หน้าจอ/เลย์เอาต์ของ shell ----------
+    check('หมุนจอหรือเปลี่ยนขนาดตัวอักษรแล้ว WebView ไม่รีโหลด (งานที่พิมพ์ค้างไม่หาย)', manifest.includes('android:configChanges=') && manifest.includes('fontScale') && activity.includes('override fun onConfigurationChanged') && activity.includes('textZoom'));
+    check('shell เว้นขอบจอตาม system bars + รอยบาก (Android 15 บังคับ edge-to-edge)', activity.includes('setOnApplyWindowInsetsListener') && activity.includes('displayCutout') && activity.includes('systemBars'));
+    check('ขนาดตัวอักษรในเว็บตามการตั้งค่าของเครื่อง (ผู้สูงอายุ/กลางแดด) และปุ่มใน shell สูงอย่างน้อย 48dp', activity.includes('fontScalePercent') && activity.includes('coerceIn(85, 150)') && activity.includes('minimumHeight = dp(48f)'));
+    check('http ธรรมดาถูกบล็อกยกเว้นชื่อเครื่องในร้าน (.local) ตรงกับ connect-src ใน CSP', manifest.includes('android:networkSecurityConfig') && netCfg.includes('cleartextTrafficPermitted="false"') && netCfg.includes('>local<') && activity.includes('isBlockedCleartext'));
+    const versionCode = Number(/versionCode\s*=\s*(\d+)/.exec(appGradle)?.[1] ?? 0);
+    check('APK รุ่นมือถือมี versionCode >= 4 (ต้องเพิ่มทุกครั้งที่แก้ shell ไม่งั้นติดตั้งทับรุ่นเดิมไม่ได้)', versionCode >= 4);
+
+    // ---------- สะพานฝั่งเว็บ ----------
+    check('ชั้นสะพานฝั่งเว็บเติม API ที่ WebView ไม่มี: SpeechRecognition / a[download] ที่เป็น blob: / navigator.share / clipboard', shim.includes('webkitSpeechRecognition') && shim.includes('a[download]') && shim.includes('blob:') && shim.includes('nav.share') && shim.includes('copyText'));
+    check('สะพานไม่ทำอะไรเลยเมื่อเปิดในเบราว์เซอร์ปกติ (ต้องพบ window.MotorBoyShell ก่อน) — ไม่กระทบผู้ใช้เว็บ/เดสก์ท็อป', shim.includes('export function isAndroidShell') && shim.includes("!isAndroidShell()) return;"));
+    check('ติดตั้งสะพานก่อน import App (ไม่งั้น speechService สร้าง instance ก่อนแล้วคำสั่งเสียงตายเงียบ)', entry.indexOf("import './lib/androidShell'") >= 0 && entry.indexOf("import './lib/androidShell'") < entry.indexOf("import App from './App'"));
+    check('WebView ไม่มี service worker ก็ยังอุ่นแคชท่ามาสคอตออฟไลน์ผ่าน HTTP cache', entry.includes("if (import.meta.env.PROD && typeof navigator !== 'undefined') {") && entry.includes('void warmOfflinePoseCache();'));
+
+    // ---------- ผังอะไหล่แท้บนจอแคบ ----------
+    check('ผังอะไหล่ใช้ตัวดูผังที่จีบซูม/ลาก/แตะสองครั้ง/เต็มจอได้ (ไม่ใช่ scale() ในกล่อง overflow-auto ที่เลื่อนตามไม่ได้)', partsLib.includes('<DiagramZoomViewer') && viewer.includes('onPointerDown') && viewer.includes('clampT') && viewer.includes('transformOrigin: \'0 0\'') && !viewerCode.includes('overflow-auto'));
+    check('ตัวดูผังจำกัดขอบเขตเสมอ รูปไม่หลุดหายไปนอกจอทั้งตอนลากและตอนจีบ', viewer.includes('Math.min(0, Math.max(frame - size, t))') && viewer.includes('zoomAt'));
+    check('จุดหมายเลขมีขนาดคงที่บนจอทุกระดับซูม (counter-scale ด้วย --dz-inv) แตะแม่นที่ 360dp', viewer.includes('--dz-inv') && partsLib.includes('scale(var(--dz-inv, 1))'));
+    check('แตะรายการอะไหล่แล้วผังแพนไปที่ชิ้นนั้นทันที (หาจุดด้วยมือตอนซูมเยอะทำได้ยาก)', partsLib.includes('focusMarker') && partsLib.includes('viewerRef.current?.centerOn') && viewer.includes('centerOn'));
+    check('ซ่อน/แสดงหมายเลขบนผังได้ และรีเซ็ตตำแหน่งจุดที่ลากไว้ได้จากแถบเครื่องมือของตัวดูผัง', partsLib.includes('setShowMarkers') && partsLib.includes('resetMarkerOffsets') && partsLib.includes('toolbar={'));
+    check('โหมดเต็มจอมีทั้งหน้าก่อน/ถัดไปและแถบชิ้นที่เลือกอยู่ (ไม่ต้องออกจากเต็มจอเพื่อใส่บิล)', partsLib.includes('fullscreenTitle=') && partsLib.includes('footer={') && partsLib.includes('onSelectPartForInvoice(`${selectedPart.name}'));
+    check('เลือกรายการอะไหล่แล้วไม่ซ่อนรายการอื่นทั้งลิสต์ (บั๊กเดิม: แตะจุดเดียวแล้วรายการหายหมดจนช่างนึกว่าพัง)', !partsLib.includes('if (selectedMarker && p.marker !== selectedMarker) return false;') && partsLib.includes('// เดิม: เลือกชิ้นไหนจะกรองเหลือชิ้นเดียว'));
+    check('คณิตศาสตร์การลากจุดหมายเลขใช้ "พิกเซลจอต่อพิกเซลรูป" จริง (ของเดิมคูณ zoom ทำให้ลากเพี้ยน)', partsLib.includes('pxPerNatural') && partsLib.includes('onScaleChange={setPxPerNatural}') && !partsLib.includes(') * zoomLevel;'));
+
+    // ---------- ปุ่ม/คอลัมน์ที่จอ 360dp ----------
+    check('มือถือมีแถบเมนูด้านล่าง 5 ปุ่ม (เดิมทุกฟีเจอร์ซ่อนหลังแฮมเบอร์เกอร์ 17 รายการ) + เว้น safe-area', layout.includes('MobileTab') && layout.includes('grid-cols-5') && layout.includes('env(safe-area-inset-bottom'));
+    check('แถบเมนูมือถือเว้นที่ให้เนื้อหาและไม่ทับปุ่มแถวล่างของทุกหน้า', layout.includes('pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0'));
+    check('ลิ้นชักเมนูไม่กินเต็มจอแคบ (86vw) และรายการเมนูสูงพอสำหรับนิ้ว (44dp)', layout.includes('w-[min(280px,86vw)]') && layout.includes('min-h-[44px]'));
+    check('การ์ดสถิติ/ตัวเลือกที่เคยเป็น 3 คอลัมน์ตายตัว แตกเป็นคอลัมน์เดียวบนจอแคบ', dash.includes('grid grid-cols-1 sm:grid-cols-3') && settings.includes('grid grid-cols-1 sm:grid-cols-3') && syncModal.includes('grid grid-cols-1 sm:grid-cols-3'));
+    check('ปุ่มเลือกแหล่งรูป (ถ่าย/เลือกรูป/วิดีโอ) เรียงเป็นแถวเต็มความกว้างบนจอแคบ', inspector.includes('grid grid-cols-1 sm:grid-cols-3') && inspector.includes('flex-row sm:flex-col'));
+    check('แถวอะไหล่ในผัง: ปุ่มสูง 36dp ขึ้นไปและปุ่มใส่ในบิลกินพื้นที่ที่เหลือบนจอแคบ', partsLib.includes('h-9 px-3 flex-1 sm:flex-none justify-center') && partsLib.includes('h-9 w-9 flex items-center justify-center'));
+
+    // ---------- รอบตรวจซ้ำเชิงลึกของ shell (มติลูกพี่ 2026-11-29: ต้องครบแน่น และไม่จำเป็นต้องออก APK ใหม่ทุกอัปเดต) ----------
+    // เช็กแบบ "ต้องไม่มี" ของ Kotlin ต้องตัดคอมเมนต์ออกก่อน (คำอธิบายมักมีคำที่เราห้ามใช้)
+    const activityCode = stripKotlinComments(activity);
+
+    check('shell ขอสิทธิ์เสียงครบ: MODIFY_AUDIO_SETTINGS (ตัวรู้จำเสียงสลับโหมดเสียง) + VIBRATE (สั่นยืนยันจังหวะกดตอนมือเปียก) — ทั้งคู่เป็นสิทธิ์ normal ไม่เด้งถามผู้ใช้', manifestCode.includes('MODIFY_AUDIO_SETTINGS') && manifestCode.includes('android.permission.VIBRATE'));
+    check('ปิด auto-backup ของแอป (allowBackup=false) — ใน WebView มีชื่อ/เบอร์ลูกค้าและบิล ห้ามถูกดูดขึ้น Google Drive หรือ adb backup', manifestCode.includes('android:allowBackup="false"'));
+    check('สะพาน JS ทำงานได้เฉพาะหน้าเว็บของร้าน (isTrustedShellPage) — หน้านอกสั่งบันทึกไฟล์/แชร์/เปิดไมค์ในชื่อแอปไม่ได้', activityCode.includes('private fun isTrustedShellPage()') && activityCode.includes('private fun isAllowedHost(') && ['saveBase64File', 'shareBase64File', 'shareText', 'copyImageBase64', 'copyText', 'keepScreenOn', 'startSpeech'].every((m) => new RegExp(`fun ${m}\\([\\s\\S]{0,320}?isTrustedShellPage`).test(activityCode)));
+    check('หน้านอกขอเปิดไมค์ผ่านแอป → บอกเหตุผลตรง ๆ ว่าไม่อนุญาต (ไม่เงียบหายไปเฉย ๆ)', activityCode.includes('"not-allowed"') && activityCode.includes('หน้านี้ไม่ใช่เว็บของร้าน'));
+    check('ลิงก์นอก/target=_blank เปิดด้วยเบราว์เซอร์จริง — shell ไม่หลุดจากเว็บร้านและไม่ให้สะพาน JS กับหน้านอก', activityCode.includes('request.isForMainFrame == false') && activityCode.includes('openExternal(target)') && activityCode.includes('!isAllowedHost(target)'));
+    check('ตัวเรนเดอร์ WebView ตายแล้วไม่พาทั้งแอปตาย: onRenderProcessGone คืน true แล้วเปิดหน้าร้านใหม่ (งานในเครื่องยังอยู่)', activityCode.includes('override fun onRenderProcessGone') && activityCode.includes('RenderProcessGoneDetail') && activityCode.includes('didCrash') && /onRenderProcessGone[\s\S]{0,900}?return true/.test(activityCode));
+    check('WebView ที่เรนเดอร์ตายถูกถอดออกจากจอก่อนเปิดใหม่ และไม่เรียก destroy() ซ้ำ (ทำตามข้อควรระวังของ Android)', /onRenderProcessGone[\s\S]{0,900}?root\.removeView\(view\)/.test(activityCode));
+    check('ระบบฆ่า Activity ตอนแอปอยู่เบื้องหลัง → กลับมาได้งานเดิม (saveState/restoreState ไม่เริ่มพิมพ์ใหม่)', activityCode.includes('override fun onSaveInstanceState') && activityCode.includes('webView?.saveState(outState)') && activityCode.includes('wv.restoreState(restoreState)') && activityCode.includes('if (!restored) wv.loadUrl(url)'));
+    check('มีเมนู shell (กดปุ่มย้อนกลับค้าง/ปุ่มเมนู): รีเฟรช · ล้างแคช · เปลี่ยนที่อยู่เว็บ · ปิดแอป — อัปเดตฟีเจอร์ใหม่ได้โดยไม่ต้องติดตั้ง APK ใหม่', activityCode.includes('private fun showShellMenu()') && activityCode.includes('รีเฟรชแอป (ดึงเวอร์ชันล่าสุดของร้าน)') && activityCode.includes('wv.clearCache(true)') && activityCode.includes('KEYCODE_MENU') && activityCode.includes('event.repeatCount == 1'));
+    check('กด back ค้างแล้วไม่กลายเป็น "ย้อนกลับ" ซ้ำตอนปล่อยนิ้ว (กันกดพลาดออกจากร้าน)', activityCode.includes('backLongPressHandled') && activityCode.includes('override fun onKeyUp'));
+    check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
+    check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
+    check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
+    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (5 = รุ่นตรวจซ้ำเชิงลึก) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 5') && appGradle.includes('5.0-shell-hardening'));
+    check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 
   // ---------- สรุป ----------

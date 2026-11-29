@@ -436,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     'w-full h-10 px-3 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)]/60 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40';
 
   return (
-    <div id="settings-modal" className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
+    <div id="settings-modal" className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
       <div
         role="dialog"
         aria-modal="true"
@@ -828,7 +828,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => handleSetDialect('isan')}
@@ -888,7 +888,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
                   { rate: 0.9, label: '0.9x ปกติ', sub: 'ฟังชัด ช้าลง' },
                   { rate: 1.15, label: '1.15x กระชับไว', sub: 'ค่าแนะนำประจำอู่' },

@@ -1388,8 +1388,10 @@ export const biggoService = {
       // First try backend API proxy if available
       const res = await fetch(`/api/parts/biggo?q=${encodeURIComponent(cleanQuery)}`);
       if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
+        const raw = await res.json();
+        // เซิร์ฟเวอร์ตอบ { configured, query, items[] } (รูปเก่าที่เป็น [] ตรง ๆ ก็ยังรับได้)
+        const data = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
+        if (data.length > 0) {
           // เก็บ 3 ร้านถูกสุดลงแคช (fire-and-forget)
           void this.cacheOnlineResults(cleanQuery, data);
           return data;
@@ -1501,4 +1503,130 @@ export const biggoService = {
       return null;
     }
   },
+
+  // ------------------------------------------------------------------
+  // BigGo Open API (ใบรับรองทางการของร้าน) — ค้นหาด้วยรูปถ่าย + สถานะใบรับรอง
+  // secret อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น; ฝั่งนี้เรียกผ่าน /api/parts/biggo/* ของร้านเอง
+  // ------------------------------------------------------------------
+
+  /** สถานะใบรับรอง + แคตตาล็อกในเครื่อง (เซิร์ฟเวอร์ตอบ { configured, query, items }) — แคช 5 นาที */
+  async getMarketStatus(query = ''): Promise<{ configured: boolean; items: BigGoPart[] }> {
+    const cacheKey = query.toLowerCase().trim();
+    const hit = marketStatusCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
+    let out = { configured: false, items: [] as BigGoPart[] };
+    try {
+      const res = await fetch(`/api/parts/biggo?q=${encodeURIComponent(cacheKey)}`);
+      if (res.ok) {
+        const raw = await res.json();
+        out = {
+          configured: Boolean(raw?.configured),
+          items: Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [],
+        };
+      }
+    } catch {
+      // เครือข่ายล่ม → ตอบค่าปลอดภัย ไม่เดาว่าตั้งใบรับรองแล้ว
+    }
+    marketStatusCache.set(cacheKey, { at: Date.now(), data: out });
+    return out;
+  },
+
+  /**
+   * ค้นราคาตลาดจากรูปถ่ายอะไหล่ (ถ่ายใบไหน เจอของจริงใบนั้น: รูป+ราคา+ร้าน)
+   * ส่งรูปเป็น base64 ไปให้เซิร์ฟเวอร์ร้าน ซึ่งถือใบรับรอง BigGo เรียก API ทางการต่อ
+   */
+  async searchMarketByImage(
+    base64Image: string,
+    opts: { mime?: string; limit?: number } = {},
+  ): Promise<{ ok: true; items: BigGoMarketPart[] } | { ok: false; reason: string; message: string }> {
+    try {
+      const res = await fetch('/api/parts/biggo/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: base64Image, mime: opts.mime || 'image/jpeg', limit: opts.limit || 24 }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.ok) {
+        return {
+          ok: false,
+          reason: String(body?.reason || 'upstream'),
+          message: String(body?.message || `ค้น BigGo ไม่ได้ (HTTP ${res.status})`),
+        };
+      }
+      const items = Array.isArray(body.items) ? body.items : [];
+      return { ok: true, items };
+    } catch (err) {
+      return { ok: false, reason: 'network', message: `ต่อเซิร์ฟเวอร์ร้านไม่ได้: ${String(err)}` };
+    }
+  },
+
+  /** แปลงผลค้นจากรูป → การ์ด BigGoPart รูปแบบเดิมของแอป (แชท/บิลใช้ต่อได้ทันที) */
+  marketPartsToCards(items: BigGoMarketPart[]): BigGoPart[] {
+    return items.map((m, i) => ({
+      id: `bg-mkt-${m.index || m.provider}-${m.id || i}`,
+      name: m.title,
+      compatibleModels: [m.store],
+      price: m.price,
+      originalPrice: m.originalPrice !== m.price ? m.originalPrice : null,
+      merchant: m.store,
+      rating: undefined,
+      imageUrl: m.image,
+      affiliateUrl: m.url,
+      inStock: !m.isOffline,
+      tags: m.discounts,
+      category: 'ราคาตลาด (BigGo Open API)',
+    }));
+  },
 };
+
+// ------------------------------------------------------------------
+// ตัวช่วยฝั่งเบราว์เซอร์: ย่อรูปถ่ายจากกล้อง/แกลเลอรี → JPEG base64 ไม่เกิน ~2 MB
+// (เซิร์ฟเวอร์จำกัด 2 MB ต่อคำค้น — ย่อฝั่งนี้ก่อนส่ง ประหยัดทั้งเน็ตและโควตา)
+// ------------------------------------------------------------------
+export const MARKET_STATUS_CACHE_TTL_MS = 5 * 60_000;
+const marketStatusCache = new Map<string, { at: number; data: { configured: boolean; items: BigGoPart[] } }>();
+
+/** ผลค้นราคาตลาด 1 รายการ (ปรับเป็นภาษากลางจาก struct ของ BigGo แล้ว) */
+export interface BigGoMarketPart {
+  provider: string;
+  id: string;
+  index: string;
+  title: string;
+  price: number;
+  originalPrice: number;
+  currency: string;
+  symbol: string;
+  image: string;
+  store: string;
+  location: string;
+  url: string;
+  historyId: string;
+  discounts: string[];
+  isAd: boolean;
+  isOffline: boolean;
+}
+
+/** File/Blob → JPEG base64 (ไม่มี data: prefix) ย่อด้านยาวสุดไม่เกิน maxDim px */
+export async function fileToCompressedBase64(file: File | Blob, maxDim = 1024): Promise<{ base64: string; mime: string }> {
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) {
+    // เบราว์เซอร์ไม่มี createImageBitmap → อ่านดิบแล้วส่งไปเลย (เซิร์ฟเวอร์มีด่าน 2 MB กันอยู่)
+    const buf = await file.arrayBuffer();
+    let bin = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return { base64: btoa(bin), mime: file.type || 'image/jpeg' };
+  }
+  const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { base64: '', mime: 'image/jpeg' };
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close?.();
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+  return { base64: dataUrl.split(',')[1] || '', mime: 'image/jpeg' };
+}

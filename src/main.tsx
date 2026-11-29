@@ -1,3 +1,18 @@
+// ต้องมาก่อนทุก import: ในแอป Android (WebView shell) ชั้นนี้จะติดตั้งตัวรู้จำเสียง/บันทึกไฟล์/แชร์
+// ทดแทน API ที่ WebView ไม่มี — ถ้ามาทีหลัง speechService จะสร้าง instance โดยไม่พบ SpeechRecognition
+import './lib/androidShell';
+// ฟอนต์ทุกตัวโฮสต์เองในโปรเจกต์ (ไม่ดึงจาก fonts.googleapis.com อีกแล้ว)
+// เหตุผล: แอป Android (WebView) และตอนเน็ตร้านหลุด/ช้า ฟอนต์ CDN โหลดไม่ทัน/ไม่สำเร็จ
+// ทำให้ภาษาไทยตกไปที่ฟอนต์ระบบที่ไม่มี glyph ไทย → ขึ้นเป็นกล่องสี่เหลี่ยมและคอลัมน์เพี้ยน
+import '@fontsource-variable/noto-sans-thai/wght.css';
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
+import '@fontsource-variable/orbitron/wght.css';
+import '@fontsource/kanit/600.css';
+import '@fontsource/kanit/700.css';
+import '@fontsource/kanit/800.css';
+import '@fontsource/rajdhani/600.css';
+import '@fontsource/rajdhani/700.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -25,16 +40,17 @@ if (typeof window !== 'undefined') {
 
 // ลงทะเบียน service worker เฉพาะตอน build จริง (dev ไม่แคชกวน HMR)
 // ทำให้เว็บติดตั้งเป็นแอปได้ (PWA) และออฟไลน์เปิดเปลือกแอปได้ — โค้ดใหม่ไหลถึงผู้ใช้ทุก deploy
-if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && typeof navigator !== 'undefined') {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js')
-      .then(() => {
-        // แคชท่ามาสคอตของชั้นออฟไลน์ไว้ล่วงหน้า — ไม่งั้นตอนไม่มีเน็ตจริง (จังหวะที่ต้องใช้ท่านี้พอดี) รูปจะโหลดไม่ขึ้น
-        void warmOfflinePoseCache();
-      })
-      .catch((err) => {
-        console.warn('[PWA] ลงทะเบียน service worker ไม่สำเร็จ:', err);
-      });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js')
+        .catch((err) => {
+          console.warn('[PWA] ลงทะเบียน service worker ไม่สำเร็จ:', err);
+        });
+    }
+    // แคชท่ามาสคอตของชั้นออฟไลน์ไว้ล่วงหน้า — ไม่งั้นตอนไม่มีเน็ตจริง (จังหวะที่ต้องใช้ท่านี้พอดี) รูปจะโหลดไม่ขึ้น
+    // จงใจทำเสมอแม้ไม่มี service worker: WebView ของ Android ไม่มี SW แต่ HTTP cache ยังใช้ได้
+    void warmOfflinePoseCache();
   });
 }
 
