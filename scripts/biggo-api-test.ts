@@ -15,6 +15,15 @@
  * รัน: npm run test:biggo
  */
 import fs from 'node:fs';
+import {
+  clip,
+  DEFAULT_IMAGE,
+  DEFAULT_URL,
+  explainBiggoResult,
+  MAX_IMAGE_BYTES,
+  parseArgs,
+  sampleItems,
+} from './biggo-live-check.mjs';
 
 let pass = 0;
 const failures: string[] = [];
@@ -252,6 +261,51 @@ async function main() {
     const res2: any = await biggoGet(makeCtx(envCreds, { url: 'https://x/api/parts/biggo?q=' + encodeURIComponent('โซ่') }));
     const d2 = await res2.json();
     check('cf get: env มีใบรับรอง → configured=true', d2.configured === true);
+  }
+
+  // ===== 7b) สคริปต์ตรวจใบรับรองตัวจริงบน production (npm run cf:biggo:check) =====
+  // เหตุผลที่มี: `configured: true` บอกแค่ว่า "มีค่า secret อยู่" ไม่ได้แปลว่า client_id/client_secret
+  // คู่นั้นขอโทเคนจาก BigGo ผ่านจริง — สคริปต์นี้ยิงสายจริงครบวงจรแล้วแปลผลเป็นภาษาไทย
+  {
+    const pkgScripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts || {};
+    const liveSrc = fs.readFileSync('scripts/biggo-live-check.mjs', 'utf8');
+    check('live-check: มีคำสั่ง npm run cf:biggo:check ให้เจ้าของร้านตรวจเองได้ในคำสั่งเดียว', pkgScripts['cf:biggo:check'] === 'node scripts/biggo-live-check.mjs');
+    check('live-check: รูปทดสอบเริ่มต้นมีอยู่จริงใน repo (รันได้ทันทีโดยไม่ต้องเตรียมรูป)', fs.existsSync(DEFAULT_IMAGE) && DEFAULT_IMAGE.startsWith('public/'));
+    check('live-check: เพดานขนาดรูปตรงกับกฎ too_large ฝั่งเซิร์ฟเวอร์ (2 MB) และเตือนก่อนส่งให้เสียเที่ยว', MAX_IMAGE_BYTES === 2 * 1024 * 1024 && liveSrc.includes('buf.length > MAX_IMAGE_BYTES'));
+    check('live-check: ok + มีของ → บอกชัดว่าใบรับรองใช้ได้จริง พร้อมตัวอย่างสินค้า', (() => {
+      const v: any = explainBiggoResult({ ok: true, source: 'biggo', items: [{ name: 'โช๊คอัพหลัง Wave 110i', price: 450, shop: { name: 'ร้านมั่นคง' }, url: 'https://x/p/1' }] });
+      return v.ok === true && /ใช้ได้จริง/.test(v.headline) && v.sample.length === 1 && v.sample[0].price === 450;
+    })());
+    check('live-check: ok แต่ items ว่าง → บอกตรง ๆ ว่าโทเคนผ่านแต่ไม่เจอของตรงรูป (ไม่ทำเป็นสำเร็จ)', (() => {
+      const v: any = explainBiggoResult({ ok: true, items: [] });
+      return v.ok === true && /ไม่เจอของ/.test(v.headline) && v.sample.length === 0 && v.hint.length > 0;
+    })());
+    check('live-check: not_configured → บอกว่าต้องตั้ง secret แล้ว deploy ใหม่หนึ่งรอบ (จุดที่พลาดง่ายที่สุด)', (() => {
+      const v: any = explainBiggoResult({ ok: false, reason: 'not_configured', message: 'ยังไม่ตั้งใบรับรอง' });
+      return v.ok === false && /cf:secret:biggo/.test(v.hint) && /deploy/.test(v.hint);
+    })());
+    check('live-check: auth → บอกว่าใบรับรองผิด/หมดอายุ พร้อมที่สร้างใบรับรองใหม่', (() => {
+      const v: any = explainBiggoResult({ ok: false, reason: 'auth', message: 'invalid client' });
+      return v.ok === false && /account\.biggo\.com/.test(v.hint) && /หมดอายุ|ปฏิเสธ/.test(v.headline);
+    })());
+    check('live-check: ทุก reason ที่ endpoint ตอบได้มีคำแปลไทยของตัวเอง (ไม่ตอบว่า "ผิดพลาด" ทื่อ ๆ)', (['bad_image', 'too_large', 'bad_request', 'upstream', 'bad_response', 'network'] as const).every((r) => {
+      const v: any = explainBiggoResult({ ok: false, reason: r });
+      return v.ok === false && v.headline.startsWith('❌') && v.hint.length > 10 && !/ไม่ระบุ/.test(v.headline);
+    }));
+    check('live-check: reason ที่ไม่รู้จัก → บอกตามตรงว่าไม่รู้จัก และขอข้อความเต็มด้วย --json (ไม่เดาสาเหตุ)', (() => {
+      const v: any = explainBiggoResult({ ok: false, reason: 'อะไรก็ไม่รู้', message: 'ข้อความจากเซิร์ฟเวอร์' });
+      return v.ok === false && /ไม่ระบุ|อะไรก็ไม่รู้/.test(v.headline) && /--json/.test(v.hint);
+    })());
+    check('live-check: parseArgs กรอง -- ของ npm ทิ้ง รับทางรูป/--url/--limit และค่าเริ่มต้นคือ production', (() => {
+      const a: any = parseArgs(['--', '/tmp/part.jpg', '--limit=3']);
+      const b: any = parseArgs([]);
+      const c: any = parseArgs(['--url', 'http://localhost:3000/', '--json']);
+      return a.image === '/tmp/part.jpg' && a.limit === 3 && a.url === DEFAULT_URL
+        && b.image === DEFAULT_IMAGE && b.url === DEFAULT_URL
+        && c.url === 'http://localhost:3000' && c.asJson === true;
+    })());
+    check('live-check: ตัวอย่างโชว์ไม่เกิน 3 รายการ และตัดข้อความยาว (ไม่ท่วมจอก่อนได้คำตอบ)', sampleItems(Array.from({ length: 8 }, (_, i) => ({ name: `อะไหล่ตัวที่ ${i} ${'ย'.repeat(120)}`, price: i }))).length === 3 && clip('x'.repeat(200), 60).length <= 60);
+    check('live-check: สคริปต์ไม่อ่านค่าใบรับรองจาก env เลย (ค่าอยู่กับ Cloudflare เท่านั้น ไม่มีทางหลุดเข้าล็อก)', !liveSrc.includes('process.env.BIGGO'));
   }
 
   // ===== 8) Express mirror (server.ts) =====

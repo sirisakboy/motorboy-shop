@@ -300,3 +300,55 @@ printf '%s' '<client_secret ของร้าน>' | npx wrangler pages secret 
 ```
 
 **ผลตรวจรอบนี้:** lint สะอาด · เทสต์ 8 ชุด **1,308 รายการ ผ่านหมด 0 ล้มเหลว** (cf 434 · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo 67 · express 22)
+
+---
+
+## 9. บันทึกเพิ่ม: หลังเจ้าของร้านตั้งใบรับรอง BigGo จริง (และเรื่องที่เจอจาก log นั้น)
+
+log ที่ได้: `wrangler pages secret put` ขึ้น **✨ Success ทั้ง 2 ตัว** → `npm run cf:deploy` ผ่านครบ →
+`curl ".../api/parts/biggo?q=8000007"` ตอบ `{"configured":true,"query":"8000007","items":[]}`
+
+### 9.1 อ่านผลให้ถูก: อะไรผ่านแล้ว และอะไรยังต้องตรวจ
+
+| สิ่งที่ได้จาก log | แปลว่า |
+|---|---|
+| `✨ Success! Uploaded secret BIGGO_CLIENT_ID` / `BIGGO_CLIENT_SECRET` | ค่าใบรับรองอยู่ฝั่ง Cloudflare แล้ว (เข้ารหัส อ่านกลับไม่ได้) ✅ |
+| `"configured": true` | **Functions เห็นค่า secret ทั้งคู่แล้ว** ✅ |
+| `"items": []` | **ปกติ ไม่ใช่ของพัง** — `GET /api/parts/biggo?q=` ค้น**แคตตาล็อกอะไหล่ยอดนิยมในเครื่อง** ไม่ได้ยิงไป BigGo (BigGo Open API ไม่มี endpoint ค้นด้วยข้อความ มีแต่ค้นด้วยรูป) และคำที่ส่งไป (`8000007`) ไม่ใช่ชื่ออะไหล่ในแคตตาล็อก |
+| ยังไม่รู้ | **ใบรับรองคู่นี้ขอโทเคนจาก BigGo ผ่านจริงไหม** — ต้องยิงสายค้นด้วยรูป (`POST /api/parts/biggo/search`) ถึงจะรู้ |
+
+### 9.2 ของใหม่ที่เพิ่มในรอบนี้ เพื่อให้ตรวจข้อ "ยังไม่รู้" ได้ในคำสั่งเดียว
+
+`npm run cf:biggo:check` (`scripts/biggo-live-check.mjs`) — ยิงสายจริงครบวงจร
+(ขอโทเคน → อัปโหลดรูป → ค้นด้วยรูป) ใส่ production หรือ `--url http://localhost:3000` ก็ได้
+ใช้รูปโลโก้ใน repo เป็นรูปทดสอบเริ่มต้นจึงรันได้ทันที หรือส่งรูปอะไหล่จริงของร้านเพื่อได้ผลค้นที่มีความหมาย
+แล้วแปลคำตอบเป็นภาษาไทยแยกทุก `reason` (`not_configured` / `auth` / `bad_image` / `too_large` / `upstream` / `network`)
+พร้อมบอกทางแก้ · ไม่รับและไม่พิมพ์ค่าใบรับรองเลย · `--json` สำหรับดูคำตอบดิบ · exit code บอกผ่าน/ไม่ผ่าน
+
+### 9.3 เรื่องที่ต้องแก้บนเครื่องเจ้าของร้าน: **production อาจถูกทับด้วย dist เก่า**
+
+ใน log บรรทัดตรวจความพร้อมเขียนว่า `✅ ขนาด dist/ รวม 3.7 MB` แต่ dist ที่ build จากโค้ดชุดปัจจุบัน
+(มีฟอนต์ไทยโฮสต์เอง) ขนาด **5.9 MB และมี woff2 34 ไฟล์ + woff สำรอง 18 ไฟล์**
+
+→ แปลว่า `dist/` บนเครื่องนั้น**เก่ากว่าโค้ด** (ไม่ได้ `npm run build` หลัง pull) และการ `cf:deploy` รอบนั้น
+**อัปโหลดเว็บเวอร์ชันเก่าขึ้นทับ production ที่ CI เพิ่ง deploy ไปตอน merge** — ฟอนต์ไทยที่ซ่อมไว้อาจหายจากเว็บจริง
+
+**วิธีแก้ (คำสั่งเดียวจบ):**
+
+```bash
+npm run cf:release      # pull ปลอดภัย → เทสต์ 7 ชุด → build → deploy
+npm run cf:biggo:check  # ตรวจใบรับรอง BigGo กับ production ตัวจริง
+```
+
+### 9.4 ด่านที่เพิ่มไว้กันเรื่องนี้ซ้ำ (เพราะเป็นความผิดพลาดที่มองไม่เห็นด้วยตา)
+
+| ด่าน | ที่ | พฤติกรรม |
+|---|---|---|
+| dist เก่ากว่าโค้ด | `scripts/dist-checks.mjs` → `check-cf-deploy.mjs` | เทียบ mtime ของ `index.html`/`package.json`/`src`/`public`/`functions` กับ `dist/index.html` → **เป็น error หยุด deploy** พร้อมบอกไฟล์ที่ใหม่กว่า และชี้ให้รัน `npm run build` หรือ `cf:release` |
+| ฟอนต์หายจาก dist | เหมือนกัน | โค้ดมี `@fontsource` ใน `src/main.tsx` แต่ไม่มี `.woff2` ใน `dist/assets` → **error หยุด deploy** (เพราะ deploy ไปแล้วภาษาไทยจะตกฟอนต์ระบบ = บั๊กเดิมกลับคืน) · ถ้าเจอ woff2 น้อยกว่า 20 ไฟล์จะเตือน |
+| ตรวจ production หลัง deploy | `scripts/cf-deploy.mjs` → `verifyProductionFonts()` | เปิดเว็บจริง → หา CSS จากหน้าแรก → นับ `Noto Sans Thai Variable` · ถ้า 0 จะฟ้องดัง ๆ ว่า "เพิ่งอัปโหลด dist เก่าทับของใหม่" · ถ้าเครื่องไม่ออกเน็ตจะบอกว่า "ตรวจไม่ได้" พร้อมคำสั่ง curl ให้ตรวจเอง (ไม่เงียบแล้วทำเป็นผ่าน) |
+| รายงานสถานะใบรับรอง BigGo | `postDeployAdvice()` | ดูจาก `wrangler pages secret list` ว่ามีครบ 2 ตัวไหม · ถ้ามีข้างเดียวจะเตือน · ถ้าครบจะชี้ให้รัน `cf:biggo:check` พร้อมบอกว่า `configured:true` ไม่ได้แปลว่าใบรับรองไม่หมดอายุ |
+| หา Pages project แม่นขึ้น | `ensureProject()` | ถาม `wrangler pages project list --json` ก่อนอ่านตาราง (wrangler เปลี่ยนรูปแบบตารางแล้วทำให้คิดว่า project ไม่มีอยู่ → ไปสร้างซ้ำ → พ่น `✘ [ERROR] … already exists [code: 8000002]` ใส่จอทั้งที่ไม่ใช่ความผิดพลาด) · ขั้นสร้างรันแบบเก็บข้อความไว้แปลเอง จึงขึ้นแค่ `✅ project มีอยู่แล้วบน Cloudflare (ข้ามขั้นสร้าง)` |
+
+**ผลตรวจรอบนี้:** lint สะอาด · เทสต์ 8 ชุด **1,334 รายการ ผ่านหมด 0 ล้มเหลว**
+(cf **448** · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo **79** · express 22)

@@ -3,6 +3,7 @@
 // รันอัตโนมัติก่อน `npm run cf:deploy` — เจอปัญหาจะบอกวิธีแก้เป็นภาษาไทยแล้วหยุด (ไม่ deploy ของพังขึ้นไป)
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { listFontFiles, staleSources } from './dist-checks.mjs';
 
 const root = process.cwd();
 const errors = [];
@@ -107,7 +108,43 @@ if (!existsSync(join(root, 'dist', 'index.html'))) {
   const mb = total / 1_048_576;
   if (mb > 25000) errors.push(`dist/ ใหญ่ ${mb.toFixed(0)} MB เกินโควต้า Pages (25 GB รวม)`);
   else ok.push(`ขนาด dist/ รวม ${mb.toFixed(1)} MB (โควต้าฟรี 25 GB)`);
+
+  // ---- กัน deploy "ของเก่าทับของใหม่" ----
+  // เจอจริงบนเครื่องเจ้าของร้าน: pull โค้ดใหม่แล้วแต่รัน cf:deploy โดยไม่ build ใหม่
+  // → อัปโหลด dist เก่าขึ้นทับ production ที่ CI เพิ่ง deploy ไว้ (ของใหม่อย่างฟอนต์ไทยหายจากเว็บจริง)
+  const stale = staleSources(root);
+  if (stale.length > 0) {
+    errors.push(
+      `dist/ เก่ากว่าโค้ด — ไฟล์แหล่งที่แก้ไขใหม่กว่า dist/index.html: ${stale.slice(0, 4).join(', ')}${stale.length > 4 ? ` (+${stale.length - 4} ไฟล์)` : ''}\n` +
+        '      รัน npm run build ก่อน (หรือใช้ npm run cf:release = pull → เทสต์ 7 ชุด → build → deploy จบในคำสั่งเดียว)\n' +
+        '      ไม่งั้นจะอัปโหลดเว็บเวอร์ชันเก่าขึ้นทับของใหม่ที่ deploy ไว้แล้ว',
+    );
+  } else {
+    ok.push('dist/ ใหม่กว่าโค้ดทุกไฟล์ (ไม่เป็นการเอาของเก่าขึ้นทับของใหม่)');
+  }
+
+  // ---- กัน deploy เว็บที่ไม่มีฟอนต์ไทย (บั๊กที่เคยทำให้ผังอะไหล่แท้ฟอนต์พัง) ----
+  const mainTsx = existsSync(join(root, 'src', 'main.tsx')) ? readFileSync(join(root, 'src', 'main.tsx'), 'utf-8') : '';
+  if (mainTsx.includes('@fontsource')) {
+    const fonts = listFontFiles(join(root, 'dist', 'assets'));
+    if (fonts.length === 0) {
+      errors.push(
+        'โค้ดสั่งโฮสต์ฟอนต์เอง (@fontsource ใน src/main.tsx) แต่ไม่พบไฟล์ .woff2 ใน dist/assets\n' +
+          '      deploy ไปแล้วภาษาไทยจะตกฟอนต์ระบบ (ผังอะไหล่แท้/ป้าย AI เพี้ยน) — รัน npm run build ใหม่\n' +
+          '      ถ้า build แล้วยังไม่มี: เช็คว่า npm ci ติดตั้งแพ็กเกจ @fontsource-* ครบตาม package.json',
+      );
+    } else {
+      const kb = fonts.reduce((sum, f) => sum + f.size, 0) / 1024;
+      const woff2 = fonts.filter((f) => f.name.endsWith('.woff2')).length;
+      const legacy = fonts.length - woff2;
+      ok.push(`ฟอนต์ที่โฮสต์เองอยู่ใน dist ครบ: woff2 ${woff2} ไฟล์${legacy > 0 ? ` + woff สำรอง ${legacy} ไฟล์` : ''} (รวม ${kb.toFixed(0)} KB)`);
+      if (woff2 < 20) {
+        warns.push(`พบ woff2 แค่ ${woff2} ไฟล์ (ปกติ 34 ไฟล์: ไทย + ละติน + โมโน + หัวข้อ) — เช็คว่า import @fontsource ใน src/main.tsx หายไปไหม`);
+      }
+    }
+  }
 }
+
 
 function dirSize(p) {
   let sum = 0;

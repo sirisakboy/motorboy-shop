@@ -21,6 +21,7 @@ import { onRequest as apiCatchAll } from '../functions/api/[[path]]';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
+import { listFontFiles, staleSources } from '../scripts/dist-checks.mjs';
 import {
   applyD1IdToWrangler,
   D1_PLACEHOLDER,
@@ -56,7 +57,10 @@ import { personaForMeta, AI_TIER_RANK_ORDER } from '../src/lib/aiTierPersona';
 import {
   classifyDeployFailure,
   isRetryable,
+  countThaiFontFaces,
+  extractCssAssetPath,
   parseProjectList,
+  parseProjectListJson,
   shouldWaitAfterCreate,
   wranglerCommand,
 } from '../scripts/cf-deploy.mjs';
@@ -559,10 +563,24 @@ async function main() {
   // ===== 15) สคริปต์ deploy: สร้าง project ให้เอง + retry ถูกชนิด (เคยพังบนเครื่องจริงตอน deploy ครั้งแรก) =====
   {
     // race ของฝั่ง Cloudflare: ขึ้น "Successfully created" แล้วอัปโหลดชน code 8000007 — ต้องรอแล้วลองใหม่
+    const deploySrc = fs.readFileSync(new URL('../scripts/cf-deploy.mjs', import.meta.url), 'utf-8');
     check('deploy: code 8000007 = retry ได้', classifyDeployFailure('✘ [ERROR] Project not found. [code: 8000007]') === 'retry-project');
     check('deploy: "Project not found" เฉยๆ ก็ retry', classifyDeployFailure('Project not found. The specified project name does not match') === 'retry-project');
     check('deploy: เน็ตขัดจังหวะ (fetch failed) = retry', classifyDeployFailure('▲ [WARNING] A fetch request failed\n✘ [ERROR] fetch failed') === 'retry-network');
     check('deploy: socket hang up = retry', classifyDeployFailure('write ECONNRESET / socket hang up') === 'retry-network');
+    // เจอจริงบนเครื่องเจ้าของร้าน: อ่านรายการ project จากรูปแบบตารางไม่เจอ (wrangler เปลี่ยนรูปแบบผล)
+    // → สคริปต์ไปสร้าง project ซ้ำ → wrangler พ่น "✘ [ERROR] … already exists [code: 8000002]" ใส่จอ
+    // ทั้งที่ deploy ต่อได้ปกติ จึงถามแบบ --json ก่อนเสมอ และรันขั้นสร้างแบบเก็บข้อความไว้แปลเอง
+    check('deploy: อ่านรายการ project จาก --json ได้ (แม่นกว่าตาราง กันสร้างซ้ำจนเจอ code 8000002)',
+      parseProjectListJson(JSON.stringify([{ name: 'other' }, { name: 'motorboy-shop' }])) === true
+      && parseProjectListJson(`npm notice x\n${JSON.stringify({ result: [{ name: 'motorboy-shop' }] })}\n`) === true
+      && parseProjectListJson('[{"name":"project-other"}]') === false
+      && parseProjectListJson('') === false);
+    check('deploy: project มีอยู่แล้ว (already exists / 8000002) ไม่ใช่ความผิดพลาด', classifyDeployFailure('✘ [ERROR] A project with this name already exists. Choose a different project name. [code: 8000002]') === 'exists');
+    check('deploy: ถาม project แบบ --json ก่อนตาราง และขั้นสร้างรันแบบ quiet (ไม่พ่น error ใส่จอช่าง)',
+      deploySrc.includes("'pages', 'project', 'list', '--json'")
+      && /runWrangler\(\['pages', 'project', 'create'[\s\S]{0,120}?\{ quiet: true \}\)/.test(deploySrc)
+      && deploySrc.includes('มีอยู่แล้วบน Cloudflare (ข้ามขั้นสร้าง — deploy ต่อได้เลย)'));
     check('deploy: 503 จากฝั่ง Cloudflare = retry', classifyDeployFailure('A request to the Cloudflare API failed: 503 Service Unavailable') === 'retry-network');
     // เรื่องล็อกอิน retry ไปก็เสียเวลา — ต้องหยุดแล้วบอกทางแก้
     check('deploy: Authentication error = ห้าม retry', classifyDeployFailure('✘ [ERROR] Authentication error [code: 10000]') === 'auth');
@@ -1434,6 +1452,64 @@ async function main() {
       bad.length === 0, bad.join(', '));
     check('ข้อความ error ที่ผู้ใช้เห็นตอนยังไม่ตั้งใบรับรอง ชี้ไปคำสั่งที่ถูก (npm run cf:secret:biggo / wrangler pages secret put)',
       fs.readFileSync(new URL('../functions/api/parts/biggo/search.ts', import.meta.url), 'utf-8').includes('npm run cf:secret:biggo'));
+  }
+
+  // ===== 29) กัน deploy "ของเก่าทับของใหม่" + ตรวจเว็บ production ตัวจริงหลัง deploy =====
+  // เจอจริงบนเครื่องเจ้าของร้าน: ตั้ง secret BigGo สำเร็จ แล้วรัน npm run cf:deploy โดยไม่ได้ build ใหม่
+  // → อัปโหลด dist เก่า (3.7 MB ไม่มีฟอนต์) ขึ้นทับ production ที่ CI เพิ่ง deploy ไว้ (5.9 MB มีฟอนต์ครบ)
+  {
+    const deploySrc2 = fs.readFileSync(new URL('../scripts/cf-deploy.mjs', import.meta.url), 'utf-8');
+    const checkSrc = fs.readFileSync(new URL('../scripts/check-cf-deploy.mjs', import.meta.url), 'utf-8');
+    const distChecksSrc = fs.readFileSync(new URL('../scripts/dist-checks.mjs', import.meta.url), 'utf-8');
+
+    check('deploy: หา path ไฟล์ CSS จาก HTML หน้าแรกได้ (และตอบค่าว่างเมื่อไม่มี ไม่เดามั่ว)',
+      extractCssAssetPath('<link rel="stylesheet" crossorigin href="/assets/index-Ab12Cd.css">') === '/assets/index-Ab12Cd.css'
+      && extractCssAssetPath('<html>ไม่มี link css</html>') === '');
+    check('deploy: นับฟอนต์ไทยใน CSS ที่ deploy ขึ้นไปได้ (0 = build นั้นไม่มีฟอนต์ไทย)',
+      countThaiFontFaces("@font-face{font-family:'Noto Sans Thai Variable'}@font-face{font-family:'Noto Sans Thai Variable'}") === 2
+      && countThaiFontFaces("font-family:'Inter Variable',sans-serif") === 0
+      && countThaiFontFaces('') === 0);
+    check('deploy: หลังอัปโหลดจะตรวจเว็บ production ตัวจริงว่ามีฟอนต์ไทยไหม (ไม่ใช่เดาว่าสำเร็จ)',
+      /export async function verifyProductionFonts/.test(deploySrc2)
+      && deploySrc2.includes('await postDeployAdvice()')
+      && deploySrc2.includes('เว็บ production ที่ได้ **ไม่มีฟอนต์ไทย**')
+      && /verifyProductionFonts[\s\S]{0,900}?catch/.test(deploySrc2));
+    check('deploy: ตรวจไม่ได้ (เครื่องไม่ออกเน็ต) ต้องบอกตรง ๆ ว่าตรวจไม่ได้ พร้อมคำสั่งตรวจเอง — ห้ามเงียบแล้วทำเป็นผ่าน',
+      deploySrc2.includes("state: 'offline'") && deploySrc2.includes('ตรวจฟอนต์บน production ไม่ได้'));
+    check('deploy: บอกสถานะใบรับรอง BigGo หลัง deploy และเตือนว่า configured:true ไม่ได้แปลว่าใบรับรองไม่หมดอายุ',
+      deploySrc2.includes('BIGGO_CLIENT_ID') && deploySrc2.includes('npm run cf:biggo:check')
+      && deploySrc2.includes('configured:true บอกแค่ว่ามีค่าอยู่')
+      && /มีใบรับรอง BigGo แค่ข้างเดียว/.test(deploySrc2));
+    check('check: ดักเคส dist เก่ากว่าโค้ด (pull แล้วไม่ build) เป็น error ไม่ใช่แค่คำเตือน',
+      checkSrc.includes("from './dist-checks.mjs'") && checkSrc.includes('dist/ เก่ากว่าโค้ด')
+      && /stale\.length > 0[\s\S]{0,160}?errors\.push/.test(checkSrc)
+      && checkSrc.includes('npm run cf:release'));
+    check('check: ดักเคสโค้ดสั่งโฮสต์ฟอนต์เองแต่ไม่มี woff2 ใน dist (deploy ไปแล้วไทยจะตกฟอนต์ระบบ)',
+      checkSrc.includes("mainTsx.includes('@fontsource')") && checkSrc.includes('ไม่พบไฟล์ .woff2 ใน dist/assets')
+      && checkSrc.includes('listFontFiles(join(root, '));
+    check('check: ตัวช่วยตรวจความสดของ dist แยกเป็นโมดูลที่ import มาเทสต์ได้ (check-cf-deploy.mjs รันทันทีที่โหลด + process.exit จึง import ตรงไม่ได้)',
+      distChecksSrc.includes('export function staleSources') && distChecksSrc.includes('export function listFontFiles')
+      && !/process\.exit\(/.test(distChecksSrc) && !/^\s*console\./m.test(distChecksSrc));
+    // เทสต์ staleSources กับโฟลเดอร์ชั่วคราวที่กำหนด mtime เอง (ไม่แตะ dist จริงของ repo — กันเทสต์แกว่ง)
+    {
+      const tmp = fs.mkdtempSync(join(os.tmpdir(), 'mb-stale-'));
+      fs.mkdirSync(join(tmp, 'dist'), { recursive: true });
+      fs.mkdirSync(join(tmp, 'src'), { recursive: true });
+      fs.writeFileSync(join(tmp, 'dist', 'index.html'), '<html></html>');
+      fs.writeFileSync(join(tmp, 'src', 'App.tsx'), 'export const a = 1;');
+      const now = Date.now() / 1000;
+      fs.utimesSync(join(tmp, 'dist', 'index.html'), now - 300, now - 300); // build ไปเมื่อ 5 นาทีก่อน
+      fs.utimesSync(join(tmp, 'src', 'App.tsx'), now, now);               // แก้โค้ดหลัง build
+      const stale = staleSources(tmp);
+      check('check: staleSources จับได้ว่าไฟล์ src ใหม่กว่า dist/index.html (และส่งทางกลับเมื่อ build ทีหลัง)',
+        stale.length === 1 && stale[0].endsWith('src/App.tsx') && staleSources(tmp).length === 1
+        && (fs.utimesSync(join(tmp, 'dist', 'index.html'), now + 300, now + 300), staleSources(tmp).length === 0));
+      const fonts = listFontFiles(join(tmp, 'dist', 'assets'));
+      check('check: listFontFiles ตอบ [] เมื่อโฟลเดอร์ไม่มีอยู่ (ไม่พังทั้งด่านตรวจ)', Array.isArray(fonts) && fonts.length === 0);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    check('มี npm run cf:biggo:check ให้ตรวจใบรับรอง BigGo กับ production จริงในคำสั่งเดียว',
+      JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts['cf:biggo:check'] === 'node scripts/biggo-live-check.mjs');
   }
 
   // ---------- สรุป ----------
