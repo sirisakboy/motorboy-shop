@@ -23,7 +23,8 @@ export interface BigGoPart {
 }
 
 export type AIProvider = 'gemini' | 'public';
-export type AISourceType = 'gemini' | 'backup_ai' | 'offline_fallback';
+/** ชั้น AI ที่ตอบจริง — ต้องตรงกับค่า source ที่เซิร์ฟเวอร์ส่งมาใน meta (แผนแคสเคด v2) */
+export type AISourceType = 'gemini' | 'workers_ai' | 'backup_ai' | 'offline_isan' | 'offline_fallback';
 export type DialectMode = 'auto' | 'isan' | 'central';
 
 export type GarageActionType =

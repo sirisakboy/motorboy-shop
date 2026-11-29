@@ -12,11 +12,79 @@ import {
   type Handler, type Env,
 } from '../_shared';
 // แคตตาล็อกโมเดลฟรี "อัตโนมัติตามฟังก์ชัน" — ใช้ที่เดียวกับ server.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
-import { detectAiTask, modelCascadeFor, WORKERS_AI_MODELS } from '../../src/lib/aiModelCatalog';
+import {
+  detectAiTask, modelCascadeFor, WORKERS_AI_MODELS,
+  cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS,
+  AI_TOTAL_BUDGET_MS, attemptBudget, budgetLeft, hasBudget,
+} from '../../src/lib/aiModelCatalog';
+// ชั้นท้ายสุดของแคสเคด: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
+import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ไฟล์นี้รันได้ทั้ง Node และ Workers (ไม่มี window/document)
 import { tryPublicAiCascade } from '../../src/services/publicAiService';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * cooldown "ต่อคีย์" — คีย์โดนปฏิเสธ (400/401/403) หรือโควต้าฟรีหมด (429) แล้ว
+ * จะไม่ยิงโมเดลที่เหลือ/ข้อความถัดไปให้เสียเวลาและเสียโควต้าฟรีเปล่าๆ
+ *
+ * ทำไมต้องต่อคีย์ ไม่ใช่ทั้ง isolate: deploy นี้มีหลายเครื่องยิงเข้ามาด้วยคีย์ของตัวเอง (หัวขอ x-gemini-key)
+ * ถ้าเก็บเป็นก้อนเดียว คีย์พังของเครื่อง A จะไปขวางคีย์ดีของเครื่อง B ทั้งที่คนละโควต้ากัน
+ * (และ 429 ก็เป็นโควต้ารายคีย์ ไม่ใช่รายเซิร์ฟเวอร์)
+ *
+ * ความปลอดภัย: เก็บเป็น "ลายนิ้วมือ" (hash 32 บิต) ของคีย์เท่านั้น ห้ามเก็บตัวคีย์จริงค้างในหน่วยความจำ
+ */
+const GEMINI_AUTH_COOLDOWN_MS = 60_000;
+const GEMINI_RATE_COOLDOWN_MS = 45_000;
+const KEY_COOLDOWN_MAX_ENTRIES = 64;
+const geminiAuthBlocked = new Map<string, number>();
+const geminiRateBlocked = new Map<string, number>();
+
+/** FNV-1a 32 บิต — ใช้แยกคีย์ออกจากกันเท่านั้น ไม่ใช่ cryptographic และไม่ได้เก็บคีย์ */
+function keyFingerprint(key: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/** กัน Map โตไม่หยุดใน isolate ที่อยู่นาน: ลายนิ้วมือครบเพดานเมื่อไหร่ให้ล้างรายการที่หมดอายุ/เก่าสุดทิ้ง */
+function pruneKeyCooldowns(map: Map<string, number>, now: number): void {
+  if (map.size <= KEY_COOLDOWN_MAX_ENTRIES) return;
+  for (const [fp, until] of map) if (until <= now) map.delete(fp);
+  for (const fp of map.keys()) {
+    if (map.size <= KEY_COOLDOWN_MAX_ENTRIES) break;
+    map.delete(fp); // Map รักษาลำดับที่ใส่เข้ามา = ตัดรายการเก่าสุดก่อน
+  }
+}
+
+function isKeyBlocked(map: Map<string, number>, fp: string): boolean {
+  const until = map.get(fp) || 0;
+  if (until && Date.now() >= until) map.delete(fp);
+  return Date.now() < until;
+}
+
+function blockKey(map: Map<string, number>, fp: string, ms: number): void {
+  pruneKeyCooldowns(map, Date.now());
+  map.set(fp, Date.now() + ms);
+}
+
+function clearKeyCooldowns(fp: string): void {
+  geminiAuthBlocked.delete(fp);
+  geminiRateBlocked.delete(fp);
+}
+
+/** เพดานเวลาต่อหนึ่งชั้น/หนึ่ง attempt — กันอาการค้างเงียบแล้วไม่มีคำตอบถึงร้าน */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout หลัง ${ms}ms — ตัดไปชั้นถัดไป`)), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+  });
+}
 
 // ---------- system prompt (พอร์ตแบบกระชับจาก SYSTEM_INSTRUCTION ฝั่ง Express) ----------
 
@@ -149,8 +217,47 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
     if (mem.length) s += `\n\n[ความจำสะสมของร้าน]:\n${mem.map((m: string) => `- ${m}`).join('\n')}`;
   }
 
+  // ความรู้กลางไร้ชื่อร้าน (client จัดระเบียบรายสัปดาห์แล้วส่งมาทุกคำขอ — เดิมไม่มีฝั่งไหนอ่านเลย)
+  if (Array.isArray(body.centralKnowledge) && body.centralKnowledge.length > 0) {
+    const kb = body.centralKnowledge.slice(0, 8).map((k: any) => {
+      if (typeof k === 'string') return clip(k, 200);
+      if (!k || typeof k !== 'object') return '';
+      const parts = Array.isArray(k.recommendedParts)
+        ? k.recommendedParts.slice(0, 4).map((x: unknown) => clip(x, 60)).filter(Boolean).join(', ')
+        : '';
+      const price = Number(k.estimatedPartsMin) || Number(k.estimatedPartsMax)
+        ? `อะไหล่ ~${k.estimatedPartsMin ?? '?'}-${k.estimatedPartsMax ?? '?'} บาท / ค่าแรง ~${k.estimatedLaborMin ?? '?'}-${k.estimatedLaborMax ?? '?'} บาท`
+        : '';
+      return [clip(k.bikeModel, 60), clip(k.symptomPattern, 160), parts && `อะไหล่ที่มักเปลี่ยน: ${parts}`, price,
+        Number(k.frequency) ? `พบบ่อย ${k.frequency} ครั้ง` : ''].filter(Boolean).join(' | ');
+    }).filter(Boolean);
+    if (kb.length) {
+      s += `\n\n[ความรู้กลางไร้ชื่อร้าน (รูปแบบงานซ่อมที่เจอบ่อย — ไม่มีข้อมูลลูกค้า)]:\n${kb.map((k: string) => `- ${k}`).join('\n')}\nใช้เทียบเคียงตอนประเมินราคาได้ แต่ต้องย้ำเสมอว่าเป็นราคาประเมินเบื้องต้นและต้องถอดเช็คหน้างานจริง`;
+    }
+  }
+
   if (body.conciseVoiceMode === true) {
     s += `\n\n[โหมดตอบเสียงกระชับ]: ตอบสั้น 1-3 ประโยคแรกเข้าใจทันที ไม่เยิ่นเย้อ เหมาะกับอ่านออกเสียง`;
+  }
+
+  // บริบทถอดเสียงเบื้องหลัง (โหมดเสียง) — เดิมมีเฉพาะฝั่ง Express ทำให้ production ตีความเสียงพูดเพี้ยนกว่า dev
+  const vpc = body.voicePhoneticContext;
+  if (vpc && typeof vpc === 'object') {
+    const rawStt = clip(vpc.rawTranscript, 300);
+    const normStt = clip(vpc.normalizedText, 300);
+    const pinyin = clip(vpc.phoneticPinyin, 400);
+    const hints = Array.isArray(vpc.detectedHints)
+      ? vpc.detectedHints.map((h: unknown) => clip(h, 80)).filter(Boolean).slice(0, 6)
+      : [];
+    if (rawStt || normStt || pinyin || hints.length) {
+      s +=
+        `\n\n[ระบบถอดเสียงเบื้องหลังสำหรับโหมดเสียง (ข้อมูลลับสำหรับ AI เท่านั้น — ห้ามแสดงหรือกล่าวถึงพินอิน/การถอดเสียงในคำตอบ)]:` +
+        (rawStt ? `\n• ข้อความเสียงดิบจากไมค์: "${rawStt}"` : '') +
+        (normStt && normStt !== rawStt ? `\n• ศัพท์ช่างที่เทียบเสียงแล้ว: "${normStt}"` : '') +
+        (pinyin ? `\n• เสียงอ่านพินอิน/โฟเนติก (Phonetic Pinyin): "${pinyin}"` : '') +
+        (hints.length ? `\n• บริบทที่ตรวจพบ: ${hints.join(' | ')}` : '') +
+        `\n(คำสั่ง: ช่างพูดในอู่ซ่อมรถที่มีเสียงรบกวน ไมค์อาจสะกดเพี้ยนตามเสียงพ้อง เช่น คาปู=คาร์บู, วาว=วาล์ว, คัด=คลัตช์, สะเตอ=สเตอร์ ให้ใช้เสียงพินอินและศัพท์ช่างตีความเจตนาที่แท้จริงให้แม่นยำ แล้วตอบเฉพาะผลลัพธ์/คำแนะนำ/การสั่งการตรงประเด็นทันที ห้ามแสดงพินอินหรือขั้นตอนแปลในคำตอบ)`;
+    }
   }
 
   s += `\n\n[ทางลัดคำถามถัดไป (บังคับรูปแบบ)]: ปิดท้ายคำตอบทุกครั้งด้วยแท็กซ่อนบรรทัดสุดท้าย 1 บรรทัด: <!--SUGGESTIONS:["...","...","..."]--> เป็น JSON array 3 ข้อที่ช่างน่าจะถาม/สั่งต่อจากคำตอบนี้จริงๆ`;
@@ -160,9 +267,18 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
 
 // ---------- Gemini (streaming SSE) ----------
 
-async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void): Promise<boolean> {
+async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void, startedAt: number): Promise<string> {
   // key มาจาก resolveGeminiKey() — คีย์ของเครื่องร้านก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์ ห้าม log ค่านี้เด็ดขาด
-  if (!key) return false;
+  if (!key) return '';
+  const fp = keyFingerprint(key);
+  if (isKeyBlocked(geminiAuthBlocked, fp)) {
+    console.log('[chat] คีย์ Gemini ดวงนี้ยังอยู่ในช่วงพักหลังถูกปฏิเสธ (400/401/403) — ข้ามชั้นไป AI สำรองทันที');
+    return '';
+  }
+  if (isKeyBlocked(geminiRateBlocked, fp)) {
+    console.log('[chat] โควต้าฟรีของคีย์ดวงนี้ยังอยู่ในช่วงพัก (429) — ข้ามชั้นไป AI สำรอง ไม่ยิงให้โควต้าบวม');
+    return '';
+  }
 
   const parts: any[] = [{ text: finalMessage }];
   for (const img of Array.isArray(body.images) ? body.images.slice(0, 5) : []) {
@@ -192,7 +308,9 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
   const reqBody = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents: [...history, { role: 'user', parts }],
-    generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+    // 4096 (เดิม 2048): โหมดประเมินราคา 4 ส่วน + บล็อก garage_action ยาวเกิน 2048 โทเคนได้
+    // ถ้าถูกตัดกลาง JSON การ์ดคำสั่งจะขึ้นไม่ได้ — ฝั่ง Express ไม่ตั้งเพดานนี้จึงไม่เจออาการนี้
+    generationConfig: { temperature: 0.7, maxOutputTokens: 4096 },
   };
 
   const requested = typeof body.model === 'string' && body.model ? body.model : '';
@@ -203,23 +321,58 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
   });
   const models = modelCascadeFor(task, requested, env.GEMINI_MODEL || '');
 
+  // เคยส่งข้อความถึงร้านแล้วหรือยัง — ถ้าส่งแล้วห้ามไปชั้นถัดไป (คำตอบจะซ้ำซ้อนในฟองเดียว)
+  let producedAny = false;
+  let producedModel = '';
+  /** watchdog กลางสตรีม: ไม่เกิน 10 วิ/chunk และไม่เกินงบเวลาที่เหลือของทั้งสาย */
+  const idleMs = () => Math.max(1_000, Math.min(10_000, budgetLeft(startedAt) || 10_000));
+
   for (const model of models) {
+    // เพดานเวลาต่อโมเดลตามแผนแคสเคด v2 + งบรวมทั้งสาย: เหลือไม่พออย่าเริ่มโมเดลใหม่
+    const budget = attemptBudget(startedAt, GEMINI_PER_MODEL_TIMEOUT_MS);
+    if (!budget) {
+      console.log(`[chat] หมดงบเวลารวม ${AI_TOTAL_BUDGET_MS / 1000} วิของทั้งสาย — หยุดชั้น Gemini ไปชั้นถัดไป`);
+      break;
+    }
     try {
+      const ctrl = new AbortController();
+      const connectTimer = setTimeout(() => ctrl.abort(), budget);
       // คีย์อยู่ในหัวขอเท่านั้น — ไม่ต่อท้าย URL กันคีย์ค้างใน log/ประวัติการเรียกของพร็อกซี่
       const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: geminiAuthHeaders(key),
         body: JSON.stringify(reqBody),
+        signal: ctrl.signal,
       });
-      if (!res.ok || !res.body) continue;
+      clearTimeout(connectTimer);
+      if (!res.ok) {
+        // คีย์ผิด/หมดสิทธิ์ (400/401/403): ยิงโมเดลที่เหลือก็แพ้เหมือนกัน — ตัดทั้งชั้น + พักกันยิงซ้ำ
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          blockKey(geminiAuthBlocked, fp, GEMINI_AUTH_COOLDOWN_MS);
+          console.log(`[chat] Gemini key ถูกปฏิเสธ (${res.status}) — ข้ามโมเดลที่เหลือ ไปชั้นถัดไปตามแผนแคสเคด`);
+          break;
+        }
+        // โควต้าฟรีหมด (429): เดิมลองครบทุกโมเดลทุกข้อความ = เผาโควต้าทิ้ง — พักทั้งชั้นแบบฝั่ง Express
+        if (res.status === 429) {
+          blockKey(geminiRateBlocked, fp, GEMINI_RATE_COOLDOWN_MS);
+          console.log('[chat] Gemini โควต้าฟรีหมด (429) — ตัดทั้งชั้นและพัก ไม่ยิงโมเดลที่เหลือให้เปลืองโควต้า');
+          break;
+        }
+        continue;
+      }
+      if (!res.body) continue;
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let produced = false;
+      // watchdog กลางสตรีม: chunk ห่างกันเกิน 10 วิ = ค้าง → ตัดไปโมเดล/ชั้นถัดไป (กันรอเงียบๆ)
+      let idleTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => ctrl.abort(), idleMs());
 
       while (true) {
         const { done, value } = await reader.read();
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = done ? null : setTimeout(() => ctrl.abort(), idleMs());
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -237,31 +390,45 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
               if (typeof part?.text === 'string' && part.text) {
                 send({ response: part.text });
                 produced = true;
+                producedAny = true;
+                producedModel = model;
               }
             }
           } catch { /* ข้าม chunk ที่ JSON ไม่ครบ */ }
         }
       }
-      if (produced) return true;
+      if (idleTimer) clearTimeout(idleTimer);
+      if (produced) {
+        clearKeyCooldowns(fp); // คีย์ดวงนี้ใช้ได้จริง — ล้างสถานะพักค้างเก่าออก
+        return model;
+      }
     } catch (err: any) {
+      if (producedAny) {
+        // สตรีมขาดกลางทาง "หลังข้อความถึงร้านแล้ว": ส่งเท่าที่ได้ (เหมือนฝั่ง Express)
+        // ถ้าไปชั้นถัดไปจะได้คำตอบสองชั้นปนกันในฟองเดียวและ meta ประกาศชั้นผิด
+        console.warn(`[chat] Gemini ${model} ขาดกลางทางหลังส่งข้อความบางส่วนแล้ว — ยึดคำตอบที่ได้ ไม่ไปชั้นถัดไป:`, err?.message || err);
+        clearKeyCooldowns(fp);
+        return producedModel || model;
+      }
       console.log(`[chat] Gemini model ${model} failed:`, err?.message || err);
     }
+    await sleep(GEMINI_BETWEEN_MODELS_DELAY_MS);
   }
-  return false;
+  return '';
 }
 
 // ---------- Workers AI (โควต้าฟรี ไม่ต้องมีคีย์) ----------
 
-async function workersAi(env: Env, systemInstruction: string, userText: string): Promise<string> {
-  if (!env.AI) return '';
+async function workersAi(env: Env, systemInstruction: string, userText: string, timeoutMs: number): Promise<string> {
+  if (!env.AI || timeoutMs <= 0) return '';
   // โมเดลฟรีรองรับบริบทยาว แต่ตัดเพดานกัน prompt บวมผิดปกติ (storeContext ใหญ่เกินควร)
-  const res = await env.AI.run(WORKERS_AI_MODELS.chat[0], {
+  const res = await withTimeout(env.AI.run(WORKERS_AI_MODELS.chat[0], {
     messages: [
       { role: 'system', content: systemInstruction.slice(0, 9000) },
       { role: 'user', content: userText.slice(0, 6000) },
     ],
     max_tokens: 700,
-  });
+  }), timeoutMs, 'workers-ai');
   const text = typeof res?.response === 'string' ? res.response : '';
   return text.trim();
 }
@@ -270,107 +437,25 @@ async function workersAi(env: Env, systemInstruction: string, userText: string):
  * Workers AI สายวิเคราะห์รูป (ฟรี ไม่ต้องมีคีย์) — ใช้เมื่อ Gemini เกินโควต้าแต่ยังมีรูปต้องดู
  * ชุดสำรอง Pollinations/DuckDuckGo อ่านรูปไม่ได้ ขั้นนี้จึงเป็นที่พึ่งเดียวของงานรูปตอน Gemini ล่ม
  */
-async function workersAiVision(env: Env, systemInstruction: string, userText: string, imageDataUrl: string): Promise<string> {
-  if (!env.AI) return '';
+async function workersAiVision(env: Env, systemInstruction: string, userText: string, imageDataUrl: string, timeoutMs: number): Promise<string> {
+  if (!env.AI || timeoutMs <= 0) return '';
   const d = parseDataUrl(imageDataUrl);
   if (!d || !d.mimeType.startsWith('image/')) return '';
   if (d.data.length > 5_000_000) return ''; // base64 ~3.7MB ดิบ — เกินนี้โมเดล vision ฟรีมักปฏิเสธ
   const bin = atob(d.data);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const res = await env.AI.run(WORKERS_AI_MODELS.vision[0], {
+  const res = await withTimeout(env.AI.run(WORKERS_AI_MODELS.vision[0], {
     image: Array.from(bytes),
     prompt: `${systemInstruction.slice(0, 4000)}\n\n[รูปแนบของผู้ใช้]\n${userText.slice(0, 2000)}`.slice(0, 6000),
     max_tokens: 700,
-  });
+  }), timeoutMs, 'workers-ai-vision');
   const text = typeof res?.response === 'string' ? res.response : '';
   return text.trim();
 }
 
 function emitInChunks(text: string, send: (obj: any) => void, size = 400): void {
   for (let i = 0; i < text.length; i += size) send({ response: text.slice(i, i + size) });
-}
-
-// ---------- สำรองท้องถิ่น (ตอบได้เสมอ) ----------
-
-interface AppointmentSnapshot {
-  today?: number;
-  overdue?: number;
-  next7Days?: number;
-  upcoming?: string[];
-}
-
-function localFallback(message: string, dialect: string, appointments?: AppointmentSnapshot | null): string {
-  const isan = dialect === 'isan';
-  const now = new Date();
-  const lower = message.toLowerCase();
-
-  // ถามเรื่องคิว/นัดหมาย → ตอบจาก storeContext จริงที่เครื่องร้านส่งมา (ไม่เดา ไม่แต่งคิวที่ไม่มีอยู่)
-  if (/(คิว|นัด|นัดหมาย|จอง)/.test(lower) && appointments) {
-    const today = Number(appointments.today) || 0;
-    const overdue = Number(appointments.overdue) || 0;
-    const next7 = Number(appointments.next7Days) || 0;
-    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
-    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
-      return isan
-        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้างได้เลยเด้อ'
-        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้างได้เลยจ้า (คิวงานเก็บในเครื่องร้าน ไม่ต้องล็อกอิน)';
-    }
-    const head = isan
-      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
-      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
-    const body = list.length ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${String(l).slice(0, 200)}`).join('\n')}` : '';
-    const tail = overdue > 0
-      ? (isan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
-      : '';
-    return head + body + tail;
-  }
-
-  // งานรถไฟฟ้า → ตอบจากค่ามาตรฐาน EV ในโค้ด (ไม่เดา ไม่เอาสเปกเครื่องยนต์มาตอบ)
-  if (isEvText(message)) {
-    const head = isan
-      ? 'งานรถไฟฟ้าเด้อครับ (AI คลาวด์บ่พร้อม น้องตอบจากคู่มือ EV ในระบบให้ก่อน)'
-      : 'งานรถไฟฟ้าครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อม น้องตอบจากคู่มือ EV ในระบบให้ก่อน)';
-    const steps = [
-      '1) สวิตช์ตัดไฟเบรกค้าง — ดึง-ปล่อยมือเบรกฟังเสียงคลิก หรือถอดปลั๊กสวิตช์ทดสอบชั่วคราว (สาเหตุอันดับ 1 ของ "ไฟติดแต่ไม่วิ่ง")',
-      '2) มือเร่ง — วัดไฟเลี้ยง 4.5-5.5V และสัญญาณ 0.8V (ปล่อย) → 3.5-4.2V (บิดสุด)',
-      '3) ฮอลล์เซนเซอร์ — ไฟเลี้ยง ~5V หมุนล้อช้าๆ สัญญาณต้องสลับ 0V/5V ครบ 3 เส้น',
-      '4) สายเฟส 3 เส้น — โอห์มต่ำใกล้เคียงกัน (0.1-1.0 โอห์ม) และต้องไม่ลงกราวด์ตัวมอเตอร์',
-      '5) ขั้วแบต/ปลั๊ก/ฟิวส์เมน — ขี้เกลือ หลวม และวัดแรงดัน "ขณะมีโหลด" (ตกเกิน 3-5V = แบตเสื่อมหรือขั้วหลวม)',
-      '6) คอนโทรลเลอร์ 48V 350W — สงสัยเป็นลำดับสุดท้าย เพราะแพงและต้องแมตช์แรงดัน/กระแส/ชนิดฮอลล์',
-    ];
-    const specs = [
-      'แบตเต็มชาร์จ: ลิเธียม 48V (13S) = 54.6V · ลิเธียม 36V (10S) = 42.0V · ตะกั่ว 48V = 52-55V',
-      'ที่ชาร์จ: ลิเธียม 13S = 54.6V/2A · ตะกั่ว 48V = ~58.8V (bulk) โฟลต ~55V — ห้ามใช้ข้ามชนิดแบต',
-      'แรงขันน็อตแกนมอเตอร์ 40-60 N.m (ใส่แหวนกันหมุนให้เข้าร่องเสมอ) · คาลิปเปอร์ 20-25 N.m · จานเบรก 10-12 N.m',
-      'ยาง 14x2.125/16x2.125 ลม 30-40 psi · วิ่งได้ ~35-50 กม./การชาร์จ',
-    ];
-    return `${head}
-
-ลำดับวินิจฉัยมาตรฐานของจักรยานไฟฟ้า 350W (ไล่จากของถูกไปของแพง):
-${steps.map((x) => `  ${x}`).join('\n')}
-
-ค่ามาตรฐานไว้เทียบตอนวัด:
-${specs.map((x) => `  • ${x}`).join('\n')}
-
-⚠️ ความปลอดภัย: ถอดปลั๊กแบตหลักและรอ 1-2 นาทีก่อนแตะสายไฟ · ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ตอนแบตต่ออยู่ (MOSFET พังทันที) · แบตลิเธียมที่บวม/ร้อน/มีกลิ่นห้ามชาร์จห้ามผ่า ให้แยกออกนอกอาคาร · รหัสสีสายไฟและโค้ดจอ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยันเสมอ
-
-น้องยังไม่ฟันธงว่าเสียอะไร ต้องวัดด้วยมิเตอร์ก่อน — กด "คู่มือซ่อมจักรยานไฟฟ้า" ที่แถบข้างเพื่อดูค่ามาตรฐาน ลำดับวินิจฉัยตามอาการ ตารางเช็คระยะ และความปลอดภัยครบทุกหัวข้อได้เลย${isan ? 'เด้อครับ' : 'ครับ'}`;
-  }
-
-  if (/(วันอะไร|วันที่|วันนี้วัน|กี่โมง|เวลาเท่าไหร่|เดือนอะไร|ปีอะไร)/.test(lower)) {
-    const d = new Intl.DateTimeFormat('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok' }).format(now);
-    const t = new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(now);
-    return isan ? `มื้อนี้วัน${d} เวลา ${t} น. เด้อครับ` : `วันนี้วัน${d} เวลา ${t} น.ครับ`;
-  }
-  if (/(สวัสดี|หวัดดี|hello|hi|ว่าไง|เป็นไง)/.test(lower)) {
-    return isan
-      ? 'สวัสดีเด้อครับลูกพี่! น้อง RCMB ประจำการอยู่เด้อ มีหยังให้ช่วยเว้ามาได้เลย (ตอนนี้ AI คลาวด์บ่พร้อมตอบ น้องตอบแบบออฟไลน์อยู่เด้อ)'
-      : 'สวัสดีครับลูกพี่! น้อง RCMB ประจำการอยู่ครับ (ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบ น้องตอบในโหมดสำรองอยู่นะครับ — เช็คการเชื่อมต่อ หรือใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI ได้เลยครับ)';
-  }
-  return isan
-    ? 'ตอนนี้สัญญาณ AI คลาวด์บ่พร้อมเด้อครับ น้องบันทึกคำถามไว้แล้ว: ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (คีย์สิเก็บไว้ในเครื่องนี้ บ่ขึ้นคลาวด์) หรือเช็คเน็ตของเครื่องเซิร์ฟเวอร์เด้อ — ถ้าเร่งด่วน เบิ่งสเปคในเครื่องมือออฟไลน์ของแอปก่อนได้เลยครับ'
-    : 'ตอนนี้ AI คลาวด์ยังไม่พร้อมตอบครับ (Gemini/Workers AI ตอบกลับไม่ได้ทั้งคู่) — ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (เก็บไว้ในเครื่องนี้ ไม่ขึ้นคลาวด์) หรือถ้าดูแลฝั่ง deploy เองก็ตั้งคีย์บนเซิร์ฟเวอร์ได้ ระหว่างนี้ใช้เครื่องมือออฟไลน์ในแอป (ตารางวาล์ว/ผังสายไฟ/คู่มือจักรยานไฟฟ้า/สมุดจด) ได้เลยจ้า';
 }
 
 // ---------- handler หลัก ----------
@@ -385,8 +470,10 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   if (!message && images.length === 0 && audios.length === 0 && videos.length === 0) {
     return json({ error: 'โปรดระบุข้อความหรือรูปภาพจ้า' }, 400);
   }
-  if (!(await rateLimit(env, `chat:${clientIp(request)}`, 20, 600_000))) {
-    return json({ error: 'ใจเย็นๆ ลูกพี่ ถามถี่เกินไป (จำกัด 20 ครั้ง/10 นาที) ลองใหม่สักครู่จ้า' }, 429);
+  // 30 ครั้ง/10 นาทีต่อ IP (เดิม 20) — ในร้านมีหลายเครื่อง/หลายมือถือออกเน็ตด้วย IP เดียวกัน
+  // ตัวเลขยังกันการยิงรัวจากภายนอกได้ และเขียน D1 แค่ 1 ครั้งต่อคำขอที่อนุญาต (แผนฟรีเหลือเฟือ)
+  if (!(await rateLimit(env, `chat:${clientIp(request)}`, 30, 600_000))) {
+    return json({ error: 'ใจเย็นๆ ลูกพี่ ถามถี่เกินไป (จำกัด 30 ครั้ง/10 นาที) ลองใหม่สักครู่จ้า' }, 429);
   }
 
   // ชนิดงานของคำขอนี้ — ใช้เลือกสายโมเดลฟรีและสายสำรองให้ถูก (มีรูป/คลิป = งาน vision)
@@ -414,13 +501,25 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       };
       let answered = false;
       let usedGemini = false;
+      // งบเวลารวมทั้งสาย (AI_TOTAL_BUDGET_MS) — เกินนี้ไป Local-0.1 ทันที ไม่ให้ร้านรอเป็นนาที
+      const startedAt = Date.now();
+      // ร้านเลือก provider เองในหน้าตั้งค่า (ตั้งค่า > เชื่อมต่อ AI) — เดิม CF เพิกเฉยต่อค่านี้
+      // ทั้งที่ฝั่ง Express เคารพ ทำให้ production กับ dev ทำงานไม่เหมือนกัน
+      // ความหมายของ 'public' = "กลุ่มไม่ใช้คีย์" — Workers AI ของ Cloudflare ก็อยู่ในกลุ่มนี้และตอบได้
+      // ดีกว่า AI สาธารณะ จึงยังให้ทำงานก่อน (ข้ามเฉพาะชั้น Gemini ที่ต้องใช้คีย์ของร้าน)
+      const publicOnly = body.provider === 'public';
 
       // [1] Gemini — คีย์จากเครื่องร้าน (เมนูตั้งค่า > เชื่อมต่อ AI) ก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์
       const gemini = resolveGeminiKey(env, request);
-      if (gemini.key) {
+      if (publicOnly && gemini.key) {
+        console.log('[chat] ร้านเลือก provider=public — ไม่ใช้คีย์ Gemini ตามที่ตั้งค่าไว้ (Workers AI → AI สาธารณะ → Local-0.1)');
+      }
+      if (gemini.key && !publicOnly) {
         try {
-          answered = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send);
+          const geminiModel = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send, startedAt);
+          answered = Boolean(geminiModel);
           usedGemini = answered;
+          if (answered) send({ meta: { source: 'gemini', model: geminiModel } });
         } catch (err: any) {
           // log เฉพาะ "ที่มาของคีย์" กับข้อความผิดพลาด — ห้ามมีตัวคีย์อยู่ใน log
           console.log(`[chat] Gemini error (key from ${gemini.source}):`, err?.message || err);
@@ -429,12 +528,15 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
 
       // [2] Workers AI แชท (ฟรี ไม่ต้องมีคีย์ — โควต้ารายวันของ Cloudflare)
       //     งานรูปข้ามขั้นนี้: โมเดลข้อความมองรูปไม่เห็น จะตอบเดาเอาไม่ได้ — ไปสาย vision ถัดไป
-      if (!answered && env.AI && task === 'chat') {
+      const workersBudget = () => attemptBudget(startedAt, cascadeTier('workers-ai').timeoutMs);
+      if (!answered && env.AI && task === 'chat' && workersBudget() > 0) {
+        await sleep(cascadeTier('workers-ai').delayBeforeMs);
         try {
-          const text = await workersAi(env, systemInstruction, finalMessage);
+          const text = await workersAi(env, systemInstruction, finalMessage, workersBudget());
           if (text) {
             emitInChunks(text, send);
             answered = true;
+            send({ meta: { source: 'workers_ai', model: WORKERS_AI_MODELS.chat[0] } });
           }
         } catch (err: any) {
           console.log('[chat] Workers AI error:', err?.message || err);
@@ -442,14 +544,16 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       }
 
       // [2.5] Workers AI สายวิเคราะห์รูป — Gemini เกินโควต้า/ล่ม แต่ยังมีรูปของลูกค้าต้องดู
-      if (!answered && env.AI && task === 'vision') {
+      if (!answered && env.AI && task === 'vision' && workersBudget() > 0) {
         const firstImage = images.find((i: any) => typeof i === 'string' && i.startsWith('data:image/'));
         if (firstImage) {
+          await sleep(cascadeTier('workers-ai').delayBeforeMs);
           try {
-            const text = await workersAiVision(env, systemInstruction, finalMessage, firstImage);
+            const text = await workersAiVision(env, systemInstruction, finalMessage, firstImage, workersBudget());
             if (text) {
               emitInChunks(text, send);
               answered = true;
+              send({ meta: { source: 'workers_ai', model: WORKERS_AI_MODELS.vision[0] } });
             }
           } catch (err: any) {
             console.log('[chat] Workers AI vision error:', err?.message || err);
@@ -459,7 +563,9 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
 
       // [3] ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ที่พึ่งตอน Gemini/Workers AI ไม่ตอบ
       //     (เช่น เกินลิมิตโทเคนรายวัน) อ่านรูปไม่ได้ จึงบอกผู้ใช้ตรงๆ ในคำตอบว่าวิเคราะห์จากข้อความเท่านั้น
-      if (!answered) {
+      const publicBudget = attemptBudget(startedAt, cascadeTier('public-ai').timeoutMs);
+      if (!answered && publicBudget > 0) {
+        await sleep(cascadeTier('public-ai').delayBeforeMs);
         try {
           const pub = await tryPublicAiCascade({
             systemInstruction,
@@ -471,20 +577,43 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
               })),
             userMessage: finalMessage,
             hasMedia: images.length > 0 || audios.length > 0 || videos.length > 0,
-            timeoutMs: 20_000, // เพดานสั้นกว่าฝั่ง Express — สายนี้คือสำรอง ต้องไม่ทำให้ร้านรอนาน
+            // แผนแคสเคด v2: เพดานนี้ต้องคุม "ทั้งชั้น" ไม่ใช่ต่อ provider
+            // (เดิม timeoutMs ตกไปที่ Pollinations ตัวเดียว → ทั้งชั้นกินได้ 20+20+12 = 52 วิ)
+            timeoutMs: publicBudget,
+            deadlineMs: publicBudget,
           });
           if (pub?.text) {
             emitInChunks(pub.text, send);
             answered = true;
+            send({ meta: { source: 'backup_ai', model: pub.provider } });
           }
         } catch (err: any) {
           console.log('[chat] Public AI error:', err?.message || err);
         }
       }
 
-      // [4] สำรองท้องถิ่น (ตอบได้เสมอ แม้เน็ตออก/AI ล่มทั้งหมด)
+      // [4] น้องบอยออฟไลน์ (ภาษาอีสาน) — ชั้นท้ายสุดของแผนแคสเคด v2 ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งหมด
       if (!answered) {
-        send({ response: localFallback(message, String(body.dialect || 'auto'), body.storeContext?.appointments || null) });
+        await sleep(cascadeTier('offline-isan').delayBeforeMs);
+        const hasMedia = images.length > 0 || audios.length > 0 || videos.length > 0;
+        const outOfTime = !hasBudget(startedAt);
+        send({
+          meta: {
+            source: 'offline_isan',
+            model: OFFLINE_AI_MODEL,
+            // ซื่อสัตย์เรื่องสื่อแนบ: ชั้นออฟไลน์อ่านรูป/เสียง/วิดีโอไม่ได้จริง → ให้ UI เตือนและมาสคอตขึ้นท่างอน
+            ...(hasMedia ? { mediaAnalyzed: false } : {}),
+            reason: outOfTime
+              ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${AI_TOTAL_BUDGET_MS / 1000} วิ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+              : 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+          },
+        });
+        send({
+          response: answerOfflineIsan(message, {
+            appointments: body.storeContext?.appointments || null,
+            mediaAttached: hasMedia,
+          }),
+        });
       }
 
       if (usedGemini) waitUntil(bumpQuota(env, 'chat'));

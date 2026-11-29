@@ -4,6 +4,8 @@ import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
 import { keyHeaders } from '../lib/apiKeyUtils';
 import { getLocalGeminiKey } from '../lib/apiKeyStore';
+// ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
+import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
 
 export interface AIResponseMeta {
@@ -135,7 +137,7 @@ export const aiService = {
           dialect: activeDialect,
           memories: promptMemories,
           storeContext,
-          syncContext,
+          // syncContext ไม่ถูกส่งขึ้นเซิร์ฟเวอร์แล้ว (ไม่มีฝั่งไหนอ่าน) — ใช้เฉพาะตอนตอบออฟไลน์ในเครื่อง
           centralKnowledge: Array.isArray(centralKnowledge) ? centralKnowledge.slice(0, 12) : undefined,
           screenContext: screenContext || undefined,
           voicePhoneticContext: voicePhoneticContext || undefined,
@@ -197,59 +199,48 @@ export const aiService = {
         throw new Error('Empty AI response');
       }
     } catch (err: any) {
-      console.warn('AI API stream error, using context-aware offline local fallback knowledge:', err);
+      console.warn('AI API stream error — ให้ Local-0.1 (AI ออฟไลน์ภาษาอีสานของร้าน) ตอบแทน:', err?.message || err);
 
+      // ชั้นท้ายสุด "ตัวเดียวกับเซิร์ฟเวอร์" — เดิมเป็น fallback ไทยกลางคนละตัว ทำให้ป้ายที่มาประกาศว่าเป็น
+      // Local-0.1 (อีสาน) ทั้งที่ข้อความไม่ใช่ และไม่บอกชื่อโมเดล Local-0.1 ด้วย
       resolvedMeta = {
-        source: 'offline_fallback',
-        model: hasAttachedMedia ? 'media-unavailable' : 'local-manual',
+        source: 'offline_isan',
+        model: OFFLINE_AI_MODEL,
         mediaAnalyzed: hasAttachedMedia ? false : undefined,
         reason: hasAttachedMedia
-          ? 'ไม่สามารถเชื่อมต่อ Gemini Vision/Audio ได้ในขณะนี้ — จึงยังไม่ได้วิเคราะห์ไฟล์ภาพ/วิดีโอ/เสียงที่แนบมาโดยอัตโนมัติ'
-          : 'ตอบจากคู่มือช่างออฟไลน์ในเครื่อง',
+          ? 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ จึงยังไม่ได้วิเคราะห์ไฟล์ภาพ/วิดีโอ/เสียงที่แนบมา — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)'
+          : 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
       };
       onMeta?.(resolvedMeta);
 
-      // Context-aware Offline Mechanics & Shop Fallback
-      const lowerM = message.toLowerCase();
-      let fallback = '';
-
-      if (/(ตั้งค่าเสียง|เสียงตอบ|พูดช้า|พูดเร็ว|ความเร็วเสียง|tts)/.test(lowerM)) {
-        const rate = speechService.getSpeechRate();
-        fallback = `ตั้งค่าความเร็วเสียงตอบกลับได้ทันทีครับลูกพี่:\n\n1. กดที่เมนู **ตั้งค่า** -> แท็บ **เสียงและภาษา**\n2. ปรับตัวเลือก **ความเร็วเสียงพูด (TTS Rate)** เป็น \`1.15x (กระชับไว)\` หรือ \`1.35x (เร่งด่วน)\` (ค่าปัจจุบัน ${rate}x)\n3. เปิดสวิตช์ **สรุปสั้นตอนอ่านเสียง** เพื่อให้ระบบนำด้วยใจความสำคัญ 1-2 ประโยคแรกทันทีครับ`;
-      } else if (/(ภาษาอีสาน|ไทยกลาง|ต่างกันยังไง|สำเนียง)/.test(lowerM)) {
-        fallback = `ความแตกต่างระหว่างโหมดภาษาในแอปครับลูกพี่:\n\n- **ภาษาอีสาน:** น้อง RCMB จะตอบด้วยสำเนียงช่างอีสานเป็นกันเอง (เช่น เด้อครับลูกพี่, เบิ่งให้) แต่อะไหล่ รหัสพาร์ท และหน่วยสเปก N.m/mm ยังคงมาตรฐานตรงรุ่น 100%\n- **ภาษาไทยกลาง:** ใช้ภาษาไทยกลางสุภาพ อ่านง่าย เหมาะเวลาเปิดจอให้ลูกค้าดูด้วย\n- **อัตโนมัติ (แนะนำ):** ระบบสลับภาษาตามคำถามที่ช่างพิมพ์หรือพูดครับ`;
-      } else if (/(sync|ซิงค์|คลาวด์|dexie|indexeddb|ข้อมูลชนกัน|ออฟไลน์)/.test(lowerM)) {
-        const sc = syncContext || {};
-        fallback = `สรุปสถานะซิงค์และข้อมูลในเครื่องตอนนี้ครับลูกพี่:\n\n- **สถานะเครือข่าย:** ${sc.isOnline === false ? 'ออฟไลน์ (เก็บลง IndexedDB)' : 'ออนไลน์'}\n- **คิวซิงค์:** รอซิงค์ ${sc.pendingCount ?? 0} รายการ • ซิงค์แล้ว ${sc.syncedCount ?? 0} รายการ • ประวัติเก่าที่จัดเก็บ ${sc.archivedCount ?? 0} รายการ\n- **ความปลอดภัยก่อนเขียนทับ:** มี Snapshot ย้อนกลับ ${sc.snapshotCount ?? 0} จุด และบันทึกประวัติข้อมูลชนกัน ${sc.conflictCount ?? 0} รายการ\n- **ข้อมูลกลางไร้ชื่อร้าน (จัดระเบียบทุกสัปดาห์):** ${sc.centralKnowledgeCount ?? 6} หมวดหมู่ความรู้มาตรฐาน`;
-      } else if (/(เปิดใหม่|สต็อกอะไร|หมวดไหน|ควรสต็อก|วางแผนรับของ)/.test(lowerM)) {
-        const totalInv = storeContext?.inventoryStats?.totalItems ?? 0;
-        const lowCount = storeContext?.inventoryStats?.lowStock?.length ?? 0;
-        fallback = `แนวทางจัดสต็อกร้านซ่อมมอเตอร์ไซค์ (คลังในเครื่องตอนนี้ ${totalInv} รายการ, ใกล้หมด ${lowCount} รายการ):\n\n📦 **หมวดที่ควรสต็อกเยอะสุด (หมุนไว 80% ของงานหน้าร้าน):**\n1. **น้ำมันเครื่อง 4T (0.8L / 1.0L) + น้ำมันเฟืองท้าย**\n2. **ผ้าเบรกดิสก์หน้า / ผ้าเบรกดั้ม** (รุ่น Wave, Click, PCX)\n3. **ยางนอก-ยางใน ขอบ 17 และขอบ 14**\n4. **สายพานขับ + เม็ดตุ้ม CVT และชุดโซ่-สเตอร์ 428**\n5. **หัวเทียน NGK + ไส้กรองอากาศ + แบตเตอรี่ 12V 5Ah**`;
-      } else {
-        let specLine = '- น้ำมันเครื่อง: 10W-40 4T มาตรฐาน JASO MA/MB\n- หัวเทียน: NGK CPR6EA-9 / CPR7EA-9';
-        let priceHint = '฿150 – ฿450 (ขึ้นกับหน้างานจริง)';
-        if (lowerM.includes('วาล์ว') || lowerM.includes('ฝาสูบ') || lowerM.includes('แคม')) {
-          specLine = '- สเปกระยะห่างวาล์วมาตรฐาน: ไอดี 0.10 mm, ไอเสีย 0.10 mm (เครื่องเย็น)\n- แรงขันน็อตล็อกกระเดื่องวาล์ว: 10 - 14 N.m';
-          priceHint = '฿100 – ฿350 (ค่าแรงตั้งวาล์ว + ประเก็น/ซีลถ้าเปลี่ยน)';
-        } else if (lowerM.includes('เบรก')) {
-          specLine = '- เกรดน้ำมันเบรก: DOT 3 / DOT 4\n- ความหนาผ้าเบรกขั้นต่ำ: 1.5 - 2.0 mm';
-          priceHint = '฿75 – ฿250 (ผ้าเบรก + ค่าแรงเปลี่ยน 30 บาท)';
-        } else if (lowerM.includes('โซ่') || lowerM.includes('สเตอร์') || lowerM.includes('สายพาน')) {
-          specLine = '- ระยะฟรีโซ่ขับเคลื่อน: 25 - 35 mm\n- แรงขันน็อตเพลาล้อหลัง: 59 N.m (Wave) / 88 N.m';
-          priceHint = '฿420 – ฿1,150 (ชุดโซ่สเตอร์ หรือสายพาน+เม็ดตุ้ม)';
-        } else if (lowerM.includes('ไฟ') || lowerM.includes('แบต') || lowerM.includes('ชาร์จ')) {
-          specLine = '- แรงดันไฟแบตเตอรี่ปกติ: 12.4 - 12.8 VDC\n- แรงดันไฟชาร์จขณะเร่งรอบ: 14.0 - 14.8 VDC';
-          priceHint = '฿250 – ฿750 (เช็คระบบไฟ/แบตเตอรี่/แผ่นชาร์จ)';
-        }
-
-        fallback = `รับทราบจ้าลูกพี่! สำหรับข้อมูลที่ส่งมา "${message.slice(0, 45)}"\n\n🔍 **1. การวิเคราะห์อาการ & แนวทางตรวจเช็คเบื้องต้น:**\n- ตรวจเช็คจุดเชื่อมต่อและร่องรอยการสึกหรอหน้างาน\n- ตรวจสอบระยะฟรี ความตึง และแรงขันตามสเปกคู่มือศูนย์\n\n⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น:**\n${specLine}\n\n💰 **3. ประเมินราคาเบื้องต้น (ก่อนรื้อตรวจหน้างานจริง):**\n- ช่วงราคาประมาณการ: **${priceHint}**\n\n⚠️ *หมายเหตุ: เป็นการประเมินเบื้องต้นในโหมดออฟไลน์ ราคาจริงอาจปรับตามสภาพชิ้นส่วนเมื่อรื้อตรวจหน้างานครับ*`;
-      }
-
-      const mediaWarningPrefix = hasAttachedMedia
-        ? `⚠️ **ไม่สามารถวิเคราะห์ภาพถ่าย / วิดีโอ / เสียงที่แนบมาได้ในขณะนี้ (โหมดออฟไลน์)**\nระบบไม่ได้อ่านรายละเอียดจากไฟล์สื่อที่แนบมาโดยอัตโนมัติ ข้อมูลด้านล่างเป็นเพียงแนวทางตรวจเช็คทั่วไปจากข้อความครับ\n\n`
-        : '';
-
-      fullText = mediaWarningPrefix + fallback;
+      fullText = answerOfflineIsan(message, {
+        appointments: storeContext?.appointments || null,
+        mediaAttached: hasAttachedMedia,
+        // ตัวเลขเหล่านี้มาจากเครื่องร้านจริง (ห้ามมโน) — ไม่มีข้อมูลก็ไม่ต้องส่ง สาขานั้นจะข้ามตัวเอง
+        app: {
+          speechRate: speechService.getSpeechRate(),
+          conciseVoice: isConciseVoice,
+          sync: syncContext && typeof syncContext === 'object'
+            ? {
+                isOnline: syncContext.isOnline,
+                pendingCount: syncContext.pendingCount,
+                syncedCount: syncContext.syncedCount,
+                archivedCount: syncContext.archivedCount,
+                snapshotCount: syncContext.snapshotsCount ?? syncContext.snapshotCount,
+                conflictCount: syncContext.conflictsCount ?? syncContext.conflictCount,
+                centralKnowledgeCount: syncContext.centralKnowledgeCount,
+              }
+            : undefined,
+          inventory: storeContext?.inventoryStats
+            ? {
+                totalItems: storeContext.inventoryStats.totalItems,
+                lowStockCount: Array.isArray(storeContext.inventoryStats.lowStock)
+                  ? storeContext.inventoryStats.lowStock.length
+                  : storeContext.inventoryStats.lowCount,
+              }
+            : undefined,
+        },
+      });
       onChunk?.(fullText);
     }
 

@@ -50,6 +50,70 @@ export const PUBLIC_AI_TASKS: Record<AiTask, boolean> = {
   transcribe: false,
 };
 
+/**
+ * แผนแคสเคดกลาง v2 — "เรียงตามประสิทธิภาพ ตัวดีที่สุดก่อน แล้วรองลง/ตัวสำรอง จบที่ออฟไลน์ท้ายสุด"
+ * ทั้งฝั่ง Express และ Pages Functions ต้องเดินตามตารางนี้ที่เดียว (เทสต์ล็อกไว้ใน cf-functions-test):
+ *   timeoutMs   = เพดานเวลาของชั้นนั้น (เกินแล้วตัดไปชั้นถัดไปทันที — กันอาการค้างเงียบไม่มีคำตอบ)
+ *   delayBeforeMs = จังหวะหายใจก่อนเริ่มชั้นนั้น (กันยิงรัวใส่providerที่เพิ่งล้ม + ให้สตรีมตัวก่อนหน้าได้จบ)
+ * ชั้น offline-isan timeout = 0 เพราะรันในเครื่องล้วน ตอบได้เสมอ ไม่มีวันล้ม
+ */
+export interface CascadeTierSpec {
+  id: 'gemini' | 'workers-ai' | 'public-ai' | 'offline-isan';
+  label: string;
+  timeoutMs: number;
+  delayBeforeMs: number;
+}
+
+export const CASCADE_TIERS: CascadeTierSpec[] = [
+  { id: 'gemini', label: 'Gemini แคสเคดฟรีเรียงตามประสิทธิภาพ (คีย์ร้าน/เซิร์ฟเวอร์)', timeoutMs: 15_000, delayBeforeMs: 0 },
+  { id: 'workers-ai', label: 'Cloudflare Workers AI (ฟรี ไม่ต้องใช้คีย์)', timeoutMs: 20_000, delayBeforeMs: 500 },
+  { id: 'public-ai', label: 'AI สาธารณะไม่ใช้คีย์ (Pollinations → DuckDuckGo)', timeoutMs: 20_000, delayBeforeMs: 600 },
+  { id: 'offline-isan', label: 'น้องบอยออฟไลน์ — AI ออฟไลน์ภาษาอีสานของร้าน โมเดล Local-0.1 (ตอบเสมอ)', timeoutMs: 0, delayBeforeMs: 200 },
+];
+
+export function cascadeTier(id: CascadeTierSpec['id']): CascadeTierSpec {
+  const t = CASCADE_TIERS.find((x) => x.id === id);
+  if (!t) throw new Error(`unknown cascade tier: ${id}`);
+  return t;
+}
+
+/** เพดานเวลาต่อ "หนึ่งโมเดล Gemini" — คีย์พัง/เน็ตค้างต้องตัดภายในเวลานี้ แล้วไปตัวถัดไป */
+export const GEMINI_PER_MODEL_TIMEOUT_MS = 15_000;
+/** จังหวะหายใจระหว่างโมเดล Gemini ในแคสเคดเดียวกัน */
+export const GEMINI_BETWEEN_MODELS_DELAY_MS = 350;
+
+/**
+ * งบเวลารวม "ทั้งสาย" ก่อนยอมตกไปชั้นออฟไลน์ (Local-0.1)
+ *
+ * ทำไมต้องมี: เพดานต่อ attempt อย่างเดียวทำให้ worst case รวมยาวเกินที่หน้าร้านรับได้
+ * (Gemini 4 โมเดล × 15 วิ + Workers AI 20 วิ + AI สาธารณะทั้งชั้น ≈ 135 วิ) — ร้านรอ 2 นาทีกว่า
+ * จะได้คำตอบทั้งที่มีตัวตอบในเครื่องอยู่แล้ว ตัวเลขนี้คือเพดาน "รวมทุกชั้นออนไลน์"
+ * ทั้งฝั่ง Express และ Pages Functions ต้องใช้ค่าเดียวกัน (เทสต์ล็อกไว้ใน cf-functions-test)
+ */
+export const AI_TOTAL_BUDGET_MS = 40_000;
+/** เพดานขั้นต่ำของการลองหนึ่งครั้ง — เหลือเวลาน้อยกว่านี้ไม่ต้องเริ่ม ให้ไปชั้นถัดไปเลย */
+export const AI_MIN_ATTEMPT_MS = 2_000;
+
+/** เวลาที่เหลือในงบทั้งสาย (มิลลิวินาที) — นับจากตอนที่คำขอเริ่มเดินแคสเคด */
+export function budgetLeft(startedAt: number, now: number = Date.now()): number {
+  return Math.max(0, AI_TOTAL_BUDGET_MS - (now - startedAt));
+}
+
+/**
+ * เพดานเวลาจริงของ attempt นี้ = min(เพดานของชั้น, เวลาที่เหลือในงบทั้งสาย)
+ * คืน 0 ถ้าเหลือเวลาน้อยเกินกว่าจะเริ่ม (ให้ caller ข้ามไปชั้นถัดไปทันที)
+ */
+export function attemptBudget(startedAt: number, tierTimeoutMs: number, now: number = Date.now()): number {
+  const left = budgetLeft(startedAt, now);
+  if (left < AI_MIN_ATTEMPT_MS) return 0;
+  return tierTimeoutMs > 0 ? Math.max(AI_MIN_ATTEMPT_MS, Math.min(tierTimeoutMs, left)) : 0;
+}
+
+/** เหลืองบพอจะลองชั้นออนไลน์ถัดไปไหม — false = ไป Local-0.1 ได้เลย อย่าให้ร้านรอ */
+export function hasBudget(startedAt: number, now: number = Date.now()): boolean {
+  return budgetLeft(startedAt, now) >= AI_MIN_ATTEMPT_MS;
+}
+
 /** ดูชนิดงานจากคำขอ — ใช้ทั้งสองฝั่งเซิร์ฟเวอร์เพื่อเลือกชุดโมเดลให้อัตโนมัติ */
 export function detectAiTask(input: {
   hasImages?: boolean;

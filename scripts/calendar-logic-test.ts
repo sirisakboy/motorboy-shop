@@ -345,8 +345,8 @@ async function main() {
     const { texts, done } = await readSse(res);
     const joined = texts.join('');
     check('CF: ปิดท้ายด้วย [DONE]', done);
-    check('CF: โหมดสำรองเล่าคิวงานจากข้อมูลจริงได้', /วันนี้ 2 คิว/.test(joined) && /สมชาย/.test(joined), joined.slice(0, 200));
-    check('CF: เตือนเรื่องงานเลยนัด', /เลยกำหนด/.test(joined), joined.slice(0, 200));
+    check('CF: โหมดสำรองเล่าคิวงานจากข้อมูลจริงได้', /มื้อนี้ 2 คิว/.test(joined) && /สมชาย/.test(joined), joined.slice(0, 200));
+    check('CF: เตือนเรื่องงานเลยนัด', /เลยนัด/.test(joined), joined.slice(0, 200));
     check('CF: ไม่หลุด error ดิบให้ช่างเห็น', !/TypeError|is not a function|undefined is not/.test(joined), joined.slice(0, 120));
 
     const empty: any = await chat(makeCtx(envNoAi, {
@@ -355,7 +355,7 @@ async function main() {
       storeContext: { appointments: { today: 0, overdue: 0, next7Days: 0, upcoming: [] } },
     }));
     const emptyText = (await readSse(empty)).texts.join('');
-    check('CF: ไม่มีคิว → บอกตรงๆ ว่าไม่มี (ไม่มโนคิว)', /ยังไม่มีคิว/.test(emptyText), emptyText.slice(0, 160));
+    check('CF: ไม่มีคิว → บอกตรงๆ ว่าไม่มี (ไม่มโนคิว)', /บ่มีคิว/.test(emptyText), emptyText.slice(0, 160));
     check('CF: ชี้ทางไปปฏิทินนัดหมายงานซ่อม', /ปฏิทินนัดหมายงานซ่อม/.test(emptyText), emptyText.slice(0, 160));
 
     const isan: any = await chat(makeCtx(envNoAi, {

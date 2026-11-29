@@ -25,8 +25,12 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run test:bill
-      # เทสต์ Cloudflare Pages Functions (สาย AI 3 ชั้น, กฎซิงค์, rate limit) — รันออฟไลน์ ไม่ต้องมีคีย์/D1 จริง
+      # เทสต์ Cloudflare Pages Functions (สาย AI 4 ชั้น, กฎซิงค์, rate limit) — รันออฟไลน์ ไม่ต้องมีคีย์/D1 จริง
       - run: npm run test:cf
+      # เทสต์เชิงพฤติกรรมสาย AI ฝั่ง Express: ยิง HTTP จริงเข้า app จริง (Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL)
+      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา / สตรีมขาดกลางทางไม่ทำให้คำตอบซ้ำ / provider ที่ร้านเลือกถูกเคารพ
+      # (เดิมฝั่งนี้ถูกตรวจด้วย src.includes(...) ล้วนๆ จึงจับบั๊กเชิงพฤติกรรมไม่ได้ — ดู docs/AI_SYSTEM_REVIEW.md §5)
+      - run: npm run test:express
       # เทสต์ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน): เวลาไทย, เส้นทางสำรอง localStorage, กฎ pending_confirmation ของ AI
       - run: npm run test:cal
       # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า (E-Bike 350W): จับประเภทรถ, บิล/ค่าแรง/เครื่องมือ EV,

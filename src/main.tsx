@@ -4,6 +4,7 @@ import App from './App';
 import './index.css';
 import './neo.css';
 import { ToastProvider } from './contexts/ToastContext';
+import { warmOfflinePoseCache } from './lib/aiPoseAssets';
 
 // Catch and suppress benign Vite/HMR WebSocket rejection errors behind sandbox proxy
 if (typeof window !== 'undefined') {
@@ -26,9 +27,14 @@ if (typeof window !== 'undefined') {
 // ทำให้เว็บติดตั้งเป็นแอปได้ (PWA) และออฟไลน์เปิดเปลือกแอปได้ — โค้ดใหม่ไหลถึงผู้ใช้ทุก deploy
 if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
-      console.warn('[PWA] ลงทะเบียน service worker ไม่สำเร็จ:', err);
-    });
+    navigator.serviceWorker.register('/sw.js')
+      .then(() => {
+        // แคชท่ามาสคอตของชั้นออฟไลน์ไว้ล่วงหน้า — ไม่งั้นตอนไม่มีเน็ตจริง (จังหวะที่ต้องใช้ท่านี้พอดี) รูปจะโหลดไม่ขึ้น
+        void warmOfflinePoseCache();
+      })
+      .catch((err) => {
+        console.warn('[PWA] ลงทะเบียน service worker ไม่สำเร็จ:', err);
+      });
   });
 }
 

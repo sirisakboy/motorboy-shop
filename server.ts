@@ -18,7 +18,9 @@ import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
-import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS } from "./src/lib/aiModelCatalog";
+import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
+// ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
+import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
 import {
   getAgentConfigs,
   getAgentStates,
@@ -47,7 +49,9 @@ process.on('unhandledRejection', (reason: any) => {
   console.error('[unhandledRejection] มี Promise reject โดยไม่มีตัวจัดการ (เซิร์ฟเวอร์ยังทำงานต่อ):', msg);
 });
 
-const app = express();
+// export ไว้ให้เทสต์เชิงพฤติกรรม (scripts/express-ai-test.ts) นำไปยิงจริงบนพอร์ตสุ่มได้
+// โดยไม่ต้อง listen ทับพอร์ตของร้าน (ดู MOTORBOY_NO_LISTEN ท้ายไฟล์)
+export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 // อยู่หลัง reverse proxy (AI Studio / Cloud Run) — ต้องเชื่อ X-Forwarded-For 1 ชั้น
@@ -104,12 +108,30 @@ function sanitizeInput(input: string): string {
   return input
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/on\w+\s*=\s*["'][^"']*["']/gi, '')
+    // ตัดเฉพาะ "<" ที่เปิดแท็ก/คอมเมนต์จริง — กฎเดียวกับ functions/_shared.ts
+    // (เดิมสองฝั่งกฎไม่เหมือนกัน: Functions ลบ '<' '>' ทุกตัวทำให้ข้อความช่างอย่าง "ระยะฟรี <25 มม." เพี้ยน)
+    .replace(/<(?=[a-zA-Z!/?])/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .trim()
-    .slice(0, 10_000); // Cap at 10k chars
+    .slice(0, 20_000); // เพดานเดียวกับฝั่ง Functions
+}
+
+/** เพดานเวลาต่อหนึ่งงาน (กันค้างเงียบตามแผนแคสเคด v2) — ใช้กับสายที่ไม่มี AbortSignal ให้จับ */
+function withTimeoutValue<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout หลัง ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+  });
 }
 
 // Initialize Google Gemini Client lazily or safely
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+/**
+ * base URL ของ Gemini API — ปกติเว้นว่างได้ (SDK ชี้ไปที่ Google ให้เอง)
+ * ตั้งได้ 2 กรณี: (1) ร้านที่อยู่หลังพร็อกซี่/เกตเวย์ของตัวเอง (2) เทสต์เชิงพฤติกรรมที่ต้องยิงใส่
+ * เซิร์ฟเวอร์จำลองในเครื่อง (scripts/express-ai-test.ts) โดยไม่ต้อง mock ตัว SDK
+ */
+const GEMINI_BASE_URL = (process.env.GEMINI_BASE_URL || '').trim();
 
 // ---------- คีย์ที่ร้านตั้งเองจากเมนูตั้งค่า (เก็บไว้ในเครื่องร้าน ไม่ขึ้นคลาวด์) ----------
 // แอปแนบคีย์มากับคำขอผ่านหัวขอนี้ — ลำดับความสำคัญ: คีย์ของเครื่องร้าน -> GEMINI_API_KEY ของเซิร์ฟเวอร์
@@ -135,7 +157,10 @@ function resolveGeminiKeyFrom(req: any): { key: string; source: 'client' | 'serv
 function geminiClientFor(key: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey: key,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      ...(GEMINI_BASE_URL ? { baseUrl: GEMINI_BASE_URL } : {}),
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
   });
 }
 
@@ -224,6 +249,7 @@ if (!GEMINI_API_KEY) {
 const ai = new GoogleGenAI({
   apiKey: GEMINI_API_KEY,
   httpOptions: {
+    ...(GEMINI_BASE_URL ? { baseUrl: GEMINI_BASE_URL } : {}),
     headers: {
       'User-Agent': 'aistudio-build',
     }
@@ -439,10 +465,11 @@ app.get("/api/public-ai/status", async (req, res) => {
         note: "สายนี้ผูกอัตโนมัติตอน deploy บน Cloudflare Pages — โหมดรันเครื่องตัวเอง (npm run dev) ไม่มี binding AI ระบบจะข้ามไปชุดสำรองอื่นเอง",
       },
       {
-        id: "local-fallback",
-        name: "คำตอบสำรองในเครื่อง",
+        id: OFFLINE_AI_ID,
+        model: OFFLINE_AI_MODEL,
+        name: "น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน (ภาษาอีสาน)",
         reachable: true,
-        note: "ตอบภาษาไทยได้เสมอแม้เน็ต/AI ล่มทั้งหมด",
+        note: "ชั้นท้ายสุดของแคสเคด v2: ตอบภาษาอีสานได้เสมอแม้เน็ต/AI ล่มทั้งหมด (ราคาจากประวัติบิลจริงของร้าน)",
       },
     ];
     const anyReachable = providers.some((p) => p.reachable);
@@ -728,6 +755,9 @@ app.post("/api/chat", async (req, res) => {
     return;
   }
 
+  // งบเวลารวม "ทั้งสายแคสเคด" (แผน v2) — เกินนี้ให้ Local-0.1 ตอบทันที ไม่ให้หน้าร้านรอเป็นนาที
+  const cascadeStartedAt = Date.now();
+
   // Sanitize all text inputs
   const sanitizedMessage = typeof message === 'string' ? sanitizeInput(message) : '';
   const normalizedVoiceText =
@@ -767,6 +797,31 @@ app.post("/api/chat", async (req, res) => {
   systemInstruction += `\n\n[วันเวลาปัจจุบันประจำอู่: วัน${thaiDateStr} เวลา ${thaiTimeStr} น. เขตเวลา Asia/Bangkok]`;
 
   // Inject persistent memories จาก AI Memory ในเครื่องร้าน (IndexedDB) — ไม่ใช่ Google Drive แล้ว
+  // ความรู้กลางไร้ชื่อร้าน (client ส่งมาทุกคำขอ — เดิมฝั่งนี้ไม่ได้อ่านเลย เสียแบนด์วิธเปล่า)
+  const centralKnowledge = Array.isArray(req.body?.centralKnowledge) ? req.body.centralKnowledge : [];
+  if (centralKnowledge.length > 0) {
+    const kbLines = centralKnowledge.slice(0, 8).map((k: any) => {
+      if (typeof k === 'string') return sanitizeInput(k).slice(0, 200);
+      if (!k || typeof k !== 'object') return '';
+      const parts = Array.isArray(k.recommendedParts)
+        ? k.recommendedParts.slice(0, 4).map((x: unknown) => sanitizeInput(String(x ?? '')).slice(0, 60)).filter(Boolean).join(', ')
+        : '';
+      const price = Number(k.estimatedPartsMin) || Number(k.estimatedPartsMax)
+        ? `อะไหล่ ~${k.estimatedPartsMin ?? '?'}-${k.estimatedPartsMax ?? '?'} บาท / ค่าแรง ~${k.estimatedLaborMin ?? '?'}-${k.estimatedLaborMax ?? '?'} บาท`
+        : '';
+      return [
+        sanitizeInput(String(k.bikeModel ?? '')).slice(0, 60),
+        sanitizeInput(String(k.symptomPattern ?? '')).slice(0, 160),
+        parts ? `อะไหล่ที่มักเปลี่ยน: ${parts}` : '',
+        price,
+        Number(k.frequency) ? `พบบ่อย ${k.frequency} ครั้ง` : '',
+      ].filter(Boolean).join(' | ');
+    }).filter(Boolean);
+    if (kbLines.length) {
+      systemInstruction += `\n\n[ความรู้กลางไร้ชื่อร้าน (รูปแบบงานซ่อมที่เจอบ่อย — ไม่มีข้อมูลลูกค้า)]:\n${kbLines.map((k: string) => `- ${k}`).join('\n')}\nใช้เทียบเคียงตอนประเมินราคาได้ แต่ต้องย้ำเสมอว่าเป็นราคาประเมินเบื้องต้นและต้องถอดเช็คหน้างานจริง`;
+    }
+  }
+
   if (memories && typeof memories === "string" && memories.trim()) {
     systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จากเครื่องร้าน (AI Memory ใน IndexedDB — ไม่ผูกกับบัญชีภายนอก)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
   }
@@ -913,18 +968,54 @@ app.post("/api/chat", async (req, res) => {
   const writePublicChunk = (chunkText: string) => {
     res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
   };
+  /**
+   * เขียน meta บอก "ชั้น AI ที่ตอบจริง" — แผนแคสเคด v2 กำหนดให้ทุกชั้นที่ตอบสำเร็จต้องบอกที่มา
+   * เดิมฝั่ง Express ส่ง meta เฉพาะชั้นออฟไลน์ ทำให้ UI เดาเองและบอกชั้นผิด (เช่น AI สาธารณะตอบ
+   * แต่ป้ายขึ้นว่า Gemini ★★★★) และป้ายมาสคอตค้างที่สถานะ "กำลังระบุตัว AI"
+   */
+  const writeMeta = (meta: Record<string, unknown>) => {
+    res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+  };
+  /** เพดานเวลา "ทั้งชั้น" AI สาธารณะ (ไม่ใช่ต่อ provider) — เหลือไม่พอจะได้ 0 = ข้ามชั้นไป Local-0.1 */
+  const publicTierBudget = () => attemptBudget(cascadeStartedAt, cascadeTier('public-ai').timeoutMs);
+  const runPublicTier = async () => {
+    const budget = publicTierBudget();
+    await new Promise((r) => setTimeout(r, cascadeTier('public-ai').delayBeforeMs));
+    return tryPublicAiCascade({
+      systemInstruction,
+      history: buildPublicHistory(),
+      userMessage: finalMessage,
+      hasMedia: hasPublicMedia,
+      onChunk: writePublicChunk,
+      timeoutMs: budget,
+      deadlineMs: budget,
+    });
+  };
+  /** ชั้นท้ายสุดของแคสเคด: Local-0.1 (ภาษาอีสาน) ตอบเสมอ ล้มไม่ได้ */
+  const answerFromLocal = () => {
+    const outOfTime = !hasBudget(cascadeStartedAt);
+    writeMeta({
+      source: 'offline_isan',
+      model: OFFLINE_AI_MODEL,
+      // ซื่อสัตย์เรื่องสื่อแนบ: ชั้นออฟไลน์อ่านรูป/เสียง/วิดีโอไม่ได้ → ให้ UI เตือนและมาสคอตขึ้นท่างอน
+      ...(hasPublicMedia ? { mediaAnalyzed: false } : {}),
+      reason: outOfTime
+        ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${AI_TOTAL_BUDGET_MS / 1000} วิ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+        : 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+    });
+    // ใช้ข้อความดิบของช่าง (เหมือนฝั่ง Functions) — finalMessage มีบล็อกคำสั่งระบบต่อท้าย
+    // ซึ่งอาจทำให้ตัวจับคีย์เวิร์ดของ Local-0.1 ตีความเจตนาผิดได้
+    res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(sanitizedMessage, { appointments: storeContext?.appointments || null, mediaAttached: hasPublicMedia }) })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  };
 
   // 1b. ROUTE TO PUBLIC AI (ฟรี ไม่ใช้คีย์: Pollinations → DuckChat → DuckSearch)
   if (provider === "public") {
     try {
-      const result = await tryPublicAiCascade({
-        systemInstruction,
-        history: buildPublicHistory(),
-        userMessage: finalMessage,
-        hasMedia: hasPublicMedia,
-        onChunk: writePublicChunk,
-      });
+      const result = await runPublicTier();
       if (result) {
+        writeMeta({ source: 'backup_ai', model: result.provider });
         res.write('data: [DONE]\n\n');
         res.end();
         return;
@@ -932,239 +1023,20 @@ app.post("/api/chat", async (req, res) => {
       throw new Error("All public AI providers unavailable");
     } catch (publicErr: any) {
       console.warn("Public AI cascade failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
-      res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
-      res.write('data: [DONE]\n\n');
-      res.end();
+      answerFromLocal();
       return;
     }
   }
 
+/** เพดานเวลาต่อหนึ่ง attempt — กันอาการค้างเงียบแล้วไม่มีคำตอบถึงร้าน (แผนแคสเคด v2) */
+function withTimeoutMs(p: Promise<unknown>, ms: number, label: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout หลัง ${ms}ms — ตัดไปโมเดล/ชั้นถัดไป`)), ms);
+    p.then(() => { clearTimeout(timer); resolve(); }, (e) => { clearTimeout(timer); reject(e); });
+  });
+}
+
 // Local Intelligent Mechanic Diagnosis Fallback when all cloud AI endpoints are experiencing temporary spikes
-interface AppointmentSnapshot {
-  today?: number;
-  overdue?: number;
-  next7Days?: number;
-  upcoming?: string[];
-}
-
-function generateLocalMechanicFallback(
-  message: string,
-  dialect: string,
-  appointments?: AppointmentSnapshot | null
-): string {
-  const cleanMsg = (message || "").trim();
-  const lowerMsg = cleanMsg.toLowerCase();
-  const isIsan = dialect === "isan" || message.includes("เป็นหยัง") || message.includes("บ่") || message.includes("เบิ่ง") || message.includes("จักบาท");
-
-  // ถามเรื่องคิว/นัดหมาย → ตอบจากข้อมูลจริงในเครื่องร้าน (ไม่เดา ไม่แต่งคิว)
-  if (/(คิว|นัด|นัดหมาย|จอง|พรุ่งนี้มี|วันนี้มี)/.test(message) && appointments) {
-    const today = Number(appointments.today) || 0;
-    const overdue = Number(appointments.overdue) || 0;
-    const next7 = Number(appointments.next7Days) || 0;
-    const list = Array.isArray(appointments.upcoming) ? appointments.upcoming.slice(0, 5) : [];
-    if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
-      return isIsan
-        ? 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้าง หรือบอกน้องได้เลยเด้อ'
-        : 'ตอนนี้ยังไม่มีคิวงานที่นัดไว้ครับ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ที่แถบข้าง หรือบอกน้องว่า "นัดคุณ... วัน... เวลา..." ได้เลยจ้า';
-    }
-    const head = isIsan
-      ? `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`
-      : `คิวงานในเครื่องร้านตอนนี้: วันนี้ ${today} คิว, เลยกำหนดยังไม่ปิดงาน ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวครับ`;
-    const body = list.length
-      ? `\nรายการนัดใกล้สุด:\n${list.map((l) => `• ${l}`).join('\n')}`
-      : '';
-    const tail = overdue > 0
-      ? (isIsan ? '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อครับ' : '\nมีงานเลยกำหนดอยู่ แนะนำโทรหาลูกค้าก่อนเลยจ้า')
-      : '';
-    return head + body + tail;
-  }
-
-  const now = new Date();
-  const thaiDateStr = now.toLocaleDateString('th-TH', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    timeZone: 'Asia/Bangkok'
-  });
-  const thaiTimeStr = now.toLocaleTimeString('th-TH', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Bangkok'
-  });
-
-  // 1. Date and Time queries (e.g. "วันนี้ วันอะไร", "กี่โมงแล้ว", "วันที่เท่าไหร่")
-  const isDateOrTimeQuestion = /(?:วันอะไร|วันที่|วันนี้วัน|เวลาเท่าไหร่|กี่โมง|เดือนอะไร|ปีอะไร)/i.test(lowerMsg);
-  if (isDateOrTimeQuestion) {
-    if (isIsan) {
-      return `สวัสดีเด้อครับลูกพี่! มื้อนี้แม่นวัน${thaiDateStr} เวลาประมาณ ${thaiTimeStr} น. ครับ มีงานซ่อมรถหรือต้องการให้เช็คสเปกคันใด บอกน้อง RCMB ได้เลยเด้อครับ! 🛠️`;
-    }
-    return `สวัสดีครับลูกพี่! วันนี้คือวัน${thaiDateStr} เวลาประมาณ ${thaiTimeStr} น. ครับ พร้อมลุยงานซ่อมเสมอ มีเคสตรวจเช็ครถคันไหนหรือต้องการดูสเปกคู่มือ ปรึกษาผมได้ตลอดเลยครับ! 🛠️`;
-  }
-
-  // 2. Pure greetings or casual hello
-  const isGreetingOnly = /^(?:สวัสดี|ดีครับ|ดีจ้า|หวัดดี|hello|hi|สบายดีไหม|ทำอะไรอยู่|กินข้าวยัง|ชื่ออะไร|น้องซิ่ง|rcmb|motorboy|racing motorboy)[\s\.\?!]*$/i.test(lowerMsg);
-  if (isGreetingOnly) {
-    if (isIsan) {
-      return `สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่แล้วครับ มื้อนี้มีรถเข้ามาซ่อมคันใด หรือต้องการให้เบิ่งสเปกหม่องใด เว้าสู่ฟังได้เลยครับ! 🏁`;
-    }
-    return `สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) ประจำการพร้อมดูแลอู่ครับ วันนี้มีรถเข้ามาตรวจเช็คคันไหน หรือต้องการเช็คสเปกและขั้นตอนการซ่อม ปรึกษาผมได้ทันทีครับ! 🏁`;
-  }
-
-  const isEvJob = isEvBikeQuery(message || "");
-  const evSpec = isEvJob ? findEvBikeSpec(message || "") || EV_BIKE_DATABASE[0] : null;
-  const evFlow = isEvJob ? pickEvDiagnosticFlow(message || "") : null;
-  const matchedSpec = isEvJob ? null : findModelSpec(message || "");
-  const isBrake = lowerMsg.includes("เบรก") || lowerMsg.includes("ผ้าเบรก") || lowerMsg.includes("จานเบรก");
-  const isChainBelt = lowerMsg.includes("โซ่") || lowerMsg.includes("สเตอร์") || lowerMsg.includes("สายพาน") || lowerMsg.includes("ชาม") || lowerMsg.includes("เม็ด");
-  const isElectrical = lowerMsg.includes("ไฟ") || lowerMsg.includes("แบต") || lowerMsg.includes("สตาร์ท") || lowerMsg.includes("ได") || lowerMsg.includes("ฟิวส์");
-  const isValveEngine = lowerMsg.includes("วาล์ว") || lowerMsg.includes("ฝาสูบ") || lowerMsg.includes("แคม") || lowerMsg.includes("ลูกสูบ") || lowerMsg.includes("ทอร์ค") || lowerMsg.includes("ปอนด์") || lowerMsg.includes("ขัน");
-  const isFuel = lowerMsg.includes("น้ำมัน") || lowerMsg.includes("ปั๊มติ๊ก") || lowerMsg.includes("หัวฉีด") || lowerMsg.includes("คาบู") || lowerMsg.includes("เบาดับ");
-  const isGeneralVehicle = isEvJob || matchedSpec || /(?:รถ|ซ่อม|เครื่อง|ควัน|ดัง|อู่|เคส|บิล|สต็อก|ลูกค้า|ตรวจ|เช็ค|ฮั่ว|รั่ว|หลวม|สะดุด|ติดยาก)/i.test(lowerMsg);
-
-  // 3. Non-vehicle general queries (must NOT force vehicle overhaul diagnosis or parts)
-  if (!isBrake && !isChainBelt && !isElectrical && !isValveEngine && !isFuel && !isGeneralVehicle) {
-    if (isIsan) {
-      return `รับทราบเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) พร้อมซอยงานอู่เสมอครับ หากมีข้อสงสัยเรื่องอาการรถ สเปกคู่มือศูนย์ หรือต้องการเปิดบิล สอบถามผมได้ตลอดเลยเด้อครับ! 🛠️`;
-    }
-    return `รับทราบครับลูกพี่! น้อง Racing MotorBoy (RCMB) พร้อมช่วยเหลืองานประจำอู่เสมอครับ หากมีเคสรถมีปัญหา ต้องการเช็คสเปกตั้งวาล์ว วงจรไฟ หรือเปิดบิลค่าซ่อม สอบถามผมได้ตลอดเวลาครับ! 🛠️`;
-  }
-
-  const greeting = isIsan
-    ? "สวัสดีเด้อครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงคลังคู่มือช่างในอู่ออกมาวิเคราะห์ให้ลูกพี่ทันทีเด้อครับ!)"
-    : "สวัสดีครับลูกพี่! น้อง Racing MotorBoy (RCMB) มาแล้วครับ (ขณะนี้ระบบคลาวด์ภายนอกมีผู้ใช้งานหนาแน่นชั่วคราว แต่น้อง RCMB ดึงข้อมูลสเปกจากคู่มือช่างประจำอู่มาวิเคราะห์ให้ลูกพี่ทันทีครับ):";
-
-  let modelName = matchedSpec ? `${matchedSpec.brand} ${matchedSpec.model}` : "รถจักรยานยนต์มาตรฐาน";
-  let diagnosisPoints: string[] = [];
-  let specText = "";
-  let recommendedParts: string[] = [];
-
-  if (evSpec) {
-    // ---- งานรถไฟฟ้า (E-Bike 350W): แยกโลกจากเครื่องยนต์สันดาปโดยสิ้นเชิง ----
-    modelName = evSpec.className;
-    diagnosisPoints = evFlow
-      ? evFlow.steps.slice(0, 5)
-      : [
-          "ตรวจสวิตช์ตัดไฟเบรกที่มือเบรกทั้งสองข้าง (ค้าง = รถไม่วิ่ง) — ดึง-ปล่อยฟังเสียงคลิก หรือถอดปลั๊กสวิตช์ทดสอบชั่วคราว",
-          "วัดไฟเลี้ยงมือเร่ง 4.5 - 5.5V และสัญญาณมือเร่ง 0.8V (ปล่อย) ไล่ถึง 3.5 - 4.2V (บิดสุด)",
-          "วัดไฟเลี้ยงฮอลล์เซนเซอร์ ~5V แล้วหมุนล้อช้าๆ สัญญาณต้องสลับ 0V/5V ครบทั้ง 3 เส้น",
-          "วัดโอห์มสายเฟส 3 เส้น (เหลือง/เขียว/น้ำเงิน) ต้องได้ค่าต่ำใกล้เคียงกันประมาณ 0.1 - 1.0 โอห์ม และต้องไม่ลงกราวด์ตัวมอเตอร์",
-          "ตรวจขั้วแบต/ปลั๊ก/ฟิวส์เมน แล้ววัดแรงดันแบตขณะมีโหลด — ตกเกิน 3 - 5V จากตอนหยุดนิ่งแปลว่าแบตเสื่อมหรือขั้วหลวม",
-          "สงสัยคอนโทรลเลอร์เป็นลำดับสุดท้าย (แพง และต้องแมตช์แรงดัน/กระแส/ชนิดฮอลล์ก่อนสลับกล่อง)"
-        ];
-    specText = buildEvSpecText(evSpec);
-    recommendedParts = evFlow
-      ? evFlow.relatedParts
-      : ["กล่องคอนโทรลเลอร์ 48V 350W", "มือเร่งไฟฟ้า 3 สาย", "ชุดฮอลล์เซนเซอร์มอเตอร์", "สวิตช์ตัดไฟเบรก", "แบตเตอรี่ลิเธียม 48V 12Ah"];
-    return `${greeting}
-
-🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
-สำหรับ "${(message || "").slice(0, 60)}" ใน ${modelName}:
-${diagnosisPoints.map((d) => `- ${d}`).join("\n")}
-${evFlow ? `\nสาเหตุที่พบบ่อยของอาการนี้: ${evFlow.likelyCauses.join(" · ")}` : ""}
-
-⚙️ **2. ข้อมูลสเปกช่างรถไฟฟ้า (Technical Specs):**
-${specText}
-
-📦 **3. รายการอะไหล่/จุดที่คาดว่าเกี่ยวข้อง:**
-${recommendedParts.map((r) => `- ${r}`).join("\n")}
-
-🛡️ **4. ความปลอดภัยงานไฟฟ้า (ห้ามข้าม):**
-- ถอดปลั๊กแบตหลักและรอ 1 - 2 นาทีก่อนแตะสายไฟทุกครั้ง
-- ห้ามให้สายเฟส 3 เส้นแตะกันหรือแตะกราวด์ขณะแบตต่ออยู่ (MOSFET ในคอนโทรลเลอร์พังทันที)
-- แบตลิเธียมที่บวม/ร้อน/มีกลิ่น ห้ามชาร์จและห้ามผ่า — แยกออกนอกอาคารและแจ้งลูกค้าว่าต้องเปลี่ยน
-- รหัสสีสายไฟ EV ไม่มีมาตรฐานกลาง ต้องวัดยืนยันด้วยมิเตอร์และถ่ายรูปปลั๊กก่อนถอดเสมอ
-- ก่อนส่งรถ: บิดแล้วปล่อยรถต้องหยุดทันที · บีบเบรกแล้วมอเตอร์ต้องตัด · น็อตแกนล้อขันตามแรงขันและมีแหวนกันหมุนครบ
-
-🛠️ **5. การจัดการในระบบร้าน:**
-- สั่ง "เปิดเคสรับรถ" (เลือกกลุ่มรถไฟฟ้าเพื่อให้บิลใช้อะไหล่/ค่าแรง EV) หรือ "เปิดคู่มือซ่อมจักรยานไฟฟ้า" เพื่อดูค่ามาตรฐานครบทุกจุดได้เลยครับลูกพี่!${
-      recommendedParts.length > 0 ? `\n\n<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->` : ""
-    }`;
-  }
-
-  if (isBrake) {
-    diagnosisPoints = [
-      "ตรวจสอบความหนาผ้าเบรก (เกณฑ์ขั้นต่ำ 1.5 - 2.0 mm หากถึงร่องเตือนต้องเปลี่ยนทันที)",
-      "เช็คสภาพจานดิสก์เบรก ไม่ควรมีรอยคลื่นลึกหรือคดงอ เกณฑ์ความหนาไม่ต่ำกว่า 3.0 mm",
-      "ตรวจสอบระดับและสีน้ำมันเบรกในกระปุกปั๊มบน หากมีสีคล้ำหรือมีฟองอากาศให้ไล่น้ำมันเบรกใหม่",
-      "ตรวจดูลูกยางกันฝุ่นและลูกสูบปั๊มเบรกล่าง ไม่ควรมีคราบขี้เกลือจับตายหรือน้ำมันเบรกซึม"
-    ];
-    specText = "- เกรดน้ำมันเบรก: DOT 3 หรือ DOT 4\n- แรงขันน็อตยึดคาลิปเปอร์เบรก: 22 - 26 N.m (2.2 - 2.6 kgf.m)\n- แรงขันน็อตยึดจานดิสก์: 20 N.m (พร้อมหยอดน้ำยากันคลายเกลียว)";
-    recommendedParts = ["ผ้าเบรกหน้า-หลัง", "น้ำมันเบรก DOT 4", "ชุดซ่อมปั๊มเบรก/โอริง"];
-  } else if (isChainBelt) {
-    diagnosisPoints = [
-      "ตรวจสอบระยะหย่อนโซ่ขับเคลื่อน (มาตรฐานรถโซ่ทั่วไป 25 - 35 mm ขณะรถตั้งขาตั้งคู่)",
-      "เช็คปลายฟันสเตอร์หน้า-หลัง หากปลายฟันเริ่มแหลมเป็นฟันปลาหรือบิ่นต้องเปลี่ยนยกชุดโซ่สเตอร์พร้อมกัน",
-      "สำหรับรถสายพาน CVT: ตรวจสอบความกว้างสายพานและรอยแตกลายงา รอยสึกเม็ดตุ้มถ่วง และแผ่นสไลด์ชามหน้า",
-      "ทำความสะอาดคราบผงคลัตช์ในห้องแคร้งก์และเช็คสปริงคลัตช์ก้อนหลัง"
-    ];
-    specText = "- ระยะฟรีโซ่: 25 - 35 mm\n- แรงขันน็อตเพลาล้อหลัง: 59 N.m (Wave) / 88 N.m (สปอร์ต)\n- แรงขันน็อตยึดชามหน้า CVT: 59 - 108 N.m (ตามรุ่นรถ)";
-    recommendedParts = ["ชุดโซ่-สเตอร์ 428", "สายพานขับแท้", "เม็ดตุ้มถ่วงน้ำหนัก", "ชุดผ้าคลัตช์คาร์บอน"];
-  } else if (isElectrical) {
-    diagnosisPoints = [
-      "วัดแรงดันไฟแบตเตอรี่ขณะดับเครื่อง: ต้องได้ 12.4V - 12.8V DC (หากต่ำกว่า 12.0V แบตเสื่อมหรือประจุหมด)",
-      "วัดแรงดันชาร์จขณะติดเครื่องเร่งรอบ 4,000 RPM: แผ่นชาร์จต้องจ่ายไฟ 14.0V - 14.8V DC ไม่เกิน 15.2V",
-      "ตรวจเช็คหัวเทียนและประกายไฟ: สีหัวเทียนที่ดีควรมีสีน้ำตาลอิฐหรือสีเทา ระยะห่างเขี้ยว 0.8 - 0.9 mm",
-      "ตรวจเช็ครหัสไฟเตือนเครื่องยนต์ PGM-FI (MIL Code) ว่ามีกระพริบช้า/เร็วแจ้งรหัสเซนเซอร์ใดหรือไม่"
-    ];
-    specText = "- แรงดันไฟแบตเตอรี่ปกติ: 12.4 - 12.8 VDC\n- แรงดันไฟชาร์จขณะเร่งเครื่อง: 14.0 - 14.8 VDC\n- ระยะเขี้ยวหัวเทียน: 0.8 - 0.9 mm";
-    recommendedParts = ["แบตเตอรี่ 12V 5Ah", "หัวเทียน NGK แท้", "แผ่นชาร์จ/เรกูเลเตอร์", "รีเลย์สตาร์ท"];
-  } else if (isValveEngine) {
-    diagnosisPoints = [
-      "หมุนหาตำแหน่งมาร์คศูนย์ตายบน (TDC) ในจังหวะอัดสุด ให้มาร์ค T ที่จานไฟตรงกับติ่งแคร้งก์",
-      "ตรวจเช็คกระเดื่องวาล์วทั้ง 2 ฝั่ง ต้องมีระยะขยับคลอนได้อิสระเล็กน้อย ไม่ถูกแคมกดยัน",
-      "ใช้ฟิลเลอร์เกจสอดเช็คระยะห่างวาล์ว: แผ่นเกจต้องเลื่อนเข้าออกได้พอมีความหนืดตึงมือ",
-      "เมื่อขันล็อกน็อตตัวเมีย ต้องใช้ตัวจับแกนตั้งประคองไว้ไม่ให้แกนหมุนตาม เพื่อไม่ให้ระยะคลาดเคลื่อน"
-    ];
-    if (matchedSpec) {
-      specText = `- ระยะห่างวาล์วตรงรุ่น ${matchedSpec.model}: ไอดี ${matchedSpec.valveClearance.inlet}, ไอเสีย ${matchedSpec.valveClearance.exhaust}\n- แรงขันน็อตล็อกกระเดื่องวาล์ว: 10 - 14 N.m\n- แรงขันน็อตเสาเสื้อ/ฝาสูบ: 24 - 28 N.m`;
-    } else {
-      specText = "- ระยะห่างวาล์วมาตรฐาน (SOHC 2 วาล์ว): ไอดี 0.10 mm, ไอเสีย 0.10 mm (เครื่องเย็น)\n- แรงขันน็อตล็อกกระเดื่อง: 10 - 14 N.m\n- แรงขันน็อตฝาสูบ: 24 - 28 N.m";
-    }
-    recommendedParts = ["ฟิลเลอร์เกจวัดระยะวาล์ว", "ประเก็นฝาสูบแท้", "ซีลก้านวาล์ว", "โอริงฝาครอบวาล์ว"];
-  } else if (isFuel) {
-    diagnosisPoints = [
-      "ต่อเกจวัดแรงดันน้ำมันเชื้อเพลิง (Fuel Pressure Gauge) ที่สายส่งหัวฉีด แรงดันต้องอยู่ที่ 2.8 - 3.0 Bar (294 kPa)",
-      "ฟังเสียงปั๊มติ๊กในถังทำงาน 2-3 วินาทีแรกตอนเปิดสวิตช์กุญแจ หากเงียบสนิทเช็ครีเลย์และสายไฟปั๊ม",
-      "ถอดหัวฉีดมาทดสอบการสเปรย์ละอองน้ำมัน ต้องเป็นละอองฝอยละเอียด ไม่เป็นหยดไหลเยิ้ม",
-      "ล้างทำความสะอาดเรือนลิ้นเร่ง (Throttle Body) และเซนเซอร์รอบเดินเบา IACV"
-    ];
-    specText = "- แรงดันปั๊มติ๊กเชื้อเพลิง: 2.8 - 3.0 Bar (294 kPa / 43 psi)\n- แรงขันน็อตยึดเรือนลิ้นเร่ง: 10 - 12 N.m";
-    recommendedParts = ["ปั๊มติ๊กเชื้อเพลิง", "ไส้กรองปั๊มติ๊กในถัง", "น้ำยาล้างเรือนลิ้นเร่ง", "หัวฉีดตรงรุ่น"];
-  } else {
-    diagnosisPoints = [
-      "ตรวจเช็คระดับและสภาพน้ำมันเครื่อง (ปริมาณต้องอยู่ระหว่างขีดล่าง-บนของก้านวัด)",
-      "ตรวจสอบระบบไฟจุดระเบิด เขี้ยวหัวเทียน และแรงดันไฟแบตเตอรี่",
-      "ตรวจสอบระบบจ่ายน้ำมันเชื้อเพลิงและการทำงานของปั๊มติ๊ก",
-      "ตรวจสอบเสียงผิดปกติจากระบบส่งกำลัง โซ่ราวลิ้น และชิ้นส่วนหมุน"
-    ];
-    if (matchedSpec) {
-      specText = `- รุ่นรถ: ${matchedSpec.model} (${matchedSpec.brand})\n- เครื่องยนต์: ${matchedSpec.engineType} (${matchedSpec.displacement})\n- ปริมาณน้ำมันเครื่อง: ${matchedSpec.oilCapacity}\n- เบอร์หัวเทียน: ${matchedSpec.sparkPlug}`;
-      recommendedParts = [`หัวเทียน ${matchedSpec.sparkPlug} ${matchedSpec.model}`, `น้ำมันเครื่อง ${matchedSpec.oilCapacity}`, `ไส้กรองอากาศ ${matchedSpec.model}`];
-    } else {
-      specText = "- น้ำมันเครื่อง 4 จังหวะ: มาตรฐาน JASO MA/MA2 (รถเกียร์) หรือ MB (รถออโต้)\n- เบอร์หัวเทียน: NGK CPR6EA-9 / CPR7EA-9 (ระยะเขี้ยว 0.8 - 0.9 mm)";
-      recommendedParts = ["น้ำมันเครื่อง 10W-40 4T", "หัวเทียน NGK", "ไส้กรองอากาศ"];
-    }
-  }
-
-  const partsTag = recommendedParts.length > 0 ? `\n\n<!--RECOMMENDED_PARTS:${JSON.stringify(recommendedParts)}-->` : '';
-
-  return `${greeting}
-
-🔍 **1. การวิเคราะห์ข้อมูล & ตรวจเช็ค (Diagnosis):**
-สำหรับ "${message.slice(0, 60)}" ใน ${modelName}:
-${diagnosisPoints.map(p => `- ${p}`).join('\n')}
-
-⚙️ **2. ข้อมูลสเปกช่างตรงรุ่น (Technical Specs):**
-${specText}
-
-📦 **3. รายการอะไหล่ & เครื่องมือที่เกี่ยวข้อง:**
-${recommendedParts.map(p => `- ${p}`).join('\n')}
-
-🛠️ **4. การจัดการในระบบร้าน:**
-- ลูกพี่สามารถสั่งงานด่วน เช่น "เปิดเคสรับรถ", "เบิกอะไหล่", หรือ "ออกบิล" ได้ทันทีครับลูกพี่!${partsTag}`;
-}
 
 // Resilient Gemini Stream Generator with Automatic Fallback and Free-Tier Rate-Limit Protection
 async function streamGeminiWithFallback(
@@ -1174,7 +1046,7 @@ async function streamGeminiWithFallback(
   onTextChunk: (text: string) => void,
   preferredModel?: string,
   modelList?: string[]
-): Promise<boolean> {
+): Promise<string> {
   if (Date.now() < geminiAuthBlockedUntil) {
     throw new Error("GEMINI_AUTH_COOLDOWN");
   }
@@ -1197,37 +1069,48 @@ async function streamGeminiWithFallback(
 
   for (let i = 0; i < modelsToTry.length; i++) {
     const model = modelsToTry[i];
+    // งบเวลารวมทั้งสาย (แผน v2): เหลือไม่พออย่าเริ่มโมเดลใหม่ — ให้ชั้นถัดไปได้ตอบไวขึ้น
+    const attemptBudgetMs = attemptBudget(cascadeStartedAt, GEMINI_PER_MODEL_TIMEOUT_MS);
+    if (!attemptBudgetMs) {
+      console.log(`[Gemini] หมดงบเวลารวม ${AI_TOTAL_BUDGET_MS / 1000} วิของทั้งสาย — หยุดลองโมเดลที่เหลือ`);
+      break;
+    }
     const maxRetries = 2; // Up to 2 attempts per model only for transient 503 capacity spikes (never for 429)
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
+      let attemptSettled = false;
       try {
         console.log(`[Gemini Request] Model: ${model} (attempt ${attempt + 1}/${maxRetries}, priority ${i + 1}/${modelsToTry.length})`);
-        const responseStream = await aiClient.models.generateContentStream({
-          model: model,
-          contents: contents,
-          config: { systemInstruction: systemInstruction }
-        });
-
-        for await (const chunk of responseStream) {
-          if (chunk.text) {
-            onTextChunk(chunk.text);
-            streamedAnyChunk = true;
+        // เพดานต่อ attempt ตามแผนแคสเคด v2: คีย์พัง/เน็ตค้าง → ตัดภายในเวลา แล้วไปโมเดล/ชั้นถัดไป
+        const attemptRun = (async () => {
+          const responseStream = await aiClient.models.generateContentStream({
+            model: model,
+            contents: contents,
+            config: { systemInstruction: systemInstruction }
+          });
+          for await (const chunk of responseStream) {
+            if (chunk.text) {
+              if (!attemptSettled) onTextChunk(chunk.text); // attempt ที่โดนตัดแล้วห้ามเขียน_chunk สาย
+              streamedAnyChunk = true;
+            }
           }
-        }
+        })();
+        await withTimeoutMs(attemptRun, attemptBudgetMs, `gemini:${model}`);
 
         if (streamedAnyChunk) {
           lastGeminiError = null;
           geminiAuthBlockedUntil = 0;
           geminiRateBlockedUntil = 0;
           console.log(`[Gemini Success] Stream completed with model: ${model}`);
-          return true;
+          return model;
         }
       } catch (err: any) {
+        attemptSettled = true;
         lastError = err;
         if (streamedAnyChunk) {
           // สตรีมขาดกลางทาง: ส่งเท่าที่ได้ ดีกว่าเริ่มใหม่แล้วข้อความซ้ำในแชท
           console.warn(`[Gemini] Stream from ${model} interrupted after partial output:`, err?.message || err);
-          return true;
+          return model;
         }
         const errMsg = err?.message || String(err);
         const errStatus = extractGeminiErrorStatus(err, errMsg) || '';
@@ -1275,7 +1158,7 @@ async function streamGeminiWithFallback(
     }
 
     if (i < modelsToTry.length - 1) {
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, GEMINI_BETWEEN_MODELS_DELAY_MS));
     }
   }
 
@@ -1366,7 +1249,7 @@ async function streamGeminiWithFallback(
     try {
       // คีย์จากเครื่องร้าน -> สร้างไคลเอนต์ของคำขอนั้น / คีย์เซิร์ฟเวอร์ -> ใช้ไคลเอนต์กลางตัวเดิม
       const aiClientForKey = geminiKey.source === 'client' ? geminiClientFor(geminiKey.key) : ai;
-      await streamGeminiWithFallback(aiClientForKey, contents, systemInstruction, (chunkText) => {
+      const usedGeminiModel = await streamGeminiWithFallback(aiClientForKey, contents, systemInstruction, (chunkText) => {
         // Validate and process garage_action as the stream arrives
         // Note: For streaming, the full block might not be present in a single chunk.
         // The client-side is expected to accumulate and then validate, 
@@ -1384,20 +1267,17 @@ async function streamGeminiWithFallback(
           undefined,
           getGeminiChatModels()[0]
         ));
+      // บอก UI ตรงๆ ว่าชั้นไหนตอบ (เดิมฝั่งนี้ไม่ส่ง meta เลยสำหรับชั้น Gemini)
+      writeMeta({ source: 'gemini', model: usedGeminiModel });
       res.write('data: [DONE]\n\n');
       res.end();
       return;
     } catch (streamErr: any) {
       console.log("Cloud Gemini models currently at capacity. Seamlessly failing over to public AI backup...");
       try {
-        const publicResult = await tryPublicAiCascade({
-          systemInstruction,
-          history: buildPublicHistory(),
-          userMessage: finalMessage,
-          hasMedia: hasPublicMedia,
-          onChunk: writePublicChunk,
-        });
+        const publicResult = await runPublicTier();
         if (publicResult) {
+          writeMeta({ source: 'backup_ai', model: publicResult.provider });
           res.write('data: [DONE]\n\n');
           res.end();
           return;
@@ -1405,23 +1285,15 @@ async function streamGeminiWithFallback(
       } catch (publicErr: any) {
         console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
       }
-      const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
-      res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
-      res.write('data: [DONE]\n\n');
-      res.end();
+      answerFromLocal();
       return;
     }
   } catch (apiErr: any) {
     console.log("Gemini API handler error, trying public AI backup...");
     try {
-      const publicResult = await tryPublicAiCascade({
-        systemInstruction,
-        history: buildPublicHistory(),
-        userMessage: finalMessage,
-        hasMedia: hasPublicMedia,
-        onChunk: writePublicChunk,
-      });
+      const publicResult = await runPublicTier();
       if (publicResult) {
+        writeMeta({ source: 'backup_ai', model: publicResult.provider });
         res.write('data: [DONE]\n\n');
         res.end();
         return;
@@ -1429,10 +1301,7 @@ async function streamGeminiWithFallback(
     } catch (publicErr: any) {
       console.log("Public AI backup failed, falling back to local mechanic engine:", publicErr?.message || publicErr);
     }
-    const fallbackResponse = generateLocalMechanicFallback(finalMessage, dialect, storeContext?.appointments || null);
-    res.write(`data: ${JSON.stringify({ response: fallbackResponse })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    answerFromLocal();
   }
 });
 
@@ -1455,7 +1324,8 @@ async function transcribeWithGemini(audioBase64: string, mimeType: string, clien
   let lastError: any = null;
   for (const model of modelsToTry) {
     try {
-      const response = await aiClient.models.generateContent({
+      // เพดานเวลาต่อโมเดล (เดิมสายถอดเสียงฝั่งนี้ไม่มีเพดานเลย — เน็ตค้างคือคำขอค้าง)
+      const response = await withTimeoutValue(aiClient.models.generateContent({
         model,
         contents: [
           {
@@ -1466,7 +1336,7 @@ async function transcribeWithGemini(audioBase64: string, mimeType: string, clien
             ],
           },
         ],
-      });
+      }), GEMINI_PER_MODEL_TIMEOUT_MS, `transcribe:${model}`);
       const text = (response as any)?.text?.trim();
       if (text) {
         lastGeminiError = null;
@@ -2096,6 +1966,7 @@ app.get("/api/health", (req, res) => {
       geminiKeySource: gemini.source || undefined,
     },
     ai: {
+      offline: { id: OFFLINE_AI_ID, model: OFFLINE_AI_MODEL, ready: true, language: 'th-Isan', name: 'น้องบอยออฟไลน์ — AI ออฟไลน์ของร้าน' },
       geminiKeyConfigured: Boolean(gemini.key),
       // คีย์ที่จะถูกใช้จริงมาจากไหน + เห็นคีย์ที่แนบมาจากเครื่องร้านไหม (ส่งกลับเฉพาะสถานะ/ค่าปิดบัง)
       geminiKeySource: gemini.source || undefined,
@@ -2145,4 +2016,7 @@ async function startServer() {
   });
 }
 
-startServer();
+// ตอนรันเทสต์เชิงพฤติกรรม จะ import app ไป listen บนพอร์ตสุ่มเอง — ห้าม listen ทับพอร์ตจริง
+if (process.env.MOTORBOY_NO_LISTEN !== '1') {
+  startServer();
+}

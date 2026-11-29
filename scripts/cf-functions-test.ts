@@ -45,7 +45,14 @@ import {
   PUBLIC_AI_TASKS,
   modelCascadeFor,
   detectAiTask,
+  CASCADE_TIERS,
+  AI_TOTAL_BUDGET_MS,
+  attemptBudget,
+  budgetLeft,
+  hasBudget,
 } from '../src/lib/aiModelCatalog';
+import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../src/lib/offlineIsanAi';
+import { personaForMeta, AI_TIER_RANK_ORDER } from '../src/lib/aiTierPersona';
 import {
   classifyDeployFailure,
   isRetryable,
@@ -222,7 +229,7 @@ async function main() {
     const res: any = await chat(makeCtx(envBadAi, { method: 'POST', body: { message: 'เบรกดังทำไงดี' } }));
     check('chat: Workers AI พังก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
     const { texts, done } = await readSse(res);
-    check('chat: ตกไปสำรองในเครื่องพร้อมวิธีแก้', texts.join('').includes('ยังไม่พร้อมตอบ') && done, texts.join('').slice(0, 60));
+    check('chat: ตกไปน้องบอยออฟไลน์ (ภาษาอีสาน) พร้อมวิธีแก้', texts.join('').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]') && done, texts.join('').slice(0, 60));
   }
 
   // ===== 6) Gemini พัง (คีย์ผิด/เน็ตไม่ออก) → ต้องไม่ทำร้านตาย =====
@@ -360,7 +367,7 @@ async function main() {
     const d = await (await publicAiStatus(makeCtx(envNoAi)) as any).json();
     check('public-ai/status: มี connected ให้หน้าตั้งค่าอ่าน', typeof d.connected === 'boolean');
     check('public-ai/status: ไม่มีคีย์ก็ต้องไม่บอกว่า needsKey', d.needsKey === false);
-    check('public-ai/status: สำรองในเครื่อง reachable เสมอ (ร้านไม่ตาย)', d.providers.some((p: any) => p.id === 'local-fallback' && p.reachable));
+    check('public-ai/status: สำรองในเครื่อง reachable เสมอ (ร้านไม่ตาย)', d.providers.some((p: any) => p.id === 'offline-isan' && p.reachable));
     check('public-ai/status: บอกทางใส่คีย์ทั้งในแอปและฝั่ง deploy', d.providers.some((p: any) => p.id === 'gemini' && String(p.note).includes('เชื่อมต่อ AI') && String(p.note).includes('cf:secret:gemini')));
     check('public-ai/status: รายงานชุดสำรองไม่ใช้คีย์ครบ (ไม่ขึ้นแดงค้างทั้งที่ไม่เคยลอง)', ['pollinations', 'duckchat'].every((id) => d.providers.some((p: any) => p.id === id)));
     check('public-ai/status: รายงาน Workers AI + โมเดลอัตโนมัติตามฟังก์ชัน', d.providers.some((p: any) => p.id === 'workers-ai') && Array.isArray(d.autoModels) && d.autoModels.length === 3);
@@ -806,7 +813,7 @@ async function main() {
         const firstProbes = probes;
         check('status: force=1 probe ชุดสำรองครบ 3 ตัว', firstProbes === 3);
         check('status: Pollinations/DuckDuckGo reachable ตามผล probe จริง', d1.providers.find((p: any) => p.id === 'pollinations')?.reachable === true && d1.providers.find((p: any) => p.id === 'duckchat')?.reachable === true);
-        check('status: มี Workers AI + สำรองในเครื่อง + autoModels', d1.providers.some((p: any) => p.id === 'workers-ai') && d1.providers.some((p: any) => p.id === 'local-fallback' && p.reachable === true) && d1.autoModels?.length === 3);
+        check('status: มี Workers AI + สำรองในเครื่อง + autoModels', d1.providers.some((p: any) => p.id === 'workers-ai') && d1.providers.some((p: any) => p.id === 'offline-isan' && p.reachable === true) && d1.autoModels?.length === 3);
         await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status' }))).json();
         check('status: เปิดหน้าซ้ำใน 60 วิไม่ยิง probe ซ้ำ (แคชใน isolate)', probes === firstProbes);
         await (await publicAiStatus(makeCtx({ DB: db }, { url: 'https://x/api/public-ai/status?force=1' }))).json();
@@ -923,6 +930,288 @@ async function main() {
     check('APK มี SHOP_WEB_URL เป็น buildConfig (ไม่ตั้ง = หน้าจอพิมพ์ที่อยู่เองครั้งเดียว)', appBuild.includes('buildConfigField("String", "SHOP_WEB_URL"'));
     const mainActivity = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/MainActivity.kt', import.meta.url), 'utf-8');
     check('MainActivity ไม่มี columnLp(ค่า Float) ค้าง — ตัวทำขอบเขตรับ Int เท่านั้น', !/columnLp\(\s*\d+(\.\d+)?f\s*\)/.test(mainActivity));
+  }
+
+  // ===== 24) แคสเคด v2: เพดานเวลาเรียงตามประสิทธิภาพ + น้องบอยออฟไลน์ (อีสาน) ท้ายสุด =====
+  {
+    check('แผนแคสเคดเรียงลำดับประสิทธิภาพ: Gemini → Workers AI → สาธารณะ → ออฟไลน์อีสานท้ายสุด', JSON.stringify(CASCADE_TIERS.map((t) => t.id)) === JSON.stringify(['gemini', 'workers-ai', 'public-ai', 'offline-isan']) && CASCADE_TIERS[3].timeoutMs === 0);
+    check('ทุกชั้นออนไลน์มีเพดานเวลา (กันค้างเงียบ) และจังหวะหายใจก่อนเริ่ม', CASCADE_TIERS.slice(0, 3).every((t) => t.timeoutMs > 0) && CASCADE_TIERS.slice(1).every((t) => t.delayBeforeMs > 0));
+    const off = fs.readFileSync(new URL('../src/lib/offlineIsanAi.ts', import.meta.url), 'utf-8');
+    check('offlineIsanAi ไม่มี import ใด ๆ (รันได้ทั้ง Node/Workers/เบราว์เซอร์)', !off.split('\n').some((l) => l.startsWith('import ')));
+    check('น้องบอยออฟไลน์ทักทายเป็นอีสาน + ชี้ทางเมนูตั้งค่า', answerOfflineIsan('สวัสดีครับ').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]') && answerOfflineIsan('สวัสดีครับ').includes('เด้อ') && answerOfflineIsan('สวัสดีครับ').includes('เมนูตั้งค่า'));
+    check('น้องบอยออฟไลน์ตอบแนวราคาจากบิลจริงร้าน (150/4400/75)', answerOfflineIsan('ไฟติดแต่บิดไม่ไปเป็นหยัง').includes('150') && answerOfflineIsan('ชาร์จบ่เข้า').includes('4400') && answerOfflineIsan('เบรกไม่อยู่').includes('75'));
+    check('น้องบอยออฟไลน์เล่าคิวงานจริงจากเครื่องร้าน (ไม่มโนคิว)', answerOfflineIsan('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 1, next7Days: 0, upcoming: ['สมชาย'] } }).includes('มื้อนี้ 2 คิว') && answerOfflineIsan('มีคิวไหม', { appointments: { today: 0, overdue: 0, next7Days: 0, upcoming: [] } }).includes('บ่มีคิว'));
+    check('น้องบอยออฟไลน์งาน EV: แนบความปลอดภัย + ไม่ฟันธง', answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ความปลอดภัย:') && answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ยังไม่ฟันธง'));
+    check('คำถามนอกคลัง → ยังได้คำตอบอีสานเสมอ + บอกตรงว่าออฟไลน์', (() => { const a = answerOfflineIsan('ซอยด์เวอรัสคือหยัง'); return a.length > 50 && a.includes('ออฟไลน์') && a.includes('เด้อ'); })());
+    const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+    check('CF chat: เพดานเวลาต่อโมเดล Gemini + คีย์พังตัดทั้งชั้น + meta บอกชั้นที่ตอบ', chatTs.includes('GEMINI_PER_MODEL_TIMEOUT_MS') && chatTs.includes('AbortController') && chatTs.includes('res.status === 400 || res.status === 401 || res.status === 403') && chatTs.includes("source: 'offline_isan'"));
+    check('CF chat: เดินแผนแคสเคด v2 ครบทุกชั้น (delay + timeout กลาง)', chatTs.includes("cascadeTier('workers-ai').delayBeforeMs") && chatTs.includes("cascadeTier('public-ai').timeoutMs") && chatTs.includes("cascadeTier('offline-isan').delayBeforeMs"));
+    const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+    check('Express: เพดานเวลาต่อ attempt (คิดจากงบทั้งสาย) + ตก Local-0.1 ด้วยข้อความดิบของช่าง', srv.includes('withTimeoutMs(attemptRun, attemptBudgetMs') && srv.includes("source: 'offline_isan'") && srv.includes('answerOfflineIsan(sanitizedMessage'));
+    const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
+    const statusTs = fs.readFileSync(new URL('../functions/api/public-ai/status.ts', import.meta.url), 'utf-8');
+    check('health + status ประกาศชั้นออฟไลน์อีสานให้หน้าตั้งค่าเห็น', health.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_LABEL'));
+    check('น้องบอยออฟไลน์ใช้ชื่อโมเดล Local-0.1 ทุกจุด (meta/health/status/แคสเคด)', OFFLINE_AI_MODEL === 'Local-0.1' && chatTs.includes('model: OFFLINE_AI_MODEL') && srv.includes('model: OFFLINE_AI_MODEL') && health.includes('model: OFFLINE_AI_MODEL') && statusTs.includes('model: OFFLINE_AI_MODEL'));
+  }
+
+  // ===== 25) ป้ายมาสคอตสลับท่าตามชั้น AI (ลูกเล่นแอนิเมชันบอกใครตอบ) =====
+  {
+    check('จับคู่ท่าถูกต้อง: Gemini=นิ้วโป้ง, Workers=ลุยงาน, สาธารณะ=หาว, ออฟไลน์=เขิน', personaForMeta({ source: 'gemini' }).poseKey === 'gemini' && personaForMeta({ source: 'workers_ai' }).poseKey === 'workers' && personaForMeta({ source: 'backup_ai' }).poseKey === 'public' && personaForMeta({ source: 'offline_isan' }).poseKey === 'offline');
+    check('ออฟไลน์ + แนบสื่อแต่วิเคราะห์ไม่ได้ = นางงอน (pose offline-media)', personaForMeta({ source: 'offline_isan', mediaAnalyzed: false }).poseKey === 'offline-media' && personaForMeta({ source: 'offline_fallback', mediaAnalyzed: false }).poseKey === 'offline-media');
+    check('ดาวเรียงชั้นดีที่สุด→ท้ายสุด: gemini 1 → offline 4 และ source แปลก = ถ่อมตัว', personaForMeta({ source: 'gemini' }).rank === 1 && personaForMeta({ source: 'offline_isan' }).rank === 4 && personaForMeta({ source: 'whatever' }).poseKey === 'offline' && AI_TIER_RANK_ORDER.map((x) => x.rank).join(',') === '1,2,3,4');
+    const personaLib = fs.readFileSync(new URL('../src/lib/aiTierPersona.ts', import.meta.url), 'utf-8');
+    check('aiTierPersona ไม่มี import (ใช้ร่วมได้ทั้งแอปและเทสต์)', !personaLib.split('\n').some((l) => l.startsWith('import ')));
+    const badge = fs.readFileSync(new URL('../src/components/chat/AiSourceBadge.tsx', import.meta.url), 'utf-8');
+    const badgeCss = fs.readFileSync(new URL('../src/components/chat/aiSourceBadge.css', import.meta.url), 'utf-8');
+    const poseAssets = fs.readFileSync(new URL('../src/lib/aiPoseAssets.ts', import.meta.url), 'utf-8');
+    check('ป้ายครบ 5 ท่า (URL รวมศูนย์ที่ aiPoseAssets) + สถานะสอบถามตอนสตรีม + เคารพ prefers-reduced-motion', ['pose-gemini.webp', 'pose-workers.webp', 'pose-public.webp', 'pose-offline.webp', 'pose-offline-media.webp'].every((f) => poseAssets.includes(f)) && badge.includes('AI_POSE_URLS') && badge.includes('ai-src-probe') && badgeCss.includes('prefers-reduced-motion'));
+    check('ไฟล์ท่าทั้ง 5 มีจริงใน assets (webp ขนาดย่อม)', ['pose-gemini.webp', 'pose-workers.webp', 'pose-public.webp', 'pose-offline.webp', 'pose-offline-media.webp'].every((f) => fs.existsSync(new URL(`../src/assets/images/ai-poses/${f}`, import.meta.url))));
+    const analyzer = fs.readFileSync(new URL('../src/components/chat/AIChatAnalyzer.tsx', import.meta.url), 'utf-8');
+    check('แชทฝังป้ายในหัวข้อความผู้ช่วย + probing ตอนสตรีมยังไม่รู้ตัวผู้ตอบ', analyzer.includes('<AiSourceBadge') && analyzer.includes('probing={loading && idx === messages.length - 1 && !msg.aiSource}'));
+  }
+
+  // ===== 26) ผล deep review ระบบ AI: ความซื่อสัตย์ของชั้น + เพดานเวลา + สองรันไทม์ต้องเหมือนกัน =====
+  {
+    const KEY_OK = `AIzaSy${'A'.repeat(35)}`;
+    const parseMeta = (raw: string): any[] => {
+      const out: any[] = [];
+      for (const line of raw.split('\n')) {
+        const t = line.trim();
+        if (!t.startsWith('data:')) continue;
+        const p = t.slice(5).trim();
+        if (!p || p === '[DONE]') continue;
+        try { const o = JSON.parse(p); if (o.meta) out.push(o.meta); } catch { /* ข้าม */ }
+      }
+      return out;
+    };
+    /**
+     * สตรีม SSE แบบ Gemini — เขียนเป็น pull-based จงใจ:
+     * pull จะถูกเรียกอีกครั้งก็ต่อเมื่อผู้บริโภค "อ่าน chunk ก่อนหน้าไปแล้ว" จริง
+     * จึงจำลองเคส "สตรีมขาดกลางทางหลังข้อความถึงร้าน" ได้แบบไม่พึ่งความเร็วเครื่องรัน (CI ช้ากว่าเครื่อง dev)
+     */
+    const geminiSse = (parts: Array<string | Error>) => {
+      const enc = new TextEncoder();
+      let i = 0;
+      return new Response(new ReadableStream({
+        pull(c) {
+          if (i >= parts.length) { c.close(); return; }
+          const p = parts[i++];
+          if (p instanceof Error) { c.error(p); return; }
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: p }] } }] })}\n\n`));
+        },
+      }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    };
+
+    // 26.1 สตรีมขาดกลางทาง "หลังข้อความถึงร้านแล้ว" → ห้ามไปชั้นถัดมาให้คำตอบซ้ำในฟองเดียว
+    {
+      let calls = 0;
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) { calls++; return calls === 1 ? geminiSse(['@@GEMINI_PARTIAL@@']) : new Response('quota', { status: 429 }); }
+        return new Response('nope', { status: 503 });
+      };
+      try {
+        const env = { DB: db, GEMINI_API_KEY: KEY_OK, AI: { run: async () => ({ response: '@@WORKERS_FULL@@' }) } };
+        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ตั้งวาล์วเท่าไหร่' } })));
+        const joined = sse.texts.join('');
+        check('chat: สตรีมขาดกลางทางหลังส่งข้อความแล้ว → ยึดคำตอบที่ได้ ไม่เอาอีกชั้นมาปน', joined.includes('@@GEMINI_PARTIAL@@') && !joined.includes('@@WORKERS_FULL@@'), joined.slice(0, 90));
+        check('chat: meta ประกาศชั้นตรงกับผู้ตอบจริง (gemini ไม่ใช่ workers_ai)', parseMeta(sse.raw)[0]?.source === 'gemini', JSON.stringify(parseMeta(sse.raw)));
+        check('chat: สตรีมขาดกลางทางแล้วหยุดที่โมเดลแรก ไม่ยิงโมเดลที่เหลือให้เปลืองโควต้า', calls === 1, `calls=${calls}`);
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 26.2 ร้านเลือก provider=public ในหน้าตั้งค่า → CF ต้องเคารพ (เดิมเพิกเฉย แล้วยิง Gemini อยู่ดี)
+    {
+      let geminiCalls = 0;
+      const pubText = 'ตรวจสอบโซ่สเตอร์และแรงตึงโซ่ก่อน แล้วค่อยดูว่าฟันสเตอร์หน้าแหลมจนต้องเปลี่ยนหรือไม่ครับ';
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) { geminiCalls++; return geminiSse(['GEMINI_ANSWER']); }
+        if (url.includes('text.pollinations.ai/openai')) {
+          return new Response(JSON.stringify({ choices: [{ message: { content: pubText } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('nope', { status: 500 });
+      };
+      try {
+        // ไม่ผูก Workers AI ในเคสนี้ เพื่อวัดชั้น AI สาธารณะโดยตรง (มี binding = Workers AI ตอบก่อนตามลำดับชั้น)
+        const env = { DB: db, GEMINI_API_KEY: KEY_OK };
+        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'โซ่ดังทำไงดี', provider: 'public' } })));
+        check('chat: provider=public → ไม่แตะคีย์ Gemini ของร้านเลย', geminiCalls === 0, `geminiCalls=${geminiCalls}`);
+        check('chat: provider=public → ได้คำตอบจาก AI สาธารณะพร้อม meta บอกชั้น', sse.texts.join('').includes('ตรวจสอบโซ่สเตอร์') && parseMeta(sse.raw)[0]?.source === 'backup_ai', sse.texts.join('').slice(0, 60));
+        const sseW = await readSse(await chat(makeCtx({ ...env, AI: { run: async () => ({ response: 'WORKERS_ANSWER โซ่ตึง 25-35 มม. ตั้งตามสเปกรุ่น' }) } }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'โซ่ดังทำไงดี', provider: 'public' } })));
+        check('chat: provider=public ยังให้ Workers AI (กลุ่มไม่ใช้คีย์) ตอบก่อน AI สาธารณะ', geminiCalls === 0 && parseMeta(sseW.raw)[0]?.source === 'workers_ai');
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 26.3 ชั้นออฟไลน์ต้องบอกตรงๆ ว่าวิเคราะห์สื่อแนบไม่ได้ (ให้ UI เตือน + มาสคอตท่างอน)
+    {
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async () => new Response('nope', { status: 503 });
+      try {
+        const withMedia = await readSse(await chat(makeCtx({ DB: db }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'เบิ่งรูปให้แน่', images: ['data:image/png;base64,iVBORw0KGgo='] } })));
+        const m1 = parseMeta(withMedia.raw)[0];
+        check('chat: ออฟไลน์ + มีสื่อแนบ → meta.mediaAnalyzed = false และบอกชื่อ Local-0.1', m1?.source === 'offline_isan' && m1?.mediaAnalyzed === false && m1?.model === OFFLINE_AI_MODEL, JSON.stringify(m1));
+        check('chat: ออฟไลน์ + มีสื่อแนบ → คำตอบบอกตรงๆ ว่าเบิ่งรูปบ่ได้', withMedia.texts.join('').includes('เบิ่งรูป') || withMedia.texts.join('').includes('บ่ได้'));
+        const textOnly = await readSse(await chat(makeCtx({ DB: db }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สวัสดีเด้อ' } })));
+        check('chat: ออฟไลน์แบบข้อความล้วน → ไม่ปักธง mediaAnalyzed (ไม่มีสื่อจะให้วิเคราะห์)', parseMeta(textOnly.raw)[0]?.mediaAnalyzed === undefined);
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 26.4 เพดานเวลาระดับ "ทั้งชั้น" ของ AI สาธารณะ (เดิม timeout ตกไปที่ provider ตัวเดียว = ทั้งชั้นกิน 52 วิ)
+    {
+      const { tryPublicAiCascade } = await import('../src/services/publicAiService');
+      let fetched = 0;
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async () => { fetched++; return new Response('nope', { status: 500 }); };
+      try {
+        const t0 = Date.now();
+        const r = await tryPublicAiCascade({ systemInstruction: 'x', userMessage: 'รถสะดุด', timeoutMs: 0, deadlineMs: 0 });
+        check('publicAi: งบทั้งชั้นหมด (0) → ข้ามทุก provider ทันที ไม่ยิงให้เสียเวลา', r === null && fetched === 0 && Date.now() - t0 < 8000, `fetched=${fetched} elapsed=${Date.now() - t0}ms`);
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+      const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+      const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+      check('สองรันไทม์ส่งเพดานระดับชั้น (deadlineMs) ให้ AI สาธารณะทั้งคู่', srv.includes('deadlineMs: budget') && chatTs.includes('deadlineMs: publicBudget'));
+      check('DuckSearch ได้รับเพดานเวลาด้วย (เดิมใช้ default ของตัวเองจนชั้นคุมไม่ถึง)', fs.readFileSync(new URL('../src/services/publicAiService.ts', import.meta.url), 'utf-8').includes('fetchDuckInstantAnswer(searchQuery || userMessage, budget)'));
+    }
+
+    // 26.5 งบเวลารวมทั้งสาย (AI_TOTAL_BUDGET_MS) — กันร้านรอนานเป็นนาทีกว่าจะได้ Local-0.1
+    {
+      check('งบทั้งสาย: เหลือเต็ม = เพดานของชั้น, เหลือน้อย = ตัดไปชั้นถัดไป, หมด = 0', budgetLeft(Date.now()) === AI_TOTAL_BUDGET_MS && attemptBudget(Date.now(), 20_000) === 20_000 && attemptBudget(Date.now() - 30_000, 20_000) === 10_000 && attemptBudget(Date.now() - 39_500, 20_000) === 0);
+      check('งบทั้งสาย: hasBudget ตัดสินใจแทนการเริ่มชั้นออนไลน์ใหม่', hasBudget(Date.now()) === true && hasBudget(Date.now() - (AI_TOTAL_BUDGET_MS + 1000)) === false);
+      const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+      const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+      check('สองรันไทม์เดินงบเวลารวมทั้งสายจากตารางเดียว', srv.includes('cascadeStartedAt') && srv.includes('attemptBudget(cascadeStartedAt') && chatTs.includes('attemptBudget(startedAt') && chatTs.includes('hasBudget(startedAt)'));
+    }
+
+    // 26.6 Local-0.1 = AI ออฟไลน์ตัวเดียวของระบบ (เบราว์เซอร์/Express/Functions ตอบเหมือนกัน เป็นอีสาน)
+    {
+      check('Local-0.1: แนบสื่อมาแต่อ่านไม่ได้ → บอกตรงๆ ในคำตอบ', answerOfflineIsan('ไฟติดแต่บิดไม่ไป', { mediaAttached: true }).includes('เบิ่งรูป/วิดีโอ/เสียงที่แนบมาบ่ได้'));
+      check('Local-0.1: ไม่มีสื่อแนบ → ไม่ต้องเตือนเรื่องสื่อ', !answerOfflineIsan('ไฟติดแต่บิดไม่ไป').includes('แนบมาบ่ได้'));
+      check('Local-0.1: คำตอบคิวงาน/วันเวลาเป็นข้อมูลจริงในเครื่อง → ไม่แปะคำเตือนเรื่องสื่อให้งง', !answerOfflineIsan('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 0, next7Days: 0, upcoming: [] }, mediaAttached: true }).includes('แนบมาบ่ได้'));
+      check('Local-0.1: ตอบการใช้แอปจากข้อมูลจริงในเครื่อง (เสียง/ซิงค์/สต็อก)', answerOfflineIsan('ตั้งค่าเสียงพูดช้า', { app: { speechRate: 1.35 } }).includes('1.35x') && answerOfflineIsan('ซิงค์ข้อมูลค้างบ่', { app: { sync: { pendingCount: 3, syncedCount: 5 } } }).includes('รอซิงค์ 3') && answerOfflineIsan('ควรสต็อกหมวดไหน', { app: { inventory: { totalItems: 120, lowStockCount: 7 } } }).includes('120'));
+      check('Local-0.1: ไม่มีข้อมูลเครื่องมา → ห้ามมโนตัวเลข (ข้ามสาขาการใช้แอป)', !answerOfflineIsan('ตั้งค่าเสียงพูดช้า').includes('TTS Rate') && !answerOfflineIsan('ซิงค์ข้อมูลค้างบ่').includes('รอซิงค์'));
+      const aiSvc = fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8');
+      check('เบราว์เซอร์: ตอนไม่มีเน็ตใช้ Local-0.1 ตัวเดียวกับเซิร์ฟเวอร์ (ไม่ใช่ fallback ไทยกลางคนละตัว)', aiSvc.includes('answerOfflineIsan(message, {') && aiSvc.includes('model: OFFLINE_AI_MODEL') && !aiSvc.includes('รับทราบจ้าลูกพี่'));
+      check('เบราว์เซอร์: ยังบอกตรงๆ ว่าวิเคราะห์สื่อแนบไม่ได้ตอนออฟไลน์', aiSvc.includes("mediaAnalyzed: hasAttachedMedia ? false : undefined") && aiSvc.includes('mediaAttached: hasAttachedMedia'));
+    }
+
+    // 26.7 Express ต้องส่ง meta ทุกชั้นที่ตอบสำเร็จ (เดิมส่งเฉพาะชั้นออฟไลน์ → ป้ายบอกชั้นผิด/ค้าง)
+    {
+      const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+      check('Express: ชั้น Gemini ส่ง meta พร้อมชื่อโมเดลที่ตอบจริง', srv.includes("writeMeta({ source: 'gemini', model: usedGeminiModel })") && srv.includes('): Promise<string> {'));
+      check('Express: ชั้น AI สาธารณะส่ง meta บอก provider ทั้ง 3 จุดที่ตอบสำเร็จ', srv.split("writeMeta({ source: 'backup_ai', model: ").length - 1 === 3);
+      check('Express: ชั้นออฟไลน์ปักธง mediaAnalyzed เมื่อมีสื่อแนบ (เหมือนฝั่ง Functions)', srv.includes('...(hasPublicMedia ? { mediaAnalyzed: false } : {})'));
+      check('Express: เคารพเพดานเวลาทั้งชั้น AI สาธารณะ + จังหวะหายใจตามแผน', srv.includes('publicTierBudget()') && srv.includes("cascadeTier('public-ai').delayBeforeMs"));
+    }
+
+    // 26.8 UI ต้องไม่โกหก: ไม่รู้ชั้น = บอกว่าไม่รู้ (ไม่เดาว่าเป็นตัวท็อป, ไม่ค้าง "กำลังสอบถาม")
+    {
+      const badge = fs.readFileSync(new URL('../src/components/chat/AiSourceBadge.tsx', import.meta.url), 'utf-8');
+      check('ป้าย: แยกสถานะ "กำลังสอบถาม" (ตอนสตรีม) ออกจาก "ไม่ระบุชั้น" (คำตอบไม่มี meta)', badge.includes('if (probing) {') && badge.includes('if (!source) {') && badge.includes('ไม่ระบุชั้น AI'));
+      check('ป้าย: สถานะไม่ระบุชั้นไม่ใส่ดาวและไม่อ้างชื่อชั้นไหน', /if \(!source\) \{[\s\S]{0,700}?tone-unknown/.test(badge));
+      const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf-8');
+      check('มาสคอต: บอกโหมดออฟไลน์ได้ทั้ง offline_isan และ offline_fallback + Workers AI', app.includes("lastAssistantMsg.aiSource === 'offline_isan'") && app.includes("lastAssistantMsg.aiSource === 'workers_ai'"));
+      const settings = fs.readFileSync(new URL('../src/components/SettingsModal.tsx', import.meta.url), 'utf-8');
+      check('หน้าตั้งค่า: มีการ์ด Local-0.1 และอ่านชั้นออฟไลน์จาก status จริง', settings.includes("id: 'offline'") && settings.includes("find('offline-isan')") && settings.includes('OFFLINE_AI_MODEL'));
+    }
+
+    // 26.9 สายถอดเสียง + ความปลอดภัย + PWA (ข้อที่พบในรอบรีวิวเดียวกัน)
+    {
+      const tr = fs.readFileSync(new URL('../functions/api/voice-note/transcribe.ts', import.meta.url), 'utf-8');
+      check('ถอดเสียง (Functions): มีเพดานเวลาต่อโมเดล + ตัดชั้นเมื่อคีย์/โควต้าถูกปฏิเสธ', tr.includes('AbortController') && tr.includes('attemptBudget(startedAt, GEMINI_PER_MODEL_TIMEOUT_MS)') && tr.includes('res.status === 429'));
+      const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+      check('ถอดเสียง (Express): มีเพดานเวลาต่อโมเดลเหมือนกัน', srv.includes('withTimeoutValue(aiClient.models.generateContent({') && srv.includes('`transcribe:${model}`'));
+      check('สองรันไทม์ใช้กฎ sanitize เดียวกัน (ไม่กินเครื่องหมาย < ที่ไม่ใช่แท็ก)', fs.readFileSync(new URL('../functions/_shared.ts', import.meta.url), 'utf-8').includes('.replace(/<(?=[a-zA-Z!/?])/g, ') && srv.includes('.replace(/<(?=[a-zA-Z!/?])/g, '));
+      const headers = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+      const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
+      check('มี CSP กันสคริปต์แปลกปลอมขโมยคีย์ใน localStorage + ไม่มี inline script ใน index.html', headers.includes("Content-Security-Policy:") && headers.includes("script-src 'self'") && !/<script(?![^>]*\bsrc=)/.test(indexHtml));
+      check('CSP ไม่พังฟีเจอร์ร้าน: อนุญาต https/wss (Apps Script/NAS), .local, ฟอนต์, พรีวิว Arena', headers.includes('connect-src') && headers.includes('http://*.local') && headers.includes('fonts.gstatic.com') && headers.includes('frame-ancestors') && !headers.includes('upgrade-insecure-requests'));
+      const main = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
+      check('PWA: แคชท่ามาสคอตของชั้นออฟไลน์ล่วงหน้า (ไม่งั้นตอนไม่มีเน็ตจริงรูปไม่ขึ้น)', main.includes('warmOfflinePoseCache()') && fs.readFileSync(new URL('../src/lib/aiPoseAssets.ts', import.meta.url), 'utf-8').includes('OFFLINE_CRITICAL_POSES'));
+      const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+      check('chat: ใช้ความรู้กลางที่ client ส่งมาจริง (เดิมส่งมาทุกคำขอแล้วทิ้ง) + ไม่รับ syncContext ที่ไม่มีฝั่งไหนอ่าน', chatTs.includes('body.centralKnowledge') && srv.includes('req.body?.centralKnowledge') && !fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8').includes('          syncContext,\n'));
+      check('chat: โหมดเสียงได้บริบทถอดเสียงเหมือนฝั่ง Express + เพดานคำตอบยาวพอให้บล็อกคำสั่งไม่ขาด', chatTs.includes('body.voicePhoneticContext') && chatTs.includes('maxOutputTokens: 4096'));
+      // P3: ฝั่ง Express ต้องมีเทสต์เชิงพฤติกรรม (ยิง HTTP จริง) ไม่ใช่แค่ src.includes(...) — ไม่งั้นบั๊กแบบ
+      // "ไม่ส่ง meta" จะหลุดผ่านเกตได้อีก (สาเหตุเชิงโครงสร้างของ P0-2/P1-4/P1-7 ในรอบรีวิว)
+      const expressTest = fs.readFileSync(new URL('../scripts/express-ai-test.ts', import.meta.url), 'utf-8');
+      const pkgScripts2 = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts;
+      const ciYml2 = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
+      check('มีชุดเทสต์ Express เชิงพฤติกรรม + ต่อเข้า npm script และ CI แล้ว', pkgScripts2['test:express'] === 'tsx scripts/express-ai-test.ts' && ciYml2.includes('npm run test:express'));
+      check('เทสต์ Express ยิง app จริง (listen พอร์ตสุ่ม) และชี้ SDK ไปเซิร์ฟเวอร์จำลองในเครื่อง', expressTest.includes("await import('../server.ts')") && expressTest.includes('app.listen(0') && expressTest.includes('GEMINI_BASE_URL'));
+      check('เทสต์ Express ตรวจ meta ครบทุกชั้น + สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ + เคารพ provider', ["source === 'gemini'", "'backup_ai'", "'offline_isan'", 'PARTIAL_FROM_GEMINI', "provider: 'public'"].every((k) => expressTest.includes(k)));
+      check('เทสต์ Express ล็อกชื่อ Local-0.1 และภาษาอีสานของชั้นออฟไลน์', expressTest.includes("'Local-0.1'") && expressTest.includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]'));
+      const srvExp = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+      check('server.ts เปิด seam ให้เทสต์ (export app + ไม่ listen ตอนสั่ง + baseUrl ตั้งได้) โดยไม่กระทบ production', srvExp.includes('export const app = express()') && srvExp.includes("process.env.MOTORBOY_NO_LISTEN !== '1'") && srvExp.includes('GEMINI_BASE_URL'));
+
+      const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
+      check('health: สายแคสเคดสร้างจากตารางกลางครบ 4 ชั้น (เดิมตกชั้น public-ai)', health.includes('CASCADE_TIERS.map') && health.includes("'offline-isan'].join(' -> ')") && !health.includes("'gemini -> workers-ai -> local'"));
+    }
+
+    // 26.10 cooldown ต้องเป็น "ต่อคีย์" — คีย์พังของเครื่องหนึ่งต้องไม่ไปขวางคีย์ดีของอีกเครื่อง
+    //      (บน CI มีเน็ตจริง คีย์ผิดในหัวข้อ 6 จะโดน 400 จาก Google จริง ถ้า cooldown เป็นก้อนเดียวจะขวางหัวข้อนี้ทันที)
+    {
+      const BAD_KEY = 'AIzaSyINVALID-invalid-invalid';
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) {
+          return new Response('{"error":{"code":400,"message":"API key not valid"}}', { status: 400 });
+        }
+        return new Response('nope', { status: 503 });
+      };
+      try {
+        await readSse(await chat(makeCtx({ DB: db, GEMINI_API_KEY: BAD_KEY }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สตาร์ทยาก' } })));
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+      let goodCalls = 0;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) { goodCalls++; return geminiSse(['GEMINI_OK_FROM_ANOTHER_KEY']); }
+        return new Response('nope', { status: 503 });
+      };
+      try {
+        const env = { DB: db, GEMINI_API_KEY: KEY_OK, AI: { run: async () => ({ response: 'WORKERS' }) } };
+        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ตั้งวาล์วเท่าไหร่' } })));
+        check('chat: คีย์พังของเครื่องหนึ่งไม่ขวางคีย์ดีของอีกเครื่อง (cooldown ต่อคีย์)', goodCalls === 1 && parseMeta(sse.raw)[0]?.source === 'gemini', `goodCalls=${goodCalls} meta=${JSON.stringify(parseMeta(sse.raw)[0])}`);
+        const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+        check('chat: เก็บ cooldown เป็นลายนิ้วมือของคีย์ ไม่เก็บตัวคีย์จริงค้างในหน่วยความจำ', chatTs.includes('keyFingerprint(key)') && chatTs.includes('new Map<string, number>()') && chatTs.includes('pruneKeyCooldowns'));
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
+
+    // 26.11 โควต้าฟรีหมด (429) → ตัดทั้งชั้น + พัก (รันเป็นข้อสุดท้ายเพราะจะตั้ง cooldown ของคีย์นั้น)
+    {
+      let calls = 0;
+      const realFetch = globalThis.fetch;
+      (globalThis as any).fetch = async (input: any) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        if (url.includes('generativelanguage')) { calls++; return new Response('quota', { status: 429 }); }
+        return new Response('nope', { status: 503 });
+      };
+      try {
+        const env = { DB: db, GEMINI_API_KEY: KEY_OK };
+        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สวัสดี' } })));
+        check('chat: โควต้าฟรีหมด (429) → ยิงครั้งเดียวแล้วตัดทั้งชั้น ไม่ลองครบทุกโมเดล', calls === 1, `calls=${calls}`);
+        check('chat: 429 แล้วร้านยังได้คำตอบจาก Local-0.1', parseMeta(sse.raw)[0]?.source === 'offline_isan' && sse.texts.join('').includes('Local-0.1'));
+        const before = calls;
+        await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ถามอีกข้อ' } })));
+        check('chat: ข้อความถัดไประหว่างช่วงพักไม่ยิง Gemini ซ้ำ (ประหยัดโควต้าฟรี + ได้คำตอบไวขึ้น)', calls === before, `calls=${calls} before=${before}`);
+      } finally {
+        (globalThis as any).fetch = realFetch;
+      }
+    }
   }
 
   // ---------- สรุป ----------

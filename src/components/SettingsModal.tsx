@@ -38,7 +38,8 @@ import {
   testKeyViaServer,
 } from '../lib/apiKeyUtils';
 import { clearLocalGeminiKey, getLocalGeminiKey, saveLocalGeminiKey } from '../lib/apiKeyStore';
-import { autoModelsLine, autoModelsSummary } from '../lib/aiModelCatalog';
+import { autoModelsLine, autoModelsSummary, AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
+import { OFFLINE_AI_LABEL, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -52,7 +53,7 @@ interface SettingsModalProps {
 }
 
 type TabId = 'ai' | 'voice' | 'shop';
-type ConnId = 'gemini' | 'workers' | 'pollinations' | 'duckchat';
+type ConnId = 'gemini' | 'workers' | 'pollinations' | 'duckchat' | 'offline';
 type ConnState = 'unknown' | 'checking' | 'ok' | 'down' | 'nokey';
 
 interface ConnDef {
@@ -106,6 +107,17 @@ const CONNECTIONS: ConnDef[] = [
     tile: 'bg-pink-500/15 text-pink-300 border-pink-400/30',
     needsKey: false,
   },
+  {
+    // ชั้นท้ายสุดของแคสเคด: AI ของร้านเอง ตอบได้เสมอแม้ไม่มีเน็ต (เดิม API รายงานมาแต่ UI ไม่เคยแสดง)
+    id: 'offline',
+    provider: 'public',
+    name: `${OFFLINE_AI_MODEL} — AI ออฟไลน์ของร้าน`,
+    hint: 'ชั้นสุดท้าย: ตอบเสมอแม้ไม่มีเน็ต (ภาษาอีสาน)',
+    Icon: WifiOff,
+    tile: 'bg-yellow-500/15 text-yellow-300 border-yellow-400/30',
+    needsKey: false,
+    primary: false,
+  },
 ];
 
 const TABS: Array<{ id: TabId; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
@@ -138,6 +150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     workers: 'unknown',
     pollinations: 'unknown',
     duckchat: 'unknown',
+    offline: 'unknown',
   });
   const [connNote, setConnNote] = useState<Partial<Record<ConnId, string>>>({});
   const [chatModels, setChatModels] = useState<string[]>([]);
@@ -263,11 +276,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         next[id] = p?.reachable ? 'ok' : 'down';
         notes[id] = p?.note || 'ติดต่อไม่ได้ชั่วคราว';
       });
+      // ชั้นออฟไลน์ของร้าน (Local-0.1) — เซิร์ฟเวอร์รายงานมาใน providers เดิม UI อ่านไม่ครบเลยไม่โชว์
+      const off = find('offline-isan');
+      next.offline = off?.reachable ? 'ok' : 'down';
+      notes.offline = off?.note || OFFLINE_AI_LABEL;
       setConnState((s) => ({ ...s, ...next }));
       setConnNote((n) => ({ ...n, ...notes }));
     } catch {
       setConnState((s) => ({ ...s, pollinations: 'down', duckchat: 'down' }));
       setConnNote((n) => ({ ...n, pollinations: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้', duckchat: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้' }));
+      // ต่อให้ติดต่อเซิร์ฟเวอร์ไม่ได้ ชั้นออฟไลน์ก็ยังตอบได้ในเครื่อง — อย่าขึ้นว่าล้มเหลว
+      setConnState((s) => ({ ...s, offline: 'ok' }));
+      setConnNote((n) => ({ ...n, offline: 'รันในเครื่องร้าน ตอบได้เสมอแม้ไม่มีเน็ต' }));
     }
   }, []);
 
@@ -391,6 +411,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const statusView = (c: ConnDef) => {
     const st = connState[c.id];
     const model = c.id === 'gemini' ? aiConfig.geminiModel || chatModels[0] : '';
+    // ชั้นออฟไลน์ไม่ต้องต่อเน็ต — สถานะ "พร้อมเสมอ" ไม่ใช่ "เชื่อมต่อแล้ว"
+    if (c.id === 'offline') {
+      return { dot: 'bg-yellow-400', cls: 'text-yellow-300', text: 'พร้อมเสมอในเครื่อง', extra: `${OFFLINE_AI_MODEL} · ภาษาอีสาน` };
+    }
     switch (st) {
       case 'ok':
         return { dot: 'bg-emerald-400', cls: 'text-emerald-400', text: 'เชื่อมต่อแล้ว', extra: model };
@@ -671,6 +695,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
                         Pollinations และ DuckDuckGo ทำงานเป็นชุดสำรองเดียวกัน ระบบจะลองทีละเจ้าแล้วข้ามตัวที่ไม่ตอบให้เอง ชุดนี้วิเคราะห์รูปและถอดเสียงไม่ได้
                         — {autoModelsLine('public')}
+                      </p>
+                    )}
+
+                    {editingDef.id === 'offline' && (
+                      <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                        {OFFLINE_AI_LABEL} (โมเดล <span className="font-mono">{OFFLINE_AI_MODEL}</span>) คือชั้นสุดท้ายของแคสเคด —
+                        รันในเครื่องร้านล้วน ไม่ต้องใช้คีย์ ไม่ต้องมีเน็ต จึงตอบได้เสมอเมื่อชั้นบนล้มเหลวหรือใช้งบเวลารวมเกิน{' '}
+                        {Math.round(AI_TOTAL_BUDGET_MS / 1000)} วิ พูดภาษาอีสานและอ้างแนวราคาจากบิลจริงของร้าน
+                        แต่วิเคราะห์รูป/วิดีโอ/เสียงไม่ได้ (ระบบจะบอกตรงๆ ในคำตอบเสมอ) ตั้งเป็นสายหลักไม่ได้
                       </p>
                     )}
 
