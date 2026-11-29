@@ -1141,6 +1141,18 @@ async function main() {
       const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
       check('chat: ใช้ความรู้กลางที่ client ส่งมาจริง (เดิมส่งมาทุกคำขอแล้วทิ้ง) + ไม่รับ syncContext ที่ไม่มีฝั่งไหนอ่าน', chatTs.includes('body.centralKnowledge') && srv.includes('req.body?.centralKnowledge') && !fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8').includes('          syncContext,\n'));
       check('chat: โหมดเสียงได้บริบทถอดเสียงเหมือนฝั่ง Express + เพดานคำตอบยาวพอให้บล็อกคำสั่งไม่ขาด', chatTs.includes('body.voicePhoneticContext') && chatTs.includes('maxOutputTokens: 4096'));
+      // P3: ฝั่ง Express ต้องมีเทสต์เชิงพฤติกรรม (ยิง HTTP จริง) ไม่ใช่แค่ src.includes(...) — ไม่งั้นบั๊กแบบ
+      // "ไม่ส่ง meta" จะหลุดผ่านเกตได้อีก (สาเหตุเชิงโครงสร้างของ P0-2/P1-4/P1-7 ในรอบรีวิว)
+      const expressTest = fs.readFileSync(new URL('../scripts/express-ai-test.ts', import.meta.url), 'utf-8');
+      const pkgScripts2 = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts;
+      const ciYml2 = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
+      check('มีชุดเทสต์ Express เชิงพฤติกรรม + ต่อเข้า npm script และ CI แล้ว', pkgScripts2['test:express'] === 'tsx scripts/express-ai-test.ts' && ciYml2.includes('npm run test:express'));
+      check('เทสต์ Express ยิง app จริง (listen พอร์ตสุ่ม) และชี้ SDK ไปเซิร์ฟเวอร์จำลองในเครื่อง', expressTest.includes("await import('../server.ts')") && expressTest.includes('app.listen(0') && expressTest.includes('GEMINI_BASE_URL'));
+      check('เทสต์ Express ตรวจ meta ครบทุกชั้น + สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ + เคารพ provider', ["source === 'gemini'", "'backup_ai'", "'offline_isan'", 'PARTIAL_FROM_GEMINI', "provider: 'public'"].every((k) => expressTest.includes(k)));
+      check('เทสต์ Express ล็อกชื่อ Local-0.1 และภาษาอีสานของชั้นออฟไลน์', expressTest.includes("'Local-0.1'") && expressTest.includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]'));
+      const srvExp = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+      check('server.ts เปิด seam ให้เทสต์ (export app + ไม่ listen ตอนสั่ง + baseUrl ตั้งได้) โดยไม่กระทบ production', srvExp.includes('export const app = express()') && srvExp.includes("process.env.MOTORBOY_NO_LISTEN !== '1'") && srvExp.includes('GEMINI_BASE_URL'));
+
       const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
       check('health: สายแคสเคดสร้างจากตารางกลางครบ 4 ชั้น (เดิมตกชั้น public-ai)', health.includes('CASCADE_TIERS.map') && health.includes("'offline-isan'].join(' -> ')") && !health.includes("'gemini -> workers-ai -> local'"));
     }

@@ -49,7 +49,9 @@ process.on('unhandledRejection', (reason: any) => {
   console.error('[unhandledRejection] มี Promise reject โดยไม่มีตัวจัดการ (เซิร์ฟเวอร์ยังทำงานต่อ):', msg);
 });
 
-const app = express();
+// export ไว้ให้เทสต์เชิงพฤติกรรม (scripts/express-ai-test.ts) นำไปยิงจริงบนพอร์ตสุ่มได้
+// โดยไม่ต้อง listen ทับพอร์ตของร้าน (ดู MOTORBOY_NO_LISTEN ท้ายไฟล์)
+export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 // อยู่หลัง reverse proxy (AI Studio / Cloud Run) — ต้องเชื่อ X-Forwarded-For 1 ชั้น
@@ -124,6 +126,12 @@ function withTimeoutValue<T>(p: Promise<T>, ms: number, label: string): Promise<
 
 // Initialize Google Gemini Client lazily or safely
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+/**
+ * base URL ของ Gemini API — ปกติเว้นว่างได้ (SDK ชี้ไปที่ Google ให้เอง)
+ * ตั้งได้ 2 กรณี: (1) ร้านที่อยู่หลังพร็อกซี่/เกตเวย์ของตัวเอง (2) เทสต์เชิงพฤติกรรมที่ต้องยิงใส่
+ * เซิร์ฟเวอร์จำลองในเครื่อง (scripts/express-ai-test.ts) โดยไม่ต้อง mock ตัว SDK
+ */
+const GEMINI_BASE_URL = (process.env.GEMINI_BASE_URL || '').trim();
 
 // ---------- คีย์ที่ร้านตั้งเองจากเมนูตั้งค่า (เก็บไว้ในเครื่องร้าน ไม่ขึ้นคลาวด์) ----------
 // แอปแนบคีย์มากับคำขอผ่านหัวขอนี้ — ลำดับความสำคัญ: คีย์ของเครื่องร้าน -> GEMINI_API_KEY ของเซิร์ฟเวอร์
@@ -149,7 +157,10 @@ function resolveGeminiKeyFrom(req: any): { key: string; source: 'client' | 'serv
 function geminiClientFor(key: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey: key,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      ...(GEMINI_BASE_URL ? { baseUrl: GEMINI_BASE_URL } : {}),
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
   });
 }
 
@@ -238,6 +249,7 @@ if (!GEMINI_API_KEY) {
 const ai = new GoogleGenAI({
   apiKey: GEMINI_API_KEY,
   httpOptions: {
+    ...(GEMINI_BASE_URL ? { baseUrl: GEMINI_BASE_URL } : {}),
     headers: {
       'User-Agent': 'aistudio-build',
     }
@@ -2004,4 +2016,7 @@ async function startServer() {
   });
 }
 
-startServer();
+// ตอนรันเทสต์เชิงพฤติกรรม จะ import app ไป listen บนพอร์ตสุ่มเอง — ห้าม listen ทับพอร์ตจริง
+if (process.env.MOTORBOY_NO_LISTEN !== '1') {
+  startServer();
+}
