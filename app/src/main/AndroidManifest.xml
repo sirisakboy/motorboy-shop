@@ -1,32 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- ========== สิทธิ์ที่ฟีเจอร์ในแอปใช้จริง (ตรวจจากโค้ดเว็บแอป ไม่ใช่ใส่เผื่อ) ==========
+         INTERNET / ACCESS_NETWORK_STATE : โหลดเว็บแอปของร้าน + เช็คสถานะออนไลน์ (navigator.onLine 6 จุด)
+         RECORD_AUDIO                    : โหมดมือเลอะ, สั่งงานด้วยเสียง, บันทึกเสียงโน๊ตช่าง, วิเคราะห์เสียงเครื่อง
+                                           (MediaRecorder 7 จุด + getUserMedia 3 จุด + SpeechRecognition 11 จุด)
+         CAMERA                          : ถ่ายรูปวินิจฉัยอาการ, ตรวจสภาพอะไหล่, บันทึกอาการหน้างาน
+                                           (input capture="environment" 3 จุด + getUserMedia วิดีโอ)
+         WRITE_EXTERNAL_STORAGE (≤28)    : บันทึกไฟล์ส่งออก (รูปบิล PNG / JSON ความจำ AI) ลงโฟลเดอร์ Downloads
+                                           — Android 10 (API 29) ขึ้นไปใช้ MediaStore ได้เลยไม่ต้องขอสีทธิ์นี้
+         จงใจ "ไม่ขอ" ตำแหน่ง (ACCESS_*_LOCATION): นโยบายร้านปิดฟีเจอร์ตำแหน่งถาวร
+                                           (Permissions-Policy: geolocation=() และ WebView ปฏิเสธเองใน MainActivity)
+         จงใจ "ไม่ขอ" READ_MEDIA_* / POST_NOTIFICATIONS: ยังไม่มีฟีเจอร์ไหนใช้
+                                           (การเลือกรูปผ่าน system picker ไม่ต้องมีสิทธิ์อ่านสื่อ) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- ========== ประกาศ intentที่ต้องมองเห็นแอปอื่น (Android 11+ / API 30 กรอง package visibility) ==========
+         ถ้าไม่ประกาศ: resolveActivity()/isRecognitionAvailable() จะตอบว่า "ไม่มีแอป" ทั้งที่เครื่องมี
+         ทำให้ถ่ายรูปจากในแอปและคำสั่งเสียงตายเงียบ -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <!-- บริการรู้จำเสียงของเครื่อง (SpeechRecognizer.isRecognitionAvailable ใช้หาบริการนี้) -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen.multitouch.distinct" android:required="false" />
 
     <application
         android:allowBackup="true"
+        android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MotorBoy">
+        android:theme="@style/Theme.MotorBoy"
+        tools:targetApi="35">
+
+        <!-- configChanges: หมุนจอ/เปลี่ยนขนาดตัวอักษร/สลับโหมดมืด ต้องไม่สร้าง Activity ใหม่
+             ไม่งั้น WebView จะรีโหลดทั้งแอปและงานที่ช่างพิมพ์ค้างไว้หายหมด -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:theme="@style/Theme.MotorBoy"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- ตัวแจกไฟล์ให้แอปกล้อง/แอปแชร์ โดยไม่ต้องพึ่งไลบรารีภายนอก (เขียนเองใน ShellFileProvider.kt)
+             ใช้ตอนถ่ายรูปจากในแอป (MediaStore.EXTRA_OUTPUT) และตอนแชร์รูปบิลเข้า LINE -->
+        <provider
+            android:name=".ShellFileProvider"
+            android:authorities="${applicationId}.shellfile"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>

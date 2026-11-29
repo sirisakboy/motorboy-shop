@@ -178,7 +178,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
             <div className="bg-slate-950/40 border border-slate-800 rounded-lg p-3">
               <div className="text-slate-400 text-[11px] font-medium mb-1">วันนี้</div>
               <div className="text-lg font-bold text-white tabular-nums">{aptStats?.today ?? '-'}</div>

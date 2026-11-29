@@ -828,7 +828,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => handleSetDialect('isan')}
@@ -888,7 +888,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
                   { rate: 0.9, label: '0.9x ปกติ', sub: 'ฟังชัด ช้าลง' },
                   { rate: 1.15, label: '1.15x กระชับไว', sub: 'ค่าแนะนำประจำอู่' },

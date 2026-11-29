@@ -840,7 +840,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                     <span>{isRunningHygiene ? 'กำลังจัดระเบียบ...' : 'จัดระเบียบตอนนี้'}</span>
                   </button>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
                   <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
                     <div className="text-[10px] text-slate-400">ความรู้กลาง (รายการ)</div>
                     <div className="text-base font-bold text-amber-400 font-mono tabular-nums">

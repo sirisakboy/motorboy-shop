@@ -1,16 +1,36 @@
 package com.example.motorboy
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Looper
+import android.provider.MediaStore
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.InputType
+import android.util.Base64
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -25,20 +45,29 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
 /**
- * MotorBoy WebView shell (v2)
+ * MotorBoy WebView shell (v3 — รุ่นทำให้ฟีเจอร์ในแอปมือถือใช้ได้จริง)
  *
- * แอป Android ตัวนี้เดิมเป็น native Compose ที่พังหลัง data layer ถูกลบ (คอมมิต 509ccb9)
- * ตามมติเจ้าของร้าน: ถอด native ออก แล้วใช้ WebView เปิดเว็บแอป MotorBoy แทน —
- * ได้ฟีเจอร์ใหม่ทันทีที่ฝั่งเว็บ deploy โดยไม่ต้องออก APK ใหม่ และโค้ดเหลือไฟล์เดียว
+ * ตัวแอปเป็น WebView เปิดเว็บ MotorBoy ของร้าน (ได้ตามมติเจ้าของร้าน: ได้ฟีเจอร์ใหม่ทันทีที่ฝั่งเว็บ deploy
+ * โดยไม่ต้องออก APK ใหม่) แต่ WebView ของ Android **ไม่มี** API ที่เว็บแอปใช้อยู่หลายตัว
+ * shell นี้จึงเติมส่วนที่ขาดให้ครบ โดยไม่เพิ่ม dependency ภายนอกเลย (framework ล้วน):
  *
- * ที่อยู่เว็บ:
- *  1) ถ้า build ด้วย env SHOP_WEB_URL (หรือ .env) → เปิดเองอัตโนมัติ
- *  2) ถ้าไม่ตั้ง → ครั้งแรกมีหน้าจอให้พิมพ์ที่อยู่เอง (บันทึกใน SharedPreferences)
- *
- * สิทธิ์ไมค์/กล้อง: หน้าเว็บใช้ speech recognition + ถ่ายรูปวินิฉัยด้วย AI —
- * shell อนุญาต PermissionRequest ของ WebView อัตโนมัติเมื่อ Android อนุญาตแล้ว
+ *  1) ถ่ายรูป/วิดีโอจากในแอป — เว็บสั่ง `capture="environment"` แต่ `FileChooserParams.createIntent()`
+ *     มองข้าม capture เสมอ → ช่างต้องออกไปถ่ายด้วยแอปกล้องก่อนแล้วค่อยกลับมาเลือกรูป
+ *     ตอนนี้เปิดกล้องให้ตรง ๆ (ผ่าน ShellFileProvider) และมี chooser ให้เลือกทั้งถ่ายใหม่/หยิบจากคลัง
+ *  2) บันทึกไฟล์ส่งออก (รูปบิล PNG, JSON ความจำ AI) — WebView ไม่มี DownloadListener สำหรับ blob:/data:
+ *     กดแล้วเงียบหายไปเฉย ๆ → รับผ่านสะพาน JS แล้วเขียนลง Download/MotorBoy ด้วย MediaStore
+ *  3) แชร์ไฟล์เข้า LINE/Messenger — WebView ไม่มี Web Share API → ต่อ ACTION_SEND ให้จริง
+ *  4) สั่งงานด้วยเสียง/โหมดมือเลอะ — WebView ไม่มี Web Speech API (ตายสนิท 11 จุดในเว็บ)
+ *     → ใช้ SpeechRecognizer ของเครื่อง แล้วส่งผลกลับเป็น event หน้าตาเหมือน SpeechRecognition
+ *  5) ตำแหน่งที่ตั้ง — ปฏิเสธเสมอตามนโยบายร้าน (ไม่ขอสิทธิ์นี้ตั้งแต่ใน manifest)
+ *  6) เว้นขอบจอตาม system bars / display cutout (Android 15 บังคับ edge-to-edge)
+ *     และตามขนาดตัวอักษรที่ผู้ใช้ตั้ง (textZoom) — หมุนจอแล้ว WebView ไม่รีโหลดงานหาย
  */
 class MainActivity : Activity() {
 
@@ -47,18 +76,33 @@ class MainActivity : Activity() {
         private const val KEY_URL = "shop_web_url"
         private const val REQ_FILE_PICKER = 1001
         private const val REQ_PERMISSIONS = 1002
+        private const val REQ_STORAGE = 1003
         private const val BG_DARK = "#050507"
         private const val CARD_DARK = "#151B24"
         private const val TEXT_MUTED = "#B6BEC9"
         private const val TEXT_FAINT = "#7E8794"
         private const val DANGER = "#FF3355"
         private const val PRIMARY = "#8A2BE2"
+        private const val PENDING_PERMISSION = "__pending_permission__"
+        private const val SHARED_DIR = "MotorBoy"
     }
 
     private lateinit var root: FrameLayout
     private var webView: WebView? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
+    private val captureUris = mutableListOf<Uri>()
+
+    // บันทึกไฟล์ค้างไว้ตอนรอสิทธิ์ (Android 9 ลงไปเท่านั้น)
+    private var pendingSave: Triple<String, String, ByteArray>? = null
+
+    // สถานะการรู้จำเสียง (สั่งจากเว็บผ่านสะพาน JS)
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var speechIntent: Intent? = null
+    private var speechActive = false
+    private var speechContinuous = false
+    private var speechPartial = true
+    private var pendingSpeechStart: JSONObject? = null
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
@@ -68,6 +112,7 @@ class MainActivity : Activity() {
         root = FrameLayout(this)
         root.setBackgroundColor(Color.parseColor(BG_DARK))
         setContentView(root)
+        applySystemBarInsets()
 
         ensureRuntimePermissions()
 
@@ -80,6 +125,36 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * เว้นขอบจอให้พ้นแถบสถานะ/แถบนำทาง/รอยบาก
+     * Android 15 (targetSdk 35) บังคับ edge-to-edge — ถ้าไม่ทำ UI จะมุดใต้แถบระบบ
+     * (ฝั่งเว็บตั้ง viewport-fit=cover + padding env(safe-area-inset-*) ไว้แล้ว แต่ WebView
+     * รายงานค่า env() เป็น 0 เมื่อ shell กิน insets เอง — จึงต้องเว้นให้ที่นี่ชั้นหนึ่ง)
+     */
+    @Suppress("DEPRECATION")
+    private fun applySystemBarInsets() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        } else {
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                insets
+            }
+        }
+        root.requestApplyInsets()
+    }
+
     // ---------- หน้าตั้งค่าครั้งแรก: พิมพ์ที่อยู่เว็บของร้าน ----------
 
     private fun showSetupScreen() {
@@ -89,10 +164,10 @@ class MainActivity : Activity() {
         val col = verticalCenteredColumn()
 
         col.addView(textView("MotorBoy", 24f, Color.WHITE, bold = true), columnLp(dp(6f)))
-        col.addView(textView("ผู้ช่วยช่างซ่อมมอเตอร์ไซค์", 14f, Color.parseColor(TEXT_MUTED)), columnLp(dp(24f)))
+        col.addView(textView("ผู้ช่วยช่างซ่อมมอเตอร์ไซค์", 14f, Color.parseColor(TEXT_MUTED)), columnLp(dp(20f)))
         col.addView(
             textView("พิมพ์ที่อยู่เว็บของร้าน (เช่น https://your-shop.example.com) แล้วกดบันทึก", 14f, Color.parseColor(TEXT_MUTED)),
-            columnLp(dp(14f))
+            columnLp(dp(12f))
         )
 
         val input = EditText(this)
@@ -100,25 +175,40 @@ class MainActivity : Activity() {
         input.setTextColor(Color.WHITE)
         input.setHintTextColor(Color.parseColor(TEXT_FAINT))
         input.setBackgroundColor(Color.parseColor(CARD_DARK))
-        input.setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+        input.setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
         input.isSingleLine = true
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        col.addView(input, columnLp(dp(18f)))
+        col.addView(input, columnLp(dp(16f)))
 
         col.addView(button("บันทึกแล้วเปิดใช้งาน", PRIMARY) {
-            val url = normalizeUrl(input.text.toString().trim())
-            if (url == null) {
-                toast("ที่อยู่เว็บไม่ถูกต้อง ต้องเป็น http:// หรือ https:// และระบุโดเมน")
-            } else {
-                prefs.edit().putString(KEY_URL, url).apply()
-                showWebScreen(url)
+            val raw = input.text.toString().trim()
+            val url = normalizeUrl(raw)
+            when {
+                url == null -> toast("ที่อยู่เว็บไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https:// และระบุโดเมน")
+                isBlockedCleartext(url) -> toast(
+                    "Android บล็อก http:// ธรรมดาไว้ — ใช้ https:// หรือชื่อเครื่องในร้านแบบ .local (เช่น http://nas.local:8080)"
+                )
+                else -> {
+                    prefs.edit().putString(KEY_URL, url).apply()
+                    showWebScreen(url)
+                }
             }
         }, columnLp(dp(8f)))
 
         col.addView(button("ล้างค่าที่บันทึกไว้", CARD_DARK) {
             prefs.edit().remove(KEY_URL).apply()
             toast("ล้างค่าแล้ว พิมพ์ที่อยู่ใหม่ได้เลย")
-        }, columnLp(0))
+        }, columnLp(dp(18f)))
+
+        col.addView(
+            textView(
+                "แอปของร้านส่วนใหญ่ใช้ https://motorboy-shop.pages.dev — ถ้าในร้านมี NAS ของตัวเอง\n" +
+                    "ให้ใช้ชื่อเครื่องแบบ .local เพราะ Android ไม่อนุญาต http:// กับโดเมนทั่วไป",
+                11f,
+                Color.parseColor(TEXT_FAINT)
+            ),
+            columnLp(0)
+        )
 
         root.addView(col, matchParentLp())
     }
@@ -131,6 +221,14 @@ class MainActivity : Activity() {
         val uri = Uri.parse(withScheme)
         val host = uri.host
         return if (!host.isNullOrBlank() && (uri.scheme == "http" || uri.scheme == "https")) withScheme else null
+    }
+
+    /** http:// ที่ไม่ได้อยู่ในข่ายยกเว้นของ network_security_config (โดน Android บล็อกแน่นอน) */
+    private fun isBlockedCleartext(url: String): Boolean {
+        if (!url.startsWith("http://", true)) return false
+        val host = Uri.parse(url).host?.lowercase() ?: return true
+        val allowedSuffix = listOf(".local", ".localhost", ".lan", ".home", ".internal")
+        return allowedSuffix.none { host == it.trimStart('.') || host.endsWith(it) }
     }
 
     // ---------- หน้าเว็บหลัก ----------
@@ -156,26 +254,57 @@ class MainActivity : Activity() {
         s.allowFileAccess = false
         s.allowContentAccess = false
         s.cacheMode = WebSettings.LOAD_DEFAULT
+        // ร้านซิงค์ความจำกับ NAS ในร้านผ่าน http://*.local ได้ (ตรงกับ connect-src ใน public/_headers)
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        // ตัวหนังสือใหญ่ตามที่ตั้งไว้ในเครื่อง (ผู้ใช้งานบางคนสายตายาว/ทำงานกลางแดด)
+        s.textZoom = fontScalePercent()
+        // ผังอะไหล่แท้ต้องจีบซูมได้ — ยืนยันว่าเปิด multi-touch แม้เครื่องจะประกาศว่าไม่มี
+        s.setSupportMultipleWindows(false)
 
         wv.setBackgroundColor(Color.parseColor(BG_DARK))
+        wv.isNestedScrollingEnabled = true
+
+        // สะพานให้เว็บเรียกความสามารถของเครื่องที่ WebView ไม่มี (ดู src/lib/androidShell.ts)
+        wv.addJavascriptInterface(ShellBridge(), "MotorBoyShell")
+
+        wv.setDownloadListener { downloadUrl, _, _, _, _ ->
+            if (downloadUrl.startsWith("http://", true) || downloadUrl.startsWith("https://", true)) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                } catch (_: ActivityNotFoundException) {
+                    toast("ไม่มีแอปที่เปิดลิงก์ดาวน์โหลดนี้ได้")
+                }
+            } else {
+                // blob:/data: — ชั้น androidShell.ts ฝั่งเว็บแปลงเป็นไฟล์และส่งมาให้ shell บันทึกแล้ว
+                toast("ถ้าไฟล์ไม่ถูกบันทึก ให้ใช้ปุ่ม “แชร์” ส่งเข้า LINE แทน")
+            }
+        }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val target = request?.url ?: return false
                 val scheme = target.scheme
                 if (scheme == "http" || scheme == "https") return false // เปิดใน WebView ต่อ
-                // ลิงก์นอกเว็บ เช่น tel:, mailto:, maps — ส่งให้ระบบจัดการ
+                // ลิงก์นอกเว็บ เช่น tel:, mailto:, maps, line: — ส่งให้ระบบจัดการ
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, target))
                     true
                 } catch (_: ActivityNotFoundException) {
+                    toast("ไม่มีแอปที่เปิดลิงก์นี้ได้")
                     true
                 }
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame == true) {
-                    showErrorScreen("เปิด $url ไม่สำเร็จ", "เช็กอินเทอร์เน็ตหรือที่อยู่เว็บ แล้วลองใหม่อีกครั้ง")
+                    val offline = error?.errorCode == WebViewClient.ERROR_HOST_LOOKUP ||
+                        error?.errorCode == WebViewClient.ERROR_CONNECT ||
+                        error?.errorCode == WebViewClient.ERROR_TIMEOUT
+                    showErrorScreen(
+                        if (offline) "ยังต่อเน็ตไม่ได้" else "เปิด $url ไม่สำเร็จ",
+                        if (offline) "เช็กสัญญาณเน็ต/Wi-Fi ของร้าน แล้วกดลองใหม่ — ข้อมูลในเครื่องยังอยู่ครบ"
+                        else "เช็กอินเทอร์เน็ตหรือที่อยู่เว็บ แล้วลองใหม่อีกครั้ง"
+                    )
                 }
             }
         }
@@ -183,12 +312,18 @@ class MainActivity : Activity() {
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
-                // หน้าเว็บขอใช้ไมค์/กล้อง (โหมดเสียง, ถ่ายรูปวินิจฉัย AI)
+                // หน้าเว็บขอใช้ไมค์/กล้อง (โหมดเสียง, ถ่ายรูปวินิจฉัย AI, วิเคราะห์เสียงเครื่อง)
                 if (ensureRuntimePermissions()) {
                     request.grant(request.resources)
                 } else {
                     pendingPermissionRequest = request
                 }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
+                // นโยบายร้าน: ปิดฟีเจอร์ตำแหน่งที่ตั้งถาวร — ไม่ขอสิทธิ์นี้แม้ผู้ใช้จะกดอนุญาต
+                callback?.invoke(origin, false, false)
+                toast("แอปนี้ปิดการขอตำแหน่งที่ตั้งไว้ตามนโยบายร้าน (ข้อมูลรถ/ลูกค้าเก็บในเครื่อง)")
             }
 
             override fun onShowFileChooser(
@@ -198,13 +333,60 @@ class MainActivity : Activity() {
             ): Boolean {
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = callback
-                val intent = params?.createIntent()
-                if (intent == null) {
+                if (callback == null || params == null) {
                     filePathCallback = null
                     return false
                 }
+                captureUris.clear()
+
+                val acceptTypes = (params.acceptTypes ?: emptyArray())
+                    .filterNotNull()
+                    .filter { it.isNotBlank() }
+                val accept = acceptTypes.joinToString(",").lowercase()
+                val wantsImage = accept.isEmpty() || accept.contains("image")
+                val wantsVideo = accept.contains("video")
+                val wantsAudioOnly = accept.contains("audio") && !wantsImage && !wantsVideo
+                val wantsCamera = params.isCaptureEnabled || accept.contains("capture")
+
+                val gallery = params.createIntent()
+                if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    gallery.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                if (acceptTypes.isNotEmpty()) {
+                    gallery.putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                }
+
+                val cameraIntents = mutableListOf<Intent>()
+                if (wantsImage && !wantsAudioOnly) {
+                    cameraIntents.add(createCaptureIntent(MediaStore.ACTION_IMAGE_CAPTURE, "IMG", "jpg"))
+                }
+                if (wantsVideo) {
+                    cameraIntents.add(createCaptureIntent(MediaStore.ACTION_VIDEO_CAPTURE, "VID", "mp4"))
+                }
+
+                // เว็บขอกล้องมาตรง ๆ (input capture="environment") → เปิดกล้องทันที ไม่อ้อมไปคลังรูป
+                // ถ้าเครื่องไม่มีแอปกล้อง จะตกลงมาที่หน้าเลือกไฟล์ด้านล่างแทน
+                if (wantsCamera && cameraIntents.isNotEmpty()) {
+                    try {
+                        startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)
+                        return true
+                    } catch (_: ActivityNotFoundException) {
+                        captureUris.clear()
+                    }
+                }
+
+                // ไม่ระบุ capture → ให้เลือกได้ทั้ง "ถ่ายใหม่" และ "หยิบจากคลัง/ไฟล์ในเครื่อง" ในหน้าเดียว
+                val picker = if (cameraIntents.isEmpty()) {
+                    gallery
+                } else {
+                    Intent(Intent.ACTION_CHOOSER).apply {
+                        putExtra(Intent.EXTRA_INTENT, gallery)
+                        putExtra(Intent.EXTRA_TITLE, "เลือกไฟล์ หรือถ่ายใหม่ด้วยกล้อง")
+                        putExtra(Intent.EXTRA_INITIAL_INTENTS, cameraIntents.toTypedArray())
+                    }
+                }
                 return try {
-                    startActivityForResult(intent, REQ_FILE_PICKER)
+                    startActivityForResult(picker, REQ_FILE_PICKER)
                     true
                 } catch (_: ActivityNotFoundException) {
                     filePathCallback = null
@@ -217,6 +399,20 @@ class MainActivity : Activity() {
         wv.loadUrl(url)
     }
 
+    /**
+     * สร้าง intent ถ่ายรูป/วิดีโอ โดยส่งไฟล์กลับมาผ่าน ShellFileProvider (file:// ใช้ไม่ได้ตั้งแต่ Android 7)
+     * จงใจไม่เช็ค resolveActivity — บน Android 11+ package visibility ทำให้ได้ null ทั้งที่มีแอปกล้องอยู่
+     * (ประกาศ <queries> ไว้ใน manifest แล้ว และตัวเรียกใช้ try/catch ActivityNotFoundException แทน)
+     */
+    private fun createCaptureIntent(action: String, prefix: String, extension: String): Intent {
+        val intent = Intent(action)
+        val uri = ShellFileProvider.newCaptureUri(this, prefix, extension)
+        intent.putExtra(MediaStore.EXTRA_OUTPUT, uri)
+        intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        captureUris.add(uri)
+        return intent
+    }
+
     private fun showErrorScreen(title: String, detail: String) {
         destroyWebView()
         root.removeAllViews()
@@ -224,22 +420,38 @@ class MainActivity : Activity() {
         val col = verticalCenteredColumn()
         col.addView(textView(title, 18f, Color.WHITE, bold = true), columnLp(dp(8f)))
         col.addView(textView(detail, 14f, Color.parseColor(TEXT_MUTED)), columnLp(dp(6f)))
-        col.addView(textView("ตรวจว่าเว็บของร้าน deploy อยู่และเข้าถึงได้จากเครือข่ายนี้", 13f, Color.parseColor(DANGER)), columnLp(dp(22f)))
+        col.addView(
+            textView("ตรวจว่าเว็บของร้าน deploy อยู่และเข้าถึงได้จากเครือข่ายนี้", 13f, Color.parseColor(DANGER)),
+            columnLp(dp(20f))
+        )
 
         col.addView(button("ลองใหม่", PRIMARY) {
-            val url = prefs.getString(KEY_URL, null) ?: BuildConfig.SHOP_WEB_URL
-            if (!url.isNullOrBlank()) showWebScreen(url) else showSetupScreen()
-        }, columnLp(dp(10f)))
+            val retryUrl = prefs.getString(KEY_URL, null) ?: BuildConfig.SHOP_WEB_URL
+            if (!retryUrl.isNullOrBlank()) showWebScreen(retryUrl) else showSetupScreen()
+        }, columnLp(dp(8f)))
+
+        col.addView(button("เปิดในเบราว์เซอร์แทน", CARD_DARK) {
+            val openUrl = prefs.getString(KEY_URL, null) ?: BuildConfig.SHOP_WEB_URL
+            if (openUrl.isNullOrBlank()) {
+                toast("ยังไม่ได้บันทึกที่อยู่เว็บ")
+            } else {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(openUrl)))
+                } catch (_: ActivityNotFoundException) {
+                    toast("ไม่พบเบราว์เซอร์ในเครื่องนี้")
+                }
+            }
+        }, columnLp(dp(8f)))
 
         col.addView(button("เปลี่ยนที่อยู่เว็บ", CARD_DARK) { showSetupScreen() }, columnLp(0))
 
         root.addView(col, matchParentLp())
     }
 
-    // ---------- สิทธิ์ Android (ไมค์/กล้อง) ----------
+    // ---------- สิทธิ์ Android (ไมค์/กล้อง/พื้นที่เก็บไฟล์สำหรับเครื่องเก่า) ----------
 
     private fun ensureRuntimePermissions(): Boolean {
-        val needed = arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.CAMERA)
+        val needed = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         return if (needed.isEmpty()) {
             true
@@ -255,15 +467,43 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQ_PERMISSIONS) return
-        val request = pendingPermissionRequest ?: return
-        pendingPermissionRequest = null
-        val allGranted = grantResults.isNotEmpty() &&
+        val granted = grantResults.isNotEmpty() &&
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-        if (allGranted) request.grant(request.resources) else request.deny()
+
+        when (requestCode) {
+            REQ_PERMISSIONS -> {
+                // 1) คำขอจากหน้าเว็บ (getUserMedia / ไมค์ในโหมดมือเลอะ)
+                val request = pendingPermissionRequest
+                pendingPermissionRequest = null
+                if (request != null) {
+                    if (granted) request.grant(request.resources) else request.deny()
+                }
+                // 2) คำสั่งเสียงที่ค้างไว้ตอนรอสิทธิ์ไมค์
+                val pendingSpeech = pendingSpeechStart
+                pendingSpeechStart = null
+                if (pendingSpeech != null && granted) {
+                    startSpeechInternal(pendingSpeech)
+                } else if (pendingSpeech != null) {
+                    emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", "ยังไม่ได้ให้สิทธิ์ไมโครโฟน"))
+                    emitSpeech("end")
+                }
+            }
+
+            REQ_STORAGE -> {
+                val save = pendingSave
+                pendingSave = null
+                if (save != null && granted) {
+                    val path = writeToPublicDownloads(save.first, save.second, save.third)
+                    if (path != null) toast("บันทึกไฟล์แล้วที่ $path")
+                    else toast("บันทึกไฟล์ไม่สำเร็จ ลองอีกครั้ง")
+                } else if (save != null) {
+                    toast("ยังไม่ได้ให้สิทธิ์เก็บไฟล์ — บันทึกไฟล์บน Android 9 ลงไปไม่ได้")
+                }
+            }
+        }
     }
 
-    // ---------- ผลเลือกไฟล์จากหน้าเว็บ (แนบรูป ฯลฯ) ----------
+    // ---------- ผลเลือกไฟล์/ถ่ายรูปจากหน้าเว็บ ----------
 
     @Deprecated("Framework callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -274,14 +514,427 @@ class MainActivity : Activity() {
         val callback = filePathCallback
         filePathCallback = null
         if (callback == null) {
+            captureUris.clear()
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
         if (resultCode != RESULT_OK) {
+            captureUris.clear()
             callback.onReceiveValue(null)
             return
         }
-        callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+
+        val clip = data?.clipData
+        val direct = data?.data
+        val result: Array<Uri>? = when {
+            clip != null && clip.itemCount > 0 -> Array(clip.itemCount) { clip.getItemAt(it).uri }
+            direct != null -> arrayOf(direct)
+            else -> {
+                // ถ่ายรูป/วิดีโอผ่าน intent ของ shell → ผลอยู่ในไฟล์ที่จองไว้ ไม่ใช่ใน data
+                val shot = captureUris.firstOrNull { uriSize(it) > 0L }
+                if (shot != null) arrayOf(shot) else null
+            }
+        }
+        captureUris.clear()
+        callback.onReceiveValue(result)
+    }
+
+    private fun uriSize(uri: Uri): Long = try {
+        contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
+    } catch (_: Exception) {
+        0L
+    }
+
+    // ---------- บันทึก / แชร์ / คัดลอกไฟล์ที่เว็บส่งมา ----------
+
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|\u0000-\u001F]"), "_").trim().take(120)
+        val name = if (cleaned.isBlank()) "motorboy-${System.currentTimeMillis()}" else cleaned
+        return if (name.contains('.')) name else "$name.bin"
+    }
+
+    private fun guessMime(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
+    /** บันทึกไฟล์ลงโฟลเดอร์ Downloads/MotorBoy — คืนข้อความบอกที่เก็บ หรือ PENDING_PERMISSION / null ถ้าพลาด */
+    private fun saveToDownloads(name: String, mime: String, bytes: ByteArray): String? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$SHARED_DIR")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                "Download/$SHARED_DIR/$name"
+            } else {
+                if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    pendingSave = Triple(name, mime, bytes)
+                    runOnUiThread {
+                        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
+                    }
+                    PENDING_PERMISSION
+                } else {
+                    writeToPublicDownloads(name, mime, bytes)
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun writeToPublicDownloads(name: String, mime: String, bytes: ByteArray): String? {
+        return try {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), SHARED_DIR)
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, name)
+            FileOutputStream(file).use { it.write(bytes) }
+            // ให้แอปคลังไฟล์/แกลเลอรีเห็นไฟล์ใหม่ทันที (Android 9 ลงไป)
+            // ใช้ MediaScannerConnection ไม่ใช่ broadcast file:// — แบบหลังโดน FileUriExposedException
+            MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf(mime), null)
+            "Download/$SHARED_DIR/$name"
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** เขียนลงแคชของแอปเพื่อแจกให้แอปอื่นผ่าน content:// (แชร์รูปบิลเข้า LINE) */
+    private fun stageInCache(name: String, bytes: ByteArray): File? {
+        return try {
+            val dir = File(cacheDir, "captures")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, sanitizeFileName(name))
+            FileOutputStream(file).use { it.write(bytes) }
+            file
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ---------- รู้จำเสียง (WebView ไม่มี Web Speech API — ใช้ของเครื่องแทน) ----------
+
+    private val recognitionListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            emitSpeech("start")
+        }
+
+        override fun onBeginningOfSpeech() {}
+
+        override fun onRMSChanged(rmsdB: Float) {}
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {}
+
+        override fun onError(error: Int) {
+            val code = when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "no-speech"
+                SpeechRecognizer.ERROR_AUDIO -> "audio-capture"
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "not-allowed"
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network"
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                SpeechRecognizer.ERROR_SERVER,
+                SpeechRecognizer.ERROR_CLIENT -> "service-not-allowed"
+                else -> "aborted"
+            }
+            // โหมดมือเลอะ (continuous) เจอ "ไม่ได้ยินเสียง" เป็นเรื่องปกติ → ฟังใหม่เอง ไม่ให้โหมดหลุด
+            if (speechActive && speechContinuous && code == "no-speech") {
+                restartSpeech()
+                return
+            }
+            speechActive = false
+            emitSpeech("error", JSONObject().put("error", code).put("message", "ระบบรู้จำเสียงแจ้งข้อผิดพลาด (code $error)"))
+            emitSpeech("end")
+            destroySpeech()
+        }
+
+        override fun onResults(results: Bundle?) {
+            val alts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+            val conf = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+            val payload = JSONObject().put("alts", toJsonArray(alts))
+            if (conf != null) payload.put("conf", toJsonArray(conf.toList()))
+            emitSpeech("final", payload)
+            if (speechActive && speechContinuous) {
+                restartSpeech()
+            } else {
+                speechActive = false
+                emitSpeech("end")
+                destroySpeech()
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!speechPartial) return
+            val alts = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
+            if (alts.isEmpty()) return
+            emitSpeech("partial", JSONObject().put("alts", toJsonArray(alts)))
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun toJsonArray(list: List<*>): JSONArray {
+        val array = JSONArray()
+        list.forEach { array.put(it) }
+        return array
+    }
+
+    private fun startSpeechInternal(options: JSONObject) {
+        if (!ensureRuntimePermissions()) {
+            pendingSpeechStart = options
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            emitSpeech(
+                "error",
+                JSONObject()
+                    .put("error", "service-not-allowed")
+                    .put("message", "เครื่องนี้ไม่มีบริการรู้จำเสียง — ติดตั้ง/เปิดใช้งานแอป Google เพื่อใช้คำสั่งเสียง")
+            )
+            emitSpeech("end")
+            return
+        }
+        destroySpeech()
+        speechContinuous = options.optBoolean("continuous", false)
+        speechPartial = options.optBoolean("partial", true)
+        val lang = options.optString("lang", "th-TH").ifBlank { "th-TH" }
+        val maxAlts = options.optInt("maxAlts", 3).coerceIn(1, 5)
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, speechPartial)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, maxAlts)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        }
+        speechIntent = intent
+        speechActive = true
+        try {
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer.setRecognitionListener(recognitionListener)
+            speechRecognizer = recognizer
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            speechActive = false
+            emitSpeech("error", JSONObject().put("error", "service-not-allowed").put("message", e.message ?: "เริ่มฟังไม่ได้"))
+            emitSpeech("end")
+        }
+    }
+
+    private fun restartSpeech() {
+        val intent = speechIntent ?: return
+        root.postDelayed({
+            if (!speechActive) return@postDelayed
+            try {
+                speechRecognizer?.startListening(intent)
+            } catch (e: Exception) {
+                speechActive = false
+                emitSpeech("error", JSONObject().put("error", "service-not-allowed").put("message", e.message ?: "ฟังต่อไม่ได้"))
+                emitSpeech("end")
+            }
+        }, 250)
+    }
+
+    private fun stopSpeechInternal() {
+        speechActive = false
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+        destroySpeech()
+        emitSpeech("end")
+    }
+
+    private fun destroySpeech() {
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+    }
+
+    /** ส่ง event กลับไปให้ชั้น androidShell.ts ฝั่งเว็บ (หน้าตาเหมือน SpeechRecognitionEvent) */
+    private fun emitSpeech(type: String, extra: JSONObject? = null) {
+        val payload = extra ?: JSONObject()
+        try {
+            payload.put("type", type)
+        } catch (_: Exception) {
+        }
+        val js = "window.MotorBoyShellBridge&&window.MotorBoyShellBridge.onSpeechEvent(" +
+            JSONObject.quote(payload.toString()) + ");"
+        runOnUiThread { webView?.evaluateJavascript(js, null) }
+    }
+
+    // ---------- สะพาน JS: เว็บเรียกความสามารถของเครื่องที่ WebView ไม่มี ----------
+
+    private inner class ShellBridge {
+        @JavascriptInterface
+        fun isShell(): Boolean = true
+
+        @JavascriptInterface
+        fun appVersion(): String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
+        /** บันทึกไฟล์ที่เว็บส่งออก (รูปบิล PNG / JSON ความจำ AI) ลง Download/MotorBoy */
+        @JavascriptInterface
+        fun saveBase64File(name: String, mime: String, base64: String): String {
+            val bytes = try {
+                Base64.decode(base64, Base64.DEFAULT)
+            } catch (e: IllegalArgumentException) {
+                return "ERROR"
+            }
+            val safeName = sanitizeFileName(name)
+            val effectiveMime = if (mime.isBlank()) guessMime(safeName) else mime
+            return when (val saved = saveToDownloads(safeName, effectiveMime, bytes)) {
+                null -> "ERROR"
+                PENDING_PERMISSION -> PENDING_PERMISSION
+                else -> {
+                    runOnUiThread { toast("บันทึกไฟล์แล้วที่ $saved") }
+                    saved
+                }
+            }
+        }
+
+        /** แชร์ไฟล์เข้า LINE / Messenger / อีเมล (Web Share API ไม่มีใน WebView) */
+        @JavascriptInterface
+        fun shareBase64File(name: String, mime: String, base64: String, title: String, text: String): Boolean {
+            val bytes = try {
+                Base64.decode(base64, Base64.DEFAULT)
+            } catch (e: IllegalArgumentException) {
+                return false
+            }
+            val file = stageInCache(name, bytes) ?: return false
+            val uri = ShellFileProvider.uriForFile(this@MainActivity, file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = if (mime.isBlank()) guessMime(file.name) else mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            return launchChooser(send, "แชร์ให้ลูกค้าผ่าน…")
+        }
+
+        @JavascriptInterface
+        fun shareText(title: String, text: String, url: String): Boolean {
+            val body = listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")
+            if (body.isBlank()) return false
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            return launchChooser(send, "แชร์ผ่าน…")
+        }
+
+        /**
+         * คัดลอกรูปเข้าคลิปบอร์ด (วางใน LINE ได้) — WebView ไม่มี navigator.clipboard.write
+         * หมายเหตุ: เมธอดในสะพาน JS ทำงานบน thread ของ bridge ไม่ใช่ main thread
+         * จึงห้ามพึ่ง runOnUiThread แบบ post แล้วคืนค่า (จะได้ค่าผิดเสมอ) — ClipboardManager
+         * เรียกจาก thread ไหนก็ได้ ส่วน toast() ห่อ runOnUiThread ไว้ให้แล้วข้างใน
+         */
+        @JavascriptInterface
+        fun copyImageBase64(name: String, mime: String, base64: String): Boolean {
+            val bytes = try {
+                Base64.decode(base64, Base64.DEFAULT)
+            } catch (e: IllegalArgumentException) {
+                return false
+            }
+            val file = stageInCache(name, bytes) ?: return false
+            val uri = ShellFileProvider.uriForFile(this@MainActivity, file)
+            return try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val label = if (mime.isBlank()) "MotorBoy image" else "MotorBoy $mime"
+                clipboard.setPrimaryClip(ClipData.newUri(contentResolver, label, uri))
+                toast("คัดลอกรูปแล้ว — วางใน LINE/Messenger ได้เลย")
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun copyText(text: String): Boolean {
+            return try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("MotorBoy", text))
+                toast("คัดลอกแล้ว")
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        /** โหมดมือเลอะ/คุยกับ AI ระหว่างชาร์จงาน — จอต้องไม่ดับกลางคัน */
+        @JavascriptInterface
+        fun keepScreenOn(on: Boolean) {
+            runOnUiThread {
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+
+        @JavascriptInterface
+        fun startSpeech(optionsJson: String): Boolean {
+            val options = try {
+                JSONObject(optionsJson)
+            } catch (e: Exception) {
+                JSONObject()
+            }
+            runOnUiThread { startSpeechInternal(options) }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopSpeech() {
+            runOnUiThread { stopSpeechInternal() }
+        }
+    }
+
+    /**
+     * เปิดหน้าเลือกแอปปลายทาง (แชร์ไฟล์/ข้อความ)
+     * สะพาน JS ทำงานบน thread ของ bridge จึงต้องโยนขึ้น main thread ก่อน startActivity เสมอ
+     * คืน true เมื่อส่งงานให้ระบบแล้ว (ถ้าเครื่องไม่มีแอปที่รับได้ จะขึ้น toast บอกผู้ใช้เอง)
+     */
+    private fun launchChooser(intent: Intent, title: String): Boolean {
+        val chooser = Intent.createChooser(intent, title)
+        val launch = {
+            try {
+                startActivity(chooser)
+            } catch (_: ActivityNotFoundException) {
+                toast("ไม่พบแอปที่แชร์ไฟล์ชนิดนี้ได้")
+            } catch (_: Exception) {
+                toast("แชร์ไม่สำเร็จ — ใช้ปุ่มบันทึกไฟล์แทนได้")
+            }
+        }
+        if (isOnUiThread()) launch() else runOnUiThread { launch() }
+        return true
+    }
+
+    private fun isOnUiThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+
+    // ---------- ขนาดตัวอักษรตามที่ตั้งไว้ในเครื่อง ----------
+
+    private fun fontScalePercent(): Int {
+        val scale = resources.configuration.fontScale
+        if (scale <= 0f) return 100
+        return (scale * 100f).toInt().coerceIn(85, 150)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // ประกาศ configChanges ไว้ใน manifest แล้ว Activity จะไม่ถูกสร้างใหม่ —
+        // จึงต้องปรับขนาดตัวอักษรใน WebView เองเมื่อผู้ใช้เปลี่ยนขนาดฟอนต์ของระบบ
+        webView?.settings?.textZoom = fontScalePercent()
     }
 
     // ---------- ปุ่มย้อนกลับ / lifecycle ----------
@@ -306,7 +959,14 @@ class MainActivity : Activity() {
         super.onResume()
     }
 
+    override fun onStop() {
+        // หยุดฟังก่อนเสมอ ไม่งั้นไมค์จะค้างทำงานอยู่เบื้องหลัง (กินแบต + ไฟไมค์ติดค้าง)
+        if (speechActive) stopSpeechInternal()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        destroySpeech()
         destroyWebView()
         super.onDestroy()
     }
@@ -314,6 +974,7 @@ class MainActivity : Activity() {
     private fun destroyWebView() {
         webView?.let {
             it.stopLoading()
+            it.removeJavascriptInterface("MotorBoyShell")
             root.removeView(it)
             it.destroy()
         }
@@ -326,7 +987,7 @@ class MainActivity : Activity() {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
-        col.setPadding(dp(30f), dp(30f), dp(30f), dp(30f))
+        col.setPadding(dp(26f), dp(28f), dp(26f), dp(28f))
         return col
     }
 
@@ -340,13 +1001,15 @@ class MainActivity : Activity() {
         return tv
     }
 
+    /** ปุ่มสูงอย่างน้อย 48dp — เกณฑ์พื้นที่แตะของ Android (ช่างสวมถุงมือ/มือเลอะก็ยังกดถูก) */
     private fun button(label: String, bgColor: String, onClick: () -> Unit): Button {
         val b = Button(this)
         b.text = label
         b.setTextColor(Color.WHITE)
         b.setBackgroundColor(Color.parseColor(bgColor))
         b.isAllCaps = false
-        b.setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+        b.minimumHeight = dp(48f)
+        b.setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
         b.setOnClickListener { onClick() }
         return b
     }
@@ -363,6 +1026,6 @@ class MainActivity : Activity() {
     private fun dp(value: Float): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
     }
 }

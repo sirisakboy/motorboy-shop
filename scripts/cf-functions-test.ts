@@ -1214,6 +1214,84 @@ async function main() {
     }
   }
 
+  // ===== 27) แอป Android (WebView shell) + การจัดเลย์เอาต์สำหรับจอแคบ 360dp =====
+  {
+    const manifest = fs.readFileSync(new URL('../app/src/main/AndroidManifest.xml', import.meta.url), 'utf-8');
+    const activity = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/MainActivity.kt', import.meta.url), 'utf-8');
+    const provider = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/ShellFileProvider.kt', import.meta.url), 'utf-8');
+    const netCfg = fs.readFileSync(new URL('../app/src/main/res/xml/network_security_config.xml', import.meta.url), 'utf-8');
+    const appGradle = fs.readFileSync(new URL('../app/build.gradle.kts', import.meta.url), 'utf-8');
+    const shim = fs.readFileSync(new URL('../src/lib/androidShell.ts', import.meta.url), 'utf-8');
+    const entry = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
+    const viewer = fs.readFileSync(new URL('../src/components/parts/DiagramZoomViewer.tsx', import.meta.url), 'utf-8');
+    const partsLib = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
+    const layout = fs.readFileSync(new URL('../src/layouts/GarageLayout.tsx', import.meta.url), 'utf-8');
+    const dash = fs.readFileSync(new URL('../src/components/Dashboard.tsx', import.meta.url), 'utf-8');
+    const settings = fs.readFileSync(new URL('../src/components/SettingsModal.tsx', import.meta.url), 'utf-8');
+    const syncModal = fs.readFileSync(new URL('../src/components/OfflineSyncModal.tsx', import.meta.url), 'utf-8');
+    const inspector = fs.readFileSync(new URL('../src/components/PartInspectorModal.tsx', import.meta.url), 'utf-8');
+
+    // เช็กแบบ "ต้องไม่มี" ต้องอ่านเฉพาะโค้ดจริง — ไม่งั้นจะไปเจอคำที่เขียนอธิบายไว้ในคอมเมนต์
+    // (เช่น คอมเมนต์อธิบายว่า "จงใจไม่ขอ READ_MEDIA_*" จะทำให้เทสต์คิดว่าขอสิทธิ์นั้นอยู่)
+    const manifestCode = manifest.replace(/<!--[\s\S]*?-->/g, '');
+    const viewerCode = viewer.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/.*$/gm, '$1');
+
+    // ---------- สิทธิ์ของแอปต้องตรงกับฟีเจอร์ที่ใช้จริง ----------
+    check('manifest ขอสิทธิ์ครบตามฟีเจอร์ที่มีในเว็บแอป (เน็ต / สถานะเน็ต / ไมค์ / กล้อง)', [
+      'android.permission.INTERNET',
+      'android.permission.ACCESS_NETWORK_STATE',
+      'android.permission.RECORD_AUDIO',
+      'android.permission.CAMERA',
+    ].every((perm) => manifest.includes(perm)));
+    check('สิทธิ์เขียนไฟล์จำกัดไว้ที่ Android 9 ลงไป (API 29+ ใช้ MediaStore ได้โดยไม่ต้องขอ)', /WRITE_EXTERNAL_STORAGE[\s\S]{0,140}maxSdkVersion="28"/.test(manifest));
+    check('ไม่ขอสิทธิ์ตำแหน่งที่ตั้งตามนโยบายร้าน และ WebView ปฏิเสธเองเมื่อหน้าเว็บขอ', !manifestCode.includes('ACCESS_FINE_LOCATION') && !manifestCode.includes('ACCESS_COARSE_LOCATION') && activity.includes('onGeolocationPermissionsShowPrompt') && activity.includes('invoke(origin, false, false)'));
+    check('ไม่ขอสิทธิ์ที่ไม่มีฟีเจอร์ใช้ (READ_MEDIA_* / POST_NOTIFICATIONS) — ขอเกินจำเป็นทำให้ผู้ใช้กลัวและเสี่ยงถูกร้านค้าแอปปฏิเสธ', !manifestCode.includes('READ_MEDIA_IMAGES') && !manifestCode.includes('POST_NOTIFICATIONS') && !manifestCode.includes('ACCESS_BACKGROUND_LOCATION'));
+    check('ประกาศ <queries> ให้เห็นแอปกล้อง/ตัวแชร์/บริการรู้จำเสียง (Android 11+ กรอง package visibility จน resolveActivity ได้ null)', manifest.includes('<queries>') && manifest.includes('android.media.action.IMAGE_CAPTURE') && manifest.includes('android.speech.RecognitionService') && manifest.includes('android.intent.action.SEND'));
+
+    // ---------- ความสามารถที่ WebView ไม่มี ต้องมีใน shell ----------
+    check('มี FileProvider เขียนเอง (framework ล้วน ไม่เพิ่ม dependency) สำหรับถ่ายรูปและแชร์ไฟล์ข้ามแอป', manifest.includes('android:name=".ShellFileProvider"') && manifest.includes('grantUriPermissions="true"') && provider.includes('override fun openFile') && provider.includes('MODE_CREATE'));
+    check('FileProvider กัน path traversal และจำกัดไฟล์ไว้ในโฟลเดอร์ captures ของแคช', provider.includes('canonicalPath') && provider.includes('".."'));
+    check('เว็บสั่ง capture="environment" แล้วเปิดกล้องจริง (ของเดิม createIntent() มองข้าม capture เสมอ ช่างต้องออกไปถ่ายนอกแอป)', activity.includes('isCaptureEnabled') && activity.includes('MediaStore.ACTION_IMAGE_CAPTURE') && activity.includes('MediaStore.EXTRA_OUTPUT') && activity.includes('ShellFileProvider.newCaptureUri'));
+    check('เลือกรูปได้ทั้งถ่ายใหม่และหยิบจากคลังในหน้าเดียว + รับผลหลายไฟล์', activity.includes('Intent.ACTION_CHOOSER') && activity.includes('EXTRA_INITIAL_INTENTS') && activity.includes('clipData'));
+    check('บันทึกรูปบิล/JSON ความจำ AI ลง Download/MotorBoy ได้จริง (WebView ไม่มี download listener สำหรับ blob:)', ['saveBase64File', 'shareBase64File', 'copyImageBase64', 'copyText', 'startSpeech', 'stopSpeech'].every((m) => activity.includes(`fun ${m}(`)) && activity.includes('MediaStore.Downloads') && activity.includes('sanitizeFileName'));
+    check('แชร์ไฟล์เข้า LINE/Messenger ผ่าน ACTION_SEND + content:// (Web Share API ไม่มีใน WebView)', activity.includes('Intent.ACTION_SEND') && activity.includes('Intent.EXTRA_STREAM') && activity.includes('FLAG_GRANT_READ_URI_PERMISSION') && activity.includes('createChooser'));
+    check('คำสั่งเสียง/โหมดมือเลอะใช้ SpeechRecognizer ของเครื่อง แล้วส่ง event กลับหน้าตาเหมือน Web Speech API', activity.includes('SpeechRecognizer.createSpeechRecognizer') && activity.includes('EXTRA_PARTIAL_RESULTS') && activity.includes('EXTRA_MAX_RESULTS') && activity.includes('onSpeechEvent') && activity.includes('RESULTS_RECOGNITION'));
+    check('โหมด continuous (มือเลอะ) ฟังต่อเองเมื่อไม่ได้ยินเสียง และไม่ค้างไมค์ตอนแอปเข้าเบื้องหลัง', activity.includes('restartSpeech') && activity.includes('ERROR_NO_MATCH') && activity.includes('override fun onStop') && activity.includes('stopSpeechInternal'));
+    check('แผนที่รหัสผิดพลาดเป็นโค้ดมาตรฐานที่ฝั่งเว็บแปลเป็นไทยได้ (no-speech / not-allowed / audio-capture / network)', ['"no-speech"', '"not-allowed"', '"audio-capture"', '"network"'].every((c) => activity.includes(c)));
+
+    // ---------- หน้าจอ/เลย์เอาต์ของ shell ----------
+    check('หมุนจอหรือเปลี่ยนขนาดตัวอักษรแล้ว WebView ไม่รีโหลด (งานที่พิมพ์ค้างไม่หาย)', manifest.includes('android:configChanges=') && manifest.includes('fontScale') && activity.includes('override fun onConfigurationChanged') && activity.includes('textZoom'));
+    check('shell เว้นขอบจอตาม system bars + รอยบาก (Android 15 บังคับ edge-to-edge)', activity.includes('setOnApplyWindowInsetsListener') && activity.includes('displayCutout') && activity.includes('systemBars'));
+    check('ขนาดตัวอักษรในเว็บตามการตั้งค่าของเครื่อง (ผู้สูงอายุ/กลางแดด) และปุ่มใน shell สูงอย่างน้อย 48dp', activity.includes('fontScalePercent') && activity.includes('coerceIn(85, 150)') && activity.includes('minimumHeight = dp(48f)'));
+    check('http ธรรมดาถูกบล็อกยกเว้นชื่อเครื่องในร้าน (.local) ตรงกับ connect-src ใน CSP', manifest.includes('android:networkSecurityConfig') && netCfg.includes('cleartextTrafficPermitted="false"') && netCfg.includes('>local<') && activity.includes('isBlockedCleartext'));
+    const versionCode = Number(/versionCode\s*=\s*(\d+)/.exec(appGradle)?.[1] ?? 0);
+    check('APK รุ่นมือถือมี versionCode >= 4 (ต้องเพิ่มทุกครั้งที่แก้ shell ไม่งั้นติดตั้งทับรุ่นเดิมไม่ได้)', versionCode >= 4);
+
+    // ---------- สะพานฝั่งเว็บ ----------
+    check('ชั้นสะพานฝั่งเว็บเติม API ที่ WebView ไม่มี: SpeechRecognition / a[download] ที่เป็น blob: / navigator.share / clipboard', shim.includes('webkitSpeechRecognition') && shim.includes('a[download]') && shim.includes('blob:') && shim.includes('nav.share') && shim.includes('copyText'));
+    check('สะพานไม่ทำอะไรเลยเมื่อเปิดในเบราว์เซอร์ปกติ (ต้องพบ window.MotorBoyShell ก่อน) — ไม่กระทบผู้ใช้เว็บ/เดสก์ท็อป', shim.includes('export function isAndroidShell') && shim.includes("!isAndroidShell()) return;"));
+    check('ติดตั้งสะพานก่อน import App (ไม่งั้น speechService สร้าง instance ก่อนแล้วคำสั่งเสียงตายเงียบ)', entry.indexOf("import './lib/androidShell'") >= 0 && entry.indexOf("import './lib/androidShell'") < entry.indexOf("import App from './App'"));
+    check('WebView ไม่มี service worker ก็ยังอุ่นแคชท่ามาสคอตออฟไลน์ผ่าน HTTP cache', entry.includes("if (import.meta.env.PROD && typeof navigator !== 'undefined') {") && entry.includes('void warmOfflinePoseCache();'));
+
+    // ---------- ผังอะไหล่แท้บนจอแคบ ----------
+    check('ผังอะไหล่ใช้ตัวดูผังที่จีบซูม/ลาก/แตะสองครั้ง/เต็มจอได้ (ไม่ใช่ scale() ในกล่อง overflow-auto ที่เลื่อนตามไม่ได้)', partsLib.includes('<DiagramZoomViewer') && viewer.includes('onPointerDown') && viewer.includes('clampT') && viewer.includes('transformOrigin: \'0 0\'') && !viewerCode.includes('overflow-auto'));
+    check('ตัวดูผังจำกัดขอบเขตเสมอ รูปไม่หลุดหายไปนอกจอทั้งตอนลากและตอนจีบ', viewer.includes('Math.min(0, Math.max(frame - size, t))') && viewer.includes('zoomAt'));
+    check('จุดหมายเลขมีขนาดคงที่บนจอทุกระดับซูม (counter-scale ด้วย --dz-inv) แตะแม่นที่ 360dp', viewer.includes('--dz-inv') && partsLib.includes('scale(var(--dz-inv, 1))'));
+    check('แตะรายการอะไหล่แล้วผังแพนไปที่ชิ้นนั้นทันที (หาจุดด้วยมือตอนซูมเยอะทำได้ยาก)', partsLib.includes('focusMarker') && partsLib.includes('viewerRef.current?.centerOn') && viewer.includes('centerOn'));
+    check('ซ่อน/แสดงหมายเลขบนผังได้ และรีเซ็ตตำแหน่งจุดที่ลากไว้ได้จากแถบเครื่องมือของตัวดูผัง', partsLib.includes('setShowMarkers') && partsLib.includes('resetMarkerOffsets') && partsLib.includes('toolbar={'));
+    check('โหมดเต็มจอมีทั้งหน้าก่อน/ถัดไปและแถบชิ้นที่เลือกอยู่ (ไม่ต้องออกจากเต็มจอเพื่อใส่บิล)', partsLib.includes('fullscreenTitle=') && partsLib.includes('footer={') && partsLib.includes('onSelectPartForInvoice(`${selectedPart.name}'));
+    check('เลือกรายการอะไหล่แล้วไม่ซ่อนรายการอื่นทั้งลิสต์ (บั๊กเดิม: แตะจุดเดียวแล้วรายการหายหมดจนช่างนึกว่าพัง)', !partsLib.includes('if (selectedMarker && p.marker !== selectedMarker) return false;') && partsLib.includes('// เดิม: เลือกชิ้นไหนจะกรองเหลือชิ้นเดียว'));
+    check('คณิตศาสตร์การลากจุดหมายเลขใช้ "พิกเซลจอต่อพิกเซลรูป" จริง (ของเดิมคูณ zoom ทำให้ลากเพี้ยน)', partsLib.includes('pxPerNatural') && partsLib.includes('onScaleChange={setPxPerNatural}') && !partsLib.includes(') * zoomLevel;'));
+
+    // ---------- ปุ่ม/คอลัมน์ที่จอ 360dp ----------
+    check('มือถือมีแถบเมนูด้านล่าง 5 ปุ่ม (เดิมทุกฟีเจอร์ซ่อนหลังแฮมเบอร์เกอร์ 17 รายการ) + เว้น safe-area', layout.includes('MobileTab') && layout.includes('grid-cols-5') && layout.includes('env(safe-area-inset-bottom'));
+    check('แถบเมนูมือถือเว้นที่ให้เนื้อหาและไม่ทับปุ่มแถวล่างของทุกหน้า', layout.includes('pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0'));
+    check('ลิ้นชักเมนูไม่กินเต็มจอแคบ (86vw) และรายการเมนูสูงพอสำหรับนิ้ว (44dp)', layout.includes('w-[min(280px,86vw)]') && layout.includes('min-h-[44px]'));
+    check('การ์ดสถิติ/ตัวเลือกที่เคยเป็น 3 คอลัมน์ตายตัว แตกเป็นคอลัมน์เดียวบนจอแคบ', dash.includes('grid grid-cols-1 sm:grid-cols-3') && settings.includes('grid grid-cols-1 sm:grid-cols-3') && syncModal.includes('grid grid-cols-1 sm:grid-cols-3'));
+    check('ปุ่มเลือกแหล่งรูป (ถ่าย/เลือกรูป/วิดีโอ) เรียงเป็นแถวเต็มความกว้างบนจอแคบ', inspector.includes('grid grid-cols-1 sm:grid-cols-3') && inspector.includes('flex-row sm:flex-col'));
+    check('แถวอะไหล่ในผัง: ปุ่มสูง 36dp ขึ้นไปและปุ่มใส่ในบิลกินพื้นที่ที่เหลือบนจอแคบ', partsLib.includes('h-9 px-3 flex-1 sm:flex-none justify-center') && partsLib.includes('h-9 w-9 flex items-center justify-center'));
+  }
+
   // ---------- สรุป ----------
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {

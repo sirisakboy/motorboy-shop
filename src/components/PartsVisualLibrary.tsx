@@ -10,9 +10,9 @@ import {
   Loader2,
   Map as MapIcon,
   ChevronRight,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
+  Eye,
+  EyeOff,
+  Crosshair,
   Bike,
   Sparkles,
   ChevronLeft,
@@ -37,6 +37,7 @@ import { POPULAR_PARTS_CATALOG } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
+import { DiagramZoomViewer, type DiagramZoomViewerHandle } from './parts/DiagramZoomViewer';
 import type { CustomBikeModelRecord } from '../lib/db';
 import type { BigGoPart } from '../types/chat';
 import type { Customer } from '../types';
@@ -1257,7 +1258,11 @@ export const FicheTab: React.FC<{
   const [diagramPrice, setDiagramPrice] = useState(0);
   const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
-  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  // ตัวดูผัง (DiagramZoomViewer) จัดการซูม/ลาก/เต็มจอเองด้วยนิ้ว — ที่นี่เก็บเฉพาะค่าที่ต้องใช้คำนวณจุดหมายเลข
+  const [pxPerNatural, setPxPerNatural] = useState(0);
+  const [showMarkers, setShowMarkers] = useState(true);
+  const viewerRef = useRef<DiagramZoomViewerHandle | null>(null);
+  const dragMovedRef = useRef(false);
   const [partTableFilter, setPartTableFilter] = useState('');
   const [showAiTopicMenu, setShowAiTopicMenu] = useState(false);
   const [customAiQuestion, setCustomAiQuestion] = useState('');
@@ -1387,7 +1392,6 @@ export const FicheTab: React.FC<{
     setSelectedMarker(null);
     setShowAiTopicMenu(false);
     setImgSize(null);
-    setZoomLevel(1);
     setCurrentPageNo(pageNo);
     try {
       const data = await ficheGet<FicheDiagram>(
@@ -1458,7 +1462,6 @@ export const FicheTab: React.FC<{
       setDiagramPrice(price);
       setSelectedMarker(null);
       setImgSize(null);
-      setZoomLevel(1);
       setCurrentPageNo(m.pageNo);
     } catch {
       setError('เปิดผังหน้านี้ไม่ได้');
@@ -1496,8 +1499,12 @@ export const FicheTab: React.FC<{
 
   const computeAdjustedRegions = useMemo(() => {
     if (!diagram || !imgSize) return [];
-    const btnW = 14 / imgSize.w;
-    const btnH = 14 / imgSize.h;
+    // จุดหมายเลขมีขนาดคงที่บนจอ (22px) จึงต้องแปลงเป็นสัดส่วนของรูปด้วยอัตราซูมปัจจุบัน
+    // ไม่งั้นตอนซูมออกจุดจะชนกันทั้งผัง และตอนซูมเข้าจะห่างเกินจริง (สำคัญมากที่จอ 360dp)
+    const markerPx = 22;
+    const perPx = pxPerNatural > 0 ? pxPerNatural : 1;
+    const btnW = markerPx / (perPx * imgSize.w);
+    const btnH = markerPx / (perPx * imgSize.h);
     const items = diagram.regions.map((r) => {
       const off = markerOffsets[r.marker] || { dx: 0, dy: 0 };
       const x1 = (r.x1 / imgSize.w) + off.dx;
@@ -1505,7 +1512,7 @@ export const FicheTab: React.FC<{
       return { r, x1, y1, x2: x1 + btnW, y2: y1 + btnH, cx: x1 + btnW / 2, cy: y1 + btnH / 2 };
     });
     const placed: Array<{ cx: number; cy: number }> = [];
-    const out: Array<{ r: (typeof diagram.regions)[number]; x1: number; y1: number }> = [];
+    const out: Array<{ r: (typeof diagram.regions)[number]; x1: number; y1: number; cx: number; cy: number }> = [];
     const sorted = [...items].sort((a, b) => a.r.marker.localeCompare(b.r.marker, undefined, { numeric: true }));
     for (const item of sorted) {
       let { x1, y1, cx, cy } = item;
@@ -1523,14 +1530,15 @@ export const FicheTab: React.FC<{
       x1 = cx - btnW / 2;
       y1 = cy - btnH / 2;
       placed.push({ cx, cy });
-      out.push({ r: item.r, x1, y1 });
+      out.push({ r: item.r, x1, y1, cx: x1 + btnW / 2, cy: y1 + btnH / 2 });
     }
     return out;
-  }, [diagram, imgSize, markerOffsets]);
+  }, [diagram, imgSize, markerOffsets, pxPerNatural]);
 
   const handleMarkerPointerDown = (e: React.PointerEvent, marker: string) => {
     e.stopPropagation();
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    dragMovedRef.current = false;
     const off = markerOffsetsRef.current[marker] || { dx: 0, dy: 0 };
     dragStart.current = { x: e.clientX, y: e.clientY, dx: off.dx, dy: off.dy };
     setDraggingMarker(marker);
@@ -1538,8 +1546,11 @@ export const FicheTab: React.FC<{
 
   const handleMarkerPointerMove = (e: React.PointerEvent, marker: string) => {
     if (draggingMarker !== marker || !dragStart.current || !imgSize) return;
-    const dx = ((e.clientX - dragStart.current.x) / imgSize.w) * zoomLevel;
-    const dy = ((e.clientY - dragStart.current.y) / imgSize.h) * zoomLevel;
+    // ระยะลากบนจอ (px) หารด้วย "พิกเซลจอต่อพิกเซลรูป" = สัดส่วนในรูปจริง (ตัวดูผังรายงานค่านี้มา)
+    const perPx = pxPerNatural > 0 ? pxPerNatural : 1;
+    const dx = (e.clientX - dragStart.current.x) / (perPx * imgSize.w);
+    const dy = (e.clientY - dragStart.current.y) / (perPx * imgSize.h);
+    dragMovedRef.current = true;
     setMarkerOffsets((prev) => ({ ...prev, [marker]: { dx: dragStart.current!.dx + dx, dy: dragStart.current!.dy + dy } }));
   };
 
@@ -1549,6 +1560,22 @@ export const FicheTab: React.FC<{
   };
 
   const resetMarkerOffsets = () => setMarkerOffsets({});
+
+  /**
+   * เลือกชิ้นส่วน (แตะจุดบนผัง หรือแตะรายการด้านล่าง) → ไฮไลต์ แล้ว**แพนผังไปที่ชิ้นนั้นทันที**
+   * ที่จอ 360dp ผังถูกซูมไว้เยอะ การไล่หาจุดด้วยมือทำได้ยาก — ให้รายการพาไปหาจุดแทน
+   */
+  const focusMarker = (marker: string) => {
+    if (dragMovedRef.current) {
+      dragMovedRef.current = false; // เพิ่งลากย้ายตำแหน่งจุด ไม่ใช่การเลือก
+      return;
+    }
+    const already = selectedMarker === marker;
+    setSelectedMarker(already ? null : marker);
+    if (already) return;
+    const hit = computeAdjustedRegions.find((x) => x.r.marker === marker);
+    if (hit) viewerRef.current?.centerOn(hit.cx, hit.cy);
+  };
 
   const buildDiagramContext = () => {
     if (!diagram) return '';
@@ -1737,43 +1764,20 @@ ${partsList}${manualText}`;
 
               <div className="h-4 w-px bg-slate-700 mx-1" />
 
-              <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel((z) => Math.max(z - 0.25, 0.75))}
-                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
-                  title="ย่อ"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <span className="text-[10px] font-mono px-1 text-slate-300">{Math.round(zoomLevel * 100)}%</span>
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel((z) => Math.min(z + 0.25, 2.5))}
-                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
-                  title="ขยาย"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel(1)}
-                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
-                  title="รีเซ็ตขนาด"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-                {Object.keys(markerOffsets).length > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetMarkerOffsets}
-                    className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
-                    title="รีเซ็ตตำแหน่งหมายเลขทั้งหมด"
-                  >
-                    <span className="text-[10px] font-bold">รีเซ็ตตำแหน่ง</span>
-                  </button>
-                )}
-              </div>
+              {/* ซ่อน/แสดงหมายเลขชิ้นส่วนบนผัง — ตอนอยากดูภาพเปล่า หรือจอแคบจนจุดเริ่มชนกัน */}
+              <button
+                type="button"
+                onClick={() => setShowMarkers((v) => !v)}
+                className={`px-2 py-1.5 text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition border ${
+                  showMarkers
+                    ? 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                    : 'bg-slate-900 text-slate-500 border-slate-800'
+                }`}
+                title={showMarkers ? 'ซ่อนหมายเลขชิ้นส่วนบนผัง' : 'แสดงหมายเลขชิ้นส่วนบนผัง'}
+              >
+                {showMarkers ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{showMarkers ? 'ซ่อนหมายเลข' : 'แสดงหมายเลข'}</span>
+              </button>
 
               {onSendToChat && (
                 <button
@@ -1809,73 +1813,122 @@ ${partsList}${manualText}`;
             onSwitchToManualTab={onSwitchToManualTab}
           />
 
-          {/* Interactive Schematic Image with Clickable Pins */}
-          <div className="relative rounded-2xl overflow-auto border border-slate-700 bg-white max-h-[50vh] sm:max-h-[55vh] flex items-center justify-center p-2">
-            {diagramLoading ? (
-              <div className="py-20 flex flex-col items-center justify-center gap-2 text-slate-600">
-                <Loader2 className="w-8 h-8 animate-spin text-amber-500" />
-                <span className="text-xs">กำลังโหลดภาพผังระเบิด...</span>
-              </div>
-            ) : (
-              <div
-                className="relative inline-block transition-transform duration-150"
-                style={{
-                  transform: `scale(${zoomLevel})`,
-                  transformOrigin: 'top center',
-                }}
-              >
-                <img
-                  src={diagram.imageDataUrl}
-                  alt={diagram.title}
-                  className="w-full h-auto block select-none"
-                  onLoad={(e) => {
-                    const img = e.currentTarget;
-                    setImgSize({ w: img.naturalWidth, h: img.naturalHeight });
-                  }}
-                />
-
-                {/* Hotspot dots with collision avoidance + drag to reposition */}
-                {imgSize &&
-                  computeAdjustedRegions.map(({ r, x1, y1 }, idx) => {
-                    const left = x1 * 100;
-                    const top = y1 * 100;
-                    const width = Math.max((14 / imgSize.w) * 100, 2.2);
-                    const height = Math.max((14 / imgSize.h) * 100, 2.2);
-                    const active = selectedMarker === r.marker;
-                    const dragging = draggingMarker === r.marker;
-                    return (
-                      <button
-                        key={`${r.marker}-${idx}`}
-                        type="button"
-                        onClick={() => setSelectedMarker(active ? null : r.marker)}
-                        onPointerDown={(e) => handleMarkerPointerDown(e, r.marker)}
-                        onPointerMove={(e) => handleMarkerPointerMove(e, r.marker)}
-                        onPointerUp={handleMarkerPointerUp}
-                        onPointerCancel={handleMarkerPointerUp}
-                        className={`absolute rounded-full border-2 touch-none select-none transition-colors ${
-                          dragging
-                            ? 'cursor-grabbing z-30'
-                            : 'cursor-grab z-10'
-                        } ${
-                          active
-                            ? 'bg-emerald-500 border-white scale-150 z-20 shadow-lg shadow-emerald-500/60'
-                            : 'bg-red-500/90 border-white/90 hover:bg-red-400 hover:scale-125 shadow-md shadow-black/40'
-                        }`}
-                        style={{
-                          left: `${left}%`,
-                          top: `${top}%`,
-                          width: `${width}%`,
-                          height: `${height}%`,
-                          minWidth: 10,
-                          minHeight: 10,
-                        }}
-                        title={`ชิ้นที่ ${r.marker} • รหัส ${r.partNo} (ลากเพื่อย้ายตำแหน่งได้)`}
-                      />
-                    );
-                  })}
-              </div>
-            )}
-          </div>
+          {/* ตัวดูผังอะไหล่: จีบ 2 นิ้วซูม / ลากเลื่อน / แตะ 2 ครั้ง / เต็มจอ — ออกแบบสำหรับจอแคบ 360dp ก่อน */}
+          <DiagramZoomViewer
+            ref={viewerRef}
+            src={diagram.imageDataUrl}
+            alt={diagram.title}
+            loading={diagramLoading}
+            fullscreenTitle={`${selectedModel ? `${selectedModel.name} · ` : ''}${diagram.title}`}
+            onImageSize={(w, h) => setImgSize({ w, h })}
+            onScaleChange={setPxPerNatural}
+            heightClassName="h-[44vh] min-h-[260px] sm:h-[58vh]"
+            toolbar={
+              <>
+                {prevPage ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenPageDiagram(prevPage.pageNo)}
+                    disabled={diagramLoading}
+                    className="px-2 h-9 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold rounded-lg flex items-center gap-0.5 cursor-pointer disabled:opacity-50 shrink-0"
+                    title={`หน้าก่อน: ${prevPage.name}`}
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span className="hidden sm:inline">หน้าก่อน</span>
+                  </button>
+                ) : null}
+                {nextPage ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenPageDiagram(nextPage.pageNo)}
+                    disabled={diagramLoading}
+                    className="px-2 h-9 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold rounded-lg flex items-center gap-0.5 cursor-pointer disabled:opacity-50 shrink-0"
+                    title={`หน้าถัดไป: ${nextPage.name}`}
+                  >
+                    <span className="hidden sm:inline">หน้าถัดไป</span>
+                    <ChevronNext className="w-4 h-4" />
+                  </button>
+                ) : null}
+                {Object.keys(markerOffsets).length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={resetMarkerOffsets}
+                    className="px-2 h-9 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer shrink-0"
+                    title="รีเซ็ตตำแหน่งหมายเลขทั้งหมด"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">รีเซ็ตตำแหน่งจุด</span>
+                  </button>
+                ) : null}
+              </>
+            }
+            footer={
+              selectedMarker && selectedPart ? (
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 text-[11px] text-slate-200">
+                    <span className="font-mono font-black text-amber-400">#{selectedMarker}</span>{' '}
+                    <span className="font-bold text-white">{selectedPart.name}</span>{' '}
+                    <span className="font-mono text-amber-300">{selectedPart.partNo}</span>
+                    {selectedPart.qty > 1 ? <span className="text-slate-400"> · ใช้ {selectedPart.qty} ชิ้น</span> : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const priceToUse = diagramPrice > 0 ? diagramPrice : 0;
+                      onSelectPartForInvoice(`${selectedPart.name} (${selectedPart.partNo})`, priceToUse);
+                    }}
+                    className="px-3 h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-sm shrink-0 active:scale-95"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>ใส่ในบิล</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 leading-relaxed">
+                  แตะจุดหมายเลขบนผังเพื่อดูชื่อ-เบอร์อะไหล่ (โชว์ที่แถบนี้ทันที) แล้วกด “ใส่ในบิล” ได้เลย · แตะรายการด้านล่างเพื่อให้ผังแพนไปที่ชิ้นนั้น
+                </div>
+              )
+            }
+          >
+            {/* จุดหมายเลข: ขนาดคงที่บนจอทุกระดับซูม (counter-scale ด้วย --dz-inv) แตะเลือกและลากย้ายได้ */}
+            {showMarkers && imgSize
+              ? computeAdjustedRegions.map(({ r, cx, cy }, idx) => {
+                  const active = selectedMarker === r.marker;
+                  const dragging = draggingMarker === r.marker;
+                  return (
+                    <button
+                      key={`${r.marker}-${idx}`}
+                      type="button"
+                      onClick={() => focusMarker(r.marker)}
+                      onPointerDown={(e) => handleMarkerPointerDown(e, r.marker)}
+                      onPointerMove={(e) => handleMarkerPointerMove(e, r.marker)}
+                      onPointerUp={handleMarkerPointerUp}
+                      onPointerCancel={handleMarkerPointerUp}
+                      className={`absolute rounded-full border-2 touch-none select-none flex items-center justify-center font-mono font-black leading-none ${
+                        dragging ? 'cursor-grabbing z-30' : 'cursor-grab z-10'
+                      } ${
+                        active
+                          ? 'bg-emerald-500 border-white z-20 shadow-lg shadow-emerald-500/60'
+                          : 'bg-red-600/95 border-white/90 shadow-md shadow-black/40'
+                      }`}
+                      style={{
+                        left: `${cx * 100}%`,
+                        top: `${cy * 100}%`,
+                        width: active ? 30 : 22,
+                        height: active ? 30 : 22,
+                        fontSize: active ? 12 : 9.5,
+                        color: '#ffffff',
+                        transform: 'translate(-50%, -50%) scale(var(--dz-inv, 1))',
+                      }}
+                      title={`ชิ้นที่ ${r.marker} • รหัส ${r.partNo} (ลากเพื่อย้ายตำแหน่งได้)`}
+                      aria-label={`ชิ้นส่วนหมายเลข ${r.marker} รหัส ${r.partNo}`}
+                    >
+                      {r.marker}
+                    </button>
+                  );
+                })
+              : null}
+          </DiagramZoomViewer>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -2227,8 +2280,8 @@ ${partsList}${manualText}`;
 
           {/* Parts List of Current Diagram */}
           <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-bold text-xs text-white flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="font-bold text-xs text-white flex items-center gap-2 flex-wrap">
                 <span>รายการอะไหล่ในผังนี้</span>
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
                   {diagram.parts.length} รายการ
@@ -2239,21 +2292,21 @@ ${partsList}${manualText}`;
                   </span>
                 )}
               </div>
-              <div className="w-48">
+              <div className="w-full sm:w-52">
                 <input
                   type="text"
                   placeholder="กรองชื่อ / เบอร์พาร์ท..."
                   value={partTableFilter}
                   onChange={(e) => setPartTableFilter(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                  className="w-full h-9 bg-slate-900 border border-slate-800 rounded-lg px-2.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+            <div className="space-y-1.5 max-h-[42vh] sm:max-h-64 overflow-y-auto custom-scrollbar pr-1">
               {diagram.parts
                 .filter((p) => {
-                  if (selectedMarker && p.marker !== selectedMarker) return false;
+                  // เดิม: เลือกชิ้นไหนจะกรองเหลือชิ้นเดียว ทำให้ช่างนึกว่ารายการหาย — ตอนนี้ไฮไลต์อย่างเดียว
                   if (partTableFilter.trim()) {
                     const q = partTableFilter.toLowerCase();
                     return p.name.toLowerCase().includes(q) || p.partNo.toLowerCase().includes(q);
@@ -2265,13 +2318,23 @@ ${partsList}${manualText}`;
                   return (
                     <div
                       key={`${p.marker}-${p.partNo}`}
-                      className={`p-2 rounded-xl border text-xs flex items-center justify-between gap-2 transition ${
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => focusMarker(p.marker)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          focusMarker(p.marker);
+                        }
+                      }}
+                      title="แตะเพื่อให้ผังแพนไปที่ชิ้นนี้"
+                      className={`p-2 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 transition cursor-pointer ${
                         active
                           ? 'bg-amber-950/60 border-amber-500 shadow-md shadow-amber-500/10'
-                          : 'bg-slate-900/60 border-slate-800/80 hover:border-slate-700'
+                          : 'bg-slate-900/60 border-slate-800/80 hover:border-slate-700 active:bg-slate-800/60'
                       }`}
                     >
-                      <div className="min-w-0 flex items-center gap-2">
+                      <div className="min-w-0 flex items-center gap-2 w-full sm:w-auto">
                         <span
                           className={`inline-flex items-center justify-center font-mono font-black rounded-lg px-2 py-1 text-[11px] shrink-0 ${
                             active
@@ -2292,7 +2355,7 @@ ${partsList}${manualText}`;
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
                         <button
                           type="button"
                           onClick={() =>
@@ -2304,11 +2367,11 @@ ${partsList}${manualText}`;
                               marker: p.marker,
                             })
                           }
-                          className="px-2 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                          className="h-9 px-2.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition cursor-pointer active:scale-95"
                           title="ถ่ายภาพบันทึกอาการเสียและสาเหตุจริงของอะไหล่ชิ้นนี้ (คู่มือปฏิบัติจริง & กันลืม)"
                         >
-                          <Camera className="w-3 h-3" />
-                          <span className="hidden sm:inline">บันทึกอาการ</span>
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>บันทึกอาการ</span>
                         </button>
                         <button
                           type="button"
@@ -2318,7 +2381,7 @@ ${partsList}${manualText}`;
                               `ขอข้อมูลวิเคราะห์เจาะจงอะไหล่ "${p.name}" (รหัส OEM: ${p.partNo}, หมายเลข #${p.marker} ในผัง ${diagram.title}):\n1) ราคาโดยประมาณและเปรียบเทียบแท้ศูนย์ vs เทียบตรงรุ่น\n2) ข้อควรระวังพิเศษในการถอด-ประกอบและติดตั้ง\n3) อาการเสียยอดฮิตเมื่อชิ้นนี้เสื่อมสภาพ และสาเหตุหลักที่ทำให้พังครับ`
                             );
                           }}
-                          className="p-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 rounded-lg transition cursor-pointer border border-amber-500/30 shadow-xs"
+                          className="h-9 w-9 flex items-center justify-center bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 rounded-lg transition cursor-pointer border border-amber-500/30 shadow-xs active:scale-95 shrink-0"
                           title={`ถาม AI เจาะจงชิ้นนี้ (${p.name}) ทันทีในผัง`}
                         >
                           <Sparkles className="w-3.5 h-3.5 fill-current" />
@@ -2329,7 +2392,7 @@ ${partsList}${manualText}`;
                             const priceToUse = diagramPrice > 0 ? diagramPrice : 0;
                             onSelectPartForInvoice(`${p.name} (${p.partNo})`, priceToUse);
                           }}
-                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                          className="h-9 px-3 flex-1 sm:flex-none justify-center bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-sm active:scale-95"
                         >
                           <ShoppingBag className="w-3.5 h-3.5" />
                           <span>+ ใส่ในบิล</span>

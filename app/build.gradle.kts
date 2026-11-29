@@ -30,8 +30,10 @@ android {
         applicationId = "com.aistudio.motorboy.rxmtkp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0-webview-pwa"
+        // 4 = รุ่นทำให้ฟีเจอร์มือถือใช้ได้จริง: ถ่ายรูปจากในแอป, บันทึก/แชร์ไฟล์ส่งออก,
+        //     คำสั่งเสียงผ่านตัวรู้จำเสียงของเครื่อง, เว้นขอบจอ, ไม่รีโหลดตอนหมุนจอ
+        versionCode = 4
+        versionName = "4.0-mobile-fit"
 
         buildConfigField("String", "SHOP_WEB_URL", "\"$shopWebUrl\"")
     }
