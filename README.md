@@ -20,7 +20,8 @@ npm ci
 npm run dev          # Express + เว็บ ที่ http://localhost:3000 (PORT=... เปลี่ยนพอร์ตได้)
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
-npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ (สาย AI 3 ชั้น + กฎซิงค์)
+npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ 459 ข้อ (สาย AI 4 ชั้น + กฎซิงค์ + ด่าน deploy)
+npm run cf:ai:check  # ตรวจสาย AI บน production จริง (Workers AI binding / คีย์ Gemini / ชั้นที่พร้อม) — ไทยล้วน
 npm run test:cal     # เทสต์ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน)
 npm run test:ev      # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W (กันตอบสเปกเครื่องยนต์ใส่รถ EV)
 npm run test:key     # เทสต์คีย์ AI ที่ช่างใส่เองในเมนูตั้งค่า (คีย์ไม่รั่วเข้า log/response/URL/cloud-sync)
@@ -49,6 +50,10 @@ npm run build        # ได้ dist/ สำหรับ deploy
 เปิดแอป → **ตั้งค่า → เชื่อมต่อ AI → Gemini → แก้ไข** → วางคีย์ (ขึ้นต้น `AIza` รวม 39 ตัว) → **ทดสอบคีย์นี้** → **บันทึกและใช้งาน**
 คีย์จะถูกเก็บไว้ใน **`localStorage` ของเครื่องนั้น** (ไม่ขึ้นคลาวด์ ไม่เข้า git) และแนบไปกับคำถามผ่านหัวขอ `x-gemini-key`
 ระบบใช้**คีย์ในเครื่องก่อน** แล้วค่อยใช้คีย์ของเซิร์ฟเวอร์ (`npm run cf:secret:gemini`) — ไม่มีทั้งคู่ก็ยังตอบได้ด้วย Workers AI + โหมดสำรองภาษาไทย
+
+> **Workers AI ต้องประกาศ binding เองใน `wrangler.toml`** (`[ai]` + `binding = "AI"`) — Cloudflare Pages **ไม่ผูกให้อัตโนมัติ**
+> และหน้า Bindings ในแดชบอร์ดจะกดไม่ได้เพราะขึ้น *"Bindings for this project are being managed through wrangler.toml."*
+> ตรวจว่ามีผลจริงบน production ด้วยคำสั่งเดียว: `npm run cf:ai:check` (แปล `/api/health` เป็นภาษาไทย · ดู `workersAiReady`)
 
 > คีย์ในเบราว์เซอร์เครื่องนั้น ใครที่เปิดเครื่องดูเป็นก็เห็นได้ — เหมาะกับเครื่องร้านที่ดูแลเอง ถ้าใช้ร่วมกันหลายคนให้ตั้งคีย์ฝั่งเซิร์ฟเวอร์แทน
 > รายละเอียด + ตารางแก้ปัญหา: [docs/DEPLOY_CLOUDFLARE.md ขั้นที่ 6](docs/DEPLOY_CLOUDFLARE.md)

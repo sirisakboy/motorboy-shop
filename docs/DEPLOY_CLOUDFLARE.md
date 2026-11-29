@@ -16,6 +16,7 @@
 | ฐานข้อมูลคลาวด์ | **D1** (SQLite) | อ่าน 5 ล้านแถว/วัน, เขียน 100,000 ครั้ง/วัน, เก็บ 5 GB | เกิน → คำขอซิงค์พลาดชั่วคราว ข้อมูลในเครื่องไม่หาย |
 | AI หลัก | **Gemini API** (ฟรีจาก Google AI Studio) | ~1,500 คำขอ/วัน (flash) | เกิน/ไม่มีคีย์ → ตกลงไป Workers AI อัตโนมัติ |
 | AI สำรอง | **Workers AI** | โควต้านิวรอนฟรีรายวัน (Neurons) | หมด → ตกลงไป "คำตอบสำรองภาษาไทยในเครื่อง" |
+| ↳ ต้องทำเองหนึ่งครั้ง | ประกาศ `[ai] binding = "AI"` ใน `wrangler.toml` (**Pages ไม่ผูกให้อัตโนมัติ**) | — | ไม่ประกาศ = `env.AI` เป็น `undefined` → แคสเคดข้ามชั้นนี้เงียบ ๆ ดูขั้นที่ 8 ของหัวข้อ 4 |
 | AI ชั้นสุดท้าย | โค้ดใน `functions/api/chat.ts` | ไม่จำกัด | ตอบได้เสมอ (วัน/เวลา, ทักทาย, แนะนำเครื่องมือออฟไลน์) |
 | ผังอะไหล่แท้ | ยิงตรงไป suparat.net ผ่าน Functions | ไม่จำกัด (มีแคชใน isolate) | เว็บต้นทางล่ม → ตอบ 502 สุภาพ เครื่องมืออื่นยังใช้ได้ |
 | ถอดเสียงโน๊ต | Gemini | นับในโควต้า `geminiTranscribe` | ไม่มีคีย์ → พิมพ์เองได้ปกติ ไม่พัง |
@@ -309,8 +310,9 @@ npm run cf:deploy
 - แนบ `--commit-dirty=true` ไว้แล้ว จึงไม่ติดคำเตือน *"your working directory is a git repo and has uncommitted changes"*
   (ปกติเกิดจาก `npm install` ไปแก้ `package-lock.json` ในเครื่อง — ไม่เกี่ยวกับการ deploy)
 
-ขั้นตรวจความพร้อม (`scripts/check-cf-deploy.mjs`) จะดูให้ก่อนเสมอว่า มี `dist/` หรือยัง, ใส่ `database_id` หรือยัง,
-มีคีย์รั่วในโค้ดไหม, ครบทั้ง 16 เส้นทาง API หรือเปล่า — ผ่านแล้วถึงจะอัปโหลด
+ขั้นตรวจความพร้อม (`scripts/check-cf-deploy.mjs`) จะดูให้ก่อนเสมอว่า มี `dist/` หรือยัง, `dist/` ใหม่กว่าโค้ดไหม,
+ฟอนต์ไทยถูกโฮสต์เองครบไหม, ใส่ `database_id` หรือยัง, **binding `DB` และ `AI` ประกาศไว้ใน `wrangler.toml` ครบไหม**,
+มีคีย์รั่วในโค้ดไหม, เส้นทาง API ใน `functions/` ครบหรือเปล่า — ผ่านแล้วถึงจะอัปโหลด
 
 เสร็จแล้วจะได้ลิงก์แบบนี้:
 
@@ -322,12 +324,68 @@ npm run cf:deploy
 
 ---
 
+### ขั้นที่ 8 — ตรวจว่า Workers AI ผูกไว้จริงบน production (`npm run cf:ai:check`)
+
+> **ทำไมต้องมีขั้นนี้:** แดชบอร์ด Cloudflare หน้า *Pages → Settings → Functions / Bindings* ของโปรเจกต์นี้
+> **กดเพิ่มอะไรไม่ได้เลย** เพราะขึ้นข้อความ
+>
+> ```
+> Bindings for this project are being managed through wrangler.toml.
+> ```
+>
+> แปลว่า binding ทั้งหมด (D1 `DB`, Workers AI `AI`) ถูกจัดการจากไฟล์ `wrangler.toml` ใน repo เท่านั้น —
+> แก้ในไฟล์แล้ว deploy ใหม่หนึ่งรอบจึงจะมีผล และ**ดูจากแดชบอร์ดไม่ได้ว่าผูกสำเร็จไหม** ต้องถามจากเว็บจริง
+
+```bash
+npm run cf:ai:check                                   # ตรวจ https://motorboy-shop.pages.dev
+npm run cf:ai:check -- --url http://localhost:3000    # ตรวจในเครื่อง (ต้องรัน npm run dev ไว้)
+npm run cf:ai:check -- --json                         # ดูคำตอบดิบของ /api/health
+```
+
+สคริปต์อ่าน `/api/health` + `/api/public-ai/status` แล้วแปลเป็นภาษาไทยให้ (ไม่ต้องมีคีย์ ไม่ส่งคีย์ใด ๆ):
+
+```
+🩺 ตรวจสาย AI ของ https://motorboy-shop.pages.dev
+   GET /api/health → HTTP 200
+
+   ✅ สาย AI พร้อมครบทุกชั้น
+   ℹ️  รันไทม์: cloudflare-pages-functions
+   ✅ Workers AI พร้อม (binding AI ผูกไว้จริงตอนรัน) — แคสเคดชั้นที่ 2 ใช้ได้จริง ไม่ต้องมีคีย์
+   ✅ Gemini จะใช้คีย์ของเซิร์ฟเวอร์ (Cloudflare secret) · AIza12…abcd
+   ℹ️  ชั้นที่พร้อม: gemini, workers-ai, public-ai, offline-isan
+   ℹ️  ลำดับการใช้จริง: gemini -> workers-ai -> public-ai -> offline-isan · เพดานเวลารวม 40000 ms
+   ✅ ชั้นสุดท้ายพร้อมเสมอ: offline-isan / Local-0.1 (th-Isan) — เน็ตหลุดหรือโควต้าหมดก็ยังตอบได้ ไม่เดามั่ว
+   ℹ️  ชุดสำรองไม่ใช้คีย์: พร้อม pollinations, duckchat (จาก 5 ตัว)
+```
+
+**อ่านผลยังไง**
+
+| บรรทัดที่ได้ | แปลว่า | ทำอะไรต่อ |
+|---|---|---|
+| `✅ Workers AI พร้อม (binding AI ผูกไว้จริงตอนรัน)` | `[ai] binding = "AI"` ขึ้นไปมีผลบน production แล้ว แคสเคดชั้นที่ 2 (ฟรี ไม่ต้องมีคีย์) ใช้ได้จริง | ไม่ต้องทำอะไร |
+| `❌ Workers AI ไม่พร้อม — env.AI เป็น undefined ตอนรันจริง` | **binding `AI` ยังไม่มีผลบน production** — เกือบเสมอเพราะเพิ่งแก้ `wrangler.toml` แล้วยังไม่ deploy ใหม่ | `npm run cf:deploy` (หรือ `npm run cf:release`) แล้วรัน `npm run cf:ai:check` ซ้ำ |
+| `ℹ️ Workers AI ไม่มีในโหมดนี้` | กำลังตรวจ URL ของ Express ในเครื่องตัวเอง (`npm run dev`) ซึ่งไม่มี Workers AI โดยธรรมชาติ — **ไม่ใช่บั๊ก** | ตรวจของจริงด้วย `npm run cf:ai:check` (ไม่ใส่ `--url`) |
+| `⚠️ ไม่มีคีย์ Gemini ทั้งของเครื่องและของเซิร์ฟเวอร์` | ร้านยังใช้ชั้นฟรีล้วน (Workers AI → ชุดสำรองไม่ใช้คีย์ → Local-0.1) ตอบได้ แต่แม่นน้อยกว่า Gemini | อยากแม่นขึ้น: `npm run cf:secret:gemini` → `npm run cf:deploy` |
+| `✅ ชั้นสุดท้ายพร้อมเสมอ: offline-isan / Local-0.1` | ต่อให้เน็ตหลุด/โควต้าหมดทุกชั้น ร้านยังได้คำตอบภาษาไทย (ไม่เดาราคา/ไม่แต่งตัวเลข) | ไม่ต้องทำอะไร |
+
+> exit code = `0` เมื่อไม่พบ ❌ และ `1` เมื่อพบ — จึงเอาไปต่อท้าย `npm run cf:release` หรือ CI ได้
+
+**ถ้าอยากตรวจด้วยมือ (ไม่ใช้สคริปต์):**
+
+```bash
+curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady
+```
+
+ต้องเห็น `"workersAiReady":true` — ถ้าเห็น `false` แปลว่า binding ยังไม่ขึ้น (deploy ใหม่)
+
+---
+
 ## 5. ทดสอบว่าผ่านจริง
 
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 448 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 459 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -355,15 +413,18 @@ CI (`.github/workflows/web-ci.yml`) รันทั้ง 8 ชุดนี้�
 curl https://motorboy-shop.pages.dev/api/health
 ```
 
-ต้องได้ JSON ที่มี `"status":"ok"` และดูช่องเหล่านี้:
+ต้องได้ JSON ที่มี `"status":"ok"` และดูช่องเหล่านี้ (ทั้งหมดอยู่ใต้คีย์ `ai`):
 
 ```json
-"ai": { "geminiKeyConfigured": true, "workersAiReady": true, "chain": "gemini -> workers-ai -> local" },
-"auth": { "required": false }
+"ai": { "geminiKeyConfigured": true, "workersAiReady": true, "chain": "gemini -> workers-ai -> public-ai -> offline-isan" },
+"runtime": "cloudflare-pages-functions"
 ```
 
-- `workersAiReady: true` = AI ฟรีพร้อม (บน Cloudflare จริงจะเป็น true เสมอ ตอนเทสต์ในเครื่องจะเป็น false ปกติ)
-- `chain` บอกว่าจะใช้ AI ตัวไหนก่อน
+- `workersAiReady: true` = Workers AI ผูกไว้จริงตอนรัน (ต้องมี `[ai] binding = "AI"` ใน `wrangler.toml` + deploy แล้ว)
+  **อย่าเชื่อว่า "บน Cloudflare จริงจะเป็น true เสมอ"** — ค่านี้คือ `Boolean(env.AI)` ล้วน ๆ ถ้าไม่ประกาศ binding ก็เป็น `false`
+  (เคยเป็นแบบนั้นจริงมาตลอดก่อนแก้: แคสเคดข้ามชั้น 2 เงียบ ๆ ดูขั้นที่ 8 ของหัวข้อ 4)
+- `chain` บอกว่าจะใช้ AI ตัวไหนก่อน · `cascade` เป็นตารางรายชั้นว่าชั้นไหน `ready` บ้าง
+- ขี้เกียจอ่าน JSON: `npm run cf:ai:check` แปลเป็นภาษาไทย + บอกวิธีแก้ให้ (หัวข้อขั้นที่ 8)
 
 ทดสอบแชท (SSE):
 
@@ -400,7 +461,8 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 (`.dev.vars` ถูก gitignore ไว้แล้ว **ห้าม commit**)
 
 > หมายเหตุ: ตอนเทสต์ในเครื่อง `workersAiReady` จะเป็น `false` เพราะ Workers AI มีเฉพาะบน Cloudflare จริง
-> จึงตอบด้วย "สำรองในเครื่อง" — เป็นพฤติกรรมที่ตั้งใจ ไม่ใช่บั๊ก
+> จึงตอบด้วย "สำรองในเครื่อง" — เป็นพฤติกรรมที่ตั้งใจ ไม่ใช่บั๊ก (`npm run cf:ai:check -- --url http://localhost:3000`
+> จะขึ้นเป็น `ℹ️ Workers AI ไม่มีในโหมดนี้` ไม่ใช่ ❌ ให้ตกใจเล่น)
 
 ---
 
@@ -526,6 +588,9 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | pull ผ่านแล้วแต่ `cf:deploy` ยังวิ่งแบบเก่า | ยังอยู่บน commit เก่า | `git log --oneline -1` เทียบกับ GitHub — ถ้าไม่ตรงให้รัน `npm run cf:update` ใหม่ |
 | เปิดเว็บแล้วขาว/เข้าหน้าลึกแล้ว 404 | `dist/_redirects` หาย | รัน `npm run build` ใหม่ (ไฟล์ต้นทางคือ `public/_redirects`) |
 | แชทตอบเป็น "AI คลาวด์ยังไม่พร้อมตอบ" | ไม่มีคีย์ Gemini **และ** Workers AI ไม่ตอบ | `npm run cf:secret:gemini` แล้วดู `/api/public-ai/status` ว่าตัวไหนแดง |
+| หน้า Bindings ในแดชบอร์ดกดอะไรไม่ได้ ขึ้น *"Bindings for this project are being managed through wrangler.toml."* | โปรเจกต์นี้มี `wrangler.toml` → Cloudflare ให้ไฟล์ใน repo เป็นเจ้าของ binding ทั้งหมด (D1 `DB`, Workers AI `AI`) แดชบอร์ดจึงถูกล็อกไว้ | แก้ใน `wrangler.toml` → `npm run cf:deploy` หนึ่งรอบ (ขั้นที่ 8 ของหัวข้อ 4) — **ไม่ใช่บั๊ก และอย่าพยายามลบ `wrangler.toml` เพื่อให้แดชบอร์ดปลดล็อก** เพราะจะเสีย binding D1 ด้วย |
+| `/api/health` ตอบ `"workersAiReady":false` บน production | `wrangler.toml` ไม่มี `[ai] binding = "AI"` (Pages **ไม่ผูกให้อัตโนมัติ**) หรือเพิ่งเพิ่มแล้วยังไม่ deploy ใหม่ → `env.AI` เป็น `undefined` แคสเคดจึงข้ามชั้น 2 (ฟรี ไม่ต้องมีคีย์) ไปชั้น 3 เสมอ | ตรวจว่าใน `wrangler.toml` มี `[ai]` + `binding = "AI"` → `npm run cf:deploy` → `npm run cf:ai:check` ต้องขึ้น `✅ Workers AI พร้อม` |
+| AI ตอบช้า/ตอบเบสิกทั้งที่ตั้งคีย์ Gemini แล้ว | คีย์ถูกปฏิเสธ (`geminiAuthBlocked`) หรือโควต้าหมด → ตกไปชั้นสำรอง | `npm run cf:ai:check` (บอกตรง ๆ ว่าคีย์มาจากเครื่อง/เซิร์ฟเวอร์/ไม่มีเลย) → `npm run cf:secret:list` → ตั้งใหม่ด้วย `cf:secret:gemini` |
 | `429 คำขอมากเกินไป` | ยิงเกิน rate limit | รอ 1–10 นาทีตามหน้าต่างของ endpoint นั้น (กันโควต้า AI ฟรีหมดเร็ว) |
 | `503` ทั้งเว็บตอนคนใช้เยอะ | เกิน 100,000 คำขอ/วัน ของ Functions | วันถัดไปหายเอง — ถ้าชนบ่อยให้ดูหัวข้อ 10 |
 | ถอดเสียงไม่ทำงาน | ไม่มีคีย์ Gemini (Workers AI ฟรีไม่มี speech-to-text) | `npm run cf:secret:gemini` หรือพิมพ์โน๊ตเอง |
@@ -560,7 +625,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 
 | ไฟล์ | ทำอะไร |
 |---|---|
-| `wrangler.toml` | ตั้งชื่อ project, `dist/`, binding D1 (`DB`), ตัวแปร `APP_NAME` / `GEMINI_MODEL` |
+| `wrangler.toml` | ตั้งชื่อ project, `dist/`, binding D1 (`DB`) + **Workers AI (`AI`)**, ตัวแปร `APP_NAME` / `GEMINI_MODEL` — ไฟล์นี้เป็นเจ้าของ binding ทั้งหมด (แดชบอร์ดถูกล็อก) |
 | `migrations/0001_init.sql` | ตารางทั้งหมดใน D1 |
 | `functions/_shared.ts` | ตัวช่วยกลาง: ตอบ JSON, อ่าน body, IP, ทำความสะอาดข้อความ, rate limit, โควต้ารายวัน |
 | `functions/_fiche.ts` | ตัวช่วยเรียกผังอะไหล่แท้ (suparat.net) + แกะ HTML แบบเบา (แทน cheerio เพื่อไม่ให้ bundle บวม) |
@@ -578,10 +643,11 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
 | `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 7 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
-| `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
+| `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) — รวมถึงด่าน `dist/` เก่า, ฟอนต์ไทย, และ **โค้ดใช้ `env.AI` แต่ไม่ประกาศ binding `AI` = error** |
+| `scripts/live-ai-check.mjs` | ตัวรัน `npm run cf:ai:check` — ถาม `/api/health` + `/api/public-ai/status` ของเว็บจริงแล้วแปลสถานะสาย AI เป็นภาษาไทย (แทนการเปิดแดชบอร์ดที่ล็อกอยู่) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 448 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่ และตรวจฟอนต์ไทยบน production หลัง deploy) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 459 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy และล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`) |
 | `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 98 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
@@ -630,9 +696,11 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 448 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 459 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
+npm run cf:ai:check                            # ตรวจสาย AI บน production จริง (Workers AI / คีย์ Gemini / แคสเคด) — ไทยล้วน
+npm run cf:biggo:check                         # ตรวจใบรับรอง BigGo ว่าใช้ได้จริง (token → upload → ค้นด้วยรูป)
 curl https://motorboy-shop.pages.dev/api/health
 
 # เทสต์ในเครื่อง

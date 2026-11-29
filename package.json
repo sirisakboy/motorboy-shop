@@ -32,6 +32,7 @@
     "cf:release": "node scripts/cf-update.mjs --test --deploy",
     "cf:secret:list": "node scripts/cf-secret.mjs list",
     "cf:biggo:check": "node scripts/biggo-live-check.mjs",
+    "cf:ai:check": "node scripts/live-ai-check.mjs",
     "cf:ci:setup": "node scripts/cf-ci-setup.mjs"
   },
   "dependencies": {

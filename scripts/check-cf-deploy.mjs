@@ -93,6 +93,38 @@ if (!wrangler) {
   if (/GEMINI_API_KEY\s*=\s*"[^"]+"/.test(wrangler)) {
     errors.push('ห้ามใส่ GEMINI_API_KEY ใน wrangler.toml (จะ commit ขึ้น repo) — ใช้: npx wrangler pages secret put GEMINI_API_KEY');
   }
+
+  // ---- Workers AI binding ----
+  // Pages ไม่ผูก binding AI ให้เอง และแดชบอร์ดก็ล็อกไว้ ("managed through wrangler.toml")
+  // ถ้าโค้ดใน functions/ ใช้ env.AI แต่ไม่ได้ประกาศ [ai] ในไฟล์นี้ → แคสเคดชั้น 2 จะตายเงียบ ๆ
+  // (ผู้ใช้อย่างเห็นแค่ "AI ตอบช้า/ตอบแบบสำรอง" โดยไม่มีใครรู้ว่าชั้นฟรีของ Cloudflare ไม่ได้ทำงาน)
+  const usesWorkersAi = listFunctionFiles(join(root, 'functions')).some((f) => /env\??\.AI\b/.test(read(f) || ''));
+  const hasAiBinding = /^\[ai\]\s*$/m.test(wrangler) && /binding\s*=\s*"AI"/.test(wrangler);
+  if (usesWorkersAi && !hasAiBinding) {
+    errors.push(
+      'โค้ดใน functions/ ใช้ env.AI (Workers AI = AI สำรองชั้นที่ 2) แต่ wrangler.toml ยังไม่ประกาศ binding\n' +
+        '      เพิ่มบรรทัดนี้แล้ว deploy ใหม่:  [ai]  /  binding = "AI"\n' +
+        '      (เพิ่มในแดชบอร์ดไม่ได้ — Cloudflare ล็อกไว้เพราะ binding ของ project นี้จัดการผ่าน wrangler.toml)\n' +
+        '      ตรวจหลัง deploy: npm run cf:ai:check → ต้องได้ workersAiReady: true',
+    );
+  } else if (usesWorkersAi && hasAiBinding) {
+    ok.push('binding Workers AI (AI) ประกาศไว้ใน wrangler.toml — แคสเคดชั้น 2 ใช้ได้จริงบน production');
+  }
+}
+
+/** ไล่ไฟล์โค้ดใต้ functions/ (รวมโฟลเดอร์ย่อย) เพื่อสแกนว่ามีการใช้ binding ไหนบ้าง */
+function listFunctionFiles(dir) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  const walk = (p) => {
+    for (const e of readdirSync(p, { withFileTypes: true })) {
+      const fp = join(p, e.name);
+      if (e.isDirectory()) walk(fp);
+      else if (/\.(ts|js)$/.test(e.name)) out.push(fp.slice(root.length + 1));
+    }
+  };
+  walk(dir);
+  return out;
 }
 
 // ---------- 2) dist/ ----------

@@ -350,5 +350,66 @@ npm run cf:biggo:check  # ตรวจใบรับรอง BigGo กับ p
 | รายงานสถานะใบรับรอง BigGo | `postDeployAdvice()` | ดูจาก `wrangler pages secret list` ว่ามีครบ 2 ตัวไหม · ถ้ามีข้างเดียวจะเตือน · ถ้าครบจะชี้ให้รัน `cf:biggo:check` พร้อมบอกว่า `configured:true` ไม่ได้แปลว่าใบรับรองไม่หมดอายุ |
 | หา Pages project แม่นขึ้น | `ensureProject()` | ถาม `wrangler pages project list --json` ก่อนอ่านตาราง (wrangler เปลี่ยนรูปแบบตารางแล้วทำให้คิดว่า project ไม่มีอยู่ → ไปสร้างซ้ำ → พ่น `✘ [ERROR] … already exists [code: 8000002]` ใส่จอทั้งที่ไม่ใช่ความผิดพลาด) · ขั้นสร้างรันแบบเก็บข้อความไว้แปลเอง จึงขึ้นแค่ `✅ project มีอยู่แล้วบน Cloudflare (ข้ามขั้นสร้าง)` |
 
-**ผลตรวจรอบนี้:** lint สะอาด · เทสต์ 8 ชุด **1,334 รายการ ผ่านหมด 0 ล้มเหลว**
-(cf **448** · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo **79** · express 22)
+**ผลตรวจตอนเขียนหัวข้อ 9:** lint สะอาด · เทสต์ 8 ชุด **1,334 รายการ ผ่านหมด 0 ล้มเหลว**
+(cf **448** · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo **79** · express 22) — ตัวเลขล่าสุดอยู่ท้ายหัวข้อ 10
+
+---
+
+## 10. บันทึกเพิ่ม: หน้า Bindings ในแดชบอร์ดกดไม่ได้ → เจอบั๊กเงียบที่ฝังมาตลอด (Workers AI ชั้น 2 ตาย)
+
+### 10.1 เจ้าของร้านรายงานว่าอะไร
+
+เปิด Cloudflare Dashboard → Pages project → **Settings → Functions / Bindings** แล้วพบว่าเพิ่ม/แก้ binding ไม่ได้
+ทุกช่องถูกล็อก พร้อมข้อความ:
+
+```
+Bindings for this project are being managed through wrangler.toml.
+```
+
+**นี่ไม่ใช่บั๊กของ Cloudflare** — เป็นพฤติกรรมที่ตั้งใจ: เมื่อโปรเจกต์มี `wrangler.toml` (ซึ่งมี `pages_build_output_dir`)
+ไฟล์นั้นกลายเป็น "เจ้าของ" binding ทั้งหมด แดชบอร์ดจึงล็อกไว้กันค่าชนกัน
+→ ทางเดียวที่เพิ่ม binding ได้คือแก้ใน repo แล้ว deploy ใหม่หนึ่งรอบ
+
+### 10.2 แต่พอไปตรวจใน repo กลับเจอเรื่องที่ใหญ่กว่า: **binding Workers AI ไม่เคยมีอยู่เลย**
+
+| จุดที่ตรวจ | สิ่งที่เจอ |
+|---|---|
+| `wrangler.toml` (ก่อนแก้) | มีแค่ `[[d1_databases]] binding = "DB"` + `[vars]` — **ไม่มี `[ai]` เลยสักบรรทัด** |
+| `functions/_shared.ts` (ก่อนแก้) | คอมเมนต์ข้าง `Env.AI` เขียนว่า *"Workers AI binding — Cloudflare Pages ผูกให้อัตโนมัติ"* → **ไม่จริง** Pages ไม่ผูก AI ให้อัตโนมัติ ต้องประกาศเอง |
+| `functions/api/chat.ts` L532/L547 | ชั้น 2 ของแคสเคด (`workersAi()` / `workersAiVision()`) ถูก gate ด้วย `if (env.AI)` → `env.AI` เป็น `undefined` ⇒ **ชั้นนี้ไม่เคยถูกรันบน production เลย** |
+| `functions/api/health.ts` | `workersAiReady: Boolean(env.AI)` ⇒ เป็น `false` มาตลอด (เอกสารเราเคยเขียนว่า "บน Cloudflare จริงจะเป็น true เสมอ" → ผิด) |
+| ผลต่อร้าน | ทุกคำถามที่ไม่มีคีย์ Gemini ตกไปชั้น 3 (Pollinations/DuckDuckGo — ฟรีแต่คุณภาพน้อยกว่า และมักโดนบล็อก) แล้วจบที่ชั้น 4 (Local-0.1 ภาษาอีสาน) ทั้งที่ชั้น 2 ฟรีเหมือนกันและดีกว่า |
+
+**สรุปเป็นประโยคเดียว:** เอกสารและ UI เราโฆษณาว่าแคสเคดมี 4 ชั้น แต่บน production จริงมีแค่ 3 ชั้น — ชั้นที่ 2 ตายเงียบ ๆ
+เพราะ binding ไม่เคยถูกประกาศ และไม่มีด่านไหนตรวจเรื่องนี้เลย (เทสต์ในเครื่อง mock `env.AI` เองจึงผ่านตลอด)
+
+### 10.3 สิ่งที่แก้ในรอบนี้
+
+| อย่าง | ที่ | ผล |
+|---|---|---|
+| ประกาศ binding ให้มีจริง | `wrangler.toml` += `[ai]` / `binding = "AI"` (พร้อมคอมเมนต์อธิบายว่าแดชบอร์ดล็อกไว้ ต้อง deploy ใหม่ และวิธีตรวจ) | โค้ด `env.AI` จะได้ binding จริง → ชั้น 2 + สาย vision ทำงาน |
+| แก้คอมเมนต์ที่โกหก | `functions/_shared.ts` — `Env.AI` ไม่อ้างว่า Pages ผูกให้อัตโนมัติแล้ว ชี้ไปที่ `[ai]` ใน `wrangler.toml` + `/api/health` → `workersAiReady` | คนอ่านโค้ดจะไม่เข้าใจผิดซ้ำ |
+| ด่านก่อน deploy | `scripts/check-cf-deploy.mjs` — สแกนไฟล์ใน `functions/` ทั้งหมด (`listFunctionFiles()`) ถ้าพบการใช้ `env.AI` แต่ `wrangler.toml` ไม่มี `[ai]` + `binding = "AI"` ⇒ **error หยุด deploy** พร้อมพิมพ์ 2 บรรทัดที่ต้องเติม / ถ้ามีครบ ⇒ `✅ binding Workers AI (AI) ประกาศไว้ใน wrangler.toml` | ป้องกันบั๊กชนิด "โค้ดเรียก binding ที่ไม่มี" ไม่ให้ขึ้น production อีก (รวมทั้งร้านที่ fork ไปใช้) |
+| เครื่องตรวจของจริง | `scripts/live-ai-check.mjs` → **`npm run cf:ai:check`** | ถาม `/api/health` + `/api/public-ai/status` ของ production (หรือ `--url http://localhost:3000`) แล้วแปลเป็นภาษาไทย: Workers AI พร้อมไหม · คีย์ Gemini มาจากเครื่อง/เซิร์ฟเวอร์/ไม่มี · ชั้นไหน ready · Local-0.1 อยู่ไหม + วิธีแก้รายข้อ · exit 0/1 |
+| เทสต์ล็อกไว้ | `scripts/cf-functions-test.ts` หมวด 30 (11 ข้อ) → รวม **459** | ล็อกว่า `[ai] binding = "AI"` ต้องอยู่ใน `wrangler.toml`, ด่าน `env.AI`↔binding ทำงาน, `_shared.ts` ห้ามอ้าง auto-bind อีก, และ `cf:ai:check` แยก 3 กรณีถูก (พร้อม / ไม่พร้อมบน production / Express ในเครื่องไม่ใช่ความผิดพลาด) |
+| เอกสาร | `docs/DEPLOY_CLOUDFLARE.md` — ขั้นที่ 8 ใหม่ + แถวตารางปัญหา 3 แถว + แก้คำอ้างผิดใน 5.2 · `docs/AI_CASCADE_V2.md` · `README.md` | เลิกสัญญาเรื่อง "ชั้นฟรีที่ไม่เคยมีอยู่" และบอกวิธีตรวจด้วยคำสั่งเดียว |
+
+### 10.4 สิ่งที่ลูกพี่ต้องทำ (สั้นมาก — 2 คำสั่ง)
+
+```bash
+npm run cf:release      # pull โค้ดชุดนี้ → เทสต์ 8 ชุด → build → deploy (binding [ai] จะขึ้น production ในรอบนี้)
+npm run cf:ai:check     # ตรวจว่า Workers AI มีผลจริง — ต้องเห็น ✅ Workers AI พร้อม
+```
+
+ถ้ายังไม่ deploy ใหม่ `cf:ai:check` จะยังฟ้อง `❌ Workers AI ไม่พร้อม` — **ถูกต้องตามความจริง** เพราะ binding มีผลตอน deploy เท่านั้น
+(แก้ `wrangler.toml` เฉย ๆ ไม่พอ) และตรวจซ้ำด้วยมือได้เสมอ:
+
+```bash
+curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady    # ต้องได้ "workersAiReady":true
+```
+
+> หมายเหตุเรื่องโควต้า: Workers AI แผนฟรีคิดเป็น **Neurons รายวัน** ไม่ต้องมีคีย์/บัตร — จึงเป็นชั้นสำรองที่คุ้มที่สุด
+> และถ้า Neurons หมด แคสเคดยังลงชั้น 3 → 4 ต่อได้ ร้านไม่เงียบ
+
+**ผลตรวจรอบนี้:** lint สะอาด · เทสต์ 8 ชุด **1,345 รายการ ผ่านหมด 0 ล้มเหลว**
+(cf **459** · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo **79** · express 22)

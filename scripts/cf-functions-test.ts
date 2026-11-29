@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 import { listFontFiles, staleSources } from '../scripts/dist-checks.mjs';
+import { explainHealth } from '../scripts/live-ai-check.mjs';
 import {
   applyD1IdToWrangler,
   D1_PLACEHOLDER,
@@ -1510,6 +1511,54 @@ async function main() {
     }
     check('มี npm run cf:biggo:check ให้ตรวจใบรับรอง BigGo กับ production จริงในคำสั่งเดียว',
       JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts['cf:biggo:check'] === 'node scripts/biggo-live-check.mjs');
+  }
+
+  // ===== 30) Workers AI binding — ชั้นที่ 2 ของแคสเคดต้องมีจริงบน production =====
+  // เจ้าของร้านเปิดแดชบอร์ดจะเพิ่ม binding แล้วเจอ "Bindings for this project are being managed
+  // through wrangler.toml." → ตรวจในรีโปจึงพบว่า wrangler.toml ไม่เคยประกาศ [ai] เลย
+  // แปลว่า env.AI เป็น undefined ตลอด และแคสเคดข้ามชั้น Workers AI (ฟรี ไม่ต้องมีคีย์) ไปชั้น 3 เสมอ
+  {
+    const wranglerToml = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf-8');
+    const sharedSrc = fs.readFileSync(new URL('../functions/_shared.ts', import.meta.url), 'utf-8');
+    const checkSrc = fs.readFileSync(new URL('../scripts/check-cf-deploy.mjs', import.meta.url), 'utf-8');
+    const aiCheckSrc = fs.readFileSync(new URL('../scripts/live-ai-check.mjs', import.meta.url), 'utf-8');
+    const pkgScripts2 = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts || {};
+
+    check('wrangler.toml ประกาศ binding Workers AI ([ai] binding = "AI") — ไม่มีบรรทัดนี้ env.AI เป็น undefined และแคสเคดชั้น 2 ตายเงียบ ๆ',
+      /^\[ai\]\s*$/m.test(wranglerToml) && /binding\s*=\s*"AI"/.test(wranglerToml));
+    check('wrangler.toml บอกไว้ว่าแดชบอร์ดเพิ่ม binding ให้ไม่ได้ (จัดการผ่าน wrangler.toml) และต้อง deploy ใหม่ + วิธีตรวจ',
+      wranglerToml.includes('managed through wrangler.toml') && wranglerToml.includes('workersAiReady') && wranglerToml.includes('cf:ai:check'));
+    check('คอมเมนต์ใน _shared.ts ไม่อ้างผิด ๆ ว่า Pages ผูก Workers AI ให้เอง (ต้นเหตุที่ไม่มีใครรู้ว่าชั้น 2 ตาย)',
+      !/Workers AI binding — Cloudflare Pages ผูกให้อัตโนมัติ/.test(sharedSrc)
+      && sharedSrc.includes('Pages ไม่ผูกให้อัตโนมัติ') && sharedSrc.includes('[ai] binding = "AI"'));
+    check('ด่านตรวจก่อน deploy: โค้ดใช้ env.AI แต่ wrangler.toml ไม่มี binding = error หยุด deploy',
+      checkSrc.includes('usesWorkersAi') && checkSrc.includes('hasAiBinding')
+      && /usesWorkersAi && !hasAiBinding[\s\S]{0,80}?errors\.push/.test(checkSrc)
+      && checkSrc.includes('binding Workers AI (AI) ประกาศไว้ใน wrangler.toml'));
+    check('มี npm run cf:ai:check ให้ตรวจสถานะสาย AI จากเว็บจริง (แทนการเปิดแดชบอร์ดที่ล็อกอยู่)',
+      pkgScripts2['cf:ai:check'] === 'node scripts/live-ai-check.mjs');
+    check('cf:ai:check อ่านรูปตอบของทั้งสองรันไทม์ (ข้อมูล AI อยู่ใต้คีย์ ai ทั้งบน Pages Functions และ Express)',
+      aiCheckSrc.includes('health.ai && typeof health.ai === ') && aiCheckSrc.includes('ai.workersAiReady') && aiCheckSrc.includes('ai.cascade'));
+    check('cf:ai:check: Workers AI พร้อม → ผ่านและไม่ฟ้อง (บอกชัดว่า binding ผูกไว้จริงตอนรัน)', (() => {
+      const v: any = explainHealth({ runtime: 'cloudflare-pages-functions', ai: { workersAiReady: true, geminiKeySource: 'server', geminiKeyMasked: 'AIza12…abcd', chain: 'gemini -> workers-ai', totalBudgetMs: 40000, cascade: [{ id: 'gemini', ready: true }, { id: 'workers-ai', ready: true }], offline: { id: 'offline-isan', model: 'Local-0.1', ready: true, language: 'th-Isan' } } });
+      return v.ok === true && /พร้อมครบทุกชั้น/.test(v.headline) && v.lines.some((l: string) => l.startsWith('✅ Workers AI พร้อม')) && v.help.length === 0;
+    })());
+    check('cf:ai:check: Workers AI ไม่พร้อมบน production → ฟ้อง + บอกวิธีแก้ใน wrangler.toml (ไม่ใช่บอกให้ไปกดในแดชบอร์ดที่ล็อกอยู่)', (() => {
+      const v: any = explainHealth({ runtime: 'cloudflare-pages-functions', ai: { workersAiReady: false, cascade: [{ id: 'workers-ai', ready: false }], offline: { ready: true } } });
+      return v.ok === false && v.lines.some((l: string) => l.startsWith('❌ Workers AI ไม่พร้อม'))
+        && v.help.join(' ').includes('wrangler.toml') && v.help.join(' ').includes('managed through wrangler.toml');
+    })());
+    check('cf:ai:check: โหมด Express ในเครื่องไม่มี Workers AI อยู่แล้ว → เป็นแค่ข้อมูล ไม่ใช่ความผิดพลาด (กันตกใจฟรี)', (() => {
+      const v: any = explainHealth({ ai: { workersAiReady: false, workersAiNote: 'Workers AI มีเฉพาะตอนรันบน Cloudflare Pages', geminiKeyConfigured: true, geminiKeySource: 'server', offline: { ready: true, id: 'offline-isan', model: 'Local-0.1' } } });
+      return v.ok === true && !v.lines.some((l: string) => l.startsWith('❌')) && v.lines.some((l: string) => l.includes('ไม่มีในโหมดนี้'));
+    })());
+    check('cf:ai:check: ตอบไม่ใช่ JSON/ตอบว่าง → บอกตรง ๆ ว่าตรวจไม่ได้ (ไม่เงียบแล้วทำเป็นผ่าน)', (() => {
+      const a: any = explainHealth(null);
+      const b: any = explainHealth({});
+      return a.ok === false && /ไม่ได้ตอบ JSON/.test(a.headline) && b.ok === false && b.lines.some((l: string) => l.startsWith('❌ Workers AI ไม่พร้อม'));
+    })());
+    check('cf:ai:check: ไม่ขอและไม่แสดงคีย์จริง (โชว์ได้แค่ค่าปกปิดที่เซิร์ฟเวอร์ส่งมา)',
+      !aiCheckSrc.includes('x-gemini-key') && aiCheckSrc.includes('geminiKeyMasked') && !/GEMINI_API_KEY\s*[:=]/.test(aiCheckSrc));
   }
 
   // ---------- สรุป ----------
