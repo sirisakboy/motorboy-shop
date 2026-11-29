@@ -203,7 +203,8 @@ async function main() {
     const res: any = await biggoSearch(makeCtx({}, { method: 'POST', url: 'https://x/api/parts/biggo/search', body: { image: goodImg } }));
     const d = await res.json();
     check('cf search: ไม่มีใบรับรอง → 503 not_configured (ไม่เดา ไม่มั่วผล)', res.status === 503 && d.ok === false && d.reason === 'not_configured');
-    check('cf search: ข้อความบอกวิธีตั้งค่าเป็นภาษาไทย', /wrangler secret put/.test(String(d.message)));
+    check('cf search: ข้อความบอกวิธีตั้งค่าเป็นภาษาไทย และชี้ไปคำสั่งที่ถูกของ Pages (npm run cf:secret:biggo)',
+      /cf:secret:biggo/.test(String(d.message)) && /wrangler pages secret put/.test(String(d.message)) && !/wrangler secret put/.test(String(d.message)));
   }
   const envCreds = { BIGGO_CLIENT_ID: CREDS.clientId, BIGGO_CLIENT_SECRET: CREDS.clientSecret };
   {

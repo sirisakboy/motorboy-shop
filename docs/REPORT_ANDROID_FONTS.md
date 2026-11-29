@@ -214,7 +214,7 @@ workflow จะแปะบรรทัด error ไว้เป็น commit co
 
 | # | งาน | หมายเหตุ |
 |---|---|---|
-| 1 | **ตั้ง secrets ตอนท้ายสุดของงานพัฒนา** (มติเดิม) | `BIGGO_CLIENT_ID`, `BIGGO_CLIENT_SECRET` (Cloudflare: `wrangler secret put … --project-name motorboy-shop`) และ `GEMINI_API_KEY` — ตอนนี้ในรีโปมีแค่**ชื่อตัวแปรและค่าว่าง** ถูกต้องตามมติแล้ว · แอปพูดตรง ๆ ว่า "ยังไม่ได้ตั้งค่า" แทนการเดาราคา |
+| 1 | **ตั้ง secrets ตอนท้ายสุดของงานพัฒนา** (มติเดิม) | `BIGGO_CLIENT_ID`, `BIGGO_CLIENT_SECRET` → `npm run cf:secret:biggo` (หรือ `npx wrangler pages secret put … --project-name motorboy-shop` — โปรเจกต์นี้เป็น Pages จึงต้องมีคำว่า `pages`) และ `GEMINI_API_KEY` → `npm run cf:secret:gemini` · ตั้งเสร็จต้อง deploy ใหม่หนึ่งรอบ · ในรีโปมีแค่**ชื่อตัวแปรและค่าว่าง** ตามมติ · แอปพูดตรง ๆ ว่า "ยังไม่ได้ตั้งค่า" แทนการเดาราคา |
 | 2 | Cloudflare Pages: เลิก Git integration ที่ชนกับ pipeline ของเรา | เป็นสาเหตุที่ PR #26 ค้าง (ต้องกด Disconnect ในแดชบอร์ด — ทำจากในโค้ดไม่ได้) |
 | 3 | ถ้าจะแจก APK นอกร้าน/ขึ้น store | ต้องเปลี่ยนจาก debug keystore เป็น release keystore ของร้านเอง + เปิด `isMinifyEnabled` |
 | 4 | ทดสอบบนมือถือจริง | เช็กลิสต์อยู่ท้าย `docs/ANDROID_SHELL.md` (จอ 360dp) — รอบนี้เพิ่มข้อที่ต้องลอง: กด back ค้างแล้วเมนู shell ขึ้น, ลิงก์ BigGo เปิดเบราว์เซอร์จริง, สั่นตอนกดยืนยัน/ยกเลิก |
@@ -256,3 +256,47 @@ workflow จะแปะบรรทัด error ไว้เป็น commit co
    กด back ค้างแล้วเมนู shell ขึ้น · ลิงก์ BigGo เปิดเบราว์เซอร์จริง · สั่นตอนกดยืนยัน/ยกเลิก)
 5. ⏳ เริ่มคิวเลย์เอาต์ข้อ 1: **ผังอะไหล่แท้บนจอ 360dp** (ฟอนต์นิ่งแล้ว จัดคอลัมน์ได้จริง)
 6. ⏳ ตั้ง secrets ท้ายสุดตามที่ตกลง (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET` + `GEMINI_API_KEY`) — ตอนนี้ในรีโปมีแค่ชื่อตัวแปรกับค่าว่าง
+
+---
+
+## 8. บันทึกเพิ่มหลังรายงาน (รอบแก้คำสั่งตั้ง secret)
+
+ตอนเจ้าของร้านลงมือตั้งใบรับรอง BigGo จริง เจอคำสั่งในเอกสาร (หัวข้อ 6 ของ `docs/DEPLOY_CLOUDFLARE.md`) ใช้ไม่ได้:
+
+```
+✘ [ERROR] Unknown arguments: project-name, projectName
+```
+
+**สาเหตุ:** เอกสารเขียนคำสั่งผิดเป็น `npx wrangler secret put BIGGO_CLIENT_ID --project-name motorboy-shop` —
+`wrangler secret put` เป็นคำสั่งฝั่ง **Worker** (รับแค่ `--name` ไม่รู้จัก `--project-name`)
+ขณะที่โปรเจกต์นี้ deploy แบบ **Cloudflare Pages** จึงต้องเป็น `npx wrangler pages secret put …` เท่านั้น
+
+**สิ่งที่แก้ในรอบนี้:**
+
+| ที่ | แก้เป็น |
+|---|---|
+| `scripts/cf-secret.mjs` | เพิ่มโฟลว์ `biggo` — ตั้งทั้ง `BIGGO_CLIENT_ID` และ `BIGGO_CLIENT_SECRET` ในรอบเดียว ถามแบบซ่อนตัวอักษร (หรืออ่านจาก env) ตรวจว่าไม่ใช่ค่าว่าง/ตัวตัวอย่าง `<client_id>`/คีย์ผิดเจ้า (Gemini, OpenAI, Anthropic, GitHub, Slack)/URL/อีเมล เตือนเมื่อกดสองค่าซ้ำช่องกัน แล้วส่งเข้า wrangler ทาง stdin (ไม่โผล่ใน `ps`/shell history) รองรับ `--dry-run` |
+| `package.json` | เพิ่ม `npm run cf:secret:biggo` |
+| `docs/DEPLOY_CLOUDFLARE.md`, `.env.example`, `functions/_shared.ts`, `docs/REPORT_ANDROID_FONTS.md` | แก้ทุกจุดเป็น `wrangler pages secret put` และยกตัวอย่างคำสั่งที่ผิดไว้ด้วยว่าอาการเป็นยังไง |
+| `functions/api/parts/biggo/search.ts` | ข้อความที่ผู้ใช้เห็นตอนยังไม่ตั้งใบรับรอง เปลี่ยนจากคำสั่งผิดเป็น `npm run cf:secret:biggo` + คำสั่ง Pages ที่ถูก + เตือนว่าต้อง deploy ใหม่หนึ่งรอบ |
+| `scripts/cf-functions-test.ts` | เพิ่มหมวด 28 (13 ข้อ): ตัวตรวจใบรับรอง BigGo + **กวาดเอกสาร/โค้ดทั้งรีโปว่าไม่มีบรรทัดใดสอนให้รัน `wrangler secret put` แบบ Worker อีก** (ยกเว้นบรรทัดที่ยกตัวอย่างว่า "แบบนี้ผิด") → 421 เป็น **434 ข้อ** |
+| `scripts/biggo-api-test.ts` | อัปเดตด่านข้อความ error ให้ต้องชี้ไปคำสั่งที่ถูก (คง 67 ข้อ) |
+
+**วิธีตั้งใบรับรอง BigGo ที่ถูก (รันบนเครื่องลูกพี่ — ห้ามวางค่าจริงในแชท):**
+
+```bash
+npm run cf:secret:biggo                 # ถามทีละตัว แบบซ่อนตัวอักษร
+npm run cf:secret:biggo -- --dry-run    # ตรวจรูปแบบก่อน ไม่ส่งอะไรขึ้น Cloudflare
+npm run cf:secret:list                  # ดูว่าตั้ง secret อะไรไว้แล้วบ้าง (ชื่อเท่านั้น)
+npm run cf:deploy                       # deploy ใหม่หนึ่งรอบ secret ถึงจะมีผลกับ Functions
+curl "https://motorboy-shop.pages.dev/api/parts/biggo?q=โช๊ค"   # ต้องได้ "configured": true
+```
+
+ถ้าอยากสั่ง wrangler ตรง ๆ ก็ต้องเป็นรูปแบบนี้ (มีคำว่า `pages`):
+
+```bash
+printf '%s' '<client_id ของร้าน>'     | npx wrangler pages secret put BIGGO_CLIENT_ID     --project-name motorboy-shop
+printf '%s' '<client_secret ของร้าน>' | npx wrangler pages secret put BIGGO_CLIENT_SECRET --project-name motorboy-shop
+```
+
+**ผลตรวจรอบนี้:** lint สะอาด · เทสต์ 8 ชุด **1,308 รายการ ผ่านหมด 0 ล้มเหลว** (cf 434 · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo 67 · express 22)

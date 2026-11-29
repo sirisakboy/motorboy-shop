@@ -23,6 +23,7 @@
     "cf:project:list": "wrangler pages project list",
     "cf:deploy": "node scripts/cf-deploy.mjs",
     "cf:secret:gemini": "node scripts/cf-secret.mjs",
+    "cf:secret:biggo": "node scripts/cf-secret.mjs biggo",
     "cf:check": "node scripts/check-cf-deploy.mjs",
     "cf:d1:save": "node scripts/cf-local-id.mjs save",
     "cf:d1:apply": "node scripts/cf-local-id.mjs apply",

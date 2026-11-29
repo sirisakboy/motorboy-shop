@@ -224,11 +224,29 @@ npm run cf:secret:list            # ดูว่าตั้ง secret อะไ
 ได้ `client_id` + `client_secret`) — ผลค้นคือ**สินค้าจริง: รูปจริง ราคาจริง ร้านจริง แสดงในแอปเลย**
 (ปลอดภัยกว่าโยกไปลิงก์ข้างนอก · ลิงก์ต้นทางมีให้เป็นตัวเลือกเท่านั้น)
 
+**วิธีที่แนะนำ — ใช้สคริปต์ของrepo (ถามทีละตัวแบบซ่อนตัวอักษร ตรวจว่าวางผิดเจ้า/วางตัวตัวอย่าง แล้วส่งทาง stdin):**
+
+```bash
+npm run cf:secret:biggo                  # ตั้งทั้ง BIGGO_CLIENT_ID และ BIGGO_CLIENT_SECRET
+npm run cf:secret:biggo -- --dry-run     # ตรวจรูปแบบอย่างเดียว ไม่ส่งขึ้น Cloudflare
+npm run cf:secret:list                   # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น ไม่โชว์ค่า)
+```
+
+**หรือสั่ง wrangler ตรง ๆ** — ระวัง: โปรเจกต์นี้เป็น **Cloudflare Pages** จึงต้องมีคำว่า `pages` เสมอ
+
 ```bash
 # ตั้งเป็น Secret ฝั่งเซิร์ฟเวอร์เท่านั้น — ห้าม commit ห้ามวางแชท (กฎเดียวกับคีย์ Gemini)
-printf '%s' '<client_id ของร้าน>'     | npx wrangler secret put BIGGO_CLIENT_ID     --project-name motorboy-shop
-printf '%s' '<client_secret ของร้าน>' | npx wrangler secret put BIGGO_CLIENT_SECRET --project-name motorboy-shop
+printf '%s' '<client_id ของร้าน>'     | npx wrangler pages secret put BIGGO_CLIENT_ID     --project-name motorboy-shop
+printf '%s' '<client_secret ของร้าน>' | npx wrangler pages secret put BIGGO_CLIENT_SECRET --project-name motorboy-shop
+
+# ❌ แบบนี้ผิด (เป็นคำสั่งฝั่ง Worker ไม่รู้จัก --project-name):
+#    npx wrangler secret put BIGGO_CLIENT_ID --project-name motorboy-shop
+#    → ✘ [ERROR] Unknown arguments: project-name, projectName
 ```
+
+ตั้งเสร็จ **ต้อง deploy ใหม่หนึ่งรอบ** secret ถึงจะมีผลกับ Functions: `npm run cf:deploy`
+แล้วตรวจด้วย `curl "https://motorboy-shop.pages.dev/api/parts/biggo?q=โช๊ค"` → ต้องได้ `"configured": true`
+(ฝั่งแอปแคชสถานะใบรับรองไว้ 5 นาที — ถ้ายังขึ้น "ยังไม่ตั้งใบรับรอง" ให้รอครู่หรือปิด/เปิดแอป)
 
 | เรื่อง | รายละเอียด |
 |---|---|
@@ -237,6 +255,7 @@ printf '%s' '<client_secret ของร้าน>' | npx wrangler secret put BI
 | ฝั่งรันเครื่องเอง (Express) | ใส่ 2 ค่าเดียวกันใน `.env` แล้ว `npm run dev` — route `/api/parts/biggo/search` ใช้โค้ดชุดเดียวกับ Cloudflare (`src/lib/biggoOpenApi.ts`) |
 | โควตา/แคช | รูปเดิม (ลายนิ้วมือ SHA-256 ตรงกัน) ตอบจากแคช 10 นาที ไม่ยิง BigGo ซ้ำ · โทเคนแคชตาม `expires_in` |
 | ยังไม่ตั้งใบรับรอง | แอปบอกตรง ๆ ว่า "ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์" แล้วใช้แคตตาล็อกในเครื่องต่อได้ปกติ (ไม่เดา ไม่ทำเป็นสำเร็จ) |
+| ตั้งใบรับรอง | `npm run cf:secret:biggo` (ซ่อนตัวอักษร + ตรวจค่าผิดเจ้า + ไม่โผล่ใน `ps`/history) หรือ `npx wrangler pages secret put …` |
 | ล็อกด้วยเทสต์ | `npm run test:biggo` (67 ข้อ) — รวมด่าน "secret ห้ามหลุดในคำตอบ/ล็อก" และสเปกโทเคน/endpoint ตรงไคลเอนต์ทางการ |
 
 ### ขั้นที่ 7 — Deploy (คำสั่งเดียวจบ)
@@ -277,7 +296,7 @@ npm run cf:deploy
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 421 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 434 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -531,7 +550,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 421 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 434 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo และคำสั่งตั้ง secret ต้องเป็นแบบ Pages) |
 | `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 98 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
@@ -580,7 +599,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 421 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 434 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
