@@ -227,7 +227,7 @@ async function main() {
 
   console.log('');
   console.log('🎉 ตั้งค่าเสร็จ — ต่อจากนี้ทุกครั้งที่ push เข้า main เวิร์กโฟลว์จะ:');
-  console.log('   เทสต์ 5 ชุด + lint → build → มิกเรต D1 (เฉพาะที่ยังไม่_apply) → deploy ขึ้น Pages → health check');
+  console.log('   เทสต์ 6 ชุด + lint → build → มิกเรต D1 (เฉพาะที่ยังไม่_apply) → deploy ขึ้น Pages → health check');
   console.log('   ดูสดๆ ได้ที่ GitHub → Actions → "Deploy to Cloudflare Pages (push เข้า main)"');
   console.log('');
   console.log('   แนะนำเพิ่ม: เช็ค "Cloudflare Pages" (Git integration) ที่แดงค้างเป็นของเก่าที่ไม่ได้ใช้แล้ว');

@@ -63,7 +63,7 @@ npm run cf:secret:gemini               # ถ้าจะให้ทุกเค
 npm run cf:deploy                      # อีกรอบเพื่อให้คีย์มีผล
 ```
 
-ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รันเทสต์ 5 ชุด → build → deploy):
+ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รันเทสต์ 6 ชุด → build → deploy):
 
 ```bash
 npm run cf:release
@@ -77,7 +77,7 @@ npm run cf:release
 npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อน -> ตรวจสิทธิ์ Pages/D1 จริง -> เก็บเป็น GitHub secret
 ```
 
-หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 5 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
+หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 6 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
 (เวิร์กโฟลว์ `.github/workflows/deploy-pages.yml` — ยังไม่มีโทเคนจะข้ามการ deploy อย่างสุภาพพร้อมบอกวิธีตั้ง)
 
 ### ติดตั้งเป็นแอปบนมือถือ (PWA — ไม่ต้องออก APK ใหม่)

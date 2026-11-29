@@ -179,7 +179,7 @@ if (pkg.scripts?.['cf:deploy']?.includes('scripts/cf-deploy.mjs') && deployScrip
 // cf:release คือคำสั่งเดียวจบของร้าน: pull ปลอดภัย + รันเทสต์ก่อน + deploy
 const release = String(pkg.scripts?.['cf:release'] || '');
 if (release.includes('cf-update.mjs') && release.includes('--test') && release.includes('--deploy')) {
-  ok.push('cf:release พร้อมใช้ (pull ปลอดภัย → รันเทสต์ 5 ชุด → build → deploy ในคำสั่งเดียว)');
+  ok.push('cf:release พร้อมใช้ (pull ปลอดภัย → รันเทสต์ 6 ชุด → build → deploy ในคำสั่งเดียว)');
 } else {
   errors.push('cf:release ต้องเป็น "node scripts/cf-update.mjs --test --deploy"');
 }
@@ -241,7 +241,7 @@ if (errors.length) {
 }
 console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');
 
-console.log('   📌 npm run cf:release = คำสั่งเดียวจบของร้าน (pull ปลอดภัย → เทสต์ 5 ชุด → build → deploy)');
+console.log('   📌 npm run cf:release = คำสั่งเดียวจบของร้าน (pull ปลอดภัย → เทสต์ 6 ชุด → build → deploy)');
 console.log('   📌 คีย์ Gemini ใส่ได้ 2 ทาง: (1) ในแอป → ตั้งค่า > เชื่อมต่อ AI (คีย์เก็บในเครื่องนั้น ไม่ขึ้นคลาวด์ ไม่เข้า git)');
 console.log('      (2) ฝั่งเซิร์ฟเวอร์ → npm run cf:secret:gemini (ถามแบบซ่อน + ล้าง escape + ตรวจชนิดคีย์) ทุกเครื่องในร้านใช้ร่วมกัน');
 console.log('      ระบบเลือกคีย์ในเครื่องก่อนเสมอ — ห้ามวางคีย์ในแชท/ห้ามเขียนลงไฟล์ repo');
