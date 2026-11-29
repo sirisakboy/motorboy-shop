@@ -16,7 +16,13 @@ export interface D1DB {
 
 export interface Env {
   DB: D1DB;
-  /** Workers AI binding — Cloudflare Pages ผูกให้อัตโนมัติ (แผนฟรีมีโควต้ารายวัน) ใช้เป็น AI สำรองแบบไม่ต้องมีคีย์ */
+  /**
+   * Workers AI binding — AI สำรองชั้นที่ 2 แบบไม่ต้องมีคีย์ (แผนฟรีคิดโควต้าเป็น Neurons รายวัน)
+   * **Pages ไม่ผูกให้อัตโนมัติ**: ต้องประกาศ `[ai] binding = "AI"` ใน wrangler.toml เอง
+   * (แดชบอร์ดเพิ่มให้ไม่ได้ เพราะขึ้น "Bindings for this project are being managed through wrangler.toml")
+   * ถ้าไม่มี binding → ค่านี้เป็น undefined → แคสเคดข้ามชั้น 2 ไปชั้น 3 (ชุดสำรองไม่ใช้คีย์) เงียบ ๆ
+   * ตรวจได้ด้วย `curl <เว็บ>/api/health` → "workersAiReady": true หรือ `npm run cf:ai:check`
+   */
   AI?: { run(model: string, inputs: any): Promise<any> };
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;

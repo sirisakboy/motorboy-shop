@@ -3,6 +3,7 @@
 // รันอัตโนมัติก่อน `npm run cf:deploy` — เจอปัญหาจะบอกวิธีแก้เป็นภาษาไทยแล้วหยุด (ไม่ deploy ของพังขึ้นไป)
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { listFontFiles, staleSources } from './dist-checks.mjs';
 
 const root = process.cwd();
 const errors = [];
@@ -92,6 +93,38 @@ if (!wrangler) {
   if (/GEMINI_API_KEY\s*=\s*"[^"]+"/.test(wrangler)) {
     errors.push('ห้ามใส่ GEMINI_API_KEY ใน wrangler.toml (จะ commit ขึ้น repo) — ใช้: npx wrangler pages secret put GEMINI_API_KEY');
   }
+
+  // ---- Workers AI binding ----
+  // Pages ไม่ผูก binding AI ให้เอง และแดชบอร์ดก็ล็อกไว้ ("managed through wrangler.toml")
+  // ถ้าโค้ดใน functions/ ใช้ env.AI แต่ไม่ได้ประกาศ [ai] ในไฟล์นี้ → แคสเคดชั้น 2 จะตายเงียบ ๆ
+  // (ผู้ใช้อย่างเห็นแค่ "AI ตอบช้า/ตอบแบบสำรอง" โดยไม่มีใครรู้ว่าชั้นฟรีของ Cloudflare ไม่ได้ทำงาน)
+  const usesWorkersAi = listFunctionFiles(join(root, 'functions')).some((f) => /env\??\.AI\b/.test(read(f) || ''));
+  const hasAiBinding = /^\[ai\]\s*$/m.test(wrangler) && /binding\s*=\s*"AI"/.test(wrangler);
+  if (usesWorkersAi && !hasAiBinding) {
+    errors.push(
+      'โค้ดใน functions/ ใช้ env.AI (Workers AI = AI สำรองชั้นที่ 2) แต่ wrangler.toml ยังไม่ประกาศ binding\n' +
+        '      เพิ่มบรรทัดนี้แล้ว deploy ใหม่:  [ai]  /  binding = "AI"\n' +
+        '      (เพิ่มในแดชบอร์ดไม่ได้ — Cloudflare ล็อกไว้เพราะ binding ของ project นี้จัดการผ่าน wrangler.toml)\n' +
+        '      ตรวจหลัง deploy: npm run cf:ai:check → ต้องได้ workersAiReady: true',
+    );
+  } else if (usesWorkersAi && hasAiBinding) {
+    ok.push('binding Workers AI (AI) ประกาศไว้ใน wrangler.toml — แคสเคดชั้น 2 ใช้ได้จริงบน production');
+  }
+}
+
+/** ไล่ไฟล์โค้ดใต้ functions/ (รวมโฟลเดอร์ย่อย) เพื่อสแกนว่ามีการใช้ binding ไหนบ้าง */
+function listFunctionFiles(dir) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  const walk = (p) => {
+    for (const e of readdirSync(p, { withFileTypes: true })) {
+      const fp = join(p, e.name);
+      if (e.isDirectory()) walk(fp);
+      else if (/\.(ts|js)$/.test(e.name)) out.push(fp.slice(root.length + 1));
+    }
+  };
+  walk(dir);
+  return out;
 }
 
 // ---------- 2) dist/ ----------
@@ -107,7 +140,43 @@ if (!existsSync(join(root, 'dist', 'index.html'))) {
   const mb = total / 1_048_576;
   if (mb > 25000) errors.push(`dist/ ใหญ่ ${mb.toFixed(0)} MB เกินโควต้า Pages (25 GB รวม)`);
   else ok.push(`ขนาด dist/ รวม ${mb.toFixed(1)} MB (โควต้าฟรี 25 GB)`);
+
+  // ---- กัน deploy "ของเก่าทับของใหม่" ----
+  // เจอจริงบนเครื่องเจ้าของร้าน: pull โค้ดใหม่แล้วแต่รัน cf:deploy โดยไม่ build ใหม่
+  // → อัปโหลด dist เก่าขึ้นทับ production ที่ CI เพิ่ง deploy ไว้ (ของใหม่อย่างฟอนต์ไทยหายจากเว็บจริง)
+  const stale = staleSources(root);
+  if (stale.length > 0) {
+    errors.push(
+      `dist/ เก่ากว่าโค้ด — ไฟล์แหล่งที่แก้ไขใหม่กว่า dist/index.html: ${stale.slice(0, 4).join(', ')}${stale.length > 4 ? ` (+${stale.length - 4} ไฟล์)` : ''}\n` +
+        '      รัน npm run build ก่อน (หรือใช้ npm run cf:release = pull → เทสต์ 7 ชุด → build → deploy จบในคำสั่งเดียว)\n' +
+        '      ไม่งั้นจะอัปโหลดเว็บเวอร์ชันเก่าขึ้นทับของใหม่ที่ deploy ไว้แล้ว',
+    );
+  } else {
+    ok.push('dist/ ใหม่กว่าโค้ดทุกไฟล์ (ไม่เป็นการเอาของเก่าขึ้นทับของใหม่)');
+  }
+
+  // ---- กัน deploy เว็บที่ไม่มีฟอนต์ไทย (บั๊กที่เคยทำให้ผังอะไหล่แท้ฟอนต์พัง) ----
+  const mainTsx = existsSync(join(root, 'src', 'main.tsx')) ? readFileSync(join(root, 'src', 'main.tsx'), 'utf-8') : '';
+  if (mainTsx.includes('@fontsource')) {
+    const fonts = listFontFiles(join(root, 'dist', 'assets'));
+    if (fonts.length === 0) {
+      errors.push(
+        'โค้ดสั่งโฮสต์ฟอนต์เอง (@fontsource ใน src/main.tsx) แต่ไม่พบไฟล์ .woff2 ใน dist/assets\n' +
+          '      deploy ไปแล้วภาษาไทยจะตกฟอนต์ระบบ (ผังอะไหล่แท้/ป้าย AI เพี้ยน) — รัน npm run build ใหม่\n' +
+          '      ถ้า build แล้วยังไม่มี: เช็คว่า npm ci ติดตั้งแพ็กเกจ @fontsource-* ครบตาม package.json',
+      );
+    } else {
+      const kb = fonts.reduce((sum, f) => sum + f.size, 0) / 1024;
+      const woff2 = fonts.filter((f) => f.name.endsWith('.woff2')).length;
+      const legacy = fonts.length - woff2;
+      ok.push(`ฟอนต์ที่โฮสต์เองอยู่ใน dist ครบ: woff2 ${woff2} ไฟล์${legacy > 0 ? ` + woff สำรอง ${legacy} ไฟล์` : ''} (รวม ${kb.toFixed(0)} KB)`);
+      if (woff2 < 20) {
+        warns.push(`พบ woff2 แค่ ${woff2} ไฟล์ (ปกติ 34 ไฟล์: ไทย + ละติน + โมโน + หัวข้อ) — เช็คว่า import @fontsource ใน src/main.tsx หายไปไหม`);
+      }
+    }
+  }
 }
+
 
 function dirSize(p) {
   let sum = 0;

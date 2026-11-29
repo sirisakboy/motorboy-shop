@@ -15,7 +15,7 @@
  * สคริปต์นี้จึงทำ: ตรวจความพร้อม → สร้าง project ถ้ายังไม่มี (แล้วรอให้ sync) → deploy
  * พร้อม retry แบบถอยห่าง (backoff) เฉพาะ error ที่ retry ได้ และหยุดทันทีถ้าเป็นเรื่องล็อกอิน
  *
- * ส่วนที่เป็นตรรกะแท้ๆ (classifyDeployFailure / shouldWaitAfterCreate / parseProjectList)
+ * ส่วนที่เป็นตรรกะแท้ๆ (classifyDeployFailure / shouldWaitAfterCreate / parseProjectList / parseProjectListJson)
  * ถูก export ไว้ให้ scripts/cf-functions-test.ts เทสต์ได้โดยไม่ต้องมีเน็ต/บัญชี Cloudflare
  */
 import { spawnSync } from 'node:child_process';
@@ -82,6 +82,26 @@ export function parseProjectList(output = '', projectName = PROJECT_NAME) {
   if (!text.trim()) return false;
   const re = new RegExp(`(^|[^a-z0-9_-])${projectName.replace(/[-]/g, '\\-')}([^a-z0-9_-]|$)`, 'im');
   return re.test(text);
+}
+
+/**
+ * ตรวจจากผลของ `wrangler pages project list --json` — แม่นกว่าอ่านตาราง
+ * (wrangler บางรุ่นพิมพ์ตารางไม่ครบ/ตัดคอลัมน์ ทำให้คิดว่า project ไม่มีอยู่ แล้วไปสร้างซ้ำจนเจอ code 8000002)
+ * ทนต่อข้อความอื่นที่ปนมาก่อน/หลัง JSON (เช่น npm notice)
+ */
+export function parseProjectListJson(output = '', projectName = PROJECT_NAME) {
+  const text = String(output || '');
+  const start = text.search(/[[{]/);
+  if (start < 0) return false;
+  const end = Math.max(text.lastIndexOf(']'), text.lastIndexOf('}'));
+  if (end <= start) return false;
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.result) ? parsed.result : [];
+    return list.some((item) => String(item?.name || item?.project_name || item?.subdomain || '') === projectName);
+  } catch {
+    return false;
+  }
 }
 
 /** ต้องรอหลังสร้าง project ใหม่ไหม (ครั้งแรกเท่านั้นที่ต้องรอ) */
@@ -161,27 +181,41 @@ function preflight() {
 /** คืน 'exists' | 'created' | 'auth' | 'fatal' */
 function ensureProject() {
   process.stdout.write('\n📦 ขั้นที่ 2/4 — เช็ค Pages project\n');
+  // ถามแบบ JSON ก่อน (แม่นกว่า) แล้วค่อยตกไปอ่านตาราง — สองชั้นกัน wrangler เปลี่ยนรูปแบบผล
+  const listJson = runWrangler(['pages', 'project', 'list', '--json'], { quiet: true });
+  if (listJson.status === 0 && parseProjectListJson(listJson.output)) {
+    process.stdout.write(`   ✅ มี project "${PROJECT_NAME}" อยู่แล้ว\n`);
+    return 'exists';
+  }
   const list = runWrangler(['pages', 'project', 'list'], { quiet: true });
   if (list.status === 0 && parseProjectList(list.output)) {
     process.stdout.write(`   ✅ มี project "${PROJECT_NAME}" อยู่แล้ว\n`);
     return 'exists';
   }
-  if (classifyDeployFailure(list.output) === 'auth') {
+  if (classifyDeployFailure(`${listJson.output}\n${list.output}`) === 'auth') {
     process.stdout.write('   ❌ ยังไม่ล็อกอิน Cloudflare (หรือโทเคนหมดอายุ) — รัน: npx wrangler login\n');
     return 'auth';
   }
-  process.stdout.write(`   ⚙️  ยังไม่มี project — สร้าง "${PROJECT_NAME}" (branch: ${PRODUCTION_BRANCH})\n`);
-  const created = runWrangler(['pages', 'project', 'create', PROJECT_NAME, '--production-branch', PRODUCTION_BRANCH]);
+  process.stdout.write(`   ⚙️  มองไม่เห็น project ในรายการ — ลองสร้าง "${PROJECT_NAME}" (branch: ${PRODUCTION_BRANCH})\n`);
+  // รันแบบ quiet: ถ้า project มีอยู่แล้วจริง wrangler จะพ่น ✘ [ERROR] code 8000002 ใส่จอ
+  // ซึ่งไม่ใช่ความผิดพลาดของเรา (deploy ต่อได้ปกติ) จึงเก็บข้อความไว้แปลเองแล้วค่อยแสดงตอนจำเป็น
+  const created = runWrangler(['pages', 'project', 'create', PROJECT_NAME, '--production-branch', PRODUCTION_BRANCH], { quiet: true });
   const kind = classifyDeployFailure(created.output);
-  if (created.status === 0 || kind === 'exists') {
-    process.stdout.write('   ✅ project พร้อมแล้ว\n');
-    return created.status === 0 ? 'created' : 'exists';
+  if (created.status === 0) {
+    process.stdout.write(`   ✅ สร้าง project "${PROJECT_NAME}" แล้ว\n`);
+    return 'created';
+  }
+  if (kind === 'exists') {
+    process.stdout.write(`   ✅ project "${PROJECT_NAME}" มีอยู่แล้วบน Cloudflare (ข้ามขั้นสร้าง — deploy ต่อได้เลย)\n`);
+    return 'exists';
   }
   if (kind === 'auth') {
     process.stdout.write('   ❌ ยังไม่ล็อกอิน Cloudflare — รัน: npx wrangler login แล้วค่อย deploy ใหม่\n');
     return 'auth';
   }
-  process.stdout.write('   ❌ สร้าง project ไม่สำเร็จ — ลองรันเองดูข้อความเต็ม: npm run cf:project:create\n');
+  process.stdout.write('   ❌ สร้าง project ไม่สำเร็จ — ข้อความจาก wrangler:\n');
+  for (const line of created.output.split('\n').slice(-12)) if (line.trim()) process.stdout.write(`      ${line}\n`);
+  process.stdout.write('      ลองรันเองดูข้อความเต็ม: npm run cf:project:create\n');
   return 'fatal';
 }
 
@@ -223,8 +257,38 @@ async function deployWithRetry() {
   return { ok: false, kind: 'exhausted' };
 }
 
-function postDeployAdvice() {
+/** หา path ของไฟล์ CSS หลักจาก HTML ของหน้าแรก (เช่น /assets/index-Ab12cd.css) */
+export function extractCssAssetPath(html = '') {
+  const m = String(html || '').match(/href="(\/[^"]*\/assets\/[^"]+\.css)"/) || String(html || '').match(/href="([^"]+\.css)"/);
+  return m ? m[1] : '';
+}
+
+/** นับว่ามีฟอนต์ไทยที่โฮสต์เองปรากฏใน CSS กี่จุด (0 = build ที่ deploy ไปไม่มีฟอนต์ไทย) */
+export function countThaiFontFaces(css = '') {
+  return (String(css || '').match(/Noto Sans Thai Variable/g) || []).length;
+}
+
+/**
+ * ตรวจเว็บ production ตัวจริงหลัง deploy ว่าได้ build ที่มีฟอนต์ไทยขึ้นไป ไม่ใช่ dist เก่า
+ * (เคยเจอจริง: deploy จากเครื่องด้วย dist ที่ไม่ได้ build ใหม่ → เว็บถอยกลับไปเวอร์ชันที่ฟอนต์ไทยพัง)
+ * @returns {Promise<{state:'ok'|'missing'|'no-css'|'offline', count?:number, cssPath?:string, detail?:string}>}
+ */
+export async function verifyProductionFonts(baseUrl) {
+  try {
+    const html = await (await fetch(`${baseUrl}/`, { headers: { 'cache-control': 'no-cache' } })).text();
+    const cssPath = extractCssAssetPath(html);
+    if (!cssPath) return { state: 'no-css', detail: 'ไม่เจอ <link> ไปไฟล์ CSS ในหน้าแรก' };
+    const css = await (await fetch(`${baseUrl}${cssPath}`)).text();
+    const count = countThaiFontFaces(css);
+    return count > 0 ? { state: 'ok', count, cssPath } : { state: 'missing', cssPath };
+  } catch (err) {
+    return { state: 'offline', detail: err?.message || String(err) };
+  }
+}
+
+async function postDeployAdvice() {
   process.stdout.write('\n🩺 ขั้นที่ 4/4 — ตรวจหลัง deploy\n');
+  const baseUrl = `https://${PROJECT_NAME}.pages.dev`;
   const secrets = runWrangler(['pages', 'secret', 'list', '--project-name', PROJECT_NAME], { quiet: true });
   if (secrets.status === 0) {
     if (/GEMINI_API_KEY/.test(secrets.output)) {
@@ -235,11 +299,37 @@ function postDeployAdvice() {
           '      ถ้าอยากได้คำตอบแม่นขึ้น: npm run cf:secret:gemini แล้ว npm run cf:deploy อีกรอบ\n',
       );
     }
+    const hasId = /BIGGO_CLIENT_ID/.test(secrets.output);
+    const hasSecret = /BIGGO_CLIENT_SECRET/.test(secrets.output);
+    if (hasId && hasSecret) {
+      process.stdout.write('   ✅ ตั้งใบรับรอง BigGo ไว้ครบทั้ง 2 ตัว\n');
+      process.stdout.write('      ตรวจว่าขอโทเคนจาก BigGo ผ่านจริง: npm run cf:biggo:check\n');
+      process.stdout.write('      (configured:true บอกแค่ว่ามีค่าอยู่ — ไม่ได้แปลว่าใบรับรองไม่หมดอายุ)\n');
+    } else if (hasId || hasSecret) {
+      process.stdout.write(`   ⚠️  มีใบรับรอง BigGo แค่ข้างเดียว (${hasId ? 'BIGGO_CLIENT_ID' : 'BIGGO_CLIENT_SECRET'}) — ต้องมีทั้งคู่ ถึงจะขอโทเคนได้\n`);
+      process.stdout.write('      ตั้งใหม่ให้ครบ: npm run cf:secret:biggo แล้ว npm run cf:deploy อีกรอบ\n');
+    }
   }
+
+  const fonts = await verifyProductionFonts(baseUrl);
+  if (fonts.state === 'ok') {
+    process.stdout.write(`   ✅ เว็บ production มีฟอนต์ไทยที่โฮสต์เอง (${fonts.count} จุดใน ${fonts.cssPath})\n`);
+  } else if (fonts.state === 'missing') {
+    process.stdout.write('   ❌ เว็บ production ที่ได้ **ไม่มีฟอนต์ไทย** — น่าจะเพิ่งอัปโหลด dist เก่าทับของใหม่\n');
+    process.stdout.write(`      (${fonts.cssPath} ไม่มี "Noto Sans Thai Variable")\n`);
+    process.stdout.write('      แก้: npm run build แล้ว npm run cf:deploy อีกรอบ (หรือ npm run cf:release จบในคำสั่งเดียว)\n');
+  } else if (fonts.state === 'no-css') {
+    process.stdout.write(`   ⚠️  ตรวจฟอนต์บน production ไม่ได้: ${fonts.detail}\n`);
+  } else {
+    process.stdout.write(`   ⚠️  ตรวจฟอนต์บน production ไม่ได้ (${fonts.detail}) — เครื่องนี้อาจไม่ออกเน็ต\n`);
+    process.stdout.write(`      ตรวจเอง: curl -s ${baseUrl}/ | grep -oE '/assets/[^"]+\\.css'\n`);
+  }
+
   process.stdout.write(
     `\n   ทดสอบ production:\n` +
-      `     curl https://${PROJECT_NAME}.pages.dev/api/health\n` +
-      `     curl https://${PROJECT_NAME}.pages.dev/api/public-ai/status\n` +
+      `     curl ${baseUrl}/api/health\n` +
+      `     curl ${baseUrl}/api/public-ai/status\n` +
+      `     npm run cf:biggo:check   # ใบรับรอง BigGo ใช้ได้จริงไหม (ค้นด้วยรูป)\n` +
       `   เปิดเว็บในมือถือที่ร้านได้เลย — ไม่ต้องล็อกอิน\n\n`,
   );
 }
@@ -257,7 +347,7 @@ async function main() {
   const result = await deployWithRetry();
   if (!result.ok) process.exit(1);
 
-  postDeployAdvice();
+  await postDeployAdvice();
   process.stdout.write('✅ deploy สำเร็จ\n\n');
 }
 

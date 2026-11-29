@@ -34,6 +34,18 @@ database_name = "motorboy-db"
 # ร้านอื่นที่ fork ไปใช้: npm run cf:d1:save -- <id ของตัวเอง> → ค่าใน .cf.local.json จะชนะบรรทัดข้างล่าง
 database_id = "bb9c94c0-9113-4717-90b5-75b4044ad795"
 
+# ---- Workers AI (AI สำรองชั้นที่ 2 ของแคสเคด: Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → Local-0.1) ----
+# สำคัญมาก: Cloudflare Pages **ไม่ได้ผูก binding นี้ให้อัตโนมัติ** (โค้ดใน functions/ เช็ก `env.AI`
+# จึงเป็น undefined มาตลอด → แคสเคดข้ามชั้น 2 ไปชั้น 3 เสมอ ทั้งที่เอกสารบอกว่ามีชั้นนี้)
+# และในแดชบอร์ดจะเพิ่มเองไม่ได้ เพราะขึ้นข้อความ:
+#   "Bindings for this project are being managed through wrangler.toml."
+# → ทางเดียวคือประกาศในไฟล์นี้ แล้ว deploy ใหม่หนึ่งรอบ (npm run cf:deploy หรือ npm run cf:release)
+# ตรวจหลัง deploy: curl https://motorboy-shop.pages.dev/api/health → ต้องได้ "workersAiReady": true
+#                   (หรือสั่ง npm run cf:ai:check ให้แปลผลเป็นภาษาไทยให้)
+# โควต้า: Workers AI บนแผนฟรีคิดเป็น Neurons รายวัน — ไม่มีคีย์ ไม่มีบัตร ก็ใช้ได้
+[ai]
+binding = "AI"
+
 [vars]
 APP_NAME = "MotorBoy - บอย อะไหล่ยนต์ PRO"
 GEMINI_MODEL = "gemini-2.5-flash"
