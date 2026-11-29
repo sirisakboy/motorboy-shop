@@ -1632,7 +1632,9 @@ export default function App() {
                     aiSource: meta.source,
                     aiModel: meta.model,
                     mediaAnalyzed: meta.mediaAnalyzed,
-                    aiNotice: meta.reason,
+                    aiNotice: meta.departmentNote || meta.reason,
+                    aiDepartment: meta.department,
+                    aiDepartmentName: meta.departmentName,
                   }
                 : msg
             )

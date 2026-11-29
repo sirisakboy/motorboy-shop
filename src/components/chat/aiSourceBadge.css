@@ -96,3 +96,24 @@
   .ai-src-probe .ai-src-pose-wrap { animation: none; }
   .ai-src-dots::after { content: '...'; animation: none; }
 }
+
+/* ชิป "แผนก AI" — บอกว่างานนี้แผนกไหนรับ (บัญชี/ประเมินราคา/รถไฟฟ้า/เรื่องร้าน/ตาช่าง/หูช่าง/ช่างคุย)
+   จอ 360dp ต้องไม่ดันป้ายแตก จึงใช้เป็น inline-flex + ตัดข้อความด้วย ellipsis */
+.ai-src-dept {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  background: color-mix(in srgb, var(--color-surface-3) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.5;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

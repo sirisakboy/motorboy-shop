@@ -153,7 +153,20 @@ function appUsageIsan(msg: string, app: OfflineAppInfo): string | null {
   return null;
 }
 
-function composeOfflineIsan(message: string, ctx?: OfflineCtx): { text: string; realShopData: boolean } {
+/** หัวข้อที่คลังออฟไลน์ตอบได้ — ใช้บอกแผนก AI ว่าคำตอบนี้ "อิงของจริง" หรือแค่คำแนะนำทั่วไป */
+export type OfflineTopic = 'appointments' | 'ev' | 'bill-price' | 'hint' | 'datetime' | 'app-usage' | 'greeting' | 'none';
+
+/**
+ * หัวข้อที่ "อิงของจริง" (ข้อมูลในเครื่องร้านหรือคู่มือที่เขียนไว้ใน repo) — ไม่ใช่การเดา
+ * แผนก AI ใช้ธงนี้ตัดสินใจว่าควรยอมให้เครื่องตอบเลย หรือควรยกให้โมเดลคลาวด์ตอบต่อ
+ *   appointments = คิวงานจริงจากปฏิทินในเครื่อง · bill-price = ช่วงราคาจากบิลจริงของร้าน
+ *   ev = คู่มือ EV 350W (ลำดับวินิจฉัย + ค่ามาตรฐาน) · datetime = นาฬิกาเครื่อง
+ *   app-usage = สถานะซิงค์/สต็อก/การตั้งค่าจริงในเครื่อง
+ * ที่เหลือ (hint/greeting/none) เป็นคำแนะนำทั่วไป → ไม่นับว่าอิงของจริง
+ */
+export const OFFLINE_GROUNDED_TOPICS: OfflineTopic[] = ['appointments', 'bill-price', 'ev', 'datetime', 'app-usage'];
+
+function composeOfflineIsan(message: string, ctx?: OfflineCtx): { text: string; realShopData: boolean; topic: OfflineTopic } {
   const msg = norm(message);
 
   if (/(คิว|นัด|นัดหมาย|จอง)/.test(msg) && ctx?.appointments) {
@@ -165,52 +178,56 @@ function composeOfflineIsan(message: string, ctx?: OfflineCtx): { text: string; 
     if (today === 0 && overdue === 0 && next7 === 0 && list.length === 0) {
       return {
         realShopData: true,
+        topic: 'appointments',
         text: 'ตอนนี้ยังบ่มีคิวงานนัดไว้เด้อลูกพี่ อยากนัดลูกค้ากด "ปฏิทินนัดหมายงานซ่อม" ในแถบข้าง หรือเว้าได๋ว่า "นัดคุณ... มื้อใด เวลาใด" เดี๋ยวน้องจดให้ (คิวเก็บในเครื่องร้าน บ่ขึ้นคลาวด์เด้อ)',
       };
     }
     let body = `คิวงานในเครื่องร้านตอนนี้: มื้อนี้ ${today} คิว, เลยนัด ${overdue} คิว, 7 วันข้างหน้า ${next7} คิวเด้อครับ`;
     if (list.length) body += `\nนัดใกล้สุด:\n${list.map((l) => `• ${String(l).slice(0, 200)}`).join('\n')}`;
     if (overdue > 0) body += '\nมีงานเลยนัดอยู่ รีบโทรหาลูกค้าก่อนเด้อลูกพี่';
-    return { realShopData: true, text: body };
+    return { realShopData: true, topic: 'appointments', text: body };
   }
 
   if (/(จักรยานไฟฟ้า|รถไฟฟ้า|อีไบค์|ebike|e-bike|มอเตอร์ดุม|ฮับมอเตอร์|คอนโทรลเลอร์|bms|มือเร่ง|ฮอลล์|ชาร์จไม่เข้า|ชาร์จบ่เข้า)/.test(msg)) {
     let body = evIsan();
     const hit = BILL_CASES.find((c) => c.keys.some((k) => msg.includes(norm(k))));
     if (hit) body += `\n\nแนวราคาจากบิลจริงของร้าน: ประมาณ ${hit.baht} บาท (${hit.note})`;
-    return { realShopData: false, text: `${body}${HONEST_TAIL}` };
+    return { realShopData: false, topic: 'ev', text: `${body}${HONEST_TAIL}` };
   }
 
   const bill = BILL_CASES.find((c) => c.keys.some((k) => msg.includes(norm(k))));
   if (bill) {
     return {
       realShopData: false,
+      topic: 'bill-price',
       text: `อาการแนวนี้ร้านเฮาเคยปิดบิลประมาณ ${bill.baht} บาทเด้อลูกพี่\n${bill.note}\nลำดับช่างที่แนะนำ: เบิ่งของถูก/ง่ายก่อนเสมอ (สวิตช์-ปลั๊ก-ฟิวส์-สาย) ค่อยขยับไปตัวแพง (คอนโทรลเลอร์/มอเตอร์/BMS) — วัดด้วยมิเตอร์ก่อนฟันธงเด้อ${HONEST_TAIL}`,
     };
   }
 
   const hint = GENERAL_HINTS.find((h) => h.keys.some((k) => msg.includes(norm(k))));
-  if (hint) return { realShopData: false, text: `${hint.tip}${HONEST_TAIL}` };
+  if (hint) return { realShopData: false, topic: 'hint', text: `${hint.tip}${HONEST_TAIL}` };
 
   if (/(วันอะไร|วันที่|วันนี้วัน|กี่โมง|เวลาเท่าไหร่|เดือนอะไร|ปีอะไร)/.test(msg)) {
     const d = new Intl.DateTimeFormat('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Asia/Bangkok' }).format(new Date());
     const t = new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }).format(new Date());
-    return { realShopData: true, text: `มื้อนี้วัน${d} เวลา ${t} น. เด้อลูกพี่ (นาฬิกาเครื่องร้านเอง บ่ต้องต่อเน็ตดอก)` };
+    return { realShopData: true, topic: 'datetime', text: `มื้อนี้วัน${d} เวลา ${t} น. เด้อลูกพี่ (นาฬิกาเครื่องร้านเอง บ่ต้องต่อเน็ตดอก)` };
   }
 
   if (/(สวัสดี|หวัดดี|ว่าไง|เป็นไง|สบายดี|hello|hi)/.test(msg)) {
     return {
       realShopData: false,
+      topic: 'greeting',
       text: 'สวัสดีเด้อลูกพี่! น้องบอยออฟไลน์ประจำการอยู่เด้อ — ตอนนี้ AI คลาวด์บ่สะดวก น้องสิช่วยจากความรู้ในเครื่องร้านไปก่อน มีหยังเว้ามาได้เลยเด้อ (อยากได้คำตอบแม่นขึ้น ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI เด้อ)',
     };
   }
 
   // คำถามแนว "ใช้แอปยังไง/ข้อมูลในเครื่อง" — ตอบได้ต่อเมื่อเครื่องส่งข้อมูลจริงมาให้ (ห้ามมโนตัวเลข)
   const appUsage = ctx?.app ? appUsageIsan(msg, ctx.app) : null;
-  if (appUsage) return { realShopData: true, text: appUsage };
+  if (appUsage) return { realShopData: true, topic: 'app-usage', text: appUsage };
 
   return {
     realShopData: false,
+    topic: 'none',
     text: `น้องบอยออฟไลน์เด้อลูกพี่ ตอนนี้เน็ต/AI คลาวด์บ่พร้อม น้องยังบ่มีคำตอบแม่นๆ สำหรับข้อนี้ในคลังออฟไลน์ แต่น้องช่วยได้แนวนี้เด้อ:
   • ถามอาการรถ+แนวราคา: เว้าอาการมาตรงๆ เช่น "ไฟติดแต่บิดไม่ไป" / "ชาร์จบ่เข้า" / "เบรกบ่อยู่"
   • งานรถไฟฟ้า/จักรยานไฟฟ้า: น้องมีคู่มือ EV ครบ (ลำดับวินิจฉัย สเปก 350W ความปลอดภัย)
@@ -218,6 +235,29 @@ function composeOfflineIsan(message: string, ctx?: OfflineCtx): { text: string; 
   • เครื่องมือออฟไลน์ในแอป: ตารางวาล์ว / ผังสายไฟ / คู่มือ EV / สมุดโน๊ตเสียง — เปิดจากแถบข้างได้ทันทีเด้อ
   • อยากให้แม่นขึ้น: ใส่คีย์ Gemini เองได้ที่เมนูตั้งค่า > เชื่อมต่อ AI (คีย์เก็บในเครื่องนี้ บ่ขึ้นคลาวด์เด้อ)
 พอเน็ตกลับหรือโควต้าคีย์คืนแล้ว ค่อยถามซ้ำ น้องสิยกให้ AI ตัวจริงตอบละเอียดให้เด้อครับ`,
+  };
+}
+
+/**
+ * "ลองถามเครื่องก่อน" สำหรับแผนกรู้เรื่องร้าน (ดู src/lib/aiDepartments.ts)
+ *
+ * ต่างจาก answerOfflineIsan ตรงที่ "คืนธงบอกด้วยว่าคำตอบมาจากข้อมูลจริงของร้านหรือเปล่า"
+ * (`realShopData`) — เพราะแผนกนั้นตั้งใจให้ Local-0.1 ตอบก่อนคลาวด์ แต่ถ้าเครื่องไม่มีข้อมูลจริง
+ * (ได้แค่คำแนะนำทั่วไป/คำทักทาย) ระบบต้อง "ยกให้ Gemini/Workers AI ตอบต่อ" ไม่ใช่ดันทุรังตอบมั่ว
+ * ธงนี้มาจากตรรกะเดียวกันกับที่ใช้ตัดสินใจเตือนเรื่องสื่อแนบ จึงไม่มีการเดาเพิ่ม
+ */
+export function offlineIsanProbe(
+  message: string,
+  ctx?: OfflineCtx,
+): { text: string; realShopData: boolean; topic: OfflineTopic; grounded: boolean } {
+  const out = composeOfflineIsan(message, ctx);
+  const warn = ctx?.mediaAttached && !out.realShopData ? MEDIA_WARN : '';
+  return {
+    text: `${TAG}${warn}\n${out.text}`,
+    realShopData: out.realShopData,
+    topic: out.topic,
+    // "อิงของจริง" = ข้อมูลในเครื่องร้านหรือคู่มือ EV ที่เขียนไว้ใน repo (ไม่ใช่คำแนะนำทั่วไป)
+    grounded: OFFLINE_GROUNDED_TOPICS.includes(out.topic),
   };
 }
 

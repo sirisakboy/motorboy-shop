@@ -1,8 +1,14 @@
 // POST /api/chat — แชท AI แบบ SSE บน Cloudflare แผนฟรี (ไม่ต้องล็อกอิน)
-// สายส่งคำตอบ: [1] Gemini (คีย์ที่ร้านใส่เองในเมนูตั้งค่า — เก็บในเครื่องร้าน ส่งมาทางหัวขอ x-gemini-key
-//               ถ้าไม่มีจึงใช้ secret GEMINI_API_KEY ของ deploy) → [2] Workers AI แชท + [2.5] Workers AI วิเคราะห์รูป
-//               (โควต้าฟรีรายวัน ไม่ต้องมีคีย์) → [3] ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations → DuckDuckGo)
-//               → [3] ข้อความสำรองท้องถิ่น (ตอบได้เสมอ แม้ไม่มีเน็ตออก/AI ล่มทั้งหมด)
+//
+// สายส่งคำตอบ "แยกตามแผนก" (ตารางแบ่งแผนกอยู่ที่ src/lib/aiDepartments.ts — แหล่งเดียวทั้ง 3 รันไทม์):
+//   คำขอเข้ามา → routeDepartment() บอกว่าเป็นงานแผนกไหน → planForDepartment() จัดลำดับชั้นที่เหมาะกับงานนั้น
+//   • แผนกบัญชี/ประเมินราคา/EV  → Gemini → Local-0.1   (ข้าม Workers AI + แชทสาธารณะ เพราะเดาตัวเลข/ปนสเปคเก่ง)
+//   • แผนกตาช่าง (มีรูป/คลิป)     → Gemini → Workers AI vision → Local-0.1 (ข้ามแชทสาธารณะเพราะอ่านรูปไม่ได้)
+//   • แผนกรู้เรื่องร้าน (คิว/สต็อก) → Local-0.1 ก่อน (ข้อมูลจริงในเครื่อง ตอบทันที ไม่เผาโควต้า ไม่ส่งข้อมูลร้านขึ้นคลาวด์)
+//                                    แล้วค่อยยกให้ Gemini → Workers AI ถ้าเครื่องไม่มีข้อมูลจริงตอบ
+//   • แผนกช่างคุย (ที่เหลือ)       → Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → Local-0.1 (แคสเคด v2 ครบ 4 ชั้น)
+// ทุกแผนกจบที่ Local-0.1 เสมอ ⇒ ร้านไม่มีวันได้หน้าขาว/คำตอบว่าง และ meta ทุกชั้นแนบ department ให้ UI โชว์ได้ว่า
+// "แผนกไหนตอบ" (ดู DEPARTMENT_SHORT_NAME) — เกณฑ์เดิมยังอยู่ครบ: คีย์ไม่เข้า log, โควต้า, mediaAnalyzed:false
 // รูปแบบตอบ mirror ฝั่ง Express: `data: {"response":"..."}\n\n` ปิดท้ายด้วย `data: [DONE]\n\n`
 // รองรับสื่อแนบ: images (≤5), audios (≤2), videos (1 คลิป ≤ ~13.5MB), hasVideoFrames, preliminaryEstimate,
 //                screenContext, storeContext, dialect, conciseVoiceMode — เหมือน API เดิมทุกฟิลด์
@@ -18,7 +24,12 @@ import {
   AI_TOTAL_BUDGET_MS, attemptBudget, budgetLeft, hasBudget,
 } from '../../src/lib/aiModelCatalog';
 // ชั้นท้ายสุดของแคสเคด: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
-import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
+// (offlineIsanProbe = ลองถามเครื่องก่อนสำหรับแผนกรู้เรื่องร้าน พร้อมธงบอกว่าตอบจากข้อมูลจริงของร้านไหม)
+import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
+// ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
+import {
+  routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
+} from '../../src/lib/aiDepartments';
 // ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ไฟล์นี้รันได้ทั้ง Node และ Workers (ไม่มี window/document)
 import { tryPublicAiCascade } from '../../src/services/publicAiService';
 
@@ -476,7 +487,22 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
     return json({ error: 'ใจเย็นๆ ลูกพี่ ถามถี่เกินไป (จำกัด 30 ครั้ง/10 นาที) ลองใหม่สักครู่จ้า' }, 429);
   }
 
-  // ชนิดงานของคำขอนี้ — ใช้เลือกสายโมเดลฟรีและสายสำรองให้ถูก (มีรูป/คลิป = งาน vision)
+  // แยกแผนกของคำขอนี้ก่อนเดินสาย (งานเงิน/ราคา/รูป/EV/เรื่องร้าน/คุยทั่วไป) — ได้ทั้ง "แผนก" และ "ชนิดงาน"
+  // ในก้าวเดียว ชนิดงานยังใช้เลือกชุดโมเดล Gemini เหมือนเดิม (มีรูป/คลิป = vision)
+  const route = routeDepartment({
+    message,
+    hasImages: images.length > 0,
+    hasVideos: videos.length > 0 || body.hasVideoFrames === true,
+    hasAudios: audios.length > 0,
+    preliminaryEstimate: body.preliminaryEstimate === true,
+    partsCost: typeof body.partsCost === 'number' ? body.partsCost : undefined,
+    laborFee: typeof body.laborFee === 'number' ? body.laborFee : undefined,
+    actionHint: typeof body.actionHint === 'string' ? body.actionHint : undefined,
+    history: Array.isArray(body.history) ? body.history.slice(-3) : undefined,
+  });
+  // ชนิดงาน "ตามสื่อที่แนบมาจริง" — hasVideoFrames เป็นแค่คำอธิบายว่าภาพใน images คือเฟรมจากคลิป
+  // (ตัวเฟรมถูกแนบใน images อยู่แล้ว) จึงไม่เอามานับเป็นวิดีโอซ้ำ ไม่งั้นงานแชทที่มีธงนี้จะกลายเป็นงานรูป
+  // แล้วชั้น Workers AI สายแชทจะถูกข้ามทั้งที่มีรูปให้ดูจริง ๆ ไม่มี
   const task = detectAiTask({ hasImages: images.length > 0, hasVideos: videos.length > 0 });
 
   // ประกอบข้อความสุดท้ายเหมือนฝั่ง Express (บริบทรถ + โน้ตวิดีโอ + โหมดประเมินราคา)
@@ -509,111 +535,189 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       // ดีกว่า AI สาธารณะ จึงยังให้ทำงานก่อน (ข้ามเฉพาะชั้น Gemini ที่ต้องใช้คีย์ของร้าน)
       const publicOnly = body.provider === 'public';
 
-      // [1] Gemini — คีย์จากเครื่องร้าน (เมนูตั้งค่า > เชื่อมต่อ AI) ก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์
+      // ---------- เดินตาม "แผนของแผนก" (src/lib/aiDepartments.ts) ----------
+      // เดิมทุกคำถามวิ่งสายเดียวกันหมด → งานเงินไปเจอแชทที่เดาตัวเลขเก่ง, งานคิวงานถูกส่งขึ้นคลาวด์ทั้งที่
+      // คำตอบอยู่ในเครื่อง ตอนนี้แต่ละแผนกมีลำดับชั้นของตัวเอง + เหตุผลของชั้นที่ถูกข้าม (log ไว้ให้เจ้าของร้านดู)
+      const hasMedia = images.length > 0 || audios.length > 0 || videos.length > 0;
+      // คีย์ Gemini ของคำขอนี้ — จากเครื่องร้าน (หัวขอ x-gemini-key) ก่อน แล้วค่อย secret GEMINI_API_KEY ของ deploy
       const gemini = resolveGeminiKey(env, request);
+      // แนบไปกับ meta ทุกชั้น → UI โชว์ได้ว่า "แผนกไหนตอบ" (ชื่อสั้นเพราะจอมือถือ 360dp)
+      const deptMeta = {
+        department: route.department.id,
+        departmentName: DEPARTMENT_SHORT_NAME[route.department.id],
+      };
+      const plan = planForDepartment(route.department.id, {
+        geminiKey: Boolean(gemini.key),
+        workersAi: Boolean(env.AI),
+        publicAi: true,
+        offline: true,
+        hasMedia,
+        publicOnly,
+      }, task);
       if (publicOnly && gemini.key) {
-        console.log('[chat] ร้านเลือก provider=public — ไม่ใช้คีย์ Gemini ตามที่ตั้งค่าไว้ (Workers AI → AI สาธารณะ → Local-0.1)');
+        console.log(`[chat] ร้านเลือก provider=public — ไม่ใช้คีย์ Gemini ตามที่ตั้งค่าไว้ (แผนก${deptMeta.departmentName} จะใช้ชั้นไม่ใช้คีย์ก่อน)`);
       }
-      if (gemini.key && !publicOnly) {
-        try {
-          const geminiModel = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send, startedAt);
-          answered = Boolean(geminiModel);
-          usedGemini = answered;
-          if (answered) send({ meta: { source: 'gemini', model: geminiModel } });
-        } catch (err: any) {
-          // log เฉพาะ "ที่มาของคีย์" กับข้อความผิดพลาด — ห้ามมีตัวคีย์อยู่ใน log
-          console.log(`[chat] Gemini error (key from ${gemini.source}):`, err?.message || err);
-        }
-      }
+      console.log(routeLogLine(route, plan));
+      for (const skip of plan.skipped) console.log(`[chat] แผนก${deptMeta.departmentName} ข้ามชั้น ${skip.tier}: ${skip.reason}`);
+      // ร้านเลือกสาย "ไม่ใช้คีย์" แต่งานนี้แผนกห้ามใช้แชทสาธารณะ → ต้องบอกผู้ใช้ตรง ๆ ว่าทำไมคำตอบมาจากเครื่อง
+      // (ไม่ให้ดูเหมือนแอปเพิกเฉยต่อสิ่งที่ร้านตั้งค่าไว้)
+      const publicBlocked = publicOnly ? publicAiBlockedReason(plan) : '';
 
-      // [2] Workers AI แชท (ฟรี ไม่ต้องมีคีย์ — โควต้ารายวันของ Cloudflare)
-      //     งานรูปข้ามขั้นนี้: โมเดลข้อความมองรูปไม่เห็น จะตอบเดาเอาไม่ได้ — ไปสาย vision ถัดไป
-      const workersBudget = () => attemptBudget(startedAt, cascadeTier('workers-ai').timeoutMs);
-      if (!answered && env.AI && task === 'chat' && workersBudget() > 0) {
-        await sleep(cascadeTier('workers-ai').delayBeforeMs);
-        try {
-          const text = await workersAi(env, systemInstruction, finalMessage, workersBudget());
-          if (text) {
-            emitInChunks(text, send);
-            answered = true;
-            send({ meta: { source: 'workers_ai', model: WORKERS_AI_MODELS.chat[0] } });
-          }
-        } catch (err: any) {
-          console.log('[chat] Workers AI error:', err?.message || err);
-        }
-      }
+      // บริบทของชั้นออฟไลน์ — ต้องเป็นข้อมูลจริงจากเครื่องร้านเท่านั้น (คิวงาน + สต็อก) ห้ามแต่งตัวเลขเอง
+      const inv = body.storeContext?.inventoryStats;
+      const offlineCtx = {
+        appointments: body.storeContext?.appointments || null,
+        mediaAttached: hasMedia,
+        app: inv
+          ? {
+              inventory: {
+                totalItems: Number(inv.totalItems) || 0,
+                lowStockCount: Array.isArray(inv.lowStock) ? inv.lowStock.length : 0,
+              },
+            }
+          : null,
+      };
 
-      // [2.5] Workers AI สายวิเคราะห์รูป — Gemini เกินโควต้า/ล่ม แต่ยังมีรูปของลูกค้าต้องดู
-      if (!answered && env.AI && task === 'vision' && workersBudget() > 0) {
-        const firstImage = images.find((i: any) => typeof i === 'string' && i.startsWith('data:image/'));
-        if (firstImage) {
-          await sleep(cascadeTier('workers-ai').delayBeforeMs);
+      for (const step of plan.steps) {
+        if (answered) break;
+
+        // [ชั้น Gemini] — คีย์จากเครื่องร้านก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์ (โควต้าฟรี 1,500 ครั้ง/วัน
+        // จึงถูกเก็บไว้ให้แผนกที่จำเป็นจริง: งานเงิน/ประเมินราคา/รูป/วินิจฉัย — แผนกรู้เรื่องร้านไม่แตะเลยถ้าเครื่องตอบได้)
+        if (step.tier === 'gemini') {
           try {
-            const text = await workersAiVision(env, systemInstruction, finalMessage, firstImage, workersBudget());
+            const geminiModel = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send, startedAt);
+            answered = Boolean(geminiModel);
+            usedGemini = answered;
+            if (answered) send({ meta: { source: 'gemini', model: geminiModel, ...deptMeta } });
+          } catch (err: any) {
+            // log เฉพาะ "ที่มาของคีย์" กับข้อความผิดพลาด — ห้ามมีตัวคีย์อยู่ใน log
+            console.log(`[chat] Gemini error (key from ${gemini.source}):`, err?.message || err);
+          }
+          continue;
+        }
+
+        // [ชั้น Workers AI] — ฟรีไม่ต้องมีคีย์: สายแชท (llama-3.1-8b) หรือสาย vision (llama-3.2-11b-vision)
+        // ตามชนิดงานของแผนก — แผนกงานเงิน/ราคา/EV ไม่มีชั้นนี้ในแผนอยู่แล้ว (ดู notUsed ใน aiDepartments)
+        if (step.tier === 'workers-ai') {
+          const workersBudget = attemptBudget(startedAt, step.timeoutMs);
+          if (workersBudget <= 0) continue;
+          await sleep(step.delayBeforeMs);
+          try {
+            let text = '';
+            let usedModel = WORKERS_AI_MODELS.chat[0];
+            if (task === 'vision') {
+              const firstImage = images.find((i: any) => typeof i === 'string' && i.startsWith('data:image/'));
+              if (firstImage) {
+                text = await workersAiVision(env, systemInstruction, finalMessage, firstImage, workersBudget);
+                usedModel = WORKERS_AI_MODELS.vision[0];
+              }
+            } else {
+              text = await workersAi(env, systemInstruction, finalMessage, workersBudget);
+            }
             if (text) {
               emitInChunks(text, send);
               answered = true;
-              send({ meta: { source: 'workers_ai', model: WORKERS_AI_MODELS.vision[0] } });
+              send({ meta: { source: 'workers_ai', model: usedModel, ...deptMeta } });
             }
           } catch (err: any) {
-            console.log('[chat] Workers AI vision error:', err?.message || err);
+            console.log(`[chat] Workers AI${task === 'vision' ? ' vision' : ''} error:`, err?.message || err);
           }
+          continue;
         }
-      }
 
-      // [3] ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ที่พึ่งตอน Gemini/Workers AI ไม่ตอบ
-      //     (เช่น เกินลิมิตโทเคนรายวัน) อ่านรูปไม่ได้ จึงบอกผู้ใช้ตรงๆ ในคำตอบว่าวิเคราะห์จากข้อความเท่านั้น
-      const publicBudget = attemptBudget(startedAt, cascadeTier('public-ai').timeoutMs);
-      if (!answered && publicBudget > 0) {
-        await sleep(cascadeTier('public-ai').delayBeforeMs);
-        try {
-          const pub = await tryPublicAiCascade({
-            systemInstruction,
-            history: (Array.isArray(body.history) ? body.history : [])
-              .slice(-6)
-              .map((h: any) => ({
-                role: h?.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                content: typeof h?.content === 'string' ? h.content : '',
-              })),
-            userMessage: finalMessage,
-            hasMedia: images.length > 0 || audios.length > 0 || videos.length > 0,
-            // แผนแคสเคด v2: เพดานนี้ต้องคุม "ทั้งชั้น" ไม่ใช่ต่อ provider
-            // (เดิม timeoutMs ตกไปที่ Pollinations ตัวเดียว → ทั้งชั้นกินได้ 20+20+12 = 52 วิ)
-            timeoutMs: publicBudget,
-            deadlineMs: publicBudget,
+        // [ชั้น AI สาธารณะไม่ใช้คีย์] — อ่านรูปไม่ได้ จึงมีเฉพาะแผนกช่างคุย และบอกผู้ใช้ตรง ๆ ว่าวิเคราะห์จากข้อความเท่านั้น
+        if (step.tier === 'public-ai') {
+          const publicBudget = attemptBudget(startedAt, step.timeoutMs);
+          if (publicBudget <= 0) continue;
+          await sleep(step.delayBeforeMs);
+          try {
+            const pub = await tryPublicAiCascade({
+              systemInstruction,
+              history: (Array.isArray(body.history) ? body.history : [])
+                .slice(-6)
+                .map((h: any) => ({
+                  role: h?.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+                  content: typeof h?.content === 'string' ? h.content : '',
+                })),
+              userMessage: finalMessage,
+              hasMedia,
+              // แผนแคสเคด v2: เพดานนี้ต้องคุม "ทั้งชั้น" ไม่ใช่ต่อ provider
+              // (เดิม timeoutMs ตกไปที่ Pollinations ตัวเดียว → ทั้งชั้นกินได้ 20+20+12 = 52 วิ)
+              timeoutMs: publicBudget,
+              deadlineMs: publicBudget,
+            });
+            if (pub?.text) {
+              emitInChunks(pub.text, send);
+              answered = true;
+              send({ meta: { source: 'backup_ai', model: pub.provider, ...deptMeta } });
+            }
+          } catch (err: any) {
+            console.log('[chat] Public AI error:', err?.message || err);
+          }
+          continue;
+        }
+
+        // [ชั้น Local-0.1] — (ก) โหมด "ถามเครื่องก่อน" ของแผนกรู้เรื่องร้าน (ข) ชั้นปิดท้ายของทุกแผนก
+        if (step.tier === 'offline-isan') {
+          if (step.probe) {
+            const probe = offlineIsanProbe(message, offlineCtx);
+            // ยอมรับคำตอบจากเครื่องเฉพาะตอนที่ "อิงของจริง" (grounded): คิวงานในเครื่อง · ราคาจากบิลจริง ·
+            // คู่มือ EV 350W · นาฬิกาเครื่อง · สถานะซิงค์/สต็อก — คำแนะนำทั่วไปหรือคำทักทาย "ไม่นับ"
+            // เพราะแผนกนี้จะกลายเป็นตอบมั่วแทนที่จะยกให้โมเดลคลาวด์ที่เก่งกว่า
+            if (probe.grounded) {
+              send({
+                meta: {
+                  source: 'offline_isan',
+                  model: OFFLINE_AI_MODEL,
+                  realShopData: probe.realShopData,
+                  offlineTopic: probe.topic,
+                  grounded: true,
+                  reason: 'ตอบจากของจริงในเครื่องร้าน (คิวงาน/บิลจริง/คู่มือ EV/นาฬิกา/สถานะซิงค์) — ไม่ต้องขึ้นคลาวด์ ไม่เผาโควต้า AI',
+                  ...deptMeta,
+                },
+              });
+              send({ response: probe.text });
+              answered = true;
+            } else {
+              console.log(`[chat] แผนก${deptMeta.departmentName}: คลังในเครื่องตอบหัวข้อ \`${probe.topic}\` ซึ่งไม่ได้อิงข้อมูลจริง — ยกให้ชั้นถัดไปตามแผน (ไม่ดันทุรังตอบมั่ว)`);
+            }
+            continue;
+          }
+          await sleep(step.delayBeforeMs);
+          const outOfTime = !hasBudget(startedAt);
+          send({
+            meta: {
+              source: 'offline_isan',
+              model: OFFLINE_AI_MODEL,
+              // ซื่อสัตย์เรื่องสื่อแนบ: ชั้นออฟไลน์อ่านรูป/เสียง/วิดีโอไม่ได้จริง → ให้ UI เตือนและมาสคอตขึ้นท่างอน
+              ...(hasMedia ? { mediaAnalyzed: false } : {}),
+              ...(publicBlocked ? { departmentNote: publicBlocked } : {}),
+              reason: publicBlocked
+                ? `ร้านเลือกสายไม่ใช้คีย์ไว้ แต่แผนก${deptMeta.departmentName}ไม่ใช้แชทสาธารณะ (${publicBlocked}) — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+                : outOfTime
+                  ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${Math.round(plan.budgetMs / 1000)} วิของแผนกนี้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+                  : `แผนก${deptMeta.departmentName}ไม่มีชั้นออนไลน์ไหนตอบได้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`,
+              ...deptMeta,
+            },
           });
-          if (pub?.text) {
-            emitInChunks(pub.text, send);
-            answered = true;
-            send({ meta: { source: 'backup_ai', model: pub.provider } });
-          }
-        } catch (err: any) {
-          console.log('[chat] Public AI error:', err?.message || err);
+          send({ response: answerOfflineIsan(message, offlineCtx) });
+          answered = true;
+          continue;
         }
       }
 
-      // [4] น้องบอยออฟไลน์ (ภาษาอีสาน) — ชั้นท้ายสุดของแผนแคสเคด v2 ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งหมด
+      // หลักประกันสุดท้าย: แผนเดินครบแล้วยังไม่มีคำตอบ (ไม่ควรเกิด เพราะทุกแผนกมี Local-0.1 ปิดท้ายเสมอ)
       if (!answered) {
-        await sleep(cascadeTier('offline-isan').delayBeforeMs);
-        const hasMedia = images.length > 0 || audios.length > 0 || videos.length > 0;
-        const outOfTime = !hasBudget(startedAt);
         send({
           meta: {
             source: 'offline_isan',
             model: OFFLINE_AI_MODEL,
-            // ซื่อสัตย์เรื่องสื่อแนบ: ชั้นออฟไลน์อ่านรูป/เสียง/วิดีโอไม่ได้จริง → ให้ UI เตือนและมาสคอตขึ้นท่างอน
             ...(hasMedia ? { mediaAnalyzed: false } : {}),
-            reason: outOfTime
-              ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${AI_TOTAL_BUDGET_MS / 1000} วิ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
-              : 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+            reason: 'แผนของแผนกนี้เดินครบแล้วยังไม่มีชั้นไหนตอบ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+            ...deptMeta,
           },
         });
-        send({
-          response: answerOfflineIsan(message, {
-            appointments: body.storeContext?.appointments || null,
-            mediaAttached: hasMedia,
-          }),
-        });
+        send({ response: answerOfflineIsan(message, offlineCtx) });
       }
 
       if (usedGemini) waitUntil(bumpQuota(env, 'chat'));

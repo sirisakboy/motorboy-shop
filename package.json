@@ -15,6 +15,7 @@
     "test:key": "tsx scripts/ai-key-test.ts",
     "test:biggo": "tsx scripts/biggo-api-test.ts",
     "test:ux": "tsx scripts/mobile-ux-test.ts",
+    "test:dept": "tsx scripts/ai-departments-test.ts",
     "start": "node server.ts",
     "cf:dev": "wrangler pages dev dist --local",
     "cf:db:migrate:local": "node scripts/cf-local-id.mjs apply && wrangler d1 migrations apply motorboy-db --local",

@@ -46,6 +46,9 @@ jobs:
       # เทสต์ต้นแบบ UI/UX มือถือ: ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
       # คำถามที่เหลือคงเดิม, กดแล้วคืนแถวเดิม, ปุ่ม ≥48px สำหรับมือเปียก/เลอะน้ำมัน
       - run: npm run test:ux
+      # เทสต์ "แผนก AI ของร้าน": แยกงานให้ AI ตัวที่เก่งจริงทำ (งานเงิน/ราคา/EV/รูป ห้ามใช้แชทสาธารณะเดา,
+      # เรื่องคิวงาน/สต็อกตอบจากเครื่องก่อนเพื่อไม่เผาโควต้าและไม่ส่งข้อมูลร้านขึ้นคลาวด์)
+      - run: npm run test:dept
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle

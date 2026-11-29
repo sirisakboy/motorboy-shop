@@ -36,6 +36,10 @@
    จะถูกการ์ดในแอปจับไปขึ้นให้กดยืนยันเสมอ (ไม่มีการรันอัตโนมัติ)
 4. **AI ล่มได้ แต่ร้านต้องไม่ล่ม** — สายคำตอบเป็น `Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) → สำรองในเครื่อง` (4 ชั้น)
    ถ้าทั้ง 3 อย่างตายพร้อมกันก็ยังได้ข้อความภาษาไทยที่บอกวิธีแก้ ไม่ใช่หน้าขาว
+5. **งานคนละอย่าง ใช้ AI คนละตัว (ระบบ "แผนก")** — ระบบอ่านคำถามก่อนแล้วส่งเข้าแผนก: งานเงิน/ประเมินราคา/รถไฟฟ้า/ดูรูป
+   **จะไม่ยกให้แชทสาธารณะเดา** และเรื่องคิวงาน/สต็อก/วันเวลา **ตอบจากเครื่องร้านก่อน** (เร็ว เป็นส่วนตัว ไม่เผาโควต้าฟรี)
+   ดูตาราง 7 แผนก + เหตุผลของแต่ละชั้นที่ถูกข้าม: [docs/AI_DEPARTMENTS.md](AI_DEPARTMENTS.md) · การ์ดเดียวกันนี้เห็นได้ในแอปที่
+   **ตั้งค่า → เชื่อมต่อ AI → "แผนก AI ของร้าน"** และใต้ฟองแชททุกคำตอบจะมีชิปบอกว่าแผนกไหนตอบ
 
 ---
 
@@ -385,7 +389,7 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 459 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 469 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -398,6 +402,11 @@ npm run test:ux      # 98 ข้อ: ต้นแบบ UI/UX มือถือ
                      # ปุ่มอนุมัติสูง ≥48px + gap-2 + ไอคอน/ข้อความกำกับ (มือเปียก เลอะน้ำมัน ก็กดไม่พลาด),
                      # สั่นยืนยันจังหวะกด (ยืนยัน/ยกเลิกคนละจังหวะ) และ **กติกาฟอนต์ไทย 16 ข้อ** — ต้องโฮสต์เอง
                      # (ห้าม Google Fonts CDN), ห้ามอ้างชื่อฟอนต์ที่ไม่ได้โหลด, ทุกสแตก mono/display ต้องมีฟอนต์ไทย
+npm run test:dept    # 81 ข้อ: "แผนก AI ของร้าน" — แยกงานให้ AI ตัวที่เก่งจริงทำ: ตาราง 7 แผนกไม่ขัดแย้งกันเอง,
+                     # แยกแผนกจากคำถามช่างจริง (รวมเคสหลอก "โซ่ตึงเท่าไหร่" ที่ต้องไม่กลายเป็นงานราคา),
+                     # แผนกงานเงิน/ราคา/EV/รูป/ข้อมูลร้าน ต้องไม่มีแชทสาธารณะในแผนแม้ความสามารถครบ,
+                     # "ถามเครื่องก่อน" ยอมรับเฉพาะคำตอบที่อิงของจริง (grounded) ไม่งั้นยกให้คลาวด์,
+                     # และยิง handler จริงพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียก AI คลาวด์เลย
 npm run test:biggo   # 79 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
                      # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
                      # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, CI บิลด์ APK เปิดอัตโนมัติเฉพาะโค้ด Android
@@ -469,7 +478,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 7 ชุด → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 8 ชุด → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -545,7 +554,7 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 7 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 8 ชุด → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -642,12 +651,14 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 7 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 8 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) — รวมถึงด่าน `dist/` เก่า, ฟอนต์ไทย, และ **โค้ดใช้ `env.AI` แต่ไม่ประกาศ binding `AI` = error** |
 | `scripts/live-ai-check.mjs` | ตัวรัน `npm run cf:ai:check` — ถาม `/api/health` + `/api/public-ai/status` ของเว็บจริงแล้วแปลสถานะสาย AI เป็นภาษาไทย (แทนการเปิดแดชบอร์ดที่ล็อกอยู่) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 459 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy และล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`) |
+| `src/lib/aiDepartments.ts` | **ตารางแบ่งแผนก AI ของร้าน (แหล่งเดียว)** — งานเงิน/ราคา/EV/รูป/เรื่องร้าน/ถอดเสียง/คุยทั่วไป ใช้ลำดับชั้นคนละชุดกัน พร้อมเหตุผลภาษาไทยของชั้นที่ถูกข้าม · pure module ใช้ร่วมกันทั้ง Functions/Express/เบราว์เซอร์ |
+| `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 81 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 469 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml` และทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน) |
 | `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 98 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
@@ -678,7 +689,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 7 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 8 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
@@ -696,7 +707,8 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 459 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 469 ข้อ (ออฟไลน์)
+npm run test:dept                            # เทสต์แผนก AI ของร้าน 81 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
 npm run cf:ai:check                            # ตรวจสาย AI บน production จริง (Workers AI / คีย์ Gemini / แคสเคด) — ไทยล้วน

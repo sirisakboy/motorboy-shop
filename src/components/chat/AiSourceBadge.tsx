@@ -23,6 +23,8 @@ const POSE_ALT: Record<AiPoseKey, string> = {
 export interface AiSourceBadgeProps {
   source?: string;
   model?: string;
+  /** ชื่อแผนกภาษาไทยสั้น ๆ ที่รับงานนี้ (จาก meta.departmentName) — โชว์ให้ช่างรู้ว่างานไหนใครดูแล */
+  department?: string;
   mediaAnalyzed?: boolean | null;
   notice?: string;
   /** กำลังสตรีมและยังไม่รู้ชั้นผู้ตอบ → แสดงสถานะสอบถามแทนท่า */
@@ -32,6 +34,7 @@ export interface AiSourceBadgeProps {
 export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
   source,
   model,
+  department,
   mediaAnalyzed,
   notice,
   probing,
@@ -82,6 +85,11 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
         <span className="ai-src-rank" aria-label={`ชั้นคุณภาพที่ ${persona.rank} จาก 4`}>
           {stars} · {persona.rankLabel}
         </span>
+        {department ? (
+          <span className="ai-src-dept" title="แผนก AI ที่รับงานนี้ — แต่ละแผนกใช้ AI คนละชุดกัน (ดู docs/AI_DEPARTMENTS.md)">
+            แผนก{department}
+          </span>
+        ) : null}
         {model ? <span className="ai-src-model">โมเดล: {model}</span> : null}
       </span>
     </span>
