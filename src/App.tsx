@@ -21,6 +21,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { syncManager } from './lib/syncManager';
 import { syncLocalGeminiKey } from './lib/apiKeyStore';
 import type { ExtractedVideoResult } from './lib/mediaExtractor';
+import { approvalPromptForAction, APPROVAL_CANCEL_ID, APPROVAL_CONFIRM_INVOICE_ID } from './lib/approvalQuickRow';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
@@ -1437,6 +1438,41 @@ export default function App() {
     return undefined;
   }, [mascotShowsReply, lastAssistantMsg]);
 
+  // ---- ปุ่มอนุมัติบนแถวคำถามด่วน (ต้นแบบ UI/UX มือถือ — มติลูกพี่ 2026-11-29) ----
+  // เอาเฉพาะเรื่องที่ AI เสนอแล้ว "ยังไม่ได้รับอนุญาต" (status = pending_confirmation) จากคำตอบของหน้านี้จริง
+  // → ไม่อนุมัติแทนช่าง ไม่เดาว่าต้องอนุมัติ และไม่มีปุ่มค้างจากเรื่องเก่าที่ตัดสินไปแล้ว
+  const pendingApprovalAction = useMemo(() => {
+    const action = mascotShowsReply ? lastAssistantMsg?.action : undefined;
+    return action && action.status === 'pending_confirmation' ? action : null;
+  }, [mascotShowsReply, lastAssistantMsg]);
+
+  // จำนวนปุ่มขึ้นกับงานจริง ณ ตอนนั้น: งานทั่วไป 2 ปุ่ม · ออกบิล/ปิดงานซ่อม 3 ปุ่ม (ยืนยัน + เปิดบิล / ยกเลิก)
+  const mascotApproval = useMemo(() => approvalPromptForAction(pendingApprovalAction), [pendingApprovalAction]);
+
+  const markActionStatus = useCallback((actionId: string, status: 'executed' | 'cancelled') => {
+    setMessages((prev) =>
+      prev.map((msg) => (msg.action?.id === actionId ? { ...msg, action: { ...msg.action, status } } : msg))
+    );
+  }, []);
+
+  // กดปุ่มแล้ว → เรื่องรออนุมัติจบ (status เปลี่ยน) → แถวคืนเป็นคำถามด่วนชุดเดิมอัตโนมัติ
+  const handleApprovalPress = useCallback((buttonId: string) => {
+    const action = pendingApprovalAction;
+    if (!action) return; // กันกดซ้ำ/กดค้างหลังตัดสินไปแล้ว
+    if (buttonId === APPROVAL_CANCEL_ID) {
+      markActionStatus(action.id, 'cancelled');
+      showToast(`⛔ ยกเลิกแล้ว: ${action.title} (ยังไม่แตะข้อมูลร้าน)`, 'info');
+      return;
+    }
+    if (buttonId === APPROVAL_CONFIRM_INVOICE_ID) {
+      void handleConfirmAndInvoice(action); // ตั้ง status = executed + เปิดบิลให้เอง
+      return;
+    }
+    void executeGarageAction(action);
+    markActionStatus(action.id, 'executed');
+    showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
+  }, [pendingApprovalAction, markActionStatus, showToast, handleConfirmAndInvoice, executeGarageAction]);
+
   // Send Chat Message Handler (Unified with Gemini + BigGo + Multimodal Audio/Video)
   const handleSendMessage = useCallback(async (
     content?: string,
@@ -2239,6 +2275,8 @@ export default function App() {
         suggestions={mascotSuggestions}
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        approval={mascotApproval}
+        onApprovalPress={handleApprovalPress}
         primaryAction={{
           label: mascotShowsReply && (lastAssistantMsg?.action || lastAssistantMsg?.parts?.length) ? 'ดูรายละเอียดในแชทเต็ม' : 'เปิดแชทเต็ม (รูป / เสียง / ประวัติ)',
           onClick: () => setMascotMode('panel'),
@@ -2269,6 +2307,8 @@ export default function App() {
         screen={mascotScreen}
         suggestions={mascotSuggestions}
         suggestionsFromAI={!!aiChipsForScreen}
+        approval={mascotApproval}
+        onApprovalPress={handleApprovalPress}
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
         onNewChat={() => {

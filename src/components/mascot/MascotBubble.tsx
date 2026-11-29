@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertTriangle, ChevronDown, EyeOff, Loader2, RefreshCw, Send, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, EyeOff, Loader2, Receipt, RefreshCw, Send, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import type { MascotBubbleProps } from './mascot.types';
+import { buildQuickRow, splitQuickRow } from '../../lib/approvalQuickRow';
 
 /**
  * กล่องข้อความของมาสคอต — UI ล้วน
@@ -19,6 +20,8 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   suggestions,
   onPickSuggestion,
   onRefreshSuggestions,
+  approval,
+  onApprovalPress,
   primaryAction,
   inputValue,
   onInputChange,
@@ -35,6 +38,13 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   maxHeight,
 }) => {
   const canSend = inputValue.trim().length > 0 && !isBusy;
+
+  // แถวคำถามด่วน + ปุ่มอนุมัติ — กฎ: ปุ่มจริงกินช่องเท่าจำนวนปุ่ม คำถามที่เหลือคงเดิม (src/lib/approvalQuickRow.ts)
+  const quickRow = buildQuickRow(suggestions, approval);
+  const { approvals, questions } = splitQuickRow(quickRow);
+  const hasApproval = approvals.length > 0;
+  // 2 ปุ่ม = วางคู่กัน (ประหยัดที่แนวตั้งบนจอแคบ) · 3 ปุ่ม = 2 คอลัมน์ แล้วปุ่มยกเลิกเต็มแถวงดกดพลาด
+  const approvalCols = approvals.length >= 3 ? 2 : approvals.length;
   const footBtn =
     'inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-bold text-[var(--m-ink-3)] hover:text-[var(--m-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--m-accent)]';
 
@@ -112,23 +122,64 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
           </div>
         )}
 
-        {/* ทางลัดคำถามของหน้านี้ — ไม่ตายตัว */}
-        {suggestions && suggestions.length > 0 && !isBusy && (
+        {/* ทางลัดคำถามของหน้านี้ — ไม่ตายตัว · มีเรื่องรออนุมัติเมื่อไร ปุ่มจริงกินช่องเท่าจำนวนปุ่ม */}
+        {quickRow.length > 0 && !isBusy && (
           <div className="flex items-start gap-1">
-            <div className="flex-1 min-w-0 flex flex-col gap-1">
-              {suggestions.slice(0, 3).map((s) => (
+            <div className="flex-1 min-w-0 flex flex-col gap-2">
+              {hasApproval && approval && (
+                <div className="flex items-start gap-1.5 text-[11px] font-bold leading-snug text-amber-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden />
+                  <span className="min-w-0">
+                    รออนุมัติ: <span className="text-[var(--m-ink)] font-medium">{approval.title}</span>
+                  </span>
+                </div>
+              )}
+              {hasApproval && (
+                <div
+                  className="grid gap-2"
+                  style={{ gridTemplateColumns: `repeat(${approvalCols}, minmax(0, 1fr))` }}
+                  role="group"
+                  aria-label="ยืนยันหรือยกเลิกการดำเนินการที่ AI เสนอ"
+                >
+                  {approvals.map((b) => {
+                    const Icon = b.tone === 'cancel' ? X : b.tone === 'confirm_invoice' ? Receipt : Check;
+                    const skin =
+                      b.tone === 'cancel'
+                        ? 'bg-rose-600/90 hover:bg-rose-500 border-rose-400/60 text-white'
+                        : b.tone === 'confirm_invoice'
+                          ? 'bg-amber-500/90 hover:bg-amber-400 border-amber-300/60 text-[#17130a]'
+                          : 'bg-emerald-600/90 hover:bg-emerald-500 border-emerald-400/60 text-white';
+                    const wide = approvals.length >= 3 && b.tone === 'cancel';
+                    return (
+                      <button
+                        key={b.key}
+                        type="button"
+                        onClick={() => onApprovalPress?.(b.buttonId)}
+                        title={b.label}
+                        aria-label={b.label}
+                        className={`${skin} ${wide ? 'col-span-full' : ''} min-h-[48px] px-2 py-2 rounded-xl border text-[13px] font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--m-accent)] active:scale-[0.98]`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" aria-hidden />
+                        <span className="truncate">{b.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {questions.map((q) => (
                 <button
-                  key={s}
+                  key={q.key}
                   type="button"
-                  onClick={() => onPickSuggestion?.(s)}
-                  title={s}
+                  onClick={() => onPickSuggestion?.(q.label)}
+                  title={q.label}
                   className="w-full text-left truncate px-2.5 py-1.5 rounded-[10px] text-[12px] text-[var(--m-ink)] bg-white/[0.04] hover:bg-[color-mix(in_srgb,var(--m-accent)_16%,transparent)] border border-[var(--m-line)] hover:border-[color-mix(in_srgb,var(--m-accent)_50%,transparent)] transition-colors cursor-pointer"
                 >
-                  {s}
+                  {q.label}
                 </button>
               ))}
             </div>
-            {onRefreshSuggestions && (
+            {/* ตอนรออนุมัติซ่อนปุ่มสุ่มทางลัด — กันแถวขยับหนีระหว่างนิ้วเปียก/เลอะน้ำมันกำลังจะกดตัดสินใจ */}
+            {onRefreshSuggestions && !hasApproval && (
               <button
                 type="button"
                 onClick={onRefreshSuggestions}

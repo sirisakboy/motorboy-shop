@@ -285,13 +285,16 @@ npm run test:key     # คีย์ AI ที่ใส่เองในเม�
 npm run test:express # 22 ข้อ: ยิง HTTP จริงเข้า Express (server.ts) — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL
                      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา, สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ, เคารพ provider ที่ร้านเลือก,
                      # ทุกชั้นล่มได้ Local-0.1 ภาษาอีสาน + mediaAnalyzed=false ตอนแนบสื่อ
+npm run test:ux      # 78 ข้อ: ต้นแบบ UI/UX มือถือ — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
+                     # คำถามด่วนที่เหลือคงเดิม, กดแล้วคืนแถวเหมือนก่อนกด, กันกดซ้ำ/กด id มั่ว,
+                     # ปุ่มอนุมัติสูง ≥48px + gap-2 + ไอคอน/ข้อความกำกับ (มือเปียก เลอะน้ำมัน ก็กดไม่พลาด)
 npm run test:biggo   # 67 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
                      # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
                      # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, build-apk เป็น dispatch-only
 npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
-CI (`.github/workflows/web-ci.yml`) รันทั้ง 7 ชุดนี้ให้ทุกครั้งที่ push/PR
+CI (`.github/workflows/web-ci.yml`) รันทั้ง 8 ชุดนี้ให้ทุกครั้งที่ push/PR
 พร้อม compile Functions bundle ตรวจว่า deploy ขึ้น Cloudflare ได้จริง
 
 ### 5.2 เทสต์บน production จริง (ทำครั้งแรกและทุกครั้งที่ deploy ใหม่)
@@ -352,7 +355,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 6 ชุด → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 7 ชุด → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -428,7 +431,7 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 6 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 7 ชุด → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -522,11 +525,14 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 6 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 7 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
 | `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 402 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp) |
+| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 78 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก) |
+| `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
+| `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -552,7 +558,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 6 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 7 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ

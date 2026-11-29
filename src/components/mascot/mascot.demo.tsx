@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { MascotOverlay } from './MascotOverlay';
 import type { MascotAccent, MascotPose, MascotVisualState } from './mascot.types';
 import { RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from '../../assets/logo';
+import { approvalPromptForAction, pressQuickRowApproval, quickRowState } from '../../lib/approvalQuickRow';
+import type { GarageAction } from '../../types/chat';
 
 /**
  * หน้า demo ของมาสคอต — เปิดด้วย /?mascot-demo
  * ป้อน state ปลอมเพื่อดูทุกสถานะโดยไม่ต้องต่อ backend (ข้อมูลในหน้านี้เป็นตัวอย่างเท่านั้น)
  */
-type Preset = 'idle' | 'talking' | 'busy' | 'minimized' | 'quiet' | 'hidden' | 'warning' | 'critical';
+type Preset = 'idle' | 'talking' | 'busy' | 'minimized' | 'quiet' | 'hidden' | 'warning' | 'critical' | 'approval' | 'approval_invoice';
 
 const PRESETS: Array<{ id: Preset; label: string; note: string }> = [
   { id: 'idle', label: 'idle', note: 'ยืนลอยเฉยๆ ไม่มีกล่องข้อความ' },
@@ -18,7 +20,19 @@ const PRESETS: Array<{ id: Preset; label: string; note: string }> = [
   { id: 'hidden', label: 'hidden', note: 'ไม่เรนเดอร์อะไรเลย' },
   { id: 'warning', label: 'warning', note: 'ออฟไลน์ — ขอบส้ม + ป้ายข้อความ' },
   { id: 'critical', label: 'critical', note: 'ส่งไม่สำเร็จ — ขอบเตือน + จุดกระพริบ' },
+  { id: 'approval', label: 'approval (2 ปุ่ม)', note: 'AI ขออนุมัติ — ปุ่มกินช่องคำถามด่วน 2 ช่อง เหลือคำถาม 1 ข้อ' },
+  { id: 'approval_invoice', label: 'approval (3 ปุ่ม)', note: 'งานออกบิล/ปิดงาน — ปุ่มกิน 3 ช่อง คำถามด่วนหลบครบ แล้วคืนหลังกด' },
 ];
+
+// action ตัวอย่างสำหรับเดโมเท่านั้น (ของจริงมาจากคำตอบ AI ใน App แล้วกรองเอาเฉพาะ pending_confirmation)
+const DEMO_ACTION_STOCK: GarageAction = {
+  id: 'demo-stock', type: 'update_stock', title: 'ตัดสต็อก: ผ้าเบรกหน้า Wave 110i (-2)',
+  status: 'pending_confirmation', data: {}, timestamp: '09:41',
+};
+const DEMO_ACTION_INVOICE: GarageAction = {
+  id: 'demo-invoice', type: 'create_invoice', title: 'ออกบิลคิดเงิน: คุณ สมชาย (Wave 110i)',
+  status: 'pending_confirmation', data: {}, timestamp: '09:42',
+};
 
 const MascotDemo: React.FC = () => {
   const [preset, setPreset] = useState<Preset>('talking');
@@ -28,6 +42,8 @@ const MascotDemo: React.FC = () => {
   const [pose, setPose] = useState<MascotPose | 'auto'>('auto');
   const [log, setLog] = useState<string[]>([]);
   const say = (t: string) => setLog((l) => [t, ...l].slice(0, 6));
+  /** กดปุ่มอนุมัติแล้ว = ตัดสินใจจบ → แถวคืนเป็นคำถามด่วนชุดเดิม (เลือก preset เดิมอีกครั้งเพื่อขอดูใหม่) */
+  const [decision, setDecision] = useState<string | null>(null);
 
   const state: MascotVisualState =
     preset === 'idle' ? 'idle' : preset === 'minimized' ? 'minimized' : preset === 'quiet' ? 'quiet' : preset === 'hidden' ? 'hidden' : 'talking';
@@ -41,6 +57,22 @@ const MascotDemo: React.FC = () => {
   ];
   const suggestions = [0, 1, 2].map((i) => pool[(seed + i) % pool.length]);
 
+  // เรื่องรออนุมัติของเดโม (ใช้ตัวสร้างปุ่มชุดเดียวกับของจริง → จำนวนปุ่มตรงตามชนิดงาน)
+  const approval = useMemo(() => {
+    if (decision) return null;
+    if (preset === 'approval') return approvalPromptForAction(DEMO_ACTION_STOCK);
+    if (preset === 'approval_invoice') return approvalPromptForAction(DEMO_ACTION_INVOICE);
+    return null;
+  }, [preset, decision]);
+
+  const onApprovalPress = (buttonId: string) => {
+    const res = pressQuickRowApproval(quickRowState(suggestions, approval), buttonId);
+    say(res.pressed
+      ? `approval: ${res.pressed.label} → คืนคำถามด่วน ${res.state.questions.length} ข้อ`
+      : 'approval: id ไม่ตรงปุ่มจริง → ไม่ทำอะไร (กันกดซ้ำ/กดพลาด)');
+    if (res.pressed) setDecision(buttonId);
+  };
+
   return (
     <div className="min-h-dvh bg-[#0F1117] text-[#ECEAF4] p-5 sm:p-8 overflow-y-auto">
       <h1 className="font-kanit-display text-xl">Mascot UI — ทุกสถานะ</h1>
@@ -52,7 +84,7 @@ const MascotDemo: React.FC = () => {
           <button
             key={p.id}
             type="button"
-            onClick={() => setPreset(p.id)}
+            onClick={() => { setPreset(p.id); setDecision(null); }}
             aria-pressed={preset === p.id}
             className={`text-left px-3.5 py-2.5 rounded-[14px] border transition cursor-pointer ${
               preset === p.id ? 'border-amber-400/70 bg-amber-400/10' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
@@ -101,6 +133,10 @@ const MascotDemo: React.FC = () => {
             ? ''
             : preset === 'critical'
             ? 'ส่งข้อความเมื่อกี้ไม่ผ่านครับ ลองกดส่งใหม่อีกครั้ง'
+            : approval
+            ? 'ผมเตรียมรายการไว้ให้แล้วครับ — ยังไม่แตะข้อมูลร้านจนกว่าลูกพี่จะกดยืนยัน'
+            : decision
+            ? `เรียบร้อยครับ กด "${decision === 'cancel' ? 'ยกเลิก' : 'ยืนยัน'}" แล้ว คำถามด่วนกลับคืนชุดเดิม`
             : 'ผ้าเบรกหน้า Wave เหลือ 2 ชิ้น ให้ช่วยคิดยอดสั่งไหมครับ'
         }
         stats={[
@@ -111,6 +147,8 @@ const MascotDemo: React.FC = () => {
         suggestions={suggestions}
         onPickSuggestion={(s) => say(`pick: ${s}`)}
         onRefreshSuggestions={() => setSeed((n) => n + 1)}
+        approval={approval}
+        onApprovalPress={onApprovalPress}
         primaryAction={{ label: 'เปิดแชทเต็ม', onClick: () => say('primary action') }}
         inputValue={input}
         onInputChange={setInput}
@@ -122,7 +160,7 @@ const MascotDemo: React.FC = () => {
         muted={muted}
         onToggleMute={() => setMuted((m) => !m)}
         hasUnread={preset === 'idle' || preset === 'quiet'}
-        onToggleBubble={() => setPreset((p) => (p === 'talking' || p === 'busy' || p === 'warning' || p === 'critical' ? 'idle' : 'talking'))}
+        onToggleBubble={() => setPreset((p) => (p === 'talking' || p === 'busy' || p === 'warning' || p === 'critical' || p === 'approval' || p === 'approval_invoice' ? 'idle' : 'talking'))}
         onMinimize={() => setPreset('minimized')}
         onHide={() => setPreset('quiet')}
         onRestore={() => setPreset('idle')}

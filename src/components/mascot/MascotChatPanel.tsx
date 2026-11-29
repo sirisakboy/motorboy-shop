@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, Maximize2, Minimize2, RefreshCw, SquarePen, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Maximize2, Minimize2, Receipt, RefreshCw, SquarePen, Sparkles, X } from 'lucide-react';
+import { buildQuickRow, splitQuickRow, type ApprovalPrompt } from '../../lib/approvalQuickRow';
 import { RCMB_MASCOT_AVATAR } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
 import type { MascotScreenContext } from '../../services/mascotContext';
@@ -14,6 +15,9 @@ interface MascotChatPanelProps {
   /** ทางลัดคำถาม (AI คิดเอง + จากข้อมูลร้านสด) */
   suggestions: string[];
   suggestionsFromAI?: boolean;
+  /** เรื่องที่ AI ขออนุมัติก่อนลงมือ — ปุ่มจริงกินช่องคำถามด่วนเท่าจำนวนปุ่ม (กฎเดียวกับกล่องข้อความมาสคอต) */
+  approval?: ApprovalPrompt | null;
+  onApprovalPress?: (buttonId: string) => void;
   onPickSuggestion: (text: string) => void;
   onRefreshSuggestions: () => void;
   onNewChat: () => void;
@@ -35,6 +39,8 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
   screen,
   suggestions,
   suggestionsFromAI,
+  approval,
+  onApprovalPress,
   onPickSuggestion,
   onRefreshSuggestions,
   onNewChat,
@@ -73,6 +79,11 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
   if (!isOpen) return null;
 
   const state: 'thinking' | 'speaking' | 'idle' = busy ? 'thinking' : isSpeaking ? 'speaking' : 'idle';
+
+  // แถวคำถามด่วน: ปุ่มอนุมัติ (ถ้ามี) กินช่องแรกเท่าจำนวนปุ่มจริง · คำถามที่เหลือคงเดิม · เพดาน = ทั้งชุดที่มี
+  const quickRow = buildQuickRow(suggestions, approval, Math.max(suggestions.length, approval?.buttons.length ?? 0, 1));
+  const { approvals, questions } = splitQuickRow(quickRow);
+  const hasApproval = approvals.length > 0;
 
   return (
         <div
@@ -135,31 +146,66 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
           {/* Chat body */}
           <div className="mascot-chat flex-1 min-h-0 flex flex-col">{chat}</div>
 
-          {/* ทางลัดคำถาม — ไม่ตายตัว: AI คิดเองหลังตอบ / สร้างจากข้อมูลร้านสด */}
-          {suggestions.length > 0 && !busy && (
-            <div className="shrink-0 flex items-center gap-1.5 px-2.5 pt-2 border-t border-white/[0.06]">
-              <div className="flex-1 min-w-0 flex gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                {suggestions.map((s) => (
+          {/* ทางลัดคำถาม — ไม่ตายตัว: AI คิดเองหลังตอบ / สร้างจากข้อมูลร้านสด
+              มีเรื่องรออนุมัติเมื่อไร: ปุ่ม ยืนยัน / ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง
+              คำถามที่เหลือคงไว้ พอกดปุ่มแล้วแถวคืนเป็นคำถามด่วนชุดเดิม */}
+          {(quickRow.length > 0 || hasApproval) && !busy && (
+            <div className="shrink-0 px-2.5 pt-2 border-t border-white/[0.06]">
+              {hasApproval && approval && (
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300 pb-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">รออนุมัติ: <span className="text-slate-200 font-medium">{approval.title}</span></span>
+                </div>
+              )}
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0 flex gap-2 overflow-x-auto no-scrollbar py-0.5">
+                  {approvals.map((b) => {
+                    const Icon = b.tone === 'cancel' ? X : b.tone === 'confirm_invoice' ? Receipt : Check;
+                    const skin =
+                      b.tone === 'cancel'
+                        ? 'bg-rose-600/90 hover:bg-rose-500 border-rose-400/60 text-white'
+                        : b.tone === 'confirm_invoice'
+                          ? 'bg-amber-500/90 hover:bg-amber-400 border-amber-300/60 text-[#17130a]'
+                          : 'bg-emerald-600/90 hover:bg-emerald-500 border-emerald-400/60 text-white';
+                    return (
+                      <button
+                        key={b.key}
+                        type="button"
+                        onClick={() => onApprovalPress?.(b.buttonId)}
+                        title={b.label}
+                        aria-label={b.label}
+                        className={`${skin} shrink-0 min-h-[48px] min-w-[104px] px-4 py-2 rounded-2xl border text-[13px] font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" aria-hidden />
+                        <span className="truncate">{b.label}</span>
+                      </button>
+                    );
+                  })}
+                  {questions.map((q) => (
+                    <button
+                      key={q.key}
+                      type="button"
+                      onClick={() => onPickSuggestion(q.label)}
+                      className={`shrink-0 max-w-[260px] truncate px-3 rounded-full text-xs text-slate-100 bg-white/[0.05] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/50 transition cursor-pointer ${hasApproval ? 'min-h-[44px] py-2' : 'py-1.5'}`}
+                      title={q.label}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+                {/* ตอนรออนุมัติซ่อนปุ่มสุ่มทางลัด — กันแถวขยับหนีตอนกำลังจะกดตัดสินใจ */}
+                {!hasApproval && (
                   <button
-                    key={s}
                     type="button"
-                    onClick={() => onPickSuggestion(s)}
-                    className="shrink-0 max-w-[260px] truncate px-3 py-1.5 rounded-full text-xs text-slate-100 bg-white/[0.05] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/50 transition cursor-pointer"
-                    title={s}
+                    onClick={onRefreshSuggestions}
+                    title={suggestionsFromAI ? 'ทางลัดจาก AI — แตะเพื่อดูชุดอื่น' : 'สุ่มทางลัดชุดใหม่'}
+                    aria-label="สุ่มทางลัดชุดใหม่"
+                    className="shrink-0 p-1.5 rounded-full text-slate-400 hover:text-amber-300 hover:bg-white/10 transition cursor-pointer"
                   >
-                    {s}
+                    <RefreshCw className="w-3.5 h-3.5" />
                   </button>
-                ))}
+                )}
               </div>
-              <button
-                type="button"
-                onClick={onRefreshSuggestions}
-                title={suggestionsFromAI ? 'ทางลัดจาก AI — แตะเพื่อดูชุดอื่น' : 'สุ่มทางลัดชุดใหม่'}
-                aria-label="สุ่มทางลัดชุดใหม่"
-                className="shrink-0 p-1.5 rounded-full text-slate-400 hover:text-amber-300 hover:bg-white/10 transition cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
             </div>
           )}
 

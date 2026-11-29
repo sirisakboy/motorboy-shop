@@ -2,6 +2,7 @@
  * Mascot UI — types (แสดงผลอย่างเดียว ไม่มี logic ธุรกิจ)
  * สถานะทั้งหมดถูกป้อนจากภายนอก (App) แล้วคอมโพเนนต์เรนเดอร์ตามที่ได้รับ
  */
+import type { ApprovalPrompt } from '../../lib/approvalQuickRow';
 
 /** สถานะการแสดงผลของมาสคอต */
 export type MascotVisualState =
@@ -36,6 +37,9 @@ export interface MascotAction {
   onClick: () => void;
 }
 
+/** เรื่องที่รอการอนุมัติ + ปุ่มจริง (ตรรกะแถวอยู่ที่ src/lib/approvalQuickRow.ts) */
+export type { ApprovalPrompt, ApprovalTone, QuickRowItem } from '../../lib/approvalQuickRow';
+
 export interface MascotBubbleProps {
   name: string;
   /** หน้าที่มาสคอตกำลังโฟกัส เช่น "คลังอะไหล่" */
@@ -52,6 +56,13 @@ export interface MascotBubbleProps {
   suggestions?: string[];
   onPickSuggestion?: (text: string) => void;
   onRefreshSuggestions?: () => void;
+  /**
+   * เรื่องที่ AI ขออนุมัติก่อนลงมือ (ถ้ามี) — ปุ่มจริงจะกินช่องคำถามด่วนเท่าจำนวนปุ่ม
+   * แล้วคำถามด่วนที่เหลือคงไว้เหมือนเดิม พอกดปุ่มจึงคืนแถวเป็นคำถามด่วนชุดเดิม
+   */
+  approval?: ApprovalPrompt | null;
+  /** กดปุ่มอนุมัติ/ยกเลิก (ส่ง id ของปุ่มกลับมา) */
+  onApprovalPress?: (buttonId: string) => void;
   primaryAction?: MascotAction;
   inputValue: string;
   onInputChange: (value: string) => void;
