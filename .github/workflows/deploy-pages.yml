@@ -62,7 +62,7 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npm run lint
 
-      - name: เทสต์ 5 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
+      - name: เทสต์ 6 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           npm run test:bill
@@ -70,6 +70,7 @@ jobs:
           npm run test:cal
           npm run test:ev
           npm run test:key
+          npm run test:biggo
 
       - name: build เว็บ (dist/)
         if: env.CLOUDFLARE_API_TOKEN != ''

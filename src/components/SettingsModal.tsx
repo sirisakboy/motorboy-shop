@@ -436,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     'w-full h-10 px-3 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)]/60 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40';
 
   return (
-    <div id="settings-modal" className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
+    <div id="settings-modal" className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
       <div
         role="dialog"
         aria-modal="true"

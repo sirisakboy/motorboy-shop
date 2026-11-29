@@ -1,4 +1,4 @@
-# สร้าง APK อัตโนมัติทุกครั้งที่แตะโค้ด Android (app/) — push เข้า main หรือเปิด PR
+# สร้าง APK ให้กดรันเองจากแท็บ Actions (workflow_dispatch) — ปิด trigger อัตโนมัติไว้ตามมติประหยัดโควตา
 #
 # ทำไมต้องมี: shell Android เป็นเพียง WebView เปิดเว็บร้าน — โค้ดแทบไม่เปลี่ยน
 # แต่ตอนเปลี่ยน (เช่น เพิ่มสิทธิ์/แก้ไอคอน) ไม่ควรต้องบิลด์มือบนเครื่องใดเครื่องหนึ่ง
@@ -9,22 +9,28 @@
 #           ถ้าวันหนึ่งต้องการขึ้น store ค่อยเพิ่ม signing config ของ release ทีหลัง
 name: Build Android APK (WebView shell)
 
+# ===== ปิด trigger อัตโนมัติชั่วคราว (มติเจ้าของร้าน 2026-11-29) =====
+# บิลด์ Gradle กินนาทีของ GitHub Actions เยอะมาก (ครั้งละ ~10-20 นาที) จึงตกลงว่า
+# "แก้งานให้จบเป็นโปรเจกต์ของวันนั้น ๆ ก่อน แล้วค่อยเปิด CI/CD บิลด์ APK ทีหลัง"
+# วิธีเปิดคืน: เอาบล็อก push/pull_request ที่คอมเมนต์ไว้ด้านล่างนี้วางคืนใต้ `on:` แล้ว commit
+#
+# on:
+#   push:
+#     branches: [main]
+#     paths:
+#       - 'app/**'
+#       - 'gradle/**'
+#       - 'build.gradle.kts'
+#       - 'settings.gradle.kts'
+#       - '.github/workflows/build-apk.yml'
+#   pull_request:
+#     paths:
+#       - 'app/**'
+#       - 'gradle/**'
+#       - 'build.gradle.kts'
+#       - 'settings.gradle.kts'
+#       - '.github/workflows/build-apk.yml'
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - '.github/workflows/build-apk.yml'
-  pull_request:
-    paths:
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - '.github/workflows/build-apk.yml'
   workflow_dispatch: {}
 
 concurrency:

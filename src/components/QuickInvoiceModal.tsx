@@ -1000,7 +1000,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xs">
+    <div className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xs">
       {/* Offscreen element for rendering image when user is on editor tab */}
       <div
         style={{
@@ -1816,7 +1816,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
 
       {/* Pop-up Image Preview Modal */}
       {previewModalImg && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 bg-black/85 backdrop-blur-xs">
+        <div className="fixed inset-0 z-95 flex items-center justify-center p-3 bg-black/85 backdrop-blur-xs">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-4 space-y-3 shadow-2xl animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="text-sm font-bold text-white flex items-center gap-1.5">

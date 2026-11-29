@@ -82,7 +82,11 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
 
   // ขนาดตัวละคร: จอใหญ่ 190/220/88 · มือถือ 140/160/76 (ไม่บังงาน)
   const sm = isSmUp(vp.w);
-  const charH = state === 'minimized' ? (sm ? 88 : 76) : state === 'talking' ? (sm ? 220 : 160) : sm ? 190 : 140;
+  // จอแคบ ≤480px (มือถือส่วนใหญ่) → ย่อตัวละครลง ~20% ไม่บังปุ่ม/การ์ดในแอป (บุคลิก ท่าทาง พฤติกรรมคงเดิมทุกอย่าง)
+  const xs = vp.w <= 480;
+  const charH = state === 'minimized' ? (sm ? 88 : 76)
+    : state === 'talking' ? (xs ? 132 : sm ? 220 : 160)
+    : xs ? 112 : sm ? 190 : 140;
   const charW = Math.round(charH * ratio);
 
   const clamp = useCallback(

@@ -217,6 +217,28 @@ npm run cf:secret:list            # ดูว่าตั้ง secret อะไ
 6. ถ้าใส่คีย์ผ่านแอป (ทางที่ 1) บนเครื่องที่**ไม่ใช่เครื่องส่วนตัว** → กด **ล้างคีย์ออกจากเครื่อง** ก่อนส่งเครื่องให้คนอื่นใช้
    และจำไว้ว่าคีย์ในเครื่องนั้นจะ**ชนะ**คีย์ของเซิร์ฟเวอร์ (ถ้าโควตาของคีย์ในเครื่องหมด คำตอบจะตกไปสายสำรองทั้งที่เซิร์ฟเวอร์ยังมีคีย์ดีอยู่)
 
+#### ใบรับรอง BigGo Open API (ค้นราคาตลาดด้วยรูปถ่าย — ทางเลือก เพิ่มทีหลังได้)
+
+แท็บ "แคตตาล็อกราคาตลาด BigGo" ในคลังภาพช่าง มีปุ่ม **📷 ถ่ายรูปอะไหล่ → ดูราคาจริงทั้งตลาด**
+ซึ่งเรียก BigGo Open API ตัวจริงผ่านใบรับรองของร้าน (ออกฟรีที่ https://account.biggo.com → *ใบรับรองความปลอดภัย* → สร้างใบรับรอง
+ได้ `client_id` + `client_secret`) — ผลค้นคือ**สินค้าจริง: รูปจริง ราคาจริง ร้านจริง แสดงในแอปเลย**
+(ปลอดภัยกว่าโยกไปลิงก์ข้างนอก · ลิงก์ต้นทางมีให้เป็นตัวเลือกเท่านั้น)
+
+```bash
+# ตั้งเป็น Secret ฝั่งเซิร์ฟเวอร์เท่านั้น — ห้าม commit ห้ามวางแชท (กฎเดียวกับคีย์ Gemini)
+printf '%s' '<client_id ของร้าน>'     | npx wrangler secret put BIGGO_CLIENT_ID     --project-name motorboy-shop
+printf '%s' '<client_secret ของร้าน>' | npx wrangler secret put BIGGO_CLIENT_SECRET --project-name motorboy-shop
+```
+
+| เรื่อง | รายละเอียด |
+|---|---|
+| ค่าที่ต้องตั้ง | `BIGGO_CLIENT_ID` + `BIGGO_CLIENT_SECRET` (ตัวเลือก: `BIGGO_API_DOMAIN`/`BIGGO_AUTH_DOMAIN` ค่าเริ่มต้น `https://api.biggo.com`, `BIGGO_SEARCH_TYPE` ค่าเริ่มต้น `all`) |
+| โฟลว์ | เซิร์ฟเวอร์ขอโทเคน `POST /auth/v1/token` (Basic base64 ของ id:secret + `grant_type=client_credentials`) → อัปโหลดรูป `POST /api/v1/spa/imagesearch/image` → ค้น `POST /api/v1/search/similar_image` (v4) |
+| ฝั่งรันเครื่องเอง (Express) | ใส่ 2 ค่าเดียวกันใน `.env` แล้ว `npm run dev` — route `/api/parts/biggo/search` ใช้โค้ดชุดเดียวกับ Cloudflare (`src/lib/biggoOpenApi.ts`) |
+| โควตา/แคช | รูปเดิม (ลายนิ้วมือ SHA-256 ตรงกัน) ตอบจากแคช 10 นาที ไม่ยิง BigGo ซ้ำ · โทเคนแคชตาม `expires_in` |
+| ยังไม่ตั้งใบรับรอง | แอปบอกตรง ๆ ว่า "ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์" แล้วใช้แคตตาล็อกในเครื่องต่อได้ปกติ (ไม่เดา ไม่ทำเป็นสำเร็จ) |
+| ล็อกด้วยเทสต์ | `npm run test:biggo` (67 ข้อ) — รวมด่าน "secret ห้ามหลุดในคำตอบ/ล็อก" และสเปกโทเคน/endpoint ตรงไคลเอนต์ทางการ |
+
 ### ขั้นที่ 7 — Deploy (คำสั่งเดียวจบ)
 
 ```bash
@@ -255,7 +277,7 @@ npm run cf:deploy
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 397 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 402 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -263,10 +285,13 @@ npm run test:key     # คีย์ AI ที่ใส่เองในเม�
 npm run test:express # 22 ข้อ: ยิง HTTP จริงเข้า Express (server.ts) — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL
                      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา, สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ, เคารพ provider ที่ร้านเลือก,
                      # ทุกชั้นล่มได้ Local-0.1 ภาษาอีสาน + mediaAnalyzed=false ตอนแนบสื่อ
+npm run test:biggo   # 67 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
+                     # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
+                     # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, build-apk เป็น dispatch-only
 npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
-CI (`.github/workflows/web-ci.yml`) รันทั้ง 6 ชุดนี้ให้ทุกครั้งที่ push/PR
+CI (`.github/workflows/web-ci.yml`) รันทั้ง 7 ชุดนี้ให้ทุกครั้งที่ push/PR
 พร้อม compile Functions bundle ตรวจว่า deploy ขึ้น Cloudflare ได้จริง
 
 ### 5.2 เทสต์บน production จริง (ทำครั้งแรกและทุกครั้งที่ deploy ใหม่)
@@ -327,7 +352,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 5 ชุด → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 6 ชุด → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -403,7 +428,7 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 5 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 6 ชุด → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -497,11 +522,11 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 5 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 6 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 397 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 402 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp) |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -527,7 +552,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 5 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 6 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
@@ -545,7 +570,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 397 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 402 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
@@ -674,12 +699,12 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 
 shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI สร้าง APK ให้เอง — ไม่ต้องบิลด์มือบนเครื่องไหนอีก:
 
-- **ทริกเกอร์:** push เข้า main ที่แตะ `app/**` / ไฟล์ Gradle / ตัวเวิร์กโฟลว์ · และรัน**เทสต์ก่อน merge** ทุก PR ที่แตะ path เดียวกัน · กดเองได้จาก Actions → *Build Android APK* → Run workflow
+- **ทริกเกอร์ (มติ 2026-11-29 — ประหยัดโควตา GitHub Actions):** ปิดอัตโนมัติไว้ เหลือ**กดเองอย่างเดียว** ที่ Actions → *Build Android APK* → Run workflow · บล็อกทริกเกอร์ push/PR เดิมเก็บเป็นคอมเมนต์ใน `build-apk.yml` เปิดคืนได้ทันทีที่งาน Android นิ่ง
 - **สิ่งที่รัน:** JDK 21 → Android SDK ที่ติดมากับ runner ubuntu-latest (license รับไว้แล้ว) → Gradle 8.11.1 → `gradle :app:assembleDebug`
   โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
 - **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 30 วัน — โหลดจากแท็บ Artifacts ของ run
   แล้ว sideload ได้เลย (debug build เซ็นอัตโนมัติ) · ขึ้นข้อความสรุปวิธีติดตั้งไว้ใน job summary
-- **เวอร์ชัน:** `versionCode 3 / 3.0-webview-pwa` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
+- **เวอร์ชัน:** `versionCode 4 / 4.0-mobile-fit` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
 - Gradle root ครบชุดใน repo: `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`
   (คู่เวอร์ชันล็อกที่เดียวในแคตตาล็อก: AGP 8.8.2 + Kotlin 2.1.10 จับคู่ Gradle 8.11.1 ในเวิร์กโฟลว์) · สัญญาทั้งหมดล็อกด้วยเทสต์หัวข้อ 23
 

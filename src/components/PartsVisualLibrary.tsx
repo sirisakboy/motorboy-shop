@@ -33,7 +33,7 @@ import {
   ExternalLink,
   Bot
 } from 'lucide-react';
-import { POPULAR_PARTS_CATALOG } from '../services/biggoService';
+import { POPULAR_PARTS_CATALOG, biggoService, fileToCompressedBase64, type BigGoMarketPart } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
@@ -132,6 +132,12 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
     symptomImageUrl: '',
   });
   const [saveSuccessId, setSaveSuccessId] = useState<string | null>(null);
+  // ---- ค้นราคาตลาดด้วยรูปถ่าย (BigGo Open API ใบรับรองทางการของร้าน) ----
+  const [biggoConfigured, setBiggoConfigured] = useState<boolean | null>(null);
+  const [marketItems, setMarketItems] = useState<BigGoMarketPart[]>([]);
+  const [marketBusy, setMarketBusy] = useState(false);
+  const [marketError, setMarketError] = useState('');
+  const marketFileRef = useRef<HTMLInputElement>(null);
 
   // ซิงค์รุ่นรถอัตโนมัติจากหน้างานปัจจุบัน + ประวัติลูกค้า + คู่มือหน้างาน เมื่อเปิดหน้าคลังอะไหล่
   useEffect(() => {
@@ -267,6 +273,44 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   const handleOpenLoggerWithPreset = (preset?: Partial<VisualSymptomRecord>) => {
     setLoggerPreset(preset || {});
     setIsSymptomLoggerOpen(true);
+  };
+
+  // โหลดสถานะใบรับรอง BigGo ครั้งเดียวตอนเปิดคลังภาพช่าง (configured = ร้านตั้ง secret บนเซิร์ฟเวอร์แล้ว)
+  useEffect(() => {
+    let alive = true;
+    void biggoService.getMarketStatus('').then((st) => {
+      if (alive) setBiggoConfigured(st.configured);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  // ถ่ายรูปอะไหล่ใบเดียว → เจอของจริงทั้งตลาด: รูปจริง ราคาจริง ร้านจริง (ไม่แต่งข้อมูล ไม่เดาราคา)
+  const handleMarketPhotoSearch = async (file: File | undefined | null) => {
+    if (!file) return;
+    setMarketBusy(true);
+    setMarketError('');
+    setMarketItems([]);
+    try {
+      const { base64, mime } = await fileToCompressedBase64(file, 1024);
+      if (!base64) {
+        setMarketError('อ่านรูปไม่ได้ ลองถ่ายใหม่จ้า');
+        return;
+      }
+      const res = await biggoService.searchMarketByImage(base64, { mime, limit: 24 });
+      if (res.ok === true) {
+        const okRes = res as { ok: true; items: BigGoMarketPart[] };
+        setMarketItems(okRes.items);
+        if (okRes.items.length === 0) setMarketError('ไม่พบสินค้าใกล้เคียงในตลาดจากภาพนี้ — ลองถ่ายให้ติดทั้งชิ้น ใกล้ขึ้น และพื้นหลังเรียบ');
+      } else {
+        const errRes = res as { ok: false; reason: string; message: string };
+        setMarketError(errRes.message);
+      }
+    } catch (err) {
+      setMarketError(`ค้นรูปผิดพลาด: ${String(err)}`);
+    } finally {
+      setMarketBusy(false);
+      if (marketFileRef.current) marketFileRef.current.value = '';
+    }
   };
 
   const handleSaveFieldCase = (record: VisualSymptomRecord) => {
@@ -478,7 +522,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
+    <div className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
@@ -620,6 +664,81 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
                 />
               </div>
             </div>
+            {/* ---- ค้นราคาตลาดด้วยรูปถ่าย (BigGo Open API ใบรับรองทางการ) ---- */}
+            <div className="px-3 pt-3 border-b border-slate-800/70 bg-slate-900/50">
+              <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                <input
+                  ref={marketFileRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => void handleMarketPhotoSearch(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  onClick={() => marketFileRef.current?.click()}
+                  disabled={marketBusy}
+                  className="px-3 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 disabled:opacity-60 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-purple-600/20 transition cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>{marketBusy ? 'กำลังค้นตลาดจากรูป…' : '📷 ถ่ายรูปอะไหล่ → ดูราคาจริงทั้งตลาด'}</span>
+                </button>
+                <div className="text-[10px] text-slate-500 leading-tight">
+                  {biggoConfigured === null
+                    ? 'ตรวจใบรับรอง BigGo…'
+                    : biggoConfigured
+                      ? 'ใบรับรอง BigGo พร้อมใช้ — ผลค้นคือสินค้าจริง: รูปจริง ราคาจริง ร้านจริง'
+                      : 'ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์ — ตอนนี้ใช้ได้เฉพาะแคตตาล็อกในเครื่อง (ตั้ง secret ตาม docs/DEPLOY_CLOUDFLARE.md)'}
+                </div>
+              </div>
+              {marketError && (
+                <div className="mt-2 px-2.5 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-yellow-300 text-[11px]">
+                  {marketError}
+                </div>
+              )}
+              {marketItems.length > 0 && (
+                <div className="mt-2 mb-1 text-[11px] font-bold text-purple-300">
+                  เจอ {marketItems.length} รายการใกล้เคียงในราคาตลาด (เรียงของถูกสุดขึ้นก่อน · โฆษณา/ของหมดเรียงท้าย)
+                </div>
+              )}
+            </div>
+            {marketItems.length > 0 && (
+              <div className="max-h-64 overflow-y-auto custom-scrollbar px-3 py-2 border-b border-slate-800/70 bg-slate-950/60 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                {marketItems.map((m) => (
+                  <div key={`${m.index}-${m.id}-${m.title.slice(0, 12)}`} className="bg-slate-900/80 border border-slate-800 rounded-lg overflow-hidden flex flex-col">
+                    <div className="aspect-square bg-slate-950 flex items-center justify-center overflow-hidden">
+                      <img src={m.image} alt={m.title} loading="lazy" className="w-full h-full object-cover" />
+                    </div>
+                    <div className="p-2 space-y-1 flex-1 flex flex-col">
+                      <div className="text-[10px] text-slate-200 line-clamp-2 leading-tight">{m.title}</div>
+                      <div className="mt-auto">
+                        <div className="font-mono font-black text-purple-300 text-xs">
+                          {m.symbol}{m.price.toLocaleString('th-TH')}
+                          {m.originalPrice > m.price && (
+                            <span className="ml-1 text-[9px] text-slate-500 line-through font-normal">{m.symbol}{m.originalPrice.toLocaleString('th-TH')}</span>
+                          )}
+                        </div>
+                        <div className="text-[9px] text-slate-500 truncate">{m.store}{m.location ? ` · ${m.location}` : ''}</div>
+                        {m.discounts.length > 0 && (
+                          <div className="text-[9px] text-emerald-400 truncate">{m.discounts.join(' · ')}</div>
+                        )}
+                        {m.url && (
+                          <a
+                            href={m.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1 inline-flex items-center gap-1 text-[9px] text-purple-400 hover:text-purple-300"
+                          >
+                            <ExternalLink className="w-2.5 h-2.5" /> ดูที่ร้านต้นทาง
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filtered.map((item) => (
                 <div
@@ -782,7 +901,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 
         {/* ================= การ์ดหน้าแก้ไขข้อมูลอะไหล่ & บันทึกความรู้ช่าง ================= */}
         {editingPart && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-fadeIn">
+          <div className="fixed inset-0 z-95 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-fadeIn">
             <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
               {/* Card Header */}
               <div className="p-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between gap-3">
