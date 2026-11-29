@@ -327,7 +327,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 5 ชุด → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 6 ชุด → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -403,7 +403,7 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 5 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 6 ชุด → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -497,7 +497,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 5 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 6 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
@@ -527,7 +527,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 5 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 6 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ

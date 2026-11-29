@@ -6,7 +6,7 @@
 #   ด้วย wrangler + API token ที่เก็บเป็น GitHub secret (รัน npm run cf:ci:setup ครั้งเดียวจบ)
 #
 # สิ่งที่ทำอัตโนมัติทุกครั้งที่ push เข้า main:
-#   1) เทสต์ 5 ชุด + lint (ตกข้อเดียว = ไม่deploy)
+#   1) เทสต์ 6 ชุด + lint (ตกข้อเดียว = ไม่deploy)
 #   2) build เว็บ (dist/)
 #   3) มิกเรต D1 เฉพาะตารางที่ยังไม่ถูก_apply (idempotent — รันซ้ำปลอดภัย)
 #   4) อัปโหลด dist/ ขึ้น Pages (production)
@@ -62,11 +62,13 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npm run lint
 
-      - name: เทสต์ 5 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
+      - name: เทสต์ 6 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           npm run test:bill
           npm run test:cf
+          # เชิงพฤติกรรมฝั่ง Express (server.ts) — ยิง HTTP จริงใส่ app จริง ไม่ต้องมีเน็ต/คีย์
+          npm run test:express
           npm run test:cal
           npm run test:ev
           npm run test:key
