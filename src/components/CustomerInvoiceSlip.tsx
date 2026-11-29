@@ -95,7 +95,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
             ? 'bg-gradient-to-b from-rose-50 via-white to-sky-50 border-rose-200'
             : 'bg-white border-slate-200'
         }`}
-        style={{ fontFamily: "'Prompt', 'Sarabun', -apple-system, BlinkMacSystemFont, sans-serif" }}
+        style={{ fontFamily: "var(--font-sans, 'Inter Variable', 'Noto Sans Thai Variable', -apple-system, sans-serif)" }}
       >
         {/* Top Header Wave Accent */}
         <div

@@ -1,6 +1,18 @@
 // ต้องมาก่อนทุก import: ในแอป Android (WebView shell) ชั้นนี้จะติดตั้งตัวรู้จำเสียง/บันทึกไฟล์/แชร์
 // ทดแทน API ที่ WebView ไม่มี — ถ้ามาทีหลัง speechService จะสร้าง instance โดยไม่พบ SpeechRecognition
 import './lib/androidShell';
+// ฟอนต์ทุกตัวโฮสต์เองในโปรเจกต์ (ไม่ดึงจาก fonts.googleapis.com อีกแล้ว)
+// เหตุผล: แอป Android (WebView) และตอนเน็ตร้านหลุด/ช้า ฟอนต์ CDN โหลดไม่ทัน/ไม่สำเร็จ
+// ทำให้ภาษาไทยตกไปที่ฟอนต์ระบบที่ไม่มี glyph ไทย → ขึ้นเป็นกล่องสี่เหลี่ยมและคอลัมน์เพี้ยน
+import '@fontsource-variable/noto-sans-thai/wght.css';
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
+import '@fontsource-variable/orbitron/wght.css';
+import '@fontsource/kanit/600.css';
+import '@fontsource/kanit/700.css';
+import '@fontsource/kanit/800.css';
+import '@fontsource/rajdhani/600.css';
+import '@fontsource/rajdhani/700.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';

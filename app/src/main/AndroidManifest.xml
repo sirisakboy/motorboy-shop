@@ -12,12 +12,18 @@
                                            — Android 10 (API 29) ขึ้นไปใช้ MediaStore ได้เลยไม่ต้องขอสีทธิ์นี้
          จงใจ "ไม่ขอ" ตำแหน่ง (ACCESS_*_LOCATION): นโยบายร้านปิดฟีเจอร์ตำแหน่งถาวร
                                            (Permissions-Policy: geolocation=() และ WebView ปฏิเสธเองใน MainActivity)
+         MODIFY_AUDIO_SETTINGS             : ตัวรู้จำเสียง/โหมดมือเลอะต้องสลับโหมดเสียงของเครื่อง
+                                           (สิทธิ์ระดับ normal — ระบบให้เลย ไม่เด้งถามผู้ใช้)
+         VIBRATE                           : สั่นยืนยันจังหวะกดปุ่ม ยืนยัน/ยกเลิก และตอนเริ่ม/หยุดฟังเสียง
+                                           (มือเปียก/เลอะน้ำมัน/ใส่ถุงมือ มองจอไม่ถนัด ต้องได้ความรู้สึกว่ากดโดน — ระดับ normal)
          จงใจ "ไม่ขอ" READ_MEDIA_* / POST_NOTIFICATIONS: ยังไม่มีฟีเจอร์ไหนใช้
                                            (การเลือกรูปผ่าน system picker ไม่ต้องมีสิทธิ์อ่านสื่อ) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -62,8 +68,11 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen.multitouch.distinct" android:required="false" />
 
+    <!-- allowBackup="false": ใน WebView มีข้อมูลลูกค้า/บิล/ความจำ AI ของร้านอยู่
+         ถ้าเปิดสำรองข้อมูล ระบบจะดูดขึ้น Google Drive / adb backup ได้
+         ซึ่งขัดนโยบายร้านที่ล็อกไว้ด้วยเทสต์ว่า "ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์" -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"

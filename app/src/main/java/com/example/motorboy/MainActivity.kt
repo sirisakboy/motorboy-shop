@@ -3,6 +3,7 @@ package com.example.motorboy
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -25,6 +26,7 @@ import android.speech.SpeechRecognizer
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -32,6 +34,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -85,6 +88,7 @@ class MainActivity : Activity() {
         private const val PRIMARY = "#8A2BE2"
         private const val PENDING_PERMISSION = "__pending_permission__"
         private const val SHARED_DIR = "MotorBoy"
+        private const val BRIDGE_NAME = "MotorBoyShell"
     }
 
     private lateinit var root: FrameLayout
@@ -92,6 +96,10 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private val captureUris = mutableListOf<Uri>()
+
+    // เมนูของ shell (กดปุ่มย้อนกลับค้าง / ปุ่มเมนูของเครื่อง) + ตัวกันกดค้างซ้ำ
+    private var shellMenu: AlertDialog? = null
+    private var backLongPressHandled = false
 
     // บันทึกไฟล์ค้างไว้ตอนรอสิทธิ์ (Android 9 ลงไปเท่านั้น)
     private var pendingSave: Triple<String, String, ByteArray>? = null
@@ -120,6 +128,9 @@ class MainActivity : Activity() {
         val startUrl = if (!saved.isNullOrBlank()) saved else BuildConfig.SHOP_WEB_URL
         if (startUrl.isNullOrBlank()) {
             showSetupScreen()
+        } else if (savedInstanceState != null) {
+            // ระบบฆ่า Activity ตอนแอปอยู่เบื้องหลัง → กลับมาแล้วได้หน้า/ฟอร์มเดิม ไม่ต้องเริ่มพิมพ์ใหม่
+            showWebScreen(startUrl, savedInstanceState)
         } else {
             showWebScreen(startUrl)
         }
@@ -203,7 +214,8 @@ class MainActivity : Activity() {
         col.addView(
             textView(
                 "แอปของร้านส่วนใหญ่ใช้ https://motorboy-shop.pages.dev — ถ้าในร้านมี NAS ของตัวเอง\n" +
-                    "ให้ใช้ชื่อเครื่องแบบ .local เพราะ Android ไม่อนุญาต http:// กับโดเมนทั่วไป",
+                    "ให้ใช้ชื่อเครื่องแบบ .local เพราะ Android ไม่อนุญาต http:// กับโดเมนทั่วไป\n\n" +
+                    "กดปุ่มย้อนกลับค้างไว้ เรียกเมนู รีเฟรช/ล้างแคช/เปลี่ยนที่อยู่เว็บ ได้เสมอ",
                 11f,
                 Color.parseColor(TEXT_FAINT)
             ),
@@ -234,7 +246,7 @@ class MainActivity : Activity() {
     // ---------- หน้าเว็บหลัก ----------
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun showWebScreen(url: String) {
+    private fun showWebScreen(url: String, restoreState: Bundle? = null) {
         destroyWebView()
         root.removeAllViews()
 
@@ -265,7 +277,7 @@ class MainActivity : Activity() {
         wv.isNestedScrollingEnabled = true
 
         // สะพานให้เว็บเรียกความสามารถของเครื่องที่ WebView ไม่มี (ดู src/lib/androidShell.ts)
-        wv.addJavascriptInterface(ShellBridge(), "MotorBoyShell")
+        wv.addJavascriptInterface(ShellBridge(), BRIDGE_NAME)
 
         wv.setDownloadListener { downloadUrl, _, _, _, _ ->
             if (downloadUrl.startsWith("http://", true) || downloadUrl.startsWith("https://", true)) {
@@ -284,15 +296,43 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val target = request?.url ?: return false
                 val scheme = target.scheme
-                if (scheme == "http" || scheme == "https") return false // เปิดใน WebView ต่อ
-                // ลิงก์นอกเว็บ เช่น tel:, mailto:, maps, line: — ส่งให้ระบบจัดการ
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, target))
-                    true
-                } catch (_: ActivityNotFoundException) {
-                    toast("ไม่มีแอปที่เปิดลิงก์นี้ได้")
-                    true
+                // ลิงก์นอกเว็บ เช่น tel:, mailto:, maps:, line: — ส่งให้ระบบจัดการ
+                if (scheme != "http" && scheme != "https") return openExternal(target)
+                // target="_blank" / window.open — ถ้าโหลดทับใน shell ร้านจะหายไปทั้งหน้า
+                // (และหน้านอกจะได้สะพาน JS ของแอปไปด้วย) จึงเปิดด้วยเบราว์เซอร์จริงของเครื่องแทน
+                if (request.isForMainFrame == false) return openExternal(target)
+                // คนละโฮสต์กับเว็บของร้าน (เช่นลิงก์ไปดูสินค้าที่ร้านปลายทาง) → เปิดข้างนอก
+                // shell ต้องอยู่เว็บของร้านเสมอ: อัปเดตฟีเจอร์ได้ทันทีโดยไม่ต้องออก APK ใหม่
+                if (!isAllowedHost(target)) return openExternal(target)
+                return false // เว็บของร้านเอง → เปิดใน WebView ต่อ
+            }
+
+            /**
+             * ตัวเรนเดอร์ของ WebView ตาย (เครื่องใกล้หมดหน่วยความจำ หรือ WebView อัปเดตตัวเอง)
+             * ถ้าไม่คืน true ระบบจะปิดทั้งแอป — งานที่ช่างพิมพ์ค้างไว้หายหมด
+             */
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                if (view != null) {
+                    // ห้ามเรียก destroy() กับ WebView ที่ตัวเรนเดอร์ตายไปแล้ว — ถอดออกจากจอแล้วทิ้งอ้างอิงพอ
+                    try {
+                        view.stopLoading()
+                        view.removeJavascriptInterface(BRIDGE_NAME)
+                    } catch (_: Exception) {
+                    }
+                    root.removeView(view)
                 }
+                if (webView === view) webView = null
+                val url = prefs.getString(KEY_URL, null) ?: BuildConfig.SHOP_WEB_URL
+                if (url.isNullOrBlank()) {
+                    showSetupScreen()
+                    return true
+                }
+                toast(
+                    if (detail?.didCrash() == false) "WebView ถูกระบบเรียกคืน กำลังเปิดหน้าร้านใหม่ (ข้อมูลในเครื่องยังอยู่ครบ)"
+                    else "หน้าเว็บขัดข้อง กำลังเปิดใหม่ให้ (ข้อมูลในเครื่องยังอยู่ครบ)"
+                )
+                showWebScreen(url)
+                return true
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -396,7 +436,17 @@ class MainActivity : Activity() {
         }
 
         root.addView(wv, matchParentLp())
-        wv.loadUrl(url)
+        // ถ้ามีสถานะเก่าที่ระบบเซฟไว้ ให้คืนหน้าเดิมก่อน (คืนไม่สำเร็จค่อยโหลดใหม่ — ไม่ปล่อยจอขาว)
+        val restored = if (restoreState != null) {
+            try {
+                wv.restoreState(restoreState) != null
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            false
+        }
+        if (!restored) wv.loadUrl(url)
     }
 
     /**
@@ -787,6 +837,7 @@ class MainActivity : Activity() {
         /** บันทึกไฟล์ที่เว็บส่งออก (รูปบิล PNG / JSON ความจำ AI) ลง Download/MotorBoy */
         @JavascriptInterface
         fun saveBase64File(name: String, mime: String, base64: String): String {
+            if (!isTrustedShellPage()) return "ERROR"
             val bytes = try {
                 Base64.decode(base64, Base64.DEFAULT)
             } catch (e: IllegalArgumentException) {
@@ -807,6 +858,7 @@ class MainActivity : Activity() {
         /** แชร์ไฟล์เข้า LINE / Messenger / อีเมล (Web Share API ไม่มีใน WebView) */
         @JavascriptInterface
         fun shareBase64File(name: String, mime: String, base64: String, title: String, text: String): Boolean {
+            if (!isTrustedShellPage()) return false
             val bytes = try {
                 Base64.decode(base64, Base64.DEFAULT)
             } catch (e: IllegalArgumentException) {
@@ -826,6 +878,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun shareText(title: String, text: String, url: String): Boolean {
+            if (!isTrustedShellPage()) return false
             val body = listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")
             if (body.isBlank()) return false
             val send = Intent(Intent.ACTION_SEND).apply {
@@ -844,6 +897,7 @@ class MainActivity : Activity() {
          */
         @JavascriptInterface
         fun copyImageBase64(name: String, mime: String, base64: String): Boolean {
+            if (!isTrustedShellPage()) return false
             val bytes = try {
                 Base64.decode(base64, Base64.DEFAULT)
             } catch (e: IllegalArgumentException) {
@@ -864,6 +918,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun copyText(text: String): Boolean {
+            if (!isTrustedShellPage()) return false
             return try {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("MotorBoy", text))
@@ -877,6 +932,7 @@ class MainActivity : Activity() {
         /** โหมดมือเลอะ/คุยกับ AI ระหว่างชาร์จงาน — จอต้องไม่ดับกลางคัน */
         @JavascriptInterface
         fun keepScreenOn(on: Boolean) {
+            if (!isTrustedShellPage()) return
             runOnUiThread {
                 if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -885,6 +941,17 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun startSpeech(optionsJson: String): Boolean {
+            // หน้านอกห้ามเปิดไมค์ผ่านแอปเด็ดขาด — บอกเว็บตรง ๆ ว่าไม่อนุญาต (ไม่เงียบหายไปเฉย ๆ)
+            if (!isTrustedShellPage()) {
+                emitSpeech(
+                    "error",
+                    JSONObject()
+                        .put("error", "not-allowed")
+                        .put("message", "หน้านี้ไม่ใช่เว็บของร้าน แอปจึงไม่เปิดไมค์ให้")
+                )
+                emitSpeech("end")
+                return false
+            }
             val options = try {
                 JSONObject(optionsJson)
             } catch (e: Exception) {
@@ -921,6 +988,133 @@ class MainActivity : Activity() {
     }
 
     private fun isOnUiThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+
+    // ---------- ความปลอดภัยของสะพาน JS / ลิงก์นอก / คืนสถานะ ----------
+
+    /**
+     * โฮสต์ที่ shell ยอมให้เปิดใน WebView = ที่อยู่เว็บที่บันทึกไว้ในเครื่อง หรือค่าที่ตั้งตอน build
+     * (ยอมรวม subdomain ของโฮสต์นั้น เพราะ Cloudflare/NAS ในร้านอาจใช้ชื่อย่อย)
+     */
+    private fun allowedHosts(): List<String> {
+        val hosts = mutableListOf<String>()
+        prefs.getString(KEY_URL, null)?.let { raw -> Uri.parse(raw).host?.lowercase()?.let { hosts.add(it) } }
+        if (BuildConfig.SHOP_WEB_URL.isNotBlank()) {
+            Uri.parse(BuildConfig.SHOP_WEB_URL).host?.lowercase()?.let { hosts.add(it) }
+        }
+        return hosts.distinct()
+    }
+
+    private fun isAllowedHost(uri: Uri): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        return allowedHosts().any { allowed -> host == allowed || host.endsWith(".$allowed") }
+    }
+
+    /**
+     * เช็คว่า "หน้าที่กำลังเปิดอยู่ตอนนี้" คือเว็บของร้านจริงไหม
+     * สำคัญมาก: สะพาน JS ถูก inject ให้ทุกหน้าที่ WebView โหลด — ถ้าไม่กรอง
+     * หน้านอก (ลิงก์โฆษณา/เว็บปลายทางที่กดออกไป) จะสั่งบันทึกไฟล์ แชร์ คัดลอก
+     * หรือ "เปิดไมค์" ในชื่อแอปได้ จึงยอมให้เฉพาะโฮสต์ของร้านเท่านั้น
+     */
+    private fun isTrustedShellPage(): Boolean {
+        val wv = webView ?: return false
+        val current = wv.url ?: return false
+        return try {
+            isAllowedHost(Uri.parse(current))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** ส่งลิงก์ที่ไม่ใช่ของร้านให้ระบบเปิด (เบราว์เซอร์/โทร/อีเมล/LINE) */
+    private fun openExternal(uri: Uri): Boolean {
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            true
+        } catch (_: ActivityNotFoundException) {
+            toast("ไม่มีแอปที่เปิดลิงก์นี้ได้")
+            true
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // เซฟประวัติ/ฟอร์มที่ WebView มีไว้ — กลับเข้าแอปหลังระบบฆ่าทิ้งแล้วได้งานเดิม
+        try {
+            webView?.saveState(outState)
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------- เมนูของ shell: อัปเดต/ล้างแคช/เปลี่ยนที่อยู่เว็บ โดยไม่ต้องออก APK ใหม่ ----------
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            showShellMenu()
+            return true
+        }
+        // กดปุ่มย้อนกลับค้าง (repeat ครั้งแรก) = เรียกเมนู shell
+        if (keyCode == KeyEvent.KEYCODE_BACK && event != null && event.repeatCount == 1) {
+            backLongPressHandled = true
+            event.startTracking()
+            showShellMenu()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        // กลืน event ของการกดค้างไว้ ไม่งั้นจะกลายเป็น "ย้อนกลับ" ซ้ำตอนปล่อยนิ้ว
+        if (keyCode == KeyEvent.KEYCODE_BACK && backLongPressHandled) {
+            backLongPressHandled = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /**
+     * เมนูของ shell — เหตุผลที่มี: แอปนี้เป็น WebView เปิดเว็บของร้าน
+     * ฝั่งเว็บ deploy เมื่อไร ช่างแค่กด "รีเฟรช" หรือ "ล้างแคชแล้วเปิดใหม่" ก็ได้เวอร์ชันล่าสุดทันที
+     * ไม่ต้องบิลด์/ติดตั้ง APK ใหม่ (จะออก APK ใหม่เฉพาะตอนแก้สิทธิ์หรือความสามารถของ shell เอง)
+     */
+    private fun showShellMenu() {
+        if (shellMenu?.isShowing == true) return
+        val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        val urlNow = prefs.getString(KEY_URL, null) ?: BuildConfig.SHOP_WEB_URL
+        val items = arrayOf(
+            "รีเฟรชแอป (ดึงเวอร์ชันล่าสุดของร้าน)",
+            "ล้างแคชแล้วเปิดใหม่ (หน้าเว็บค้างเวอร์ชันเก่า)",
+            "เปลี่ยนที่อยู่เว็บของร้าน",
+            "ปิดแอป",
+            "shell v$version · ${if (urlNow.isNullOrBlank()) "ยังไม่บันทึกที่อยู่เว็บ" else urlNow}"
+        )
+        shellMenu = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("เมนูแอป MotorBoy")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        val wv = webView
+                        if (wv != null) wv.reload() else toast("ยังไม่มีหน้าเว็บให้รีเฟรช")
+                    }
+                    1 -> {
+                        val wv = webView
+                        if (wv != null) {
+                            wv.clearCache(true)
+                            wv.reload()
+                            toast("ล้างแคชแล้วกำลังโหลดหน้าร้านใหม่")
+                        } else {
+                            val url = prefs.getString(KEY_URL, null) ?: BuildConfig.SHOP_WEB_URL
+                            if (!url.isNullOrBlank()) showWebScreen(url) else showSetupScreen()
+                        }
+                    }
+                    2 -> showSetupScreen()
+                    3 -> finish()
+                    else -> Unit
+                }
+            }
+            .setNegativeButton("ปิดเมนู", null)
+            .create()
+        shellMenu?.show()
+    }
 
     // ---------- ขนาดตัวอักษรตามที่ตั้งไว้ในเครื่อง ----------
 
@@ -974,7 +1168,7 @@ class MainActivity : Activity() {
     private fun destroyWebView() {
         webView?.let {
             it.stopLoading()
-            it.removeJavascriptInterface("MotorBoyShell")
+            it.removeJavascriptInterface(BRIDGE_NAME)
             root.removeView(it)
             it.destroy()
         }

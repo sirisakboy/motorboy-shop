@@ -22,6 +22,7 @@ import { syncManager } from './lib/syncManager';
 import { syncLocalGeminiKey } from './lib/apiKeyStore';
 import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { approvalPromptForAction, APPROVAL_CANCEL_ID, APPROVAL_CONFIRM_INVOICE_ID } from './lib/approvalQuickRow';
+import { haptic, HAPTIC_CANCEL_MS, HAPTIC_CONFIRM_MS } from './lib/haptics';
 import { aiMemoryService } from './services/aiMemoryService';
 import { AnimatedEmoji } from './components/ui/AnimatedEmoji';
 import { useToast } from './contexts/ToastContext';
@@ -1460,14 +1461,17 @@ export default function App() {
     const action = pendingApprovalAction;
     if (!action) return; // กันกดซ้ำ/กดค้างหลังตัดสินไปแล้ว
     if (buttonId === APPROVAL_CANCEL_ID) {
+      haptic(HAPTIC_CANCEL_MS); // สั่นคนละจังหวะกับยืนยัน — มือเปียกก็รู้ตัวว่ากดถูกปุ่ม
       markActionStatus(action.id, 'cancelled');
       showToast(`⛔ ยกเลิกแล้ว: ${action.title} (ยังไม่แตะข้อมูลร้าน)`, 'info');
       return;
     }
     if (buttonId === APPROVAL_CONFIRM_INVOICE_ID) {
+      haptic(HAPTIC_CONFIRM_MS);
       void handleConfirmAndInvoice(action); // ตั้ง status = executed + เปิดบิลให้เอง
       return;
     }
+    haptic(HAPTIC_CONFIRM_MS);
     void executeGarageAction(action);
     markActionStatus(action.id, 'executed');
     showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');

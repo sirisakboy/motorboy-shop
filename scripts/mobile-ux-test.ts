@@ -13,6 +13,9 @@
  *  C. กดแล้วคืนสถานะ + กันกดซ้ำ/กด id มั่ว (ห้ามดำเนินการซ้ำสองรอบ)
  *  D. การต่อสายจริงใน MascotBubble / MascotChatPanel / App.tsx (ตรวจโค้ดจริงในไฟล์)
  *  E. เกณฑ์ทัชมือถือ: ปุ่มอนุมัติสูง ≥48px เว้นระยะห่าง ไม่พึ่งสีอย่างเดียว มีป้ายกำกับ
+ *  G. ฟอนต์ไทย/อังกฤษ: ต้องโฮสต์เอง (ไม่พึ่ง CDN) และทุกสแตก mono/display ต้องมีฟอนต์ที่มี glyph ไทย
+ *     — บั๊กจริงที่เจอ: CSS อ้าง 'Geist Mono' ที่ไม่เคยโหลด → ตก monospace ระบบ → ภาษาไทยในผังอะไหล่แท้เพี้ยน
+ *  H. สั่นยืนยันจังหวะกด (haptics) สำหรับมือเปียก/ใส่ถุงมือ
  *
  * รัน: npm run test:ux
  */
@@ -218,10 +221,89 @@ const card = fs.readFileSync('src/components/chat/GarageActionCard.tsx', 'utf8')
 check('L3 การ์ดอนุมัติในแชทเดิมยังอยู่ (ปุ่มแถวคำถามด่วนคือทางลัดเพิ่ม ไม่ใช่ของแทน)', card.includes("onConfirm?.(action)") && card.includes("onCancel?.(action.id)"));
 check('L4 การ์ดเดิมกับแถวใหม่ใช้กฎปุ่มบิลชุดเดียวกัน (3 ปุ่มเมื่อออกบิล/ปิดงาน)', card.includes("const isInvoiceAction = type === 'create_invoice';") && card.includes("const isCompletedJob = type === 'update_job_status'"));
 
-console.log(`\n📱 ต้นแบบ UI/UX มือถือ (แถวคำถามด่วน + ปุ่มอนุมัติ): ${pass} passed, ${failures.length} failed`);
+
+// =====================================================================
+// G. ฟอนต์ไทย/อังกฤษ — ต้องโฮสต์เอง และทุก stack ต้องมีฟอนต์ที่มี glyph ไทย
+//    (บั๊กจริงที่เจอ: CSS อ้าง 'Geist Mono' ซึ่งไม่เคยโหลด → ตก monospace ระบบ →
+//     ภาษาไทยในผังอะไหล่แท้/ป้าย AI เพี้ยน และจัดคอลัมน์ไม่ตรง จึงล็อกไว้ที่นี่)
+// =====================================================================
+const indexHtml = fs.readFileSync('index.html', 'utf8');
+const mainTsx = fs.readFileSync('src/main.tsx', 'utf8');
+const headers = fs.readFileSync('public/_headers', 'utf8');
+const sw = fs.readFileSync('public/sw.js', 'utf8');
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+
+check('M1 index.html ไม่ดึงฟอนต์จาก CDN แล้ว (WebView/ออฟไลน์โหลดไม่ได้ = ฟอนต์พังทั้งแอป)', !indexHtml.includes('fonts.googleapis.com') && !indexHtml.includes('fonts.gstatic.com'));
+check('M2 ฟอนต์ไทย + ละติน + โมโน + ดิสเพลย์ โฮสต์เองผ่าน @fontsource ใน main.tsx', [
+  '@fontsource-variable/noto-sans-thai', '@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono',
+  '@fontsource/kanit', '@fontsource/rajdhani',
+].every((p) => mainTsx.includes(p)));
+check('M3 แพ็กเกจฟอนต์อยู่ใน dependencies จริง (ไม่ใช่แค่อ้างในโค้ด)', [
+  '@fontsource-variable/noto-sans-thai', '@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono',
+  '@fontsource/kanit', '@fontsource/rajdhani', '@fontsource-variable/orbitron',
+].every((p) => (pkg.dependencies && pkg.dependencies[p]) || (pkg.devDependencies && pkg.devDependencies[p])));
+check('M4 ไฟล์ฟอนต์ subset ภาษาไทยมีอยู่จริงในแพ็กเกจ (ไม่ใช่มีแต่ละติน)', fs.existsSync('node_modules/@fontsource-variable/noto-sans-thai/files') && fs.readdirSync('node_modules/@fontsource/kanit/files').some((f) => f.startsWith('kanit-thai-')));
+check('M5 CSP อนุญาตฟอนต์จาก same-origin + data: เท่านั้น (ไม่มีโฮสต์ฟอนต์บุคคลที่สาม)', headers.includes("font-src 'self' data:") && !headers.includes('fonts.gstatic.com') && !headers.includes('fonts.googleapis.com'));
+check('M6 service worker แคช /assets/ แบบ cache-first → ฟอนต์ใช้ออฟไลน์ได้ (ชื่อไฟล์มี hash จึงไม่เก่าค้าง)', sw.includes("'/assets/'") && /cache-first|IMMUTABLE_PREFIXES/.test(sw));
+
+// ชื่อครอบครัวฟอนต์ที่ @fontsource ลงทะเบียนจริง (variable ลงท้าย " Variable" — เขียนผิดคือฟอนต์ไม่จับคู่)
+const LOADED_FAMILIES = new Set(['Inter Variable', 'JetBrains Mono Variable', 'Noto Sans Thai Variable', 'Orbitron Variable', 'Kanit', 'Rajdhani']);
+// ฟอนต์ระบบ/ชื่อ generic ที่ยอมรับได้ (มีในเครื่องหรือเป็น keyword ของ CSS)
+const SYSTEM_FAMILIES = new Set([
+  'sans-serif', 'serif', 'monospace', 'system-ui', 'ui-monospace', 'ui-sans-serif', 'cursive', 'fantasy', 'emoji', 'math',
+  '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Helvetica', 'Arial',
+  'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', 'Droid Sans Mono',
+  'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', 'Noto Sans',
+]);
+const THAI_CAPABLE = ['Noto Sans Thai Variable', 'Kanit'];
+
+// ตัดคอมเมนต์ CSS ออกก่อน (คำอธิบายในคอมเมนต์ไม่ใช่สแตกฟอนต์จริง)
+const stripCssComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+const cssFiles = ['src/index.css', 'src/neo.css', 'src/components/chat/aiSourceBadge.css'];
+// อ่านค่าตัวแปรกลางจาก @theme เพื่อกระจาย var(--font-x) ออกเป็นรายชื่อฟอนต์จริงตอนตรวจ
+const themeVars: Record<string, string> = {};
+for (const m of stripCssComments(fs.readFileSync('src/index.css', 'utf8')).matchAll(/(--font-[a-z]+):\s*([^;}]+);/g)) {
+  themeVars[m[1]] = m[2].trim();
+}
+const stacks: Array<{ file: string; raw: string; families: string[] }> = [];
+for (const file of cssFiles) {
+  const css = stripCssComments(fs.readFileSync(file, 'utf8'));
+  for (const m of css.matchAll(/font-family:\s*([^;}]+)/g)) {
+    // กระจาย var(--font-x) / var(--font-x, fallback) → รายชื่อฟอนต์จริงที่เบราว์เซอร์จะใช้
+    const resolved = m[1].replace(/var\(\s*(--font-[a-z]+)\s*(?:,\s*([^)]*))?\)/g, (_all, name: string, fb: string) => themeVars[name] || fb || '');
+    const families = resolved.split(',').map((f) => f.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+    stacks.push({ file, raw: resolved.trim(), families });
+  }
+}
+check('M7 เจอสแตกฟอนต์ใน CSS ของโปรเจกต์ (ถ้าไม่เจอ = ตัวเทสต์เองพัง ต้องแก้)', stacks.length >= 8, `เจอ ${stacks.length}`);
+
+const phantoms = stacks.flatMap((s) => s.families.filter((f) => !LOADED_FAMILIES.has(f) && !SYSTEM_FAMILIES.has(f)));
+check('M8 ห้ามอ้างชื่อฟอนต์ที่ไม่เคยโหลด (บั๊กเดิม: Geist Mono / Prompt / Sarabun → ตกฟอนต์ระบบแล้วเลย์เอาต์เพี้ยน)', phantoms.length === 0, phantoms.join(', '));
+check('M9 ไม่มีชื่อฟอนต์ผี (Geist Mono) ในโค้ดจริงของ CSS', !stripCssComments(fs.readFileSync('src/index.css', 'utf8')).includes('Geist Mono') && !stripCssComments(fs.readFileSync('src/neo.css', 'utf8')).includes('Geist Mono'));
+check('M10 ชื่อฟอนต์ variable ต้องเขียนตรงตามที่ลงทะเบียน (มี " Variable") ไม่งั้นไม่จับคู่', fs.readFileSync('src/index.css', 'utf8').includes("'Inter Variable'") && fs.readFileSync('src/index.css', 'utf8').includes("'JetBrains Mono Variable'") && fs.readFileSync('src/index.css', 'utf8').includes("'Noto Sans Thai Variable'"));
+
+const monoStacks = stacks.filter((s) => /mono/i.test(s.raw) || s.families.includes('JetBrains Mono Variable') || s.families.includes('ui-monospace'));
+check('M11 เจอสแตกโมโนใน CSS (ที่ใช้กับรหัสอะไหล่/ราคา/หมายเลขในผัง)', monoStacks.length >= 3, `เจอ ${monoStacks.length}`);
+check('M12 ทุกสแตกโมโนต้องมีฟอนต์ไทยต่อท้าย — ฟอนต์ mono ไม่มี glyph ไทย ถ้าไม่ใส่ ไทยจะตกฟอนต์ระบบคนละตัวแล้วคอลัมน์เพี้ยน', monoStacks.every((s) => THAI_CAPABLE.some((t) => s.families.includes(t))), monoStacks.filter((s) => !THAI_CAPABLE.some((t) => s.families.includes(t))).map((s) => s.file).join(', '));
+check('M13 สแตก display/หัวข้อก็มีฟอนต์ไทย (Rajdhani/Orbitron ไม่มี glyph ไทย)', stacks.filter((s) => s.families.includes('Rajdhani') || s.families.includes('Orbitron Variable')).every((s) => THAI_CAPABLE.some((t) => s.families.includes(t))));
+check('M14 ประกาศชุดฟอนต์กลางที่เดียวใน @theme (Tailwind font-sans/font-mono/font-display ใช้ตัวเดียวกันกับ CSS)', /@theme\s*\{[^}]*--font-sans:[^}]*--font-mono:[^}]*--font-display:/s.test(fs.readFileSync('src/index.css', 'utf8')));
+check('M15 ป้าย "ใครกำลังตอบ" (มีภาษาไทย) ใช้ชุดฟอนต์กลาง ไม่ใช่ monospace ล้วน', fs.readFileSync('src/components/chat/aiSourceBadge.css', 'utf8').includes('var(--font-mono'));
+check('M16 สลิป/ใบเสร็จที่ลูกค้าอ่านใช้ฟอนต์ที่โหลดจริง (เดิมอ้าง Prompt/Sarabun ที่ไม่มีในโปรเจกต์)', fs.readFileSync('src/components/CustomerInvoiceSlip.tsx', 'utf8').includes('var(--font-sans'));
+
+// =====================================================================
+// H. สั่นยืนยันจังหวะกด (มือเปียก/ใส่ถุงมือ มองจอไม่ถนัด ต้องรู้ว่ากดโดน)
+// =====================================================================
+const haptics = fs.readFileSync('src/lib/haptics.ts', 'utf8');
+check('N1 มีตัวช่วยสั่นยืนยัน และล้มเหลวเงียบ ๆ ได้ (ห้ามทำให้การยืนยัน/ยกเลิกล้มเหลว)', haptics.includes('export function haptic(') && haptics.includes('try {') && haptics.includes('catch'));
+check('N2 เช็คว่าเครื่องรองรับก่อนเรียก navigator.vibrate', haptics.includes('typeof navigator.vibrate === ' + "'function'"));
+check('N3 ยืนยันกับยกเลิกสั่นคนละจังหวะ (แยกออกโดยไม่ต้องมองจอ)', haptics.includes('HAPTIC_CONFIRM_MS') && haptics.includes('HAPTIC_CANCEL_MS') && app.includes('haptic(HAPTIC_CONFIRM_MS)') && app.includes('haptic(HAPTIC_CANCEL_MS)'));
+check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว้แล้ว (WebView ใช้สิทธิ์นี้ตอนเรียก navigator.vibrate)', fs.readFileSync('app/src/main/AndroidManifest.xml', 'utf8').includes('android.permission.VIBRATE'));
+
+console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  ✗ ${f}`));
   process.exit(1);
 } else {
   console.log('  ✅ ผ่านครบ — ปุ่มอนุมัติกินช่องคำถามด่วนตามจำนวนปุ่มจริง · กดแล้วคืนแถวเดิม · ปุ่มใหญ่พอสำหรับมือเปียก');
+  console.log('  ✅ ฟอนต์ไทย/อังกฤษโฮสต์เองทุกตัว · ทุกสแตก mono/display มีฟอนต์ไทย · ไม่มีชื่อฟอนต์ผี (แบบ Geist Mono เดิม)');
 }

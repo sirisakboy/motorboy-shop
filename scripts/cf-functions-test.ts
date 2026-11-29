@@ -122,6 +122,39 @@ class FakeD1 {
   }
 }
 
+/**
+ * ตัดคอมเมนต์ของ Kotlin ออกโดย "เข้าใจสตริง" — ใช้ตอนเช็กว่าโค้ดจริงมี/ไม่มีอะไร
+ * (ห้ามใช้ regex ตัดตรง ๆ: โค้ด shell มี "*​/*" ของ MIME type ซึ่ง regex มองว่าเป็น block comment
+ *  แล้วกลืนโค้ดจริงหายไปทั้งยวง ทำให้เทสต์ผ่าน/ตกผิดความจริง)
+ */
+function stripKotlinComments(src: string): string {
+  const TQ = '"'.repeat(3);
+  let out = '';
+  let i = 0;
+  let inStr: string | null = null;
+  let triple = false;
+  while (i < src.length) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (inStr) {
+      if (triple) {
+        if (c === '"' && src.slice(i, i + 3) === TQ) { out += TQ; i += 3; inStr = null; triple = false; continue; }
+        out += c; i++; continue;
+      }
+      if (c === '\\') { out += c + (next ?? ''); i += 2; continue; }
+      out += c;
+      if (c === inStr) inStr = null;
+      i++; continue;
+    }
+    if (c === '/' && next === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && next === '*') { i += 2; while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+    if (c === '"' && src.slice(i, i + 3) === TQ) { inStr = '"'; triple = true; out += TQ; i += 3; continue; }
+    if (c === '"' || c === "'") { inStr = c; out += c; i++; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
 function makeCtx(env: any, { method = 'GET', url = 'https://shop.example.com/api/x', body }: any = {}) {
   return {
     request: new Request(url, {
@@ -1146,7 +1179,8 @@ async function main() {
       const headers = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
       const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
       check('มี CSP กันสคริปต์แปลกปลอมขโมยคีย์ใน localStorage + ไม่มี inline script ใน index.html', headers.includes("Content-Security-Policy:") && headers.includes("script-src 'self'") && !/<script(?![^>]*\bsrc=)/.test(indexHtml));
-      check('CSP ไม่พังฟีเจอร์ร้าน: อนุญาต https/wss (Apps Script/NAS), .local, ฟอนต์, พรีวิว Arena', headers.includes('connect-src') && headers.includes('http://*.local') && headers.includes('fonts.gstatic.com') && headers.includes('frame-ancestors') && !headers.includes('upgrade-insecure-requests'));
+      check('CSP ไม่พังฟีเจอร์ร้าน: อนุญาต https/wss (Apps Script/NAS), .local, พรีวิว Arena', headers.includes('connect-src') && headers.includes('http://*.local') && headers.includes('frame-ancestors') && !headers.includes('upgrade-insecure-requests'));
+      check('CSP: ฟอนต์ต้องโฮสต์เองในโปรเจกต์ (font-src \'self\') — ไม่ดึง CDN ที่ WebView/ออฟไลน์โหลดไม่ได้', headers.includes("font-src 'self' data:") && !headers.includes('fonts.gstatic.com') && !headers.includes('fonts.googleapis.com'));
       const main = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
       check('PWA: แคชท่ามาสคอตของชั้นออฟไลน์ล่วงหน้า (ไม่งั้นตอนไม่มีเน็ตจริงรูปไม่ขึ้น)', main.includes('warmOfflinePoseCache()') && fs.readFileSync(new URL('../src/lib/aiPoseAssets.ts', import.meta.url), 'utf-8').includes('OFFLINE_CRITICAL_POSES'));
       const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
@@ -1301,6 +1335,26 @@ async function main() {
     check('การ์ดสถิติ/ตัวเลือกที่เคยเป็น 3 คอลัมน์ตายตัว แตกเป็นคอลัมน์เดียวบนจอแคบ', dash.includes('grid grid-cols-1 sm:grid-cols-3') && settings.includes('grid grid-cols-1 sm:grid-cols-3') && syncModal.includes('grid grid-cols-1 sm:grid-cols-3'));
     check('ปุ่มเลือกแหล่งรูป (ถ่าย/เลือกรูป/วิดีโอ) เรียงเป็นแถวเต็มความกว้างบนจอแคบ', inspector.includes('grid grid-cols-1 sm:grid-cols-3') && inspector.includes('flex-row sm:flex-col'));
     check('แถวอะไหล่ในผัง: ปุ่มสูง 36dp ขึ้นไปและปุ่มใส่ในบิลกินพื้นที่ที่เหลือบนจอแคบ', partsLib.includes('h-9 px-3 flex-1 sm:flex-none justify-center') && partsLib.includes('h-9 w-9 flex items-center justify-center'));
+
+    // ---------- รอบตรวจซ้ำเชิงลึกของ shell (มติลูกพี่ 2026-11-29: ต้องครบแน่น และไม่จำเป็นต้องออก APK ใหม่ทุกอัปเดต) ----------
+    // เช็กแบบ "ต้องไม่มี" ของ Kotlin ต้องตัดคอมเมนต์ออกก่อน (คำอธิบายมักมีคำที่เราห้ามใช้)
+    const activityCode = stripKotlinComments(activity);
+
+    check('shell ขอสิทธิ์เสียงครบ: MODIFY_AUDIO_SETTINGS (ตัวรู้จำเสียงสลับโหมดเสียง) + VIBRATE (สั่นยืนยันจังหวะกดตอนมือเปียก) — ทั้งคู่เป็นสิทธิ์ normal ไม่เด้งถามผู้ใช้', manifestCode.includes('MODIFY_AUDIO_SETTINGS') && manifestCode.includes('android.permission.VIBRATE'));
+    check('ปิด auto-backup ของแอป (allowBackup=false) — ใน WebView มีชื่อ/เบอร์ลูกค้าและบิล ห้ามถูกดูดขึ้น Google Drive หรือ adb backup', manifestCode.includes('android:allowBackup="false"'));
+    check('สะพาน JS ทำงานได้เฉพาะหน้าเว็บของร้าน (isTrustedShellPage) — หน้านอกสั่งบันทึกไฟล์/แชร์/เปิดไมค์ในชื่อแอปไม่ได้', activityCode.includes('private fun isTrustedShellPage()') && activityCode.includes('private fun isAllowedHost(') && ['saveBase64File', 'shareBase64File', 'shareText', 'copyImageBase64', 'copyText', 'keepScreenOn', 'startSpeech'].every((m) => new RegExp(`fun ${m}\\([\\s\\S]{0,320}?isTrustedShellPage`).test(activityCode)));
+    check('หน้านอกขอเปิดไมค์ผ่านแอป → บอกเหตุผลตรง ๆ ว่าไม่อนุญาต (ไม่เงียบหายไปเฉย ๆ)', activityCode.includes('"not-allowed"') && activityCode.includes('หน้านี้ไม่ใช่เว็บของร้าน'));
+    check('ลิงก์นอก/target=_blank เปิดด้วยเบราว์เซอร์จริง — shell ไม่หลุดจากเว็บร้านและไม่ให้สะพาน JS กับหน้านอก', activityCode.includes('request.isForMainFrame == false') && activityCode.includes('openExternal(target)') && activityCode.includes('!isAllowedHost(target)'));
+    check('ตัวเรนเดอร์ WebView ตายแล้วไม่พาทั้งแอปตาย: onRenderProcessGone คืน true แล้วเปิดหน้าร้านใหม่ (งานในเครื่องยังอยู่)', activityCode.includes('override fun onRenderProcessGone') && activityCode.includes('RenderProcessGoneDetail') && activityCode.includes('didCrash') && /onRenderProcessGone[\s\S]{0,900}?return true/.test(activityCode));
+    check('WebView ที่เรนเดอร์ตายถูกถอดออกจากจอก่อนเปิดใหม่ และไม่เรียก destroy() ซ้ำ (ทำตามข้อควรระวังของ Android)', /onRenderProcessGone[\s\S]{0,900}?root\.removeView\(view\)/.test(activityCode));
+    check('ระบบฆ่า Activity ตอนแอปอยู่เบื้องหลัง → กลับมาได้งานเดิม (saveState/restoreState ไม่เริ่มพิมพ์ใหม่)', activityCode.includes('override fun onSaveInstanceState') && activityCode.includes('webView?.saveState(outState)') && activityCode.includes('wv.restoreState(restoreState)') && activityCode.includes('if (!restored) wv.loadUrl(url)'));
+    check('มีเมนู shell (กดปุ่มย้อนกลับค้าง/ปุ่มเมนู): รีเฟรช · ล้างแคช · เปลี่ยนที่อยู่เว็บ · ปิดแอป — อัปเดตฟีเจอร์ใหม่ได้โดยไม่ต้องติดตั้ง APK ใหม่', activityCode.includes('private fun showShellMenu()') && activityCode.includes('รีเฟรชแอป (ดึงเวอร์ชันล่าสุดของร้าน)') && activityCode.includes('wv.clearCache(true)') && activityCode.includes('KEYCODE_MENU') && activityCode.includes('event.repeatCount == 1'));
+    check('กด back ค้างแล้วไม่กลายเป็น "ย้อนกลับ" ซ้ำตอนปล่อยนิ้ว (กันกดพลาดออกจากร้าน)', activityCode.includes('backLongPressHandled') && activityCode.includes('override fun onKeyUp'));
+    check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
+    check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
+    check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
+    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (5 = รุ่นตรวจซ้ำเชิงลึก) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 5') && appGradle.includes('5.0-shell-hardening'));
+    check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 
   // ---------- สรุป ----------

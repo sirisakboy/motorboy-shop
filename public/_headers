@@ -9,11 +9,12 @@
   Permissions-Policy: camera=(self), microphone=(self), geolocation=()
   # CSP: กันสคริปต์แปลกปลอมขโมยคีย์ Gemini ที่เก็บใน localStorage ของเครื่องร้าน
   #   - script-src 'self'  : ห้าม inline script ทั้งหมด (ตัวกรอง WebSocket ย้ายไป main.tsx แล้ว)
+  #   - font-src 'self'    : ฟอนต์โฮสต์เองใน /assets (ไม่ดึง CDN) — แอป Android/ออฟไลน์จึงได้ฟอนต์ไทยครบเสมอ
   #   - style-src มี 'unsafe-inline' เพราะ React/Tailwind แทรก style attribute ตอนรัน
   #   - connect-src เปิด https:/wss: เพราะร้านตั้ง URL ซิงค์ความจำเองได้ (Apps Script / NAS) — ถ้าล็อกตายตัวแล้วค่อยบีบเป็นรายโดเมน
   #   - http://*.local เผื่อ NAS ในร้าน — และห้ามใส่ directive ยกเกรด http เป็น https ทั้งไซต์เด็ดขาด (NAS ในร้านพัง)
   #   - frame-ancestors เผื่อโดเมนพรีวิวของ Arena ไว้ด้วย
-  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https: wss: ws://localhost:* http://localhost:* http://*.local; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://*.e2b.app
+  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https: wss: ws://localhost:* http://localhost:* http://*.local; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://*.e2b.app
 
 # sw.js ต้องไม่ค้างแคช — เบราว์เซอร์ต้องถามหาตัวใหม่ทุกครั้งที่เปิดแอป
 /sw.js

@@ -5,7 +5,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-family: ui-monospace, monospace;
+  /* ป้ายนี้มีภาษาไทย (เช่น "Workers AI สำรอง 1") — ห้ามใช้ monospace ล้วน
+     เพราะฟอนต์ mono ไม่มี glyph ไทย จะตกฟอนต์ระบบคนละตัว ทำให้ความกว้าง/การจัดคอลัมน์เพี้ยน */
+  font-family: var(--font-mono, 'JetBrains Mono Variable', 'Noto Sans Thai Variable', ui-monospace, monospace);
   font-size: 11px;
   line-height: 1.2;
 }

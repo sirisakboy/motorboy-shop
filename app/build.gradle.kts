@@ -32,8 +32,11 @@ android {
         targetSdk = 35
         // 4 = รุ่นทำให้ฟีเจอร์มือถือใช้ได้จริง: ถ่ายรูปจากในแอป, บันทึก/แชร์ไฟล์ส่งออก,
         //     คำสั่งเสียงผ่านตัวรู้จำเสียงของเครื่อง, เว้นขอบจอ, ไม่รีโหลดตอนหมุนจอ
-        versionCode = 4
-        versionName = "4.0-mobile-fit"
+        // 5 = รุ่นตรวจซ้ำเชิงลึก: ล็อกสะพาน JS ให้เฉพาะเว็บร้าน, ลิงก์นอก/target=_blank เปิดเบราว์เซอร์จริง,
+        //     WebView ตายแล้วไม่พังทั้งแอป, คืนสถานะหลังระบบฆ่า Activity, เมนูรีเฟรช/ล้างแคช (กด back ค้าง),
+        //     ปิด auto-backup ข้อมูลลูกค้า, เพิ่มสิทธิ์ MODIFY_AUDIO_SETTINGS + VIBRATE
+        versionCode = 5
+        versionName = "5.0-shell-hardening"
 
         buildConfigField("String", "SHOP_WEB_URL", "\"$shopWebUrl\"")
     }
