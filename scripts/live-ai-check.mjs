@@ -69,7 +69,7 @@ export function explainHealth(health) {
   } else if (keySource === 'server') {
     lines.push(`✅ Gemini จะใช้คีย์ของเซิร์ฟเวอร์ (Cloudflare secret)${masked}`);
   } else {
-    lines.push('⚠️  ไม่มีคีย์ Gemini ทั้งของเครื่องและของเซิร์ฟเวอร์ — คำขอจะวิ่ง Workers AI แล้วค่อยลงชุดสำรองไม่ใช้คีย์');
+    lines.push('⚠️  ไม่มีคีย์ Gemini ทั้งของเครื่องและของเซิร์ฟเวอร์ — งานเฉพาะทาง (เงิน/ราคา/EV/รูป/เรื่องร้าน) จะตอบจากเครื่องร้าน (Local-0.1) ส่วนงานคุยทั่วไปยังมี Workers AI + ชุดสำรองไม่ใช้คีย์');
     help.push('อยากให้ตอบแม่นขึ้น: npm run cf:secret:gemini → npm run cf:deploy (หรือใส่คีย์ในแอป → ตั้งค่า > เชื่อมต่อ AI เฉพาะเครื่องนั้น)');
   }
   if (ai.geminiAuthBlocked) {
@@ -88,7 +88,27 @@ export function explainHealth(health) {
     lines.push('ℹ️  คำตอบนี้ไม่มีตารางแคสเคด (โหมด Express ในเครื่อง) — ดูของจริงบน production: npm run cf:ai:check');
   }
 
-  // 4) ชั้นออฟไลน์สุดท้าย (Local-0.1 ภาษาอีสาน) — ต้องพร้อมเสมอ เพราะอยู่ในโค้ดฝั่งเว็บ
+  // 4) แผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (ดู src/lib/aiDepartments.ts) ตารางนี้สร้างจาก
+  //    ความสามารถจริงของรันไทม์นั้น ๆ จึงบอกว่า "ร้านจะเจออะไรจริง" ไม่ใช่ภาพในอุดมคติ
+  const departments = Array.isArray(ai.departments) ? ai.departments : [];
+  if (departments.length > 0) {
+    lines.push(`ℹ️  แผนก AI ${departments.length} แผนก — งานไหนให้ใครตอบก่อน:`);
+    for (const d of departments) {
+      lines.push(`      ${d.emoji || '•'} ${clip(d.name || d.id, 44)} → ${clip(d.plan || '—', 58)}${d.localFirst ? ' (ถามเครื่องก่อน)' : ''}`);
+    }
+    // กติกาความปลอดภัยของแผนก: งานเงิน/ราคา/EV/รูป/ข้อมูลร้าน ต้องไม่ดึงแชทสาธารณะเข้ามาเด็ดขาด
+    const noPublic = { money: 'บัญชี (ออกบิล/สต็อก)', estimate: 'ประเมินราคา', ev: 'รถไฟฟ้า', vision: 'ดูรูป/คลิป', shop: 'ข้อมูลในร้าน' };
+    for (const d of departments) {
+      if (noPublic[d.id] && String(d.plan || '').includes('public-ai')) {
+        lines.push(`❌ แผนก${noPublic[d.id]} ดึง "แชทสาธารณะ" กลับเข้ามาในแผน — เสี่ยงเดาราคา/ปนสเปค EV/อ่านรูปไม่ได้/ข้อมูลร้านหลุดออกนอก`);
+        help.push(`ตรวจ src/lib/aiDepartments.ts → tierOrder และ notUsed ของแผนก \`${d.id}\` แล้วรัน npm run test:dept`);
+      }
+    }
+  } else {
+    lines.push('ℹ️  คำตอบนี้ยังไม่มีตารางแผนก AI — เป็น deploy รุ่นก่อนแยกแผนก (อัปเดตโค้ดแล้ว deploy ใหม่)');
+  }
+
+  // 5) ชั้นออฟไลน์สุดท้าย (Local-0.1 ภาษาอีสาน) — ต้องพร้อมเสมอ เพราะอยู่ในโค้ดฝั่งเว็บ
   if (ai.offline?.ready === true) {
     lines.push(`✅ ชั้นสุดท้ายพร้อมเสมอ: ${clip(ai.offline.id || 'offline-isan', 30)} / ${clip(ai.offline.model || '', 20)} (${clip(ai.offline.language || 'th', 20)}) — เน็ตหลุดหรือโควต้าหมดก็ยังตอบได้ ไม่เดามั่ว`);
   } else if (ai.offline) {

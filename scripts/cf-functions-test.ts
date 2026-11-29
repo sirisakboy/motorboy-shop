@@ -23,6 +23,7 @@ import os from 'node:os';
 import { join } from 'node:path';
 import { listFontFiles, staleSources } from '../scripts/dist-checks.mjs';
 import { explainHealth } from '../scripts/live-ai-check.mjs';
+import { AI_DEPARTMENTS, planForDepartment } from '../src/lib/aiDepartments';
 import {
   applyD1IdToWrangler,
   D1_PLACEHOLDER,
@@ -709,7 +710,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 7 ชุด (รวม BigGo Open API + ต้นแบบ UI/UX มือถือ)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 8 ชุด (รวม BigGo Open API + ต้นแบบ UI/UX มือถือ + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
@@ -1017,9 +1018,15 @@ async function main() {
     check('คำถามนอกคลัง → ยังได้คำตอบอีสานเสมอ + บอกตรงว่าออฟไลน์', (() => { const a = answerOfflineIsan('ซอยด์เวอรัสคือหยัง'); return a.length > 50 && a.includes('ออฟไลน์') && a.includes('เด้อ'); })());
     const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
     check('CF chat: เพดานเวลาต่อโมเดล Gemini + คีย์พังตัดทั้งชั้น + meta บอกชั้นที่ตอบ', chatTs.includes('GEMINI_PER_MODEL_TIMEOUT_MS') && chatTs.includes('AbortController') && chatTs.includes('res.status === 400 || res.status === 401 || res.status === 403') && chatTs.includes("source: 'offline_isan'"));
-    check('CF chat: เดินแผนแคสเคด v2 ครบทุกชั้น (delay + timeout กลาง)', chatTs.includes("cascadeTier('workers-ai').delayBeforeMs") && chatTs.includes("cascadeTier('public-ai').timeoutMs") && chatTs.includes("cascadeTier('offline-isan').delayBeforeMs"));
+    const deptSrc = fs.readFileSync(new URL('../src/lib/aiDepartments.ts', import.meta.url), 'utf-8');
+    check('CF chat: เดินตามแผนของแผนก — delay/timeout ทุกชั้นมาจากแคตตาล็อกกลางที่เดียว (ไม่ hard-code ใน handler)',
+      chatTs.includes('planForDepartment(route.department.id') && chatTs.includes('step.delayBeforeMs') && chatTs.includes('attemptBudget(startedAt, step.timeoutMs)')
+      && !/cascadeTier\('(workers-ai|public-ai|offline-isan)'\)\.(delayBeforeMs|timeoutMs)/.test(chatTs)
+      && deptSrc.includes('cascadeTier(tier)') && deptSrc.includes('Math.min(base.timeoutMs, spec.budgetMs)'));
     const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
-    check('Express: เพดานเวลาต่อ attempt (คิดจากงบทั้งสาย) + ตก Local-0.1 ด้วยข้อความดิบของช่าง', srv.includes('withTimeoutMs(attemptRun, attemptBudgetMs') && srv.includes("source: 'offline_isan'") && srv.includes('answerOfflineIsan(sanitizedMessage'));
+    check('Express: เพดานเวลาต่อ attempt (คิดจากงบทั้งสาย) + ตก Local-0.1 ด้วยข้อความดิบของช่าง (ไม่ใช่ finalMessage ที่มีบล็อกคำสั่งระบบ)',
+      srv.includes('withTimeoutMs(attemptRun, attemptBudgetMs') && srv.includes("source: 'offline_isan'")
+      && srv.includes('offlineIsanProbe(sanitizedMessage') && !srv.includes('answerOfflineIsan(finalMessage') && !srv.includes('offlineIsanProbe(finalMessage'));
     const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
     const statusTs = fs.readFileSync(new URL('../functions/api/public-ai/status.ts', import.meta.url), 'utf-8');
     check('health + status ประกาศชั้นออฟไลน์อีสานให้หน้าตั้งค่าเห็น', health.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_ID') && statusTs.includes('OFFLINE_AI_LABEL'));
@@ -1559,6 +1566,52 @@ async function main() {
     })());
     check('cf:ai:check: ไม่ขอและไม่แสดงคีย์จริง (โชว์ได้แค่ค่าปกปิดที่เซิร์ฟเวอร์ส่งมา)',
       !aiCheckSrc.includes('x-gemini-key') && aiCheckSrc.includes('geminiKeyMasked') && !/GEMINI_API_KEY\s*[:=]/.test(aiCheckSrc));
+  }
+
+  // ===== 31) แผนก AI — ทั้ง 2 รันไทม์ + CI ต้องใช้ตารางแบ่งแผนกชุดเดียวกัน =====
+  // เดิมทุกคำถามวิ่งสายเดียวกัน → งานเงิน/ราคาตกไปถึงแชทสาธารณะที่เดาตัวเลขเก่ง, งาน EV ปนสเปคเครื่องยนต์,
+  // คำถามคิวงาน/สต็อกถูกส่งขึ้นคลาวด์ทั้งที่คำตอบอยู่ในเครื่อง (เผาโควต้าฟรี + ส่งข้อมูลร้านออกนอก)
+  {
+    const chatSrc31 = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+    const srvSrc31 = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+    const deptSrc31 = fs.readFileSync(new URL('../src/lib/aiDepartments.ts', import.meta.url), 'utf-8');
+    const healthSrc31 = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
+    const webCi31 = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
+    const deployCi31 = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
+
+    check('Functions + Express import ตารางแผนกจากแหล่งเดียว (src/lib/aiDepartments)',
+      chatSrc31.includes("from '../../src/lib/aiDepartments'") && srvSrc31.includes('from "./src/lib/aiDepartments.ts"'));
+    check('ไม่มีรันไทม์ไหน hard-code ลำดับชั้นซ้ำไว้เอง (แก้ที่ตารางแล้วต้องตามกันครบ)',
+      !/'gemini',\s*'workers-ai',\s*'public-ai',\s*'offline-isan'/.test(chatSrc31)
+      && !/'gemini',\s*'workers-ai',\s*'public-ai',\s*'offline-isan'/.test(srvSrc31));
+    check('ทุกแผนกที่ห้ามแชทสาธารณะ ไม่มี public-ai ในแผนแม้ความสามารถครบทุกอย่าง (งานเงิน/ราคา/EV/รูป/ข้อมูลร้าน/ถอดเสียง)',
+      (['money', 'estimate', 'ev', 'vision', 'shop', 'transcribe'] as const).every((id) => {
+        const p: any = planForDepartment(id, { geminiKey: true, workersAi: true, publicAi: true, offline: true });
+        return !p.steps.some((s: any) => s.tier === 'public-ai') && p.skipped.some((s: any) => s.tier === 'public-ai' && s.reason.length > 20);
+      }));
+    check('ทุกแผนกจบที่ Local-0.1 และขั้นสุดท้ายไม่ใช่ probe (ร้านไม่มีวันได้คำตอบว่าง)',
+      AI_DEPARTMENTS.every((d) => {
+        const p: any = planForDepartment(d.id, { geminiKey: false, workersAi: false, publicAi: false, offline: true });
+        const last = p.steps[p.steps.length - 1];
+        return p.steps.length > 0 && last.tier === 'offline-isan' && !last.probe;
+      }));
+    check('แผนกรู้เรื่องร้านถามเครื่องก่อน (probe ชั้นแรก) และแผนกบัญชี/ราคา probe ก่อนใช้โมเดลฟรี',
+      (() => {
+        const shop: any = planForDepartment('shop', { geminiKey: true, workersAi: true });
+        const money: any = planForDepartment('money', { geminiKey: false, workersAi: true });
+        return shop.steps[0].tier === 'offline-isan' && shop.steps[0].probe === true && money.steps.some((s: any) => s.probe);
+      })());
+    check('Functions แนบแผนกใน meta ทุกชั้นที่ตอบ (UI บอกช่างได้ว่างานนี้ใครรับ)',
+      chatSrc31.includes('department: route.department.id') && chatSrc31.includes('departmentName: DEPARTMENT_SHORT_NAME')
+      && (chatSrc31.match(/\.\.\.deptMeta/g) || []).length >= 4);
+    check('Express แนบแผนกใน meta ทุกชั้นเหมือนกัน (parity — UI ชุดเดียวอ่านได้ทั้งสองรันไทม์)',
+      srvSrc31.includes('meta: { ...meta, ...deptMeta }'));
+    check('/api/health ทั้งสองฝั่งรายงานตารางแผนกที่สร้างจากความสามารถจริงของรันไทม์นั้น',
+      healthSrc31.includes('departments: departmentSummary({') && healthSrc31.includes('workersAi: Boolean(env.AI)')
+      && srvSrc31.includes('departments: departmentSummary({'));
+    check('ตารางแผนกเป็นภาษาไทยล้วน ไม่มีอักขระต่างภาษาปน', !/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/.test(deptSrc31));
+    check('ชุดเทสต์แผนก AI (test:dept) อยู่ในเกต CI และเกต deploy ก่อนขึ้น production เสมอ',
+      webCi31.includes('npm run test:dept') && deployCi31.includes('npm run test:dept') && RELEASE_TESTS.includes('test:dept'));
   }
 
   // ---------- สรุป ----------

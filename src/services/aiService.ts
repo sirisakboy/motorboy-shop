@@ -13,6 +13,22 @@ export interface AIResponseMeta {
   model?: string;
   mediaAnalyzed?: boolean;
   reason?: string;
+  /**
+   * "แผนก" ที่รับงานนี้ (ดู src/lib/aiDepartments.ts) — เช่น money = ออกบิล/สต็อก, estimate = ประเมินราคา,
+   * shop = คิวงาน/ข้อมูลในร้าน, ev = รถไฟฟ้า, vision = ดูรูป, transcribe = ถอดเสียง, general = คุยทั่วไป
+   * มีไว้ให้ UI บอกช่างว่า "งานนี้แผนกไหนตอบ" และทำไมบางแผนกไม่ยอมให้แชทสาธารณะเดาราคา
+   */
+  department?: string;
+  /** ชื่อแผนกภาษาไทยแบบสั้น (ขึ้นป้ายได้พอดีจอ 360dp) */
+  departmentName?: string;
+  /** คำตอบมาจากคลังในเครื่องหัวข้อไหน (appointments/bill-price/ev/datetime/app-usage/hint/none) */
+  offlineTopic?: string;
+  /** คำตอบนั้น "อิงของจริง" (ข้อมูลในเครื่อง/คู่มือใน repo) ไม่ใช่คำแนะนำทั่วไป */
+  grounded?: boolean;
+  /** ข้อมูลจริงของร้าน (คิวงาน/สต็อก/นาฬิกา) ถูกใช้ตอบ — ไม่ต้องขึ้นคลาวด์ ไม่เผาโควต้า */
+  realShopData?: boolean;
+  /** หมายเหตุจากแผนก เช่น เหตุผลที่ข้ามแชทสาธารณะทั้งที่ร้านเลือกสายไม่ใช้คีย์ */
+  departmentNote?: string;
 }
 
 export interface SendMessageOptions {

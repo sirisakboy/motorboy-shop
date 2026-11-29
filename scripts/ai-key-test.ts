@@ -437,7 +437,9 @@ async function main() {
         // ทุกสายคลาวด์ตอบ 503 — ทั้ง Gemini, Workers AI (ไม่มี binding) และชุดสำรองไม่ใช้คีย์
         () => new Response('service unavailable', { status: 503 }),
         async () => {
-          const res: any = await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
+          // ใช้คำถาม "แผนกช่างคุย" — คำถามเรื่องวันเวลา/คิวงานตอนนี้อยู่ในแผนกรู้เรื่องร้าน
+          // ซึ่งตอบจากเครื่องทันทีโดยไม่เรียกคลาวด์เลย (มีเทสต์แยกใน test:dept) จึงไม่ผ่านชั้นสำรอง
+          const res: any = await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'เบรกดังทำไงดี' } }));
           body = await res.text();
         }
       );
@@ -505,7 +507,14 @@ async function main() {
     const trFn = read('functions/api/voice-note/transcribe.ts');
     check('transcribe.ts ไม่เอาคีย์ต่อท้าย URL', !/key=\$\{/.test(trFn));
     check('transcribe.ts log แค่ที่มาของคีย์', /key from \$\{gemini\.source\}/.test(trFn));
-    check('ไม่มีไฟล์ไหนใน functions/ ส่งคีย์กลับไปใน response', !read('functions/api/health.ts').includes('gemini.key,') && !/geminiKey:\s/.test(read('functions/api/health.ts')));
+    // เข้มขึ้น: health.ts พูดถึง gemini.key ได้เฉพาะผ่าน Boolean() (บอกว่ามีไหม) หรือ maskGeminiKey() (ค่าปกปิด)
+    // — การส่งตัวคีย์ดิบออกไปใน response ถือว่ารั่ว รวมทั้งการส่งต่อให้ตารางแผนก AI ด้วย
+    // ยกเว้นให้ 3 แบบที่ "ไม่ส่งตัวคีย์ออกไป": Boolean(gemini.key) = บอกว่ามีไหม,
+    // maskGeminiKey(gemini.key) = ค่าปกปิด, และ gemini.key ? … = เช็คความจริงเพื่อยกเว้นชื่อชั้นใน chain
+    const rawKeyLines = read('functions/api/health.ts').split('\n')
+      .filter((l) => l.includes('gemini.key') && !/Boolean\(gemini\.key\)|maskGeminiKey\(gemini\.key\)|gemini\.key\s*\?/.test(l));
+    check('ไม่มีไฟล์ไหนใน functions/ ส่งคีย์กลับไปใน response (gemini.key ใช้ได้แค่ Boolean()/maskGeminiKey()/เช็คความจริง)',
+      rawKeyLines.length === 0, rawKeyLines.join(' | ').slice(0, 140));
   }
 
   // ===== 7) หน้าตั้งค่า: ใส่คีย์ได้จริง (ไม่ใช่ readOnly) =====
@@ -581,7 +590,11 @@ async function main() {
     check('Express: health บอกตรงๆ ว่า Workers AI มีเฉพาะบน Cloudflare', server.includes('workersAiNote'));
 
     const fnChat = read('functions/api/chat.ts');
-    check('Functions: งานรูปห้ามถูกตอบด้วยโมเดลข้อความที่มองรูปไม่เห็น', /if \(!answered && env\.AI && task === 'chat'[^)]*\)/.test(fnChat) && /if \(!answered && env\.AI && task === 'vision'[^)]*\)/.test(fnChat) && !/task === 'chat'[\s\S]{0,400}workersAiVision/.test(fnChat));
+    check('Functions: งานรูปห้ามถูกตอบด้วยโมเดลข้อความที่มองรูปไม่เห็น (แยกสาย vision ใน handler + ข้ามชั้นในตารางแผนก)',
+      /if \(task === 'vision'\) \{[\s\S]{0,500}workersAiVision\(/.test(fnChat)
+      && /else \{\s*text = await workersAi\(/.test(fnChat)
+      && !/text = await workersAi\(env, systemInstruction, finalMessage, workersBudget\);\s*usedModel = WORKERS_AI_MODELS\.vision/.test(fnChat)
+      && read('src/lib/aiDepartments.ts').includes('มองรูปไม่เห็น'));
     check('Functions: มีชุดสำรองฟรีไม่ใช้คีย์ในสาย Cloudflare ด้วย', fnChat.includes('tryPublicAiCascade'));
     check('Functions: ถอดเสียงลองแคสเคดโมเดลฟรีเรียงตัว', read('functions/api/voice-note/transcribe.ts').includes("modelCascadeFor('transcribe'"));
 

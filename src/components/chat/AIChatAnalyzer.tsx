@@ -248,6 +248,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
               <AiSourceBadge
                 source={msg.aiSource || (msg.provider === 'public' ? 'backup_ai' : 'gemini')}
                 model={msg.aiModel}
+                department={msg.aiDepartmentName}
                 mediaAnalyzed={msg.mediaAnalyzed}
                 notice={msg.aiNotice}
                 probing={loading && idx === messages.length - 1 && !msg.aiSource}

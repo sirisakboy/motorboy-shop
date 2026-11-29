@@ -74,6 +74,9 @@ export interface ChatMessage {
   aiModel?: string;
   mediaAnalyzed?: boolean;
   aiNotice?: string;
+  /** แผนก AI ที่รับงานนี้ (id + ชื่อไทยสั้น) — ใช้ขึ้นป้ายให้ช่างรู้ว่าใครตอบ */
+  aiDepartment?: string;
+  aiDepartmentName?: string;
   action?: GarageAction;
   learnedMemory?: {
     id: string;

@@ -22,7 +22,9 @@ import crypto from "crypto";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
-import { answerOfflineIsan, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
+import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
+// ตารางแบ่งแผนก AI — แหล่งเดียวกับ functions/api/chat.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
+import { routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, departmentSummary, DEPARTMENT_SHORT_NAME } from "./src/lib/aiDepartments.ts";
 import {
   getAgentConfigs,
   getAgentStates,
@@ -1040,6 +1042,43 @@ app.post("/api/chat", async (req, res) => {
     (Array.isArray(images) && images.length > 0) ||
     (Array.isArray(audios) && audios.length > 0) ||
     (Array.isArray(videos) && videos.length > 0);
+
+  /**
+   * ---------- แผนก AI ของคำขอนี้ (แหล่งเดียวกับฝั่ง Cloudflare Functions) ----------
+   * Express ไม่มี Workers AI (binding AI มีเฉพาะบน Cloudflare) จึงส่ง workersAi:false
+   * → แผนที่ได้จะสั้นกว่าแต่ "กติกาแผนก" เหมือนกันทุกประการ: งานเงิน/ราคา/EV/รูป ไม่แตะแชทสาธารณะ,
+   *   งานเรื่องร้านถามเครื่องก่อน
+   */
+  const route = routeDepartment({
+    message: sanitizedMessage,
+    hasImages: Array.isArray(images) && images.length > 0,
+    hasVideos: (Array.isArray(videos) && videos.length > 0) || hasVideoFrames === true,
+    hasAudios: Array.isArray(audios) && audios.length > 0,
+    preliminaryEstimate: preliminaryEstimate === true,
+    partsCost: typeof partsCost === "number" ? partsCost : undefined,
+    laborFee: typeof laborFee === "number" ? laborFee : undefined,
+    actionHint: typeof (req.body as any)?.actionHint === "string" ? String((req.body as any).actionHint) : undefined,
+    history: Array.isArray(history) ? history.slice(-3) : undefined,
+  });
+  const deptMeta = {
+    department: route.department.id,
+    departmentName: DEPARTMENT_SHORT_NAME[route.department.id],
+  };
+  // คีย์ของคำขอนี้: จากเครื่องร้าน (หัวขอ x-gemini-key) ก่อน แล้วค่อย GEMINI_API_KEY ของเซิร์ฟเวอร์
+  const deptGeminiKey = resolveGeminiKeyFrom(req);
+  const plan = planForDepartment(route.department.id, {
+    geminiKey: Boolean(deptGeminiKey.key),
+    workersAi: false,
+    publicAi: true,
+    offline: true,
+    hasMedia: hasPublicMedia,
+    publicOnly: provider === "public",
+  }, route.task);
+  const publicStep = plan.steps.find((s) => s.tier === "public-ai");
+  const publicSkip = plan.skipped.find((s) => s.tier === "public-ai");
+  // ร้านเลือกสายไม่ใช้คีย์ (provider=public) แต่งานนี้แผนกห้ามใช้แชทสาธารณะ → เก็บเหตุผลไว้บอกผู้ใช้ตรง ๆ
+  const publicBlocked = provider === "public" ? publicAiBlockedReason(plan) : "";
+  console.log(`[Chat] ${routeLogLine(route, plan)}`);
   const writePublicChunk = (chunkText: string) => {
     res.write(`data: ${JSON.stringify({ response: chunkText })}\n\n`);
   };
@@ -1049,11 +1088,18 @@ app.post("/api/chat", async (req, res) => {
    * แต่ป้ายขึ้นว่า Gemini ★★★★) และป้ายมาสคอตค้างที่สถานะ "กำลังระบุตัว AI"
    */
   const writeMeta = (meta: Record<string, unknown>) => {
-    res.write(`data: ${JSON.stringify({ meta })}\n\n`);
+    // แนบ "แผนกที่ตอบ" ไปด้วยเสมอ — UI จะได้บอกช่างว่างานนี้แผนกไหนรับ (เหมือนฝั่ง Functions เป๊ะ)
+    res.write(`data: ${JSON.stringify({ meta: { ...meta, ...deptMeta } })}\n\n`);
   };
   /** เพดานเวลา "ทั้งชั้น" AI สาธารณะ (ไม่ใช่ต่อ provider) — เหลือไม่พอจะได้ 0 = ข้ามชั้นไป Local-0.1 */
   const publicTierBudget = () => attemptBudget(cascadeStartedAt, cascadeTier('public-ai').timeoutMs);
   const runPublicTier = async () => {
+    // กติกาแผนกชนะ: งานเงิน/ประเมินราคา/EV/รูป และงานข้อมูลร้าน "ห้าม" ให้แชทสาธารณะตอบ
+    // (เดาตัวเลข/ปนสเปค/อ่านรูปไม่ได้ + ข้อมูลร้านไม่ควรส่งออกไปภายนอก) — ข้ามแล้วไปชั้นถัดไปตามแผน
+    if (!publicStep) {
+      console.log(`[Chat] แผนก${deptMeta.departmentName}ไม่ใช้ AI สาธารณะ: ${publicSkip?.reason || "ไม่มีชั้นนี้ในแผนของแผนก"} — ไปชั้นถัดไปตามแผน`);
+      return null;
+    }
     const budget = publicTierBudget();
     await new Promise((r) => setTimeout(r, cascadeTier('public-ai').delayBeforeMs));
     return tryPublicAiCascade({
@@ -1069,21 +1115,66 @@ app.post("/api/chat", async (req, res) => {
   /** ชั้นท้ายสุดของแคสเคด: Local-0.1 (ภาษาอีสาน) ตอบเสมอ ล้มไม่ได้ */
   const answerFromLocal = () => {
     const outOfTime = !hasBudget(cascadeStartedAt);
+    const probe = offlineIsanProbe(sanitizedMessage, localCtx());
     writeMeta({
       source: 'offline_isan',
       model: OFFLINE_AI_MODEL,
       // ซื่อสัตย์เรื่องสื่อแนบ: ชั้นออฟไลน์อ่านรูป/เสียง/วิดีโอไม่ได้ → ให้ UI เตือนและมาสคอตขึ้นท่างอน
       ...(hasPublicMedia ? { mediaAnalyzed: false } : {}),
-      reason: outOfTime
-        ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${AI_TOTAL_BUDGET_MS / 1000} วิ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
-        : 'ทุกชั้นออนไลน์ล้มเหลว/หมดโควต้า — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+      offlineTopic: probe.topic,
+      grounded: probe.grounded,
+      ...(publicBlocked ? { departmentNote: publicBlocked } : {}),
+      reason: publicBlocked
+        ? `ร้านเลือกสายไม่ใช้คีย์ไว้ แต่แผนก${deptMeta.departmentName}ไม่ใช้แชทสาธารณะ (${publicBlocked}) — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+        : outOfTime
+          ? `ชั้นออนไลน์ใช้เวลารวมเกินงบ ${Math.round(plan.budgetMs / 1000)} วิของแผนกนี้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`
+          : `แผนก${deptMeta.departmentName}ไม่มีชั้นออนไลน์ไหนตอบได้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)`,
     });
     // ใช้ข้อความดิบของช่าง (เหมือนฝั่ง Functions) — finalMessage มีบล็อกคำสั่งระบบต่อท้าย
     // ซึ่งอาจทำให้ตัวจับคีย์เวิร์ดของ Local-0.1 ตีความเจตนาผิดได้
-    res.write(`data: ${JSON.stringify({ response: answerOfflineIsan(sanitizedMessage, { appointments: storeContext?.appointments || null, mediaAttached: hasPublicMedia }) })}\n\n`);
+    res.write(`data: ${JSON.stringify({ response: probe.text })}\n\n`);
     res.write('data: [DONE]\n\n');
     res.end();
   };
+
+  /** บริบทของชั้นออฟไลน์ — ต้องเป็นข้อมูลจริงจากเครื่องร้านเท่านั้น (คิวงาน + สต็อก) ห้ามแต่งตัวเลข */
+  const localCtx = () => {
+    const inv = (storeContext as any)?.inventoryStats;
+    return {
+      appointments: storeContext?.appointments || null,
+      mediaAttached: hasPublicMedia,
+      app: inv
+        ? { inventory: { totalItems: Number(inv.totalItems) || 0, lowStockCount: Array.isArray(inv.lowStock) ? inv.lowStock.length : 0 } }
+        : null,
+    };
+  };
+
+  /**
+   * แผนกที่ "ถามเครื่องก่อน" (localFirst = แผนกรู้เรื่องร้าน): คิวงาน/สต็อก/สถานะซิงค์/นาฬิกา
+   * คำตอบอยู่ในเครื่องอยู่แล้ว → ตอบทันที ไม่ต้องขึ้นคลาวด์ ไม่เผาโควต้า Gemini 1,500 ครั้ง/วัน
+   * และไม่ต้องส่งข้อมูลร้านออกไปภายนอก — แต่ถ้าคลังในเครื่องตอบได้แค่คำแนะนำทั่วไป (ไม่ได้อิงของจริง)
+   * จะ "ยกให้ชั้นออนไลน์ถัดไป" เสมอ ไม่ดันทุรังตอบมั่ว
+   */
+  const probeFirst = Boolean(plan.steps[0]?.probe);
+  if (probeFirst && provider !== "public") {
+    const probe = offlineIsanProbe(sanitizedMessage, localCtx());
+    if (probe.grounded) {
+      console.log(`[Chat] แผนก${deptMeta.departmentName}: เครื่องมีของจริงตอบ (หัวข้อ ${probe.topic}) — ตอบจากเครื่อง ไม่เรียกคลาวด์`);
+      writeMeta({
+        source: 'offline_isan',
+        model: OFFLINE_AI_MODEL,
+        realShopData: probe.realShopData,
+        offlineTopic: probe.topic,
+        grounded: true,
+        reason: 'ตอบจากของจริงในเครื่องร้าน (คิวงาน/บิลจริง/คู่มือ EV/นาฬิกา/สถานะซิงค์) — ไม่ขึ้นคลาวด์ ไม่ใช้โควต้า AI',
+      });
+      res.write(`data: ${JSON.stringify({ response: probe.text })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+    console.log(`[Chat] แผนก${deptMeta.departmentName}: คลังในเครื่องตอบหัวข้อ ${probe.topic} ซึ่งไม่ได้อิงข้อมูลจริง — ยกให้ชั้นออนไลน์ตามแผน`);
+  }
 
   // 1b. ROUTE TO PUBLIC AI (ฟรี ไม่ใช้คีย์: Pollinations → DuckChat → DuckSearch)
   if (provider === "public") {
@@ -2054,6 +2145,13 @@ app.get("/api/health", (req, res) => {
       autoModels: autoModelsSummary(),
       workersAiReady: false,
       workersAiNote: "Workers AI มีเฉพาะตอนรันบน Cloudflare Pages — โหมดเครื่องตัวเองใช้ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) แทน",
+      // แผนก AI ของร้านในโหมดเครื่องตัวเอง (ไม่มี Workers AI → แผนสั้นกว่า แต่กติกาแผนกเหมือนกัน)
+      departments: departmentSummary({
+        geminiKey: Boolean(gemini.key),
+        workersAi: false,
+        publicAi: true,
+        offline: true,
+      }),
     },
   });
 });

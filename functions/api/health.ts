@@ -4,6 +4,8 @@
 import { json, getQuota, resolveGeminiKey, maskGeminiKey, clientGeminiKey, type Handler } from '../_shared';
 import { autoModelsSummary, CASCADE_TIERS, AI_TOTAL_BUDGET_MS } from '../../src/lib/aiModelCatalog';
 import { OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
+// ตารางแบ่งแผนก AI — รายงานว่างานแต่ละอย่าง "ใครได้ตอบ" ในรันไทม์นี้ (พร้อมเหตุผลของชั้นที่ถูกข้าม)
+import { departmentSummary } from '../../src/lib/aiDepartments';
 
 export const onRequestGet: Handler = async ({ env, request }) => {
   const quota = await getQuota(env);
@@ -49,6 +51,14 @@ export const onRequestGet: Handler = async ({ env, request }) => {
         : 'ใช้คีย์ของเซิร์ฟเวอร์ หรือสายสำรอง (Workers AI -> โหมดออฟไลน์) ถ้าไม่มีคีย์',
       // โมเดลฟรีที่ระบบเลือกให้อัตโนมัติตามชนิดงาน — หน้าตั้งค่าโชว์ตารางนี้ให้ลูกพี่เห็นโดยไม่ต้องเลือกเอง
       autoModels: autoModelsSummary(),
+      // แผนก AI ของร้าน: งานเงิน/ราคา/EV/รูป/เรื่องร้าน/คุยทั่วไป → ใครได้ตอบก่อน และทำไมชั้นอื่นถูกข้าม
+      // (ส่งความสามารถจริงของรันไทม์นี้เข้าไป ตารางที่ได้จึงเป็นภาพที่ร้านจะเจอจริง ไม่ใช่ภาพในอุดมคติ)
+      departments: departmentSummary({
+        geminiKey: Boolean(gemini.key),
+        workersAi: Boolean(env.AI),
+        publicAi: true,
+        offline: true,
+      }),
     },
     auth: {
       required: false,

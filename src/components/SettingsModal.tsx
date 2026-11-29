@@ -39,6 +39,8 @@ import {
 } from '../lib/apiKeyUtils';
 import { clearLocalGeminiKey, getLocalGeminiKey, saveLocalGeminiKey } from '../lib/apiKeyStore';
 import { autoModelsLine, autoModelsSummary, AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
+// ตารางแบ่งแผนก AI — งานไหนให้ AI ตัวไหนตอบ (แหล่งเดียวกับเซิร์ฟเวอร์ทั้งสองรันไทม์)
+import { AI_DEPARTMENTS, DEPARTMENT_SHORT_NAME } from '../lib/aiDepartments';
 import { OFFLINE_AI_LABEL, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 
 interface SettingsModalProps {
@@ -501,6 +503,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                 </div>
 
+                {/* แผนก AI ของร้าน — แยกงานให้ AI ตัวที่เก่งจริงทำ (ไม่ใช่สายเดียวทุกคำถาม)
+                    จอ 360dp: เป็นรายการแถวเดียว ตัดข้อความด้วย truncate/line-clamp ไม่ใช้ตารางหลายคอลัมน์ */}
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
+                  <div className="text-sm font-bold">แผนก AI ของร้าน — งานไหนใครรับผิดชอบ</div>
+                  <p className="text-[11px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
+                    ระบบอ่านคำถามแล้วส่งเข้าแผนกเอง ไม่ต้องเลือก — งานเงิน/ราคา/EV/รูป จะไม่ยกให้แชทสาธารณะเดา
+                    และเรื่องคิวงาน/สต็อกตอบจากเครื่องร้านก่อน (ไม่เผาโควต้า ไม่ส่งข้อมูลร้านขึ้นคลาวด์)
+                  </p>
+                  <ul className="mt-2 space-y-1.5">
+                    {AI_DEPARTMENTS.map((d) => (
+                      <li key={d.id} className="flex items-start gap-2 text-[11px] leading-relaxed">
+                        <span aria-hidden="true" className="shrink-0">{d.emoji}</span>
+                        <span className="min-w-0">
+                          <span className="font-semibold text-[var(--color-text-primary)]/90">{DEPARTMENT_SHORT_NAME[d.id]}</span>
+                          <span className="text-[var(--color-text-secondary)]"> — {d.mission}</span>
+                          {d.notUsed.length > 0 && (
+                            <span className="block text-[10px] text-[var(--color-text-secondary)]/80">
+                              ไม่ใช้: {d.notUsed.map((n) => n.tier).join(', ')} ({d.notUsed[0].reason})
+                            </span>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[10px] text-[var(--color-text-secondary)]/80 mt-2">
+                    รายละเอียดลำดับชั้นของแต่ละแผนก + เหตุผล: <span className="font-mono">docs/AI_DEPARTMENTS.md</span>
+                  </p>
+                </div>
+
                 <div className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-3">
                   {CONNECTIONS.map((c) => {
                     const st = statusView(c);
@@ -709,8 +740,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     {editingDef.id === 'workers' && (
                       <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                        Workers AI เป็นโควต้าฟรีรายวันที่ Cloudflare ผูกให้เองตอน deploy บน Pages — ไม่ต้องใส่คีย์และตั้งเป็นสายหลักไม่ได้
-                        ระบบจะเรียกเองอัตโนมัติเมื่อ Gemini ตอบไม่ได้ (เช่น เกินลิมิตโทเคน) — {autoModelsLine('workers')}
+                        Workers AI เป็นโควต้าฟรีรายวัน (Neurons) ของ Cloudflare — ไม่ต้องใส่คีย์และตั้งเป็นสายหลักไม่ได้
+                        แต่ต้องประกาศ binding เองใน wrangler.toml ([ai] binding = "AI") แล้ว deploy ใหม่ เพราะ Pages ไม่ผูกให้อัตโนมัติ
+                        (หน้า Bindings ในแดชบอร์ดกดไม่ได้ขึ้น "managed through wrangler.toml") — ตรวจว่ามีผลจริงด้วย `npm run cf:ai:check`
+                        ระบบจะเรียกเองอัตโนมัติตามแผนก เมื่อ Gemini ตอบไม่ได้ (เช่น เกินลิมิตโทเคน) — {autoModelsLine('workers')}
                       </p>
                     )}
 
