@@ -3,7 +3,7 @@
 // ตอบ 200: { ok: true, source: 'biggo', items: BigGoMarketPart[], cachedAt }
 // ตอบ 4xx/5xx: { ok: false, reason: 'not_configured'|'auth'|'too_large'|'bad_image'|'upstream'|..., message }
 //
-// ความปลอดภัย: client_id/client_secret อ่านจาก Secret ฝั่งเซิร์ฟเวอร์เท่านั้น (wrangler secret put)
+// ความปลอดภัย: client_id/client_secret อ่านจาก Secret ฝั่งเซิร์ฟเวอร์เท่านั้น (npm run cf:secret:biggo)
 // — ไม่มีการส่งต่อให้เบราว์เซอร์ และล็อก/ตอบกลับไม่เคยมี secret
 import { json, readJson, type Handler } from '../../../_shared';
 import { cacheGet, cacheSet } from '../../../_fiche';
@@ -37,7 +37,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
         ok: false,
         reason: 'not_configured',
         message:
-          'ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์ — รัน wrangler secret put BIGGO_CLIENT_ID และ BIGGO_CLIENT_SECRET แล้วลองใหม่',
+          'ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์ — รัน npm run cf:secret:biggo (หรือนpx wrangler pages secret put BIGGO_CLIENT_ID / BIGGO_CLIENT_SECRET --project-name motorboy-shop) แล้ว deploy ใหม่หนึ่งรอบ',
       },
       503
     );

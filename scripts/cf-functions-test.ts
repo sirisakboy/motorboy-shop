@@ -31,7 +31,7 @@ import {
   wranglerHasRealD1Id,
 } from '../scripts/cf-local-id.mjs';
 import { OWNED_FILES, parseDirtyFiles, parseFlags, RELEASE_TESTS } from '../scripts/cf-update.mjs';
-import { classifyApiKey, GEMINI_KEY_RE, maskSecret, normalizeSecretInput, SECRET_NAME } from '../scripts/cf-secret.mjs';
+import { BIGGO_SECRETS, classifyApiKey, classifyBiggoCredential, GEMINI_KEY_RE, maskSecret, normalizeSecretInput, SECRET_NAME } from '../scripts/cf-secret.mjs';
 import {
   SECRET_NAMES as CI_SECRET_NAMES,
   buildPermissionProbes,
@@ -1364,6 +1364,76 @@ async function main() {
     check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
     check('versionCode ถูก bump ทุกครั้งที่แตะ shell (5 = รุ่นตรวจซ้ำเชิงลึก) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 5') && appGradle.includes('5.0-shell-hardening'));
     check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
+  }
+
+  // ===== 28) ตั้ง secret ให้ Cloudflare Pages (ใบรับรอง BigGo + คีย์ Gemini) =====
+  // พังจริงบนเครื่องเจ้าของร้าน: คำสั่งในเอกสารเขียนว่า `wrangler secret put … --project-name …`
+  // ซึ่งเป็นคำสั่งฝั่ง **Worker** → "✘ [ERROR] Unknown arguments: project-name" ตั้ง secret ไม่ได้เลย
+  // ของจริงต้องเป็น `wrangler pages secret put` (โปรเจกต์นี้ deploy แบบ Pages) — ล็อกไว้ที่นี่กันเขียนผิดอีก
+  {
+    const secretScript = fs.readFileSync(new URL('../scripts/cf-secret.mjs', import.meta.url), 'utf-8');
+    const pkgJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+    const workerForm = ['wrangler', 'secret', 'put'].join(' '); // ต่อคำแยกไว้ เพื่อไม่ให้บรรทัดเช็กนี้ดันไปเจอข้อความของตัวเอง
+    const pagesForm = ['wrangler', 'pages', 'secret', 'put'].join(' ');
+
+    check('มีคำสั่ง npm ตั้งใบรับรอง BigGo ทั้งคู่ในรอบเดียว (ถามแบบซ่อนตัวอักษร ส่งทาง stdin ไม่โผล่ใน ps/history)',
+      pkgJson.scripts['cf:secret:biggo'] === 'node scripts/cf-secret.mjs biggo' && secretScript.includes("positional === 'biggo'") && /BIGGO_SECRETS = \[[\s\S]{0,500}?BIGGO_CLIENT_SECRET/.test(secretScript));
+    check('สคริปต์ตั้ง secret เรียก wrangler แบบ Pages เท่านั้น (ไม่มีทางเผลอใช้คำสั่งฝั่ง Worker)',
+      secretScript.includes("'pages', 'secret', 'put'") && !/runWrangler\(\[\s*'secret'/.test(secretScript));
+    check('สคริปต์อธิบายอาการ Unknown arguments: project-name ไว้ (เจอแล้วรู้ทันทีว่าใช้คำสั่งผิดฝั่ง)',
+      secretScript.includes('Unknown arguments: project-name'));
+    check('BigGo: ค่าว่างและตัวตัวอย่างจากเอกสาร (<client_id>) ถูกปฏิเสธก่อนส่งขึ้น Cloudflare',
+      classifyBiggoCredential('', 'id').ok === false && classifyBiggoCredential('', 'id').kind === 'empty'
+      && classifyBiggoCredential('<client_id>', 'id').ok === false && classifyBiggoCredential('<client_id>', 'id').kind === 'placeholder'
+      && classifyBiggoCredential('xxxxxxxxxxxxxxxxxxxxxxxx', 'secret').ok === false);
+    check('BigGo: วางคีย์ผิดเจ้า (Gemini/OpenAI/Anthropic/GitHub/Slack) → บอกตรง ๆ ว่าไม่ใช่ใบรับรอง BigGo',
+      [
+        `AIza${'A'.repeat(35)}`,
+        'sk-ant-api03-abcdefghijklmnopqrstuvwx',
+        `sk-${'a'.repeat(24)}`,
+        `ghp_${'A'.repeat(30)}`,
+        'xoxb-1234567890-abcdefgh',
+      ].every((v) => classifyBiggoCredential(v, 'id').ok === false && classifyBiggoCredential(v, 'id').kind === 'wrong-provider'));
+    check('BigGo: วาง URL/อีเมลแทนใบรับรอง → จับได้ (กันสับสนกับ BIGGO_API_DOMAIN และบัญชีที่ล็อกอิน)',
+      classifyBiggoCredential('https://api.biggo.com', 'id').ok === false && classifyBiggoCredential('https://api.biggo.com', 'id').kind === 'url'
+      && classifyBiggoCredential('shop@example.com', 'secret').ok === false && classifyBiggoCredential('shop@example.com', 'secret').kind === 'email');
+    check('BigGo: ใบรับรองรูปแบบทั่วไปผ่าน และไม่ล็อก regex แคบเกินไปจนปฏิเสธค่าดี',
+      classifyBiggoCredential('bg_1a2b3c4d5e6f7g8h9i0jklmn', 'id').ok === true
+      && classifyBiggoCredential('9f2c7be41d6a4f8bb0e5c1a7d3f6b290', 'secret').ok === true
+      && classifyBiggoCredential('B7E1C2A4-3D5F-4A6B-8C9D-0E1F2A3B4C5D', 'id').ok === true);
+    check('BigGo: ค่าที่คัดลอกมามีช่องว่าง/ขึ้นบรรทัดใหม่ → บีบให้แล้วเตือนดัง ๆ (ไม่แก้เงียบ ๆ จนค่าเพี้ยน)',
+      classifyBiggoCredential(' bg_1a2b\n3c4d5e6f7g8h9i0jklmn ', 'id').ok === true
+      && classifyBiggoCredential(' bg_1a2b\n3c4d5e6f7g8h9i0jklmn ', 'id').kind === 'squeezed'
+      && classifyBiggoCredential('bg_1a2b3c4d5e6f7g8h9i0jklmn', 'id').kind === 'biggo');
+    check('BigGo: client_id กับ client_secret เป็นค่าเดียวกัน (วางซ้ำช่อง) → ไม่ยอมตั้ง',
+      secretScript.includes('values[0].value === values[1].value'));
+    check('BigGo: ตั้งเสร็จบอกชัดว่าต้อง deploy ใหม่ + วิธีตรวจ configured:true + แอปแคชสถานะไว้ 5 นาที',
+      secretScript.includes('npm run cf:deploy') && secretScript.includes('"configured": true') && secretScript.includes('5 นาที'));
+    check('BigGo: โชว์ค่าแบบปิดบัง (maskSecret) ไม่พิมพ์ค่าเต็มลงจอ/ล็อก',
+      secretScript.includes('maskSecret(value)') && !/process\.stdout\.write\([^)]*\$\{item\.value\}/.test(secretScript));
+
+    // กวาดเอกสาร/โค้ด: ห้ามมีบรรทัดที่สอนให้รันคำสั่งฝั่ง Worker (ยกเว้นบรรทัดที่ยกตัวอย่างเป็น "แบบนี้ผิด")
+    const scanned = [
+      'docs/DEPLOY_CLOUDFLARE.md', 'docs/ANDROID_SHELL.md', 'docs/REPORT_ANDROID_FONTS.md', 'docs/MOBILE_UX_GUIDELINE.md',
+      'README.md', '.env.example', 'functions/_shared.ts', 'functions/api/parts/biggo.ts',
+      'functions/api/parts/biggo/search.ts', 'src/services/biggoService.ts', 'src/lib/biggoOpenApi.ts', 'scripts/cf-secret.mjs',
+    ];
+    const markers = ['❌', 'Unknown arguments', 'ไม่ใช่', 'ผิด', 'ห้าม'];
+    const bad: string[] = [];
+    for (const rel of scanned) {
+      const url = new URL(`../${rel}`, import.meta.url);
+      if (!fs.existsSync(url)) continue;
+      const lines = fs.readFileSync(url, 'utf-8').split('\n');
+      lines.forEach((line, i) => {
+        if (!line.includes(workerForm) || line.includes('pages secret put') || line.includes(pagesForm)) return;
+        const ctx = [lines[i - 2] || '', lines[i - 1] || '', line].join(' ');
+        if (!markers.some((m) => ctx.includes(m))) bad.push(`${rel}:${i + 1}`);
+      });
+    }
+    check('เอกสาร/โค้ดทุกแห่งสอนคำสั่งตั้ง secret แบบ Pages (ไม่มีบรรทัดใดบอกให้รัน wrangler secret put ตรง ๆ)',
+      bad.length === 0, bad.join(', '));
+    check('ข้อความ error ที่ผู้ใช้เห็นตอนยังไม่ตั้งใบรับรอง ชี้ไปคำสั่งที่ถูก (npm run cf:secret:biggo / wrangler pages secret put)',
+      fs.readFileSync(new URL('../functions/api/parts/biggo/search.ts', import.meta.url), 'utf-8').includes('npm run cf:secret:biggo'));
   }
 
   // ---------- สรุป ----------

@@ -22,7 +22,7 @@ export interface Env {
   GEMINI_MODEL?: string;
   GEMINI_TRANSCRIBE_MODEL?: string;
   APP_NAME?: string;
-  /** ใบรับรอง BigGo Open API — ตั้งด้วย wrangler secret put (ห้าม commit ค่าจริง) */
+  /** ใบรับรอง BigGo Open API — ตั้งด้วย `npm run cf:secret:biggo` (wrangler pages secret put) ห้าม commit ค่าจริง */
   BIGGO_CLIENT_ID?: string;
   BIGGO_CLIENT_SECRET?: string;
   BIGGO_API_DOMAIN?: string;

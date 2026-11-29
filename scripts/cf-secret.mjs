@@ -17,7 +17,13 @@
  *   npm run cf:secret:gemini                  # ถามคีย์แบบซ่อนตัวอักษร
  *   npm run cf:secret:gemini -- --dry-run     # ตรวจรูปแบบอย่างเดียว ไม่ส่งขึ้น Cloudflare
  *   GEMINI_API_KEY=<คีย์> npm run cf:secret:gemini
+ *   npm run cf:secret:biggo                   # ตั้งใบรับรอง BigGo Open API ทั้งคู่ (client_id + client_secret)
+ *   npm run cf:secret:biggo -- --dry-run      # ตรวจรูปแบบอย่างเดียว ไม่ส่งขึ้น Cloudflare
  *   npm run cf:secret:list                    # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น ไม่โชว์ค่า)
+ *
+ * หมายเหตุสำคัญ: โปรเจกต์นี้เป็น **Cloudflare Pages** ไม่ใช่ Worker — คำสั่งที่ถูกคือ
+ * `wrangler pages secret put <NAME> --project-name motorboy-shop`
+ * (ถ้าใช้ `wrangler secret put …` จะเจอ "Unknown arguments: project-name" เพราะเป็นคำสั่งฝั่ง Worker)
  *
  * ตรรกะแท้ๆ (normalizeSecretInput / classifyApiKey) ถูก export ไว้ให้ scripts/cf-functions-test.ts เทสต์ได้
  */
@@ -102,6 +108,59 @@ export function maskSecret(raw = '') {
   const key = normalizeSecretInput(raw);
   if (key.length <= 8) return `${key.slice(0, 2)}…(${key.length} ตัว)`;
   return `${key.slice(0, 6)}…${key.slice(-4)} (${key.length} ตัว)`;
+}
+
+// ---------- ใบรับรอง BigGo Open API (ค้นราคาตลาดด้วยรูปถ่าย) ----------
+
+/**
+ * secret 2 ตัวที่ต้องตั้งคู่กัน — สร้างใบรับรองฟรีที่ https://account.biggo.com
+ * → ใบรับรองความปลอดภัย (Certificate) → สร้างใบรับรอง จะได้ client_id + client_secret
+ */
+export const BIGGO_SECRETS = [
+  { name: 'BIGGO_CLIENT_ID', which: 'id', label: 'client_id ของใบรับรอง BigGo' },
+  { name: 'BIGGO_CLIENT_SECRET', which: 'secret', label: 'client_secret ของใบรับรองเดียวกัน' },
+];
+
+/** รูปแบบที่ "เห็นแล้วรู้เลยว่าไม่ใช่ใบรับรอง BigGo" — จับก่อนส่งขึ้น Cloudflare เสียเวลา deploy ฟรี */
+const WRONG_PROVIDER_RE = [
+  [/^AIza/i, 'คีย์ Gemini (AIza…) — อันนี้เป็นของ Google ไม่ใช่ใบรับรอง BigGo'],
+  [/^sk-ant-/i, 'คีย์ Anthropic (Claude) — ไม่ใช่ใบรับรอง BigGo'],
+  [/^sk-[A-Za-z0-9_\-]{16,}/i, 'คีย์ OpenAI — ไม่ใช่ใบรับรอง BigGo'],
+  [/^(ghp_|gho_|ghu_|ghs_|github_pat_)/i, 'โทเคน GitHub — ไม่ใช่ใบรับรอง BigGo และควรไป revoke ทันที'],
+  [/^xox[abposr]-/i, 'โทเคน Slack — ไม่ใช่ใบรับรอง BigGo'],
+];
+
+/**
+ * ตรวจค่าใบรับรอง BigGo — ผิดชัด ๆ คือ ok:false ส่วนแค่ "น่าสงสัย" จะ ok:true + warn
+ * (เราไม่รู้ว่า BigGo จะออกรูปแบบไหนมาเป๊ะ ๆ จึงไม่กล้าล็อก regex แคบ — ล็อกแคบเกินจะทำให้ค่าดีถูกปฏิเสธ)
+ * @returns {{ kind: string, label: string, ok: boolean, warn: string, help: string }}
+ */
+export function classifyBiggoCredential(raw = '', which = 'id') {
+  const v = normalizeSecretInput(raw);
+  const where = 'สร้างใบรับรองที่ https://account.biggo.com → ใบรับรองความปลอดภัย → สร้างใบรับรอง';
+  const pass = (kind, label, warn = '') => ({ kind, label, ok: true, warn, help: '' });
+  const fail = (kind, label, help) => ({ kind, label, ok: false, warn: '', help });
+
+  if (!v) return fail('empty', 'ค่าว่าง', `ยังไม่ได้ใส่ค่า — ${where}`);
+  if (/[<>]/.test(v) || /^(x{3,}|your[-_]?|changeme|put[-_]?here|replace[-_]?me|ใส่|เปลี่ยน|ของร้าน)/i.test(v)) {
+    return fail('placeholder', 'ยังเป็นตัวตัวอย่าง ไม่ใช่ค่าจริง', `ค่าที่วางมาเหมือนตัวอย่างในเอกสาร (${v.slice(0, 12)}…) — ${where}`);
+  }
+  for (const [re, label] of WRONG_PROVIDER_RE) if (re.test(v)) return fail('wrong-provider', label, `${label} — ${where}`);
+  if (/^[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}$/i.test(v)) {
+    return pass('uuid', 'รูปแบบ UUID (ใช้เป็นใบรับรองได้)', 'ค่านี้เป็น UUID — ถ้าคัดลอกมาจากหน้าใบรับรอง BigGo ก็ถูกต้องแล้ว');
+  }
+  if (/^https?:\/\//i.test(v) || v.includes('://')) {
+    return fail('url', 'ดูเหมือนที่อยู่เว็บ ไม่ใช่ใบรับรอง', 'ค่านี้เป็น URL/โดเมน — ที่ต้องใส่คือ client_id/client_secret จากหน้าใบรับรอง (โดเมน API ตั้งด้วย BIGGO_API_DOMAIN แยกหาก)');
+  }
+  if (v.includes('@')) return fail('email', 'ดูเหมือนอีเมล ไม่ใช่ใบรับรอง', 'ค่านี้มี @ — น่าจะวางอีเมลที่ล็อกอิน ไม่ใช่ client_id/client_secret');
+  // normalizeSecretInput บีบช่องว่าง/ขึ้นบรรทัดใหม่ทิ้งแล้ว — ถ้าค่าเดิมมีช่องว่าง แปลว่าคัดลอกมาเกินบรรทัด
+  if (/\s/.test(String(raw ?? ''))) {
+    return pass('squeezed', 'ค่าที่วางมามีช่องว่าง/ขึ้นบรรทัดใหม่ (บีบออกให้แล้ว)',
+      'เทียบค่าที่ได้กับหน้าใบรับรองอีกครั้ง — คัดลอกเกินบรรทัดมักทำให้ค่าเพี้ยนแล้ว auth ไม่ผ่านแบบไม่บอกสาเหตุ');
+  }
+  if (v.length < 8) return pass('short', `ค่าสั้นผิดปกติ (${v.length} ตัว)`, 'สั้นกว่าที่ใบรับรองทั่วไปเป็น — ตรวจว่าคัดลอกมาครบไหม');
+  if (v.length > 200) return pass('long', `ค่ายาวผิดปกติ (${v.length} ตัว)`, 'ยาวกว่าที่ใบรับรองทั่วไปเป็น — ตรวจว่าไม่ได้คัดลอกมาทั้งย่อหน้า');
+  return pass('biggo', which === 'secret' ? 'client_secret (รูปแบบใช้ได้)' : 'client_id (รูปแบบใช้ได้)');
 }
 
 // ---------- การทำงานจริง ----------
@@ -190,6 +249,73 @@ function warnIfSecretInRepo(root) {
   return hits;
 }
 
+/**
+ * ตั้งใบรับรอง BigGo Open API ทั้งคู่ — ถามทีละตัวแบบซ่อนตัวอักษร (หรืออ่านจาก env)
+ * แล้วส่งเข้า `wrangler pages secret put` ทาง stdin เพื่อไม่ให้ค่าโผล่ใน `ps`/shell history
+ */
+async function runBiggoSecrets({ dryRun, yes }) {
+  process.stdout.write(`\n🔐 ตั้งใบรับรอง BigGo Open API ให้ Pages project "${PROJECT_NAME}"\n`);
+  process.stdout.write('   (สร้างใบรับรองฟรี: https://account.biggo.com → ใบรับรองความปลอดภัย → สร้างใบรับรอง)\n');
+  warnIfSecretInRepo(process.cwd());
+
+  const values = [];
+  for (const secret of BIGGO_SECRETS) {
+    let raw = process.env[secret.name] || '';
+    let source = `env ${secret.name}`;
+    if (!raw) {
+      process.stdout.write(`   (พิมพ์/วางได้ — ตัวอักษรจะไม่โผล่บนจอ)\n`);
+      raw = process.stdin.isTTY
+        ? await askHidden(`   วาง ${secret.label} แล้วกด Enter: `)
+        : await askPlain(`   วาง ${secret.label}: `);
+      source = 'ถามในเทอร์มินัล';
+    }
+    const value = normalizeSecretInput(raw);
+    const verdict = classifyBiggoCredential(value, secret.which);
+    process.stdout.write(`   📥 ${secret.name} ← ${source} · ${maskSecret(value)} → ${verdict.label}\n`);
+    if (verdict.warn) process.stdout.write(`   ⚠️  ${verdict.warn}\n`);
+    if (!verdict.ok) {
+      process.stdout.write(`   ❌ ${verdict.help}\n`);
+      if (dryRun || !yes) {
+        const answer = dryRun ? 'n' : await askPlain('   จะดันทุรังตั้งค่านี้อยู่ไหม? (y/N): ');
+        if (!/^y(es)?$/i.test(String(answer || '').trim())) {
+          process.stdout.write('\n❌ ยกเลิก — ไม่ได้ส่งอะไรขึ้น Cloudflare\n\n');
+          process.exit(1);
+        }
+      }
+    }
+    values.push({ ...secret, value });
+  }
+
+  if (values[0].value === values[1].value) {
+    process.stdout.write('\n❌ client_id กับ client_secret เป็นค่าเดียวกัน — น่าจะวางซ้ำช่อง\n');
+    process.stdout.write('   ไม่ได้ส่งอะไรขึ้น Cloudflare · ดูค่าใหม่จากหน้าใบรับรองแล้วรัน npm run cf:secret:biggo อีกครั้ง\n\n');
+    process.exit(1);
+  }
+
+  if (dryRun) {
+    process.stdout.write('\n✅ --dry-run: ทั้งคู่ผ่านเกณฑ์ (ยังไม่ได้ส่งขึ้น Cloudflare)\n\n');
+    return;
+  }
+
+  for (const item of values) {
+    process.stdout.write(`\n   ⬆️  ส่งขึ้น Cloudflare (npx wrangler pages secret put ${item.name} --project-name ${PROJECT_NAME})\n`);
+    const status = runWrangler(['pages', 'secret', 'put', item.name, '--project-name', PROJECT_NAME], { input: `${item.value}\n` });
+    if (status !== 0) {
+      process.stdout.write('\n❌ ตั้ง secret ไม่สำเร็จ\n');
+      process.stdout.write('   • Authentication error / ต้องตั้ง CLOUDFLARE_API_TOKEN → รัน npx wrangler login ก่อน\n');
+      process.stdout.write(`   • Project "${PROJECT_NAME}" does not exist → รัน npm run cf:deploy หนึ่งรอบเพื่อสร้าง project ก่อน\n`);
+      process.stdout.write('   • Unknown arguments: project-name → คำสั่งฝั่ง Worker ไม่ใช่ Pages ให้ใช้สคริปต์นี้ (npm run cf:secret:biggo)\n');
+      process.stdout.write('   • fetch failed → เน็ตขัดจังหวะ รันใหม่ได้เลย (ค่าที่ตั้งสำเร็จแล้วไม่ต้องตั้งซ้ำ)\n\n');
+      process.exit(1);
+    }
+  }
+
+  process.stdout.write('\n   ✅ ตั้งใบรับรอง BigGo ครบทั้ง 2 ตัวแล้ว (Cloudflare เข้ารหัสเก็บไว้ อ่านค่ากลับไม่ได้)\n');
+  process.stdout.write('   🚀 ต้อง deploy ใหม่หนึ่งรอบ secret ถึงจะมีผลกับ Functions: npm run cf:deploy\n');
+  process.stdout.write('   🩺 ตรวจหลัง deploy: curl "https://motorboy-shop.pages.dev/api/parts/biggo?q=โช๊ค" → ต้องได้ "configured": true\n');
+  process.stdout.write('   ⏳ ฝั่งแอปแคชสถานะใบรับรองไว้ 5 นาที — ถ้ายังขึ้น "ยังไม่ตั้งใบรับรอง" ให้ปิด/เปิดแอปหรือรอครู่หนึ่ง\n\n');
+}
+
 async function main() {
   const root = process.cwd();
   const cliArgs = process.argv.slice(2).filter((a) => a !== '--');
@@ -204,6 +330,11 @@ async function main() {
       process.stdout.write('\n❌ ดูรายการไม่สำเร็จ — เช็คว่ารัน npx wrangler login แล้วหรือยัง\n\n');
       process.exit(1);
     }
+    return;
+  }
+
+  if (positional === 'biggo') {
+    await runBiggoSecrets({ dryRun, yes });
     return;
   }
 
