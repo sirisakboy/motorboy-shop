@@ -90,8 +90,12 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 
 ## 4. ติดตั้ง APK
 
-1. CI (`.github/workflows/build-apk.yml`) **ต้องกดสั่งเอง** (workflow_dispatch เท่านั้น) — มติของร้านคือปิดการบิลด์อัตโนมัติไว้
-   เพราะ Gradle กินโควตา Actions มาก (สั่งจากแท็บ **Actions → Build Android APK → Run workflow**)
+1. CI (`.github/workflows/build-apk.yml`) บิลด์ APK ให้เองเมื่อ **push เข้า main** หรือ **เปิด/อัปเดต PR** ที่แตะ
+   `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` (มี paths filter จึงไม่บิลด์ตอนแก้ฝั่งเว็บอย่างเดียว
+   — งานฝั่งเว็บก็ไม่ต้องออก APK ใหม่ด้วย) และสั่งเองได้ทุกเมื่อที่ **Actions → Build Android APK → Run workflow**
+   > เคยปิด trigger อัตโนมัติไว้ชั่วคราวเพื่อประหยัดโควตา Actions — **เปิดคืนแล้ว**ตามมติเจ้าของร้านรอบตรวจ shell versionCode 5
+   > และลบ `android-ci.yml` (เวิร์กโฟลว์ Android ซ้ำซ้อนที่พังทุกครั้งที่ step ติดตั้ง SDK และไม่อัปโหลด artifact) ทิ้ง
+   > เทสต์ล็อกไว้ว่าห้ามมีเวิร์กโฟลว์ Android สองตัวอีก
 2. เปิดแท็บ **Actions** ของ repo → เลือก run ล่าสุดของ `Build Android APK` → เลื่อนลง **Artifacts** →
    โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
 3. ย้ายไฟล์เข้ามือถือแล้วแตะติดตั้ง (ต้องอนุญาต "ติดตั้งแอปจากแหล่งที่ไม่รู้จัก" ครั้งแรก)

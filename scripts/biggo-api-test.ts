@@ -8,7 +8,7 @@
  *  3. functions/api/parts/biggo.ts (GET) — รูปตอบ { configured, query, items }
  *  4. server.ts (Express mirror) — GET รูปเดียวกัน + POST not_configured ตอนไม่มี env
  *  5. UI/CI — แท็บแคตตาล็อกมีปุ่มถ่ายรูปราคาตลาด, โมดัลอยู่เหนือมาสคอต (z-90/z-95 > z-85),
- *     จอ ≤480px ย่อมาสคอต, build-apk.yml เป็น dispatch-only ตามมติประหยัดโควตา Actions
+ *     จอ ≤480px ย่อมาสคอต, build-apk.yml เปิดอัตโนมัติเฉพาะ commit ที่แตะโค้ด Android (ประหยัดโควตา)
  *
  * ความปลอดภัย: ทุกเทสต์ตรวจว่า client_secret ห้ามหลุดในคำตอบ/ล็อกเด็ดขาด
  *
@@ -309,8 +309,9 @@ async function main() {
   }
 
   const apkYml = fs.readFileSync('.github/workflows/build-apk.yml', 'utf8');
-  check('CI: build-apk.yml เป็น workflow_dispatch อย่างเดียว (ประหยัดโควตา Actions ตามมติ)', /^on:\s*\n\s*workflow_dispatch: \{\}/m.test(apkYml) && !/^ {2}push:/m.test(apkYml) && !/^ {2}pull_request:/m.test(apkYml));
-  check('CI: บล็อกเปิดอัตโนมัติเดิมถูกเก็บเป็นคอมเมนต์ (เปิดคืนง่าย ๆ)', apkYml.includes('#') && /pull_request/.test(apkYml));
+  check('CI: build-apk.yml บิลด์อัตโนมัติเมื่อ push เข้า main / เปิด PR แต่กรองด้วย paths ของโค้ด Android เท่านั้น (ไม่บิลด์ทุก commit = ประหยัดโควตา)',
+    /^on:\s*\n\s*push:\s*\n\s*branches: \[main\]/m.test(apkYml) && /pull_request:/.test(apkYml) && (apkYml.match(/'app\/\*\*'/g) || []).length >= 2);
+  check('CI: ยังสั่งบิลด์ APK เองได้จากแท็บ Actions (workflow_dispatch) และไม่มีเวิร์กโฟลว์ Android ซ้ำซ้อน', apkYml.includes('workflow_dispatch') && !fs.existsSync('.github/workflows/android-ci.yml'));
 
   const serverCode = fs.readFileSync('server.ts', 'utf8');
   check('express: body limit ของ /api/parts/biggo/search ใช้ largeJson (25mb)', serverCode.includes('"/api/parts/biggo/search"') && /LARGE_BODY_PATHS = \[[^\]]*\/api\/parts\/biggo\/search/.test(serverCode));

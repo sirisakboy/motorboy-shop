@@ -277,7 +277,7 @@ npm run cf:deploy
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 402 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 421 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -285,12 +285,14 @@ npm run test:key     # คีย์ AI ที่ใส่เองในเม�
 npm run test:express # 22 ข้อ: ยิง HTTP จริงเข้า Express (server.ts) — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL
                      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา, สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ, เคารพ provider ที่ร้านเลือก,
                      # ทุกชั้นล่มได้ Local-0.1 ภาษาอีสาน + mediaAnalyzed=false ตอนแนบสื่อ
-npm run test:ux      # 78 ข้อ: ต้นแบบ UI/UX มือถือ — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
+npm run test:ux      # 98 ข้อ: ต้นแบบ UI/UX มือถือ + กติกาฟอนต์ไทย — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
                      # คำถามด่วนที่เหลือคงเดิม, กดแล้วคืนแถวเหมือนก่อนกด, กันกดซ้ำ/กด id มั่ว,
-                     # ปุ่มอนุมัติสูง ≥48px + gap-2 + ไอคอน/ข้อความกำกับ (มือเปียก เลอะน้ำมัน ก็กดไม่พลาด)
+                     # ปุ่มอนุมัติสูง ≥48px + gap-2 + ไอคอน/ข้อความกำกับ (มือเปียก เลอะน้ำมัน ก็กดไม่พลาด),
+                     # สั่นยืนยันจังหวะกด (ยืนยัน/ยกเลิกคนละจังหวะ) และ **กติกาฟอนต์ไทย 16 ข้อ** — ต้องโฮสต์เอง
+                     # (ห้าม Google Fonts CDN), ห้ามอ้างชื่อฟอนต์ที่ไม่ได้โหลด, ทุกสแตก mono/display ต้องมีฟอนต์ไทย
 npm run test:biggo   # 67 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
                      # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
-                     # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, build-apk เป็น dispatch-only
+                     # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, CI บิลด์ APK เปิดอัตโนมัติเฉพาะโค้ด Android
 npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
@@ -529,10 +531,12 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 402 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp) |
-| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 78 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 421 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp) |
+| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 98 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
-| `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
+| `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
+| `docs/REPORT_ANDROID_FONTS.md` | รายงานตรวจงานรอบฟอนต์ + shell Android versionCode 5: สาเหตุฟอนต์พัง, หลักฐานหลัง build, สิทธิ์ที่ขอ/ไม่ขอ, สิ่งที่ยังขาดใน shell, คิวงานต่อ |
+| `.github/workflows/build-apk.yml` | CI บิลด์ APK (Gradle + JDK21) — trigger อัตโนมัติเมื่อแตะ `app/**` + สั่งเองได้ผ่าน workflow_dispatch |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |
@@ -576,7 +580,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 402 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 421 ข้อ (ออฟไลน์)
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 196 ข้อ (ออฟไลน์)
 curl https://motorboy-shop.pages.dev/api/health
@@ -705,7 +709,9 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 
 shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI สร้าง APK ให้เอง — ไม่ต้องบิลด์มือบนเครื่องไหนอีก:
 
-- **ทริกเกอร์ (มติ 2026-11-29 — ประหยัดโควตา GitHub Actions):** ปิดอัตโนมัติไว้ เหลือ**กดเองอย่างเดียว** ที่ Actions → *Build Android APK* → Run workflow · บล็อกทริกเกอร์ push/PR เดิมเก็บเป็นคอมเมนต์ใน `build-apk.yml` เปิดคืนได้ทันทีที่งาน Android นิ่ง
+- **ทริกเกอร์ (เปิดอัตโนมัติคืนแล้ว รอบตรวจ shell versionCode 5):** บิลด์เมื่อ push เข้า `main` หรือเปิด/อัปเดต PR ที่แตะ `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` · สั่งเองได้ทุกเมื่อที่ Actions → *Build Android APK* → Run workflow
+  (มี paths filter จึงไม่กินโควตาตอนแก้ฝั่งเว็บอย่างเดียว — และงานฝั่งเว็บก็ไม่ต้องออก APK ใหม่อยู่แล้ว เพราะ shell ไม่มีเว็บฝังไว้)
+  ลบ `android-ci.yml` ซึ่งเป็นเวิร์กโฟลว์ Android ซ้ำซ้อน (พังทุกครั้งที่ step ติดตั้ง SDK · รันทุก PR โดยไม่กรอง path · ไม่อัปโหลด artifact) ทิ้งแล้ว และล็อกด้วยเทสต์ว่าห้ามกลับมาซ้ำอีก
 - **สิ่งที่รัน:** JDK 21 → Android SDK ที่ติดมากับ runner ubuntu-latest (license รับไว้แล้ว) → Gradle 8.11.1 → `gradle :app:assembleDebug`
   โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
 - **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 30 วัน — โหลดจากแท็บ Artifacts ของ run

@@ -1,36 +1,39 @@
-# สร้าง APK ให้กดรันเองจากแท็บ Actions (workflow_dispatch) — ปิด trigger อัตโนมัติไว้ตามมติประหยัดโควตา
+# สร้าง APK อัตโนมัติเมื่อแตะโค้ด Android + กดรันเองได้จากแท็บ Actions (workflow_dispatch)
 #
 # ทำไมต้องมี: shell Android เป็นเพียง WebView เปิดเว็บร้าน — โค้ดแทบไม่เปลี่ยน
-# แต่ตอนเปลี่ยน (เช่น เพิ่มสิทธิ์/แก้ไอคอน) ไม่ควรต้องบิลด์มือบนเครื่องใดเครื่องหนึ่ง
+# แต่ตอนเปลี่ยน (เช่น เพิ่มสิทธิ์/แก้ไอคอน/แก้ WebView) ไม่ควรต้องบิลด์มือบนเครื่องใดเครื่องหนึ่ง
 # CI ออก APK เป็น artifact ให้โหลดไปติดตั้งได้ทันที และ build ทดสอบบน PR ก่อน merge เสมอ
+# สำคัญที่สุด: เครื่อง dev ไม่มี JDK/Gradle → **CI เป็นที่เดียวที่คอมไพล์ Kotlin ได้จริง**
+#
+# ประหยัดโควตา: ใส่ paths filter ไว้ จึงบิลด์เฉพาะ commit ที่แตะโค้ด Android/Gradle จริง
+# (งานฝั่งเว็บล้วน ๆ จะไม่แตะ workflow นี้เลย — และงานฝั่งเว็บก็ไม่ต้องออก APK ใหม่ด้วย)
 #
 # ผลลัพธ์: artifact ชื่อ motorboy-shell-debug-apk (app-debug.apk) เก็บ 30 วัน
 # หมายเหตุ: เป็น debug build (เซ็นด้วย debug keystore อัตโนมัติ) ติดตั้ง sideload ได้เลย —
 #           ถ้าวันหนึ่งต้องการขึ้น store ค่อยเพิ่ม signing config ของ release ทีหลัง
+#
+# ประวัติ: เคยปิด trigger อัตโนมัติไว้ชั่วคราวเพื่อประหยัดโควตา Actions (มติ 2026-11-29 รอบเช้า)
+#          และเปิดคืนในรอบตรวจ shell Android (versionCode 5) ตามมติเจ้าของร้าน
+#          "รายงานก่อน แล้วค่อย merge เข้า main และเปิด CI/CD ให้บิลด์แอป APK"
+#          (workflow เดิมชื่อ android-ci.yml ถูกลบทิ้ง — เป็นงานซ้ำที่พังทุกครั้งที่ step setup-android)
 name: Build Android APK (WebView shell)
 
-# ===== ปิด trigger อัตโนมัติชั่วคราว (มติเจ้าของร้าน 2026-11-29) =====
-# บิลด์ Gradle กินนาทีของ GitHub Actions เยอะมาก (ครั้งละ ~10-20 นาที) จึงตกลงว่า
-# "แก้งานให้จบเป็นโปรเจกต์ของวันนั้น ๆ ก่อน แล้วค่อยเปิด CI/CD บิลด์ APK ทีหลัง"
-# วิธีเปิดคืน: เอาบล็อก push/pull_request ที่คอมเมนต์ไว้ด้านล่างนี้วางคืนใต้ `on:` แล้ว commit
-#
-# on:
-#   push:
-#     branches: [main]
-#     paths:
-#       - 'app/**'
-#       - 'gradle/**'
-#       - 'build.gradle.kts'
-#       - 'settings.gradle.kts'
-#       - '.github/workflows/build-apk.yml'
-#   pull_request:
-#     paths:
-#       - 'app/**'
-#       - 'gradle/**'
-#       - 'build.gradle.kts'
-#       - 'settings.gradle.kts'
-#       - '.github/workflows/build-apk.yml'
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/build-apk.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch: {}
 
 concurrency:
@@ -129,9 +132,16 @@ jobs:
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           ls -la "$APK"
+          # ดึงส่วนรุ่นออกจาก gradle เพื่อให้เช็กได้จาก log ว่า artifact นี้คือ versionCode ไหน
+          # (มือถือจะติดตั้งทับไม่ได้ถ้า versionCode ไม่เพิ่ม — ดู docs/ANDROID_SHELL.md)
+          VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -1)
+          VN=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | sed 's/.*"\(.*\)"/\1/')
+          PERMS=$(grep -oE 'android.permission.[A-Z_]+' app/src/main/AndroidManifest.xml | sort -u | tr '\n' ' ')
           {
             echo "## APK พร้อมติดตั้ง"
             echo "- ดาวน์โหลดจากแท็บ Artifacts ของ run นี้: **motorboy-shell-debug-apk**"
+            echo "- รุ่น: **versionName $VN / versionCode $VC**"
+            echo "- สิทธิ์ที่ประกาศไว้: $PERMS"
             echo "- ขนาด: $(du -h "$APK" | cut -f1)"
             echo "- ติดตั้ง: ก๊อปลงเครื่อง Android → เปิดไฟล์ → อนุญาตติดตั้งจากแหล่งนี้ (apk เป็น debug build เซ็นอัตโนมัติ)"
             echo "- ตัวแอปเป็น WebView เปิด https://motorboy-shop.pages.dev/ → แก้เว็บแล้วไม่ต้องออก APK ใหม่"

@@ -964,6 +964,15 @@ async function main() {
     check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 30 วัน', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 30') && apkWf.includes('if-no-files-found: error'));
+    // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
+    // (android-ci.yml ตัวเก่าเป็นงานซ้ำ — พังทุกครั้งที่ step ติดตั้ง SDK, รันทุก PR, ไม่อัปโหลด artifact → ลบทิ้งแล้ว)
+    const wfFiles = fs.readdirSync(new URL('../.github/workflows', import.meta.url));
+    check('มีเวิร์กโฟลว์สร้าง APK ตัวเดียว = build-apk.yml (android-ci.yml ตัวซ้ำต้องไม่มีอีก — กินโควตา Actions สองเท่าและพังทุกครั้ง)',
+      wfFiles.includes('build-apk.yml') && !wfFiles.includes('android-ci.yml') && wfFiles.filter((f) => /android|apk/i.test(f)).length === 1);
+    check('trigger บิลด์ APK กรองด้วย paths ทั้ง push และ PR (แก้ฝั่งเว็บอย่างเดียวต้องไม่บิลด์ Gradle)',
+      (apkWf.match(/'app\/\*\*'/g) || []).length >= 2 && apkWf.includes('workflow_dispatch'));
+    check('job สรุปผลพิมพ์ versionCode/versionName + สิทธิ์ที่ประกาศไว้ (เช็กจาก log ได้ว่า artifact คือรุ่นไหน)',
+      apkWf.includes('versionCode') && apkWf.includes('versionName') && apkWf.includes('android.permission'));
     const settings = fs.readFileSync(new URL('../settings.gradle.kts', import.meta.url), 'utf-8');
     check('Gradle root มี settings ครบ (repo google/maven + include :app)', settings.includes('include(":app")') && settings.includes('google()') && settings.includes('gradlePluginPortal()'));
     const catalog = fs.readFileSync(new URL('../gradle/libs.versions.toml', import.meta.url), 'utf-8');
