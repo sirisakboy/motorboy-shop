@@ -415,7 +415,7 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 511 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 513 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -640,6 +640,8 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `npm audit` รายงาน 7 vulnerabilities | ช่องโหว่ใน dependency ทางอ้อมของ express/vite (ไม่กระทบ Pages เพราะฝั่งนั้นรัน Workers) | **ห้ามรัน `npm audit fix --force`** (จะดึง major version มาพัง build) — ดูรายละเอียดด้วย `npm audit` แล้วอัปเดตทีละตัวเมื่อมีเวลา |
 | `wrangler` บอก `Authentication error` หรือ `In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN` | ยังไม่ล็อกอิน/โทเคนหมดอายุ (สคริปต์จะหยุดทันที ไม่ retry เปลืองเวลา) | `npx wrangler login` ใหม่ แล้ว `npm run cf:deploy` |
 | ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
+| ขั้น "Deploy ขึ้น Cloudflare Pages" ใน GitHub Actions แดง ทั้งที่ lint/เทสต์/build/migrate ผ่านหมด และในเครื่องไม่เคยเจอ | มี `[build]` ใน `wrangler.toml` → **Pages project ไม่รับคีย์นี้** wrangler ปฏิเสธ config ทั้งไฟล์ก่อนอัปโหลด (`Configuration file for Pages projects does not support "build"`) | ถอด `[build]` ออก (Build command ไปตั้งในแดชบอร์ดแทน ดู §17.4) → `npm run cf:check` ต้องเขียว → push เข้า `main` ให้ CI deploy ใหม่ · ด่านนี้ถูกเพิ่มใน `check-cf-deploy.mjs` และเทสต์ cf หมวด 34b แล้ว |
+| เปิด `/apk.html` แล้วค้างที่ "กำลังตรวจว่ารอบ deploy ล่าสุดแนบ APK มาด้วยไหม…" ไม่โชว์ปุ่มโหลด | สคริปต์ในหน้านั้นเป็น inline script → CSP ของร้าน (`script-src 'self'`) บล็อกเงียบ ๆ | ย้ายสคริปต์ไปไฟล์นอก `/apk-check.js` (ทำไว้แล้ว) — ถ้าแก้หน้านี้ ให้คงเป็นไฟล์นอกเสมอ เทสต์หมวด 34b ล็อกไว้ |
 | check "Cloudflare Pages" บน GitHub ขึ้น failure ทั้งที่ `cf:deploy` ในเครื่องผ่าน | Cloudflare build จาก `wrangler.toml` **ใน repo** — มักเป็นเพราะ `database_id` ยังเป็น placeholder หรือ Build command/output ใน dashboard ไม่ตรง | ดูหัวข้อ 7.1: ใส่ `database_id` จริงใน repo, ตั้ง Build command `npm run build` + output `dist`, Node 22 |
 | ตั้งคีย์ Gemini แล้วแต่ Cloudflare build ฝั่ง git ไม่รู้จักคีย์ | Git integration ใช้ secret ของ project นั้นอยู่แล้ว ไม่ต้องทำอะไรเพิ่ม | ถ้ายังแดงให้ `npm run cf:secret:list` เช็คชื่อ secret ว่าคือ `GEMINI_API_KEY` เป๊ะๆ |
 
@@ -684,7 +686,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
 | `src/lib/aiDepartments.ts` | **ตารางแบ่งแผนก AI ของร้าน (แหล่งเดียว)** — งานเงิน/ราคา/EV/รูป/เรื่องร้าน/ถอดเสียง/คุยทั่วไป ใช้ลำดับชั้นคนละชุดกัน พร้อมเหตุผลภาษาไทยของชั้นที่ถูกข้าม · pure module ใช้ร่วมกันทั้ง Functions/Express/เบราว์เซอร์ |
 | `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 81 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 511 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 513 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด) |
 | `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 115 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
@@ -733,7 +735,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 511 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 513 ข้อ (ออฟไลน์)
 npm run test:dept                            # เทสต์แผนก AI ของร้าน 81 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
@@ -892,8 +894,14 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   มีก็รอให้จบแล้วเอาตัวนั้น · ไม่มี (งานเว็บล้วน) หรือรอบนั้นพัง ก็ถอยไปใช้รอบล่าสุดบน `main` ที่บิลด์ผ่าน
   แล้ว `cp` เข้า `dist/motorboy.apk` ก่อนอัปโหลด → **ไฟล์ไบนารีไม่ถูกคอมมิตเข้า repo เลย** (เทสต์หมวด 34 ล็อกไว้)
 - ขั้นแนบ APK **ห้ามทำให้ deploy พังเด็ดขาด**: หา APK ไม่เจอก็ deploy เว็บต่อตามปกติ และขั้นนี้จบด้วย `exit 0` เสมอ
-- หัวไฟล์ (`public/_headers`) กำหนดให้ APK เป็น `application/vnd.android.package-archive` + `attachment`
-  และ `max-age=0, must-revalidate` — เบราว์เซอร์จึงเสนอ "ติดตั้ง" แทนที่จะเปิดเป็นไฟล์แปลก และช่างจะไม่โหลดตัวเก่าค้างไปติดตั้ง
+- หัวไฟล์ (`public/_headers`) ตั้ง **เฉพาะ `Cache-Control: max-age=0, must-revalidate`** ให้ `/apk.html`, `/apk-check.js`
+  และ `/motorboy.apk` — ช่างจึงไม่โหลดตัวเก่าค้างไปติดตั้ง
+  ส่วน `Content-Type` ไม่ต้องตั้งเอง: wrangler ใส่ชนิดไฟล์จากนามสกุลให้ตอนอัปโหลด
+  (ตาราง MIME ของ wrangler มี `"application/vnd.android.package-archive": ["apk"]`) มือถือจึงเห็นเป็นไฟล์ติดตั้งของ Android อยู่แล้ว
+  และชื่อไฟล์ตอนเซฟตั้งผ่าน `download="motorboy-shop.apk"` ในหน้า `/apk.html` ได้
+  **ไม่ตั้งหัวแปลก ๆ เพิ่มใน `_headers`** เพราะ Cloudflare ตรวจหัวฝั่งเซิร์ฟเวอร์ตอน deploy และตรวจเองในเครื่องก่อนไม่ได้ — ถ้าไม่รองรับคือ deploy พังทั้งรอบ
+- สคริปต์ของหน้า `/apk.html` ต้องเป็นไฟล์นอก (`/apk-check.js`) เสมอ — CSP ของร้านตั้ง `script-src 'self'`
+  (inline script โดนบล็อกเงียบ ๆ → หน้าจะค้างที่ "กำลังตรวจ…" และไม่โชว์ปุ่มโหลด) เทสต์หมวด 34b ล็อกไว้แล้ว
 - ลิงก์จะมีไฟล์จริง **หลัง deploy รอบแรกที่มี `CLOUDFLARE_API_TOKEN` แล้ว** (ขั้นนี้ทำงานต่อจากขั้น build)
 
 ### 17.2 อยาก redeploy ด้วยมือ (ไม่ต้องแก้โค้ด ไม่ต้อง push)
@@ -935,9 +943,19 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
 
 ### 17.4 ถ้าอยาก redeploy "จากฝั่ง Cloudflare ล้วน ๆ" (ไม่แตะ GitHub เลย)
 
-- `wrangler.toml` ประกาศ `[build] command = "npm run build"` + `pages_build_output_dir = "dist"` ไว้แล้ว
-  → ทาง **Git integration ในแดชบอร์ด** (Workers & Pages → motorboy-shop → Settings → Builds) build เองได้
-  ก่อนหน้านี้ทางนั้นขึ้น 🚫 *Build failed* ทุก push เพราะไม่รู้ว่าต้อง build อะไร (check "Cloudflare Pages" แดงคา PR ทุกใบ)
+- **ห้ามใส่ `[build] command` ใน `wrangler.toml` เด็ดขาด** — Pages project ไม่รับคีย์นี้ wrangler ปฏิเสธ config ทั้งไฟล์ทันที:
+  ```
+  ✘ [ERROR] Running configuration file validation for Pages:
+      - Configuration file for Pages projects does not support "build"
+  ```
+  เคยใส่จริง (หวังให้ทางแดชบอร์ด build เองได้) → **ขั้น deploy พังทั้งรอบ** ทั้งที่ checkout/npm ci/lint/เทสต์ 9 ชุด/build/migrate D1
+  ผ่านหมด (deploy run `46362700835` บน `main@1040e47` — production ยังเป็นตัวเก่าเพราะรอบนั้นไม่ได้อัปโหลดอะไรเลย)
+  ตอนนี้มีด่าน 2 ชั้นกันพลาดซ้ำ: `npm run cf:check` (รวมอยู่ใน `cf:deploy`/`cf:release`) + เทสต์ cf หมวด 34b
+  และขั้น deploy ใน CI จะแปล error ของ wrangler เป็นคำบอกภาษาไทยใน annotation ให้อ่านได้จากหน้า run
+- อยากให้ทาง **Git integration ในแดชบอร์ด** build เอง → ต้องไปตั้งในแดชบอร์ดเท่านั้น (ค่าพวกนี้ไม่ได้อยู่ใน repo):
+  `Workers & Pages` → `motorboy-shop` → **Settings** → **Builds & deployments**
+  · Build command = `npm run build` · Build output directory = `dist` · Node version = `22` (ตรงกับ `.nvmrc`)
+  (ทางนี้เคยขึ้น 🚫 *Build failed* ทุก push — check "Cloudflare Pages" แดงคา PR ทุกใบ)
 - ย้อนกลับไป deploy เก่าที่รู้ว่าดี: แดชบอร์ด → **Deployments** → เลือก deployment → เมนู **⋯** → *Rollback / Promote to production*
   → production กลับเป็นของรอบนั้นทันที ไม่ต้อง build ไม่ต้อง push
 - **ข้อควรระวัง (อ่านก่อนใช้สองทางพร้อมกัน):** ทางแดชบอร์ด **ไม่แนบ APK** และไม่รันด่านเทสต์/migrate D1

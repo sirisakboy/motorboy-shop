@@ -16,15 +16,21 @@
   #   - frame-ancestors เผื่อโดเมนพรีวิวของ Arena ไว้ด้วย
   Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https: wss: ws://localhost:* http://localhost:* http://*.local; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://*.e2b.app
 
-# APK ของแอปร้าน (CI แนบมาตอน deploy — ไม่ได้คอมมิตไฟล์ไบนารีเข้า repo)
-# หัวใจคือ Content-Type: ต้องเป็น package ของ Android เบราว์เซอร์ถึงจะเสนอ "ติดตั้ง" แทนที่จะเปิดเป็นไฟล์แปลก
-# และห้ามแคชยาว — ไม่งั้นช่างจะโหลด APK ตัวเก่าค้างไปติดตั้งแล้วงงว่าทำไมไม่อัปเดต
+# หน้าโหลดแอป + ตัวไฟล์ APK (CI แนบ APK มาตอน deploy — ไม่ได้คอมมิตไฟล์ไบนารีเข้า repo)
+# ตั้งเฉพาะ Cache-Control: หัวอื่น (Content-Type / Content-Disposition) **ไม่ตั้งที่นี่** เพราะ
+#   1) Cloudflare Pages ตรวจหัวใน _headers ฝั่งเซิร์ฟเวอร์ — หัวที่ไม่อยู่ในรายชื่อที่รองรับทำให้ deploy พังทั้งรอบ
+#      และตรวจเองในเครื่องก่อนไม่ได้ (wrangler ไม่ validate _headers ตอน deploy) → ไม่คุ้มจะเสี่ยง
+#   2) ไม่จำเป็น: wrangler ตั้ง content-type จากนามสกุลไฟล์ให้อยู่แล้ว (ตาราง MIME ของ wrangler มี
+#      "application/vnd.android.package-archive": ["apk"]) มือถือจึงเห็นเป็นไฟล์ติดตั้งของ Android
+#      ส่วนชื่อไฟล์ตอนเซฟ ตั้งผ่านแอตทริบิวต์ download ในหน้า /apk.html ได้เหมือนกัน
+# ที่ต้องล็อกจริงคือ "ห้ามแคชค้าง" — ไม่งั้นช่างจะโหลด APK ตัวเก่าไปติดตั้งแล้วงงว่าทำไมไม่อัปเดต
 /apk.html
   Cache-Control: public, max-age=0, must-revalidate
 
+/apk-check.js
+  Cache-Control: public, max-age=0, must-revalidate
+
 /motorboy.apk
-  Content-Type: application/vnd.android.package-archive
-  Content-Disposition: attachment; filename="motorboy-shop.apk"
   Cache-Control: public, max-age=0, must-revalidate
 
 # sw.js ต้องไม่ค้างแคช — เบราว์เซอร์ต้องถามหาตัวใหม่ทุกครั้งที่เปิดแอป

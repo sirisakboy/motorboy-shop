@@ -1795,40 +1795,55 @@ async function main() {
       && deployCi34.indexOf('--branch=main --conclusion=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --conclusion=success --limit 1'));
   }
 
-  // ===== 34b) ทาง deploy ที่ build บนเครื่อง Cloudflare เอง + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
+  // ===== 34b) ทาง deploy ของ Cloudflare + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
   // ลูกพี่สั่งตรง ๆ: "ให้ redeploy จากฝั่ง Cloudflare ได้เลย / push เข้า main แล้วขึ้นเอง" และ "ขอลิงก์โหลด APK ลิงก์เดียว"
-  // สองเรื่องนี้ผูกกัน: ทางแดชบอร์ดอ่านวิธี build จาก wrangler.toml (เคย 🚫 Build failed ทุก push เพราะไม่มี [build])
-  // และทางนั้น **ไม่แนบ APK** → /motorboy.apk จะโดนกฎ _redirects ส่ง index.html กลับมาแทน (ได้ HTML ชื่อ .apk = พังแบบงง)
-  // จึงต้องมีหน้ากลาง /apk.html ที่คอมมิตเข้า repo (มีบน production เสมอ) ตรวจก่อนแล้วว่าไฟล์จริงเป็น APK ใช่ไหม
+  // สองเรื่องนี้ผูกกัน: ทางแดชบอร์ด **ไม่แนบ APK** → /motorboy.apk จะโดนกฎ _redirects ส่ง index.html กลับมาแทน
+  // (ได้ไฟล์ HTML ชื่อ .apk = ช่างติดตั้งไม่ผ่านแบบไม่รู้สาเหตุ) จึงต้องมีหน้ากลาง /apk.html ที่คอมมิตเข้า repo
+  // ตรวจชนิดไฟล์ก่อนเสมอว่ารอบ deploy ล่าสุดแนบ APK มาจริงไหม แล้วค่อยโชว์ปุ่มโหลด
   {
+    const deployCi34b = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
     const wrangler34 = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf-8');
     const apkPage = fs.readFileSync(new URL('../public/apk.html', import.meta.url), 'utf-8');
+    const apkJs = fs.readFileSync(new URL('../public/apk-check.js', import.meta.url), 'utf-8');
     const swSrc = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf-8');
     const headers34b = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+    const gate34 = fs.readFileSync(new URL('../scripts/check-cf-deploy.mjs', import.meta.url), 'utf-8');
 
-    check('wrangler.toml บอกวิธี build ไว้ → ทาง Cloudflare (Git integration/Workers Builds) build เองได้ ไม่ต้องพึ่ง GitHub secret',
-      /\[build\]\s*\ncommand = "npm run build"/.test(wrangler34) && wrangler34.includes('pages_build_output_dir = "dist"'));
-    check('wrangler.toml: คีย์ระดับบน (name/pages_build_output_dir) ต้องมาก่อน section แรก ไม่งั้นค่าจะไปโผล่ใน section ผิด',
-      wrangler34.indexOf('pages_build_output_dir') < wrangler34.indexOf('[build]')
-      && wrangler34.indexOf('name = "motorboy-shop"') < wrangler34.indexOf('[build]')
-      && wrangler34.indexOf('compatibility_date') < wrangler34.indexOf('[build]'));
-    check('wrangler.toml ยังไม่หลุด binding เดิม ([ai] + D1 id จริง) ตอนเพิ่ม [build]',
-      wrangler34.includes('binding = "AI"') && wrangler34.includes('bb9c94c0-9113-4717-90b5-75b4044ad795'));
+    // --- wrangler.toml: คีย์ที่ Pages project ไม่รับ ต้องไม่มีอีก (เคยทำ deploy พังจริงทั้งรอบ) ---
+    check('wrangler.toml ต้องไม่มี section [build] — Pages project ไม่รับ wrangler จะปฏิเสธ config แล้ว deploy พังทันที',
+      !/^\s*\[build\]/m.test(wrangler34) && wrangler34.includes('does not support'));
+    check('ด่านก่อน deploy (npm run cf:check / cf:deploy) จับ [build] ใน wrangler.toml ให้ก่อนเสียเวลารอบ CI',
+      gate34.includes('\\[build\\]') && gate34.includes('Pages project ไม่รองรับ'));
+    check('wrangler.toml ยังประกาศ output dir ของ Pages + binding เดิมครบ ([ai] และ D1 id จริง)',
+      wrangler34.includes('pages_build_output_dir = "dist"')
+      && wrangler34.includes('binding = "AI"') && wrangler34.includes('bb9c94c0-9113-4717-90b5-75b4044ad795'));
+    check('ขั้น deploy แปลง error ของ wrangler เป็นคำบอกภาษาไทยใน annotation (log เต็ม ๆ บางทีเปิดอ่านไม่ได้)',
+      /configuration file validation[\s\S]{0,400}?::error::/.test(deployCi34b)
+      && deployCi34b.includes('exit "$CODE"'));
 
+    // --- หน้าโหลด APK: ต้องมีจริงบน production เสมอ และต้องไม่พังเงียบ ---
     check('มีหน้ากลาง /apk.html คอมมิตเข้า repo (จึงมีบน production เสมอ แม้รอบ deploy มาจากทางที่ไม่แนบ APK)',
       apkPage.includes('<!doctype html>') && apkPage.includes('lang="th"') && apkPage.includes('/motorboy.apk'));
-    check('/apk.html ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด — กันได้ index.html กลับมาแทน APK แล้วช่างติดตั้งไม่ผ่านแบบไม่รู้สาเหตุ',
-      apkPage.includes("method: 'HEAD'") && apkPage.includes('android.package-archive')
-      && apkPage.includes('text/html') && apkPage.includes('showMissing'));
+    check('/apk.html ห้ามใช้ inline script เด็ดขาด — CSP ของร้านตั้ง script-src \'self\' (inline จะโดนบล็อกเงียบ ๆ แล้วหน้าค้างที่ "กำลังตรวจ…")',
+      !/<script(?![^>]*\bsrc=)[^>]*>/.test(apkPage) && apkPage.includes('<script src="/apk-check.js"'));
+    check('สคริปต์ตรวจไฟล์แยกเป็นไฟล์นอกจริง และตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด (กัน index.html ปลอมเป็น .apk)',
+      apkJs.includes("method: 'HEAD'") && apkJs.includes('android.package-archive')
+      && apkJs.includes('text/html') && apkJs.includes('showMissing') && apkJs.includes('showReady'));
     check('/apk.html บอกความจริงทั้งสองทาง: พร้อมโหลด (ขนาด/เวลาไฟล์) หรือยังไม่มี + ทางออก ไม่ใช่ spinner ค้าง',
-      apkPage.includes('showReady') && apkPage.includes('content-length') && apkPage.includes('last-modified')
+      apkJs.includes('content-length') && apkJs.includes('last-modified')
       && apkPage.includes('npm run cf:release') && apkPage.includes('Run workflow'));
-    check('/apk.html ปุ่มโหลดต้องใหญ่พอมือเลอะ (≥48dp) และมี download attribute ให้มือถือเซฟเป็นไฟล์',
-      /min-height: 56px/.test(apkPage) && apkPage.includes('download') && apkPage.includes('btn-main'));
+    check('/apk.html ปุ่มโหลดใหญ่พอมือเลอะ (≥48dp) + ตั้งชื่อไฟล์ตอนเซฟผ่านแอตทริบิวต์ download (ไม่พึ่งหัว Content-Disposition)',
+      /min-height: 56px/.test(apkPage) && apkPage.includes('download="motorboy-shop.apk"') && apkPage.includes('btn-main'));
     check('/apk.html มีวิธีติดตั้งจริงบน Android (อนุญาตแหล่งที่ไม่รู้จัก + ติดทับได้ + เปิดแล้วเข้าเว็บร้าน)',
       apkPage.includes('ติดตั้งแอปจากแหล่งที่ไม่รู้จัก') && apkPage.includes('motorboy-shop.pages.dev'));
-    check('_headers: /apk.html ห้ามค้างแคช (ไม่งั้นช่างเห็นข้อความสถานะรอบเก่า)',
-      /\/apk\.html\n\s*Cache-Control: public, max-age=0, must-revalidate/.test(headers34b));
+
+    // --- หัวไฟล์: ใช้เฉพาะหัวที่ Pages รองรับ และจำเป็นจริง ---
+    check('_headers ของ APK/หน้าโหลด ตั้งเฉพาะ Cache-Control (ห้ามแคชค้าง) — ไม่ตั้ง Content-Type/Content-Disposition เอง',
+      /\/motorboy\.apk\n\s*Cache-Control: public, max-age=0, must-revalidate/.test(headers34b)
+      && /\/apk\.html\n\s*Cache-Control: public, max-age=0, must-revalidate/.test(headers34b)
+      && !/^\s*Content-Disposition:/m.test(headers34b) && !/^\s*Content-Type:/m.test(headers34b));
+    // หมายเหตุ: ข้อข้างบนตรวจ "บรรทัดหัวจริง" ไม่ใช่การหาสตริงทั้งไฟล์ — เพราะคอมเมนต์ใน _headers
+    // เขียนอธิบายไว้ว่าทำไมถึง *ไม่* ตั้ง Content-Type/Content-Disposition (มีชื่อหัวอยู่ในข้อความนั้นด้วย)
     check('service worker ห้ามแคชไฟล์ APK เด็ดขาด (ใหญ่ + ต้องได้ตัวล่าสุด) และ bump cache version ให้เครื่องเก่าล้างตาม',
       swSrc.includes("url.pathname.endsWith('.apk')") && swSrc.includes('motorboy-pwa-v3')
       && swSrc.indexOf(".apk'") > swSrc.indexOf('IMMUTABLE_PREFIXES'));

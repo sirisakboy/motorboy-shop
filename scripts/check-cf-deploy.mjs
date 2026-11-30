@@ -20,6 +20,16 @@ function read(path) {
 
 // ---------- 1) wrangler.toml ----------
 const wrangler = read('wrangler.toml');
+
+// ⚠️ Pages project ไม่รับ [build] — เคยใส่จริง (อยากให้แดชบอร์ด Cloudflare build เองได้) แล้วขั้น deploy พังทั้งรอบ
+// ทั้งที่ checkout/npm ci/lint/เทสต์/build/migrate D1 ผ่านหมด (deploy run 46362700835 บน main@1040e47)
+// wrangler ฟ้องว่า: Configuration file for Pages projects does not support "build"
+// ตรวจแบบข้อความธรรมดาได้เพราะ wrangler มอง section เป็นบรรทัดขึ้นต้นด้วย [build] (คอมเมนต์ที่เขียนเตือนไว้ไม่โดน)
+if (/^\s*\[build\]/m.test(wrangler)) {
+  errors.push('wrangler.toml มี section [build] — Pages project ไม่รองรับ wrangler จะปฏิเสธ config ทั้งไฟล์และ deploy พังทันที (ถอดออก แล้วไปตั้ง Build command ในแดชบอร์ด Cloudflare แทน: Settings → Builds & deployments)');
+} else {
+  ok.push('wrangler.toml ไม่มี [build] (คีย์ที่ Pages project ไม่รับ — เคยทำ deploy พังทั้งรอบมาแล้ว)');
+}
 if (!wrangler) {
   errors.push('ไม่พบ wrangler.toml — ไฟล์นี้คือตัวตั้ง binding ทั้งหมดของ Cloudflare Pages');
 } else {

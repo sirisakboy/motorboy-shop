@@ -164,7 +164,29 @@ jobs:
       - name: Deploy ขึ้น Cloudflare Pages (production)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
-          npx wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true
+          # เก็บ output ไว้แปลเป็น "คำบอก lỗiภาษาไทย" ใน annotation — log เต็ม ๆ ของ Actions
+          # บางทีเปิดอ่านไม่ได้ (ลิงก์ log อยู่คนละโดเมน) แต่ annotation อ่านได้จากหน้า run เสมอ
+          set +e
+          OUT=$(npx wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true 2>&1)
+          CODE=$?
+          printf '%s\n' "$OUT"
+          if [ "$CODE" -ne 0 ]; then
+            case "$OUT" in
+              *"does not support"*|*"configuration file validation"*)
+                echo "::error::wrangler.toml มีคีย์ที่ Pages project ไม่รับ (ที่เคยเจอจริง: [build] command) — ถอดคีย์นั้นออกแล้ว deploy ใหม่ · ดูคำเตือนที่เขียนไว้ใน wrangler.toml"
+                ;;
+              *"_headers"*|*"_redirects"*)
+                echo "::error::ไฟล์ public/_headers หรือ public/_redirects ไม่ผ่านด่านของ Cloudflare — ใช้เฉพาะหัว/กฎที่ Pages รองรับ (Cache-Control, CSP, X-* ฯลฯ)"
+                ;;
+              *"Authentication"*|*"token"*|*"code 10000"*)
+                echo "::error::โทเคน Cloudflare ใน GitHub secret หมดอายุหรือสิทธิ์ไม่พอ — สร้างใหม่แล้วอัปเดต secret CLOUDFLARE_API_TOKEN (ดู docs/DEPLOY_CLOUDFLARE.md §17.3)"
+                ;;
+              *)
+                echo "::error::deploy ไม่ผ่าน (exit $CODE) — อ่าน log ข้างบน; ถ้าเป็นข้อจำกัดโควต้า/ไฟล์ ให้ดู docs/DEPLOY_CLOUDFLARE.md §9"
+                ;;
+            esac
+            exit "$CODE"
+          fi
           # บอกทางโหลดแอปตรง ๆ ท้าย log ของรอบ deploy (ไม่ต้องเปิด artifact ใน GitHub ให้ยุ่ง)
           echo ""
           echo "📱 โหลดแอปร้าน (APK ตัวล่าสุดที่แนบไปกับเว็บนี้): https://motorboy-shop.pages.dev/apk.html"
