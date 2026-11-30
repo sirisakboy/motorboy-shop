@@ -1967,7 +1967,6 @@ export default function App() {
             onOpenHandsFree={() => setIsHandsFreeOpen(true)}
             onOpenToolMaintenance={() => setIsToolMaintenanceOpen(true)}
             onOpenCalendar={() => setIsCalendarOpen(true)}
-            onNewCase={handleNewCase}
             onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
             onOpenHistory={() => {
               setHistoryFilterCustomer(null);
