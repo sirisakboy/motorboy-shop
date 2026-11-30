@@ -287,15 +287,8 @@ export const SalesDashboard: React.FC<SalesDashboardProps> = ({
                 <p className="text-xs text-slate-400">
                   เมื่อออกบิลซ่อมใบแรก ระบบจะแสดงยอดขาย ต้นทุน และกำไรสุทธิให้อัตโนมัติ
                 </p>
-                {onOpenInvoice && (
-                  <button
-                    type="button"
-                    onClick={onOpenInvoice}
-                    className="mt-1 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    ออกบิลใบแรก
-                  </button>
-                )}
+                {/* ไม่ใส่ปุ่ม "ออกบิลใบแรก" ที่นี่ — ป้ายเคสหัวจอมีทางเข้าบิลปุ่มเดียวอยู่แล้ว
+                    (กันปุ่มเปิดบิลโผล่ 2 จุดจอเดียวตอนยังไม่มีบิล) */}
               </>
             ) : (
               <>
