@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PhoneOff, PhoneCall, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench, WifiOff } from 'lucide-react';
 import { speechService } from '../services/speechService';
+import { matchVoiceCommand } from '../lib/voiceEngine';
 import { aiService } from '../services/aiService';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { parseActionFromText } from '../services/garageActionEngine';
@@ -141,6 +142,36 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       handleExecuteAction(pendingAction);
       setTranscript('');
       return;
+    }
+
+    // ===== ทางด่วนคำสั่งระบบ (กติกาเดียวกับโหมดมือเลอะ): คำสั่งชัด = ทำเลย 0 โทเค่น ไม่รอรอบ AI =====
+    const cmd = matchVoiceCommand(cleanQuery);
+    if (cmd) {
+      const cmdTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (cmd.intent === 'stop_listening') {
+        setCallHistory((prev) => [...prev, { id: `usr-${Date.now()}`, role: 'user', text: cleanQuery, timestamp: cmdTime }]);
+        speechService.speak('วางสายแล้วจ้า เรียกใหม่อีกครั้งได้เสมอ', `vc-bye-${Date.now()}`);
+        onClose();
+        return;
+      }
+      if (cmd.intent === 'repeat_last') {
+        const lastAi = [...callHistory].reverse().find((h) => h.role === 'assistant');
+        speechService.speak(lastAi?.text || 'ยังไม่มีประโยคก่อนหน้าให้ทวนจ้า', `vc-repeat-${Date.now()}`);
+        return;
+      }
+      if (cmd.tool && onExecuteAction) {
+        setCallHistory((prev) => [...prev, { id: `usr-${Date.now()}`, role: 'user', text: cleanQuery, timestamp: cmdTime }]);
+        speechService.speak(`ได้ยิน "${cmd.matched}" — เปิดให้แล้วจ้า`, `vc-cmd-${Date.now()}`);
+        onExecuteAction({
+          id: `vc-cmd-${Date.now()}`,
+          type: 'open_tool',
+          title: `เปิดเครื่องมือ: ${cmd.tool}`,
+          status: 'executed',
+          data: { tool: cmd.tool },
+          timestamp: cmdTime,
+        });
+        return;
+      }
     }
 
     processingLockRef.current = true;

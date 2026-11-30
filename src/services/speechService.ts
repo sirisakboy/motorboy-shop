@@ -1,6 +1,9 @@
 import { DialectMode } from '../types';
 import { pickBestWorkshopTranscript } from './voiceTranslationBridge';
 import { speechErrorThai } from '../lib/devicePermissions';
+// สมองกลางงานเสียง (pure): เลือกเสียงไทย + หั่นท่อนอ่าน + ไวยากรณ์คำสั่งทางด่วน
+// ย้ายตรรกะออกมาที่นี่เพื่อให้เทสต์ออฟไลน์ได้ และให้ทุกจอใช้กติกาเดียวกัน (มติลูกพี่ รอบอัปเกรดเสียง)
+import { pickThaiVoice, chunkThaiForTts, hasThaiVoice, TTS_CHUNK_MAX } from '../lib/voiceEngine';
 
 /**
  * Speech Recognition and Audio Synthesis Service for Workshop Hands-Free
@@ -34,6 +37,7 @@ export class SpeechService {
   private currentSpeakingMessageId: string | null = null;
   private speakingListeners: Set<(isSpeaking: boolean, messageId: string | null) => void> = new Set();
   private cachedThaiVoice: SpeechSynthesisVoice | null = null;
+  private thaiVoiceAvailable: boolean = false;
   private audioQueue: string[] = [];
   private isProcessingQueue: boolean = false;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
@@ -138,12 +142,18 @@ export class SpeechService {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       const voices = window.speechSynthesis.getVoices();
-      // Find best Thai voice (e.g. Google ภาษาไทย, Siri, Premwadee, Niwat, or any th voice)
-      const thai = voices.find(v => v.lang.toLowerCase().startsWith('th') && (v.name.includes('Google') || v.name.includes('Premwadee') || v.name.includes('Siri') || v.name.includes('Natural')));
-      this.cachedThaiVoice = thai || voices.find(v => v.lang.toLowerCase().startsWith('th')) || null;
+      // เลือกเสียงไทยด้วยกติกาให้คะแนนกลาง (voiceEngine): th-TH ตรง > th > ชื่อพรีเมียม > เสียงในเครื่อง
+      // ของเดิม find() ตัวแรกที่คุณสมบัติครบ → เครื่องที่มีเสียงไทยหลายตัวได้ตัวคุณภาพต่ำแบบลอตเตอรี่
+      this.cachedThaiVoice = pickThaiVoice(voices as any) as SpeechSynthesisVoice | null;
+      this.thaiVoiceAvailable = hasThaiVoice(voices as any);
     } catch (e) {
       // ignore
     }
+  }
+
+  /** เครื่องนี้มีเสียงไทยให้ TTS ไหม — จริงเท็จตรง ๆ ให้ UI เตือนได้ (ไม่แอบใช้เสียงอังกฤษอ่านไทย) */
+  public hasThaiVoice(): boolean {
+    return this.thaiVoiceAvailable;
   }
 
   /**
@@ -597,19 +607,9 @@ export class SpeechService {
       return;
     }
 
-    // Break into manageable chunks of ~120 chars to avoid browser timeout bugs
-    const chunks: string[] = [];
-    let cur = clean;
-    while (cur.length > 0) {
-      if (cur.length <= 120) {
-        chunks.push(cur);
-        break;
-      }
-      let splitAt = cur.lastIndexOf(' ', 120);
-      if (splitAt < 40) splitAt = 120;
-      chunks.push(cur.slice(0, splitAt).trim());
-      cur = cur.slice(splitAt).trim();
-    }
+    // หั่นท่อนอ่านด้วยตัวหั่นภาษาไทยจริง (voiceEngine): ไทยไม่มีช่องว่าง — ตัวเก่าพึ่ง lastIndexOf(' ')
+    // เลย hard-cut กลางประโยค/กลางจำนวนเงินตลอด · ตัวใหม่ย้อนหาจุดหยุดประโยคและไม่ตัดกลางตัวเลข
+    const chunks: string[] = chunkThaiForTts(clean, TTS_CHUNK_MAX);
 
     const sessionId = this.speakSessionId;
     this.audioQueue = chunks.slice(0, 10); // Speak up to 10 focused chunks (~1000 chars max for short concise responses)

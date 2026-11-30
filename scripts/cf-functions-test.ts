@@ -1942,6 +1942,101 @@ async function main() {
       && swSrc.indexOf(".apk'") > swSrc.indexOf('IMMUTABLE_PREFIXES'));
   }
 
+  // ===== 35) สายเสียง: STT/TTS/ทางด่วนคำสั่ง + เพดาน Cloudflare (มติลูกพี่รอบเสียง 2026-11-30) =====
+  // ลูกพี่มือเปื้อนอยู่หน้างาน: "อัปเกรดฟีเจอร์ที่ใช้เสียงและการตอบกลับด้วยเสียง ... ตรวจเรื่องลิมิตของ cloudflare ด้วย
+  // คิดสมมุติก่อนลองทำจริง ... เพราะใช้แบบผ่านโมเดล AI 100% บางทีมันจะดีเลย์และเพิ่มการใช้โทเค่น"
+  // ข้อสรุปที่ล็อกไว้ที่นี่: อะไรทำในเครื่องฟรีได้ให้ทำก่อน · ขึ้นคลาวด์ต้องมีเพดาน+แคช+บอกความจริง · คำสั่งระบบไม่ผ่าน AI
+  {
+    const ve = await import('../src/lib/voiceEngine');
+    const speechSrc = fs.readFileSync(new URL('../src/services/speechService.ts', import.meta.url), 'utf-8');
+    const transcribeSrc = fs.readFileSync(new URL('../functions/api/voice-note/transcribe.ts', import.meta.url), 'utf-8');
+    const healthSrc = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
+    const hfSrc = fs.readFileSync(new URL('../src/components/HandsFreeDashboardModal.tsx', import.meta.url), 'utf-8');
+    const vcSrc = fs.readFileSync(new URL('../src/components/VoiceCallModal.tsx', import.meta.url), 'utf-8');
+    const liveSrc = fs.readFileSync(new URL('../scripts/live-ai-check.mjs', import.meta.url), 'utf-8');
+
+    // --- เลือกเสียงไทย: ให้คะแนน ไม่ใช่ find() ตัวแรกแบบลอตเตอรี่ ---
+    const voices: any[] = [
+      { name: 'Google ภาษาไทย', lang: 'th-TH', localService: true },
+      { name: 'Premwadee', lang: 'th-TH' },
+      { name: 'Thai Basic', lang: 'th' },
+      { name: 'Google US English', lang: 'en-US' },
+    ];
+    check('voice: เลือกเสียงไทยด้วยคะแนน — th-TH + ชื่อพรีเมียม + เสียงในเครื่อง ชนะเสียง th ตัวอื่น',
+      ve.pickThaiVoice(voices)?.name === 'Google ภาษาไทย' && ve.rankThaiVoices(voices)[1]?.name === 'Premwadee');
+    check('voice: เสียงที่ไม่ใช่ไทยถูกตัดออกจากการพิจารณา (ไม่แอบเอาเสียงอังกฤษอ่านไทย)',
+      ve.rankThaiVoices(voices).length === 3 && ve.pickThaiVoice([{ name: 'A', lang: 'en-US' }]) === null
+      && ve.hasThaiVoice([{ name: 'A', lang: 'en-US' }]) === false);
+    check('voice: เสียงในเครื่อง (localService) ชนะเสียงคลาวด์คุณ สมบัติเดียวกัน — เน็ตหน้างานล่มก็ยังพูดได้',
+      ve.pickThaiVoice([{ name: 'X', lang: 'th-TH' }, { name: 'X', lang: 'th-TH', localService: true }])?.localService === true);
+
+    // --- หั่นท่อน TTS: ไทยไม่มีช่องว่าง + ห้ามตัดกลางจำนวนเงิน ---
+    check('voice: หั่นท่อนอ่าน — ข้อความสั้นได้ท่อนเดียว ว่างได้ศูนย์ท่อน',
+      ve.chunkThaiForTts('สวัสดีจ้า').join('|') === 'สวัสดีจ้า' && ve.chunkThaiForTts('   ').length === 0);
+    const longThai = 'ตรวจระบบไฟชาร์จของรถจักรยานยนต์ที่ไดชาร์จเสียและมีอาการไฟหน้าสว่างแล้วดับตอนรอบเดินเบา'.repeat(4);
+    const chunks = ve.chunkThaiForTts(longThai);
+    check('voice: ข้อความไทยยาว ๆ ถูกหั่นทุกท่อน ≤120 ตัว (กันบั๊กเบราว์เซอร์ค้างทอนยาว) และไม่เสียข้อความ',
+      chunks.length >= 3 && chunks.every((c: string) => c.length <= 120)
+      && chunks.join('').replace(/\s/g, '').length === longThai.replace(/\s/g, '').length);
+    const moneyText = 'x'.repeat(115) + '฿12,500.50 บาทคือยอดรวมที่ต้องเก็บลูกค้า';
+    const moneyChunks = ve.chunkThaiForTts(moneyText);
+    check('voice: ไม่ตัดกลางจำนวนเงิน/รหัส — จุดตัดถอยไปก่อนโทเค็นตัวเลขเสมอ',
+      moneyChunks[1]?.startsWith('฿12,500.50') === true);
+    check('voice: ขึ้นบรรทัดใหม่ = จุดตัดท่อนธรรมชาติ (ประโยคไม่โดนหั่นกลางคัน)',
+      ve.chunkThaiForTts('ประโยคแรกสั้น\n' + 'ย'.repeat(200))[0] === 'ประโยคแรกสั้น');
+
+    // --- ทางด่วนคำสั่ง: ประโยคคำสั่งไม่เผารอบ AI ---
+    check('voice: คำสั่งเปิดเครื่องมือจับได้ตรง tool ที่จะส่งเข้า App',
+      ve.matchVoiceCommand('เปิดคลังอะไหล่หน่อย')?.tool === 'inventory'
+      && ve.matchVoiceCommand('ดูบิลหน่อยซิ')?.tool === 'invoice'
+      && ve.matchVoiceCommand('สแกนอะไหล่ให้หน่อย')?.tool === 'part_inspector'
+      && ve.matchVoiceCommand('เปิดปฏิทินนัดหมาย')?.tool === 'calendar');
+    check('voice: คำสั่งmeta จับได้ — ทวนซ้ำ / วางสาย (ไม่เปลืองรอบ AI ทั้งที่เป็นงานในเครื่อง)',
+      ve.matchVoiceCommand('พูดซ้ำ')?.intent === 'repeat_last'
+      && ve.matchVoiceCommand('พอแล้ว')?.intent === 'stop_listening');
+    check('voice: ประโยคถาม/ประโยคยาวไม่ถูกแย่งงาน AI (ทางด่วนรับเฉพาะประโยคสั้นแบบคำสั่ง)',
+      ve.matchVoiceCommand('แรงขันน็อตหัวเทียนของ Wave 100s อยู่ที่เท่าไหร่ครับ') === null
+      && ve.matchVoiceCommand('อ'.repeat(81) + 'เปิดบิล') === null);
+    check('voice: คำหยุดชนะคำอื่นเมื่อพูดปนกัน (กันระบบเผลอเปิดจอตอนช่างบอกพอแล้ว)',
+      ve.matchVoiceCommand('พอแล้ว เปิดบิล')?.intent === 'stop_listening');
+
+    // --- เพดานชั้น whisper (เหตุผลเต็มใน docs/VOICE_AI.md) ---
+    check('voice: เพดาน whisper 300KB ดิบพอดีเป๊ะ (เกิน = ข้ามชั้นนี้แบบบอกเหตุผล ไม่เผา CPU 10ms ของแผนฟรี)',
+      ve.whisperFitsLimit(300_000) === true && ve.whisperFitsLimit(300_001) === false && ve.whisperFitsLimit(0) === false);
+    check('voice: ตัวประมาณขนาด opus ใช้ประกอบข้อความบอกช่างได้ (60 วิ ≈ 240KB ที่ 32kbps)',
+      ve.estimateOpusBytes(60) === 240_000);
+
+    // --- การประกอบชั้นในโค้ดจริง ---
+    check('voice: speechService ใช้สมองกลางจริง (เลือกเสียง+หั่นท่อน+สอบถามเสียงไทย) ไม่ใช่ตรรกะเก่ากระจาย',
+      speechSrc.includes("from '../lib/voiceEngine'") && speechSrc.includes('chunkThaiForTts(clean, TTS_CHUNK_MAX)')
+      && speechSrc.includes('pickThaiVoice(voices as any)') && speechSrc.includes('public hasThaiVoice()'));
+    check('voice: แคสเคดถอดเสียง = Gemini ก่อน แล้วค่อย Workers AI whisper (ไม่มีคีย์ก็ไม่ตายคา 502 เหมือนเดิม)',
+      transcribeSrc.indexOf('ชั้น 1: Gemini') < transcribeSrc.indexOf('ชั้น 2: Workers AI whisper')
+      && transcribeSrc.includes('WHISPER_MODEL') && transcribeSrc.includes("provider: 'workers-ai'"));
+    check('voice: whisper ลองอินพุต base64 ก่อนแล้วค่อย bytes array (ล้มแล้วลุก กันรูปแบบ API เปลี่ยน) และอยู่ใต้เพดาน',
+      /env\.AI\.run\(WHISPER_MODEL, \{ audio: audioB64 \}\)/.test(transcribeSrc)
+      && /Array\.from\(Uint8Array\.from\(atob\(audioB64\)/.test(transcribeSrc)
+      && transcribeSrc.includes('whisperFitsLimit(rawBytes)'));
+    check('voice: แคชผลถอดเสียง 10 นาที + เพดานจำนวนรายการ (กดซ้ำ/อัดซ้ำไม่เผาโควต้าซ้ำ)',
+      transcribeSrc.includes('TRANSCRIBE_CACHE_TTL_MS') && transcribeSrc.includes('TRANSCRIBE_CACHE_MAX')
+      && transcribeSrc.includes('cached: true'));
+    check('voice: ล้มทุกชั้นต้องบอกครบว่าลองอะไรไปบ้าง (ห้ามพังเงียบตามกติการ้าน)',
+      transcribeSrc.includes('reason: \'all_layers_failed\'') && transcribeSrc.includes('tried,')
+      && transcribeSrc.includes('ทุกชั้นถอดเสียงล้มเหลว'));
+    check('voice: /api/health รายงานสายเสียงจริง (ชั้น STT ที่พร้อม + TTS + ทางด่วนคำสั่ง + เพดาน whisper)',
+      healthSrc.includes('voice: {') && healthSrc.includes('browser-speechrecognition')
+      && healthSrc.includes('whisperMaxRawBytes') && liveSrc.includes('สายเสียง'));
+    check('voice: โหมดมือเลอะวิ่งทางด่วนคำสั่ง "ก่อน" ส่งเข้า AI และเตือนตรง ๆ เมื่อเครื่องไม่มีเสียงไทย',
+      hfSrc.indexOf('matchVoiceCommand(text)') < hfSrc.indexOf('aiService.sendMessage')
+      && hfSrc.includes('speechService.hasThaiVoice()') && hfSrc.includes('ไม่มีเสียงไทยในระบบ TTS'));
+    check('voice: หน้าจอโทรก็ใช้ทางด่วนเดียวกัน (เปิดเครื่องมือ/ทวนซ้ำ/วางสาย) โดยไม่ส่งคำสั่งระบบเข้าแชท AI',
+      vcSrc.indexOf('matchVoiceCommand(cleanQuery)') < vcSrc.indexOf('aiService.sendMessage')
+      && vcSrc.includes("h.role === 'assistant'"));
+    check('voice: กติกา+ลิมิตถูกจดเป็นเอกสารกันคนถัดไปเพิ่มชั้นเสียงแบบไม่ดูโควต้า',
+      fs.existsSync('docs/VOICE_AI.md')
+      && fs.readFileSync('docs/VOICE_AI.md', 'utf-8').includes('ลิมิตของ Cloudflare ที่เกี่ยว'));
+  }
+
   // ---------- สรุป ----------
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {
