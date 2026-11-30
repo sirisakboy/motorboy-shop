@@ -1166,7 +1166,10 @@ async function main() {
 
     // 26.5 งบเวลารวมทั้งสาย (AI_TOTAL_BUDGET_MS) — กันร้านรอนานเป็นนาทีกว่าจะได้ Local-0.1
     {
-      check('งบทั้งสาย: เหลือเต็ม = เพดานของชั้น, เหลือน้อย = ตัดไปชั้นถัดไป, หมด = 0', budgetLeft(Date.now()) === AI_TOTAL_BUDGET_MS && attemptBudget(Date.now(), 20_000) === 20_000 && attemptBudget(Date.now() - 30_000, 20_000) === 10_000 && attemptBudget(Date.now() - 39_500, 20_000) === 0);
+      // ป้อน "เวลาตอนนี้" เข้าฟังก์ชันเอง (พารามิเตอร์ now มีอยู่แล้ว) — เดิมพึ่งนาฬิกาจริง
+      // ทำให้ผลเทสต์แกว่งตามความเร็วเครื่อง/CI ทั้งที่ตรรกะไม่เกี่ยวกันเลย
+      const nowRef = Date.now();
+      check('งบทั้งสาย: เหลือเต็ม = เพดานของชั้น, เหลือน้อย = ตัดไปชั้นถัดไป, หมด = 0', budgetLeft(nowRef, nowRef) === AI_TOTAL_BUDGET_MS && attemptBudget(nowRef, 20_000, nowRef) === 20_000 && attemptBudget(nowRef - 30_000, 20_000, nowRef) === 10_000 && attemptBudget(nowRef - 39_500, 20_000, nowRef) === 0);
       check('งบทั้งสาย: hasBudget ตัดสินใจแทนการเริ่มชั้นออนไลน์ใหม่', hasBudget(Date.now()) === true && hasBudget(Date.now() - (AI_TOTAL_BUDGET_MS + 1000)) === false);
       const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
       const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
@@ -1954,6 +1957,7 @@ async function main() {
     const hfSrc = fs.readFileSync(new URL('../src/components/HandsFreeDashboardModal.tsx', import.meta.url), 'utf-8');
     const vcSrc = fs.readFileSync(new URL('../src/components/VoiceCallModal.tsx', import.meta.url), 'utf-8');
     const liveSrc = fs.readFileSync(new URL('../scripts/live-ai-check.mjs', import.meta.url), 'utf-8');
+    const ownSrc = fs.readFileSync(new URL('../scripts/cf-functions-test.ts', import.meta.url), 'utf-8');
 
     // --- เลือกเสียงไทย: ให้คะแนน ไม่ใช่ find() ตัวแรกแบบลอตเตอรี่ ---
     const voices: any[] = [
@@ -2032,22 +2036,57 @@ async function main() {
     check('voice: หน้าจอโทรก็ใช้ทางด่วนเดียวกัน (เปิดเครื่องมือ/ทวนซ้ำ/วางสาย) โดยไม่ส่งคำสั่งระบบเข้าแชท AI',
       vcSrc.indexOf('matchVoiceCommand(cleanQuery)') < vcSrc.indexOf('aiService.sendMessage')
       && vcSrc.includes("h.role === 'assistant'"));
+    check('voice: เทสต์ชุดนี้รายงานผลขึ้น annotation + job summary ตอนรันใน CI และป้อนเวลาเองไม่พึ่งนาฬิกาจริง',
+      ownSrc.includes('function reportToCi(') && ownSrc.includes('process.env.GITHUB_ACTIONS')
+      && ownSrc.includes('GITHUB_STEP_SUMMARY') && ownSrc.includes('::error title=เทสต์ CF ตก::')
+      && ownSrc.includes('budgetLeft(nowRef, nowRef)') && ownSrc.includes('main().catch'));
+
     check('voice: กติกา+ลิมิตถูกจดเป็นเอกสารกันคนถัดไปเพิ่มชั้นเสียงแบบไม่ดูโควต้า',
       fs.existsSync('docs/VOICE_AI.md')
       && fs.readFileSync('docs/VOICE_AI.md', 'utf-8').includes('ลิมิตของ Cloudflare ที่เกี่ยว'));
   }
 
   // ---------- สรุป ----------
-  console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
+  const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
+  console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed (รัน ${elapsedSec} วิ)\n`);
   if (failures.length) {
     for (const f of failures) console.log(`  ❌ ${f}`);
+    reportToCi(`cf ${pass} passed / ${failures.length} failed (รัน ${elapsedSec} วิ)`, failures);
     console.log('');
     process.exit(1);
   }
+  reportToCi(`cf ผ่านครบ ${pass} ข้อ (รัน ${elapsedSec} วิ)`, []);
   console.log('  ✅ ผ่านครบ — พร้อม deploy (ดู docs/DEPLOY_CLOUDFLARE.md)\n');
 }
 
+/**
+ * ส่งผลเทสต์ขึ้น GitHub Actions annotation + job summary ตอนรันใน CI
+ *
+ * ทำไมต้องมี: log ดิบของ Actions ดึงผ่าน API จากบางเครือข่ายไม่ได้ ( redirect ไป results-receiver แล้ว EOF )
+ * ทั้งที่ annotation ดึงได้เสมอ — ถ้าเทสต์ตกบน CI เราจึงเห็น "ข้อไหนตก เพราะอะไร" ทันที
+ * ไม่ต้องเดาและไม่ต้องแก้โค้ดมั่ว (เจอบั๊กข้ามวันเพราะอ่าน log ไม่ได้เลยมาแล้ว)
+ */
+function reportToCi(title: string, fails: string[]) {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const one = (t: string) => t.replace(/[\r\n]+/g, ' ⏎ ').slice(0, 400);
+  const lines: string[] = [`### 🧪 เทสต์ Cloudflare Functions: ${one(title)}`];
+  if (fails.length) {
+    lines.push('', '| # | ข้อที่ตก |', '| --- | --- |',
+      ...fails.map((f, i) => `| ${i + 1} | ${one(f).replace(/\|/g, '\\|')} |`));
+    // annotation: โผล่ในแท็บ Summary + อ่านได้ทาง API แม้ log ดิบจะเข้าไม่ถึง
+    for (const f of fails.slice(0, 10)) console.log(`::error title=เทสต์ CF ตก::${one(f)}`);
+  } else {
+    lines.push('', '✅ ผ่านครบทุกข้อ — พร้อม deploy');
+  }
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    try { fs.appendFileSync(summaryPath, `${lines.join('\n')}\n`); } catch { /* summary เป็นของเสริม ห้ามทำให้เทสต์พัง */ }
+  }
+}
+
+const startedAt = Date.now();
 main().catch((err) => {
   console.error('\nชุดเทสต์พังระหว่างรัน:', err);
+  reportToCi('ชุดเทสต์พังระหว่างรัน (ดู exception ด้านล่าง)', [String((err as Error)?.stack || err)]);
   process.exit(1);
 });
