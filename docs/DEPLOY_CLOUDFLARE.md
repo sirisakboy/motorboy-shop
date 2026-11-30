@@ -640,7 +640,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `npm audit` รายงาน 7 vulnerabilities | ช่องโหว่ใน dependency ทางอ้อมของ express/vite (ไม่กระทบ Pages เพราะฝั่งนั้นรัน Workers) | **ห้ามรัน `npm audit fix --force`** (จะดึง major version มาพัง build) — ดูรายละเอียดด้วย `npm audit` แล้วอัปเดตทีละตัวเมื่อมีเวลา |
 | `wrangler` บอก `Authentication error` หรือ `In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN` | ยังไม่ล็อกอิน/โทเคนหมดอายุ (สคริปต์จะหยุดทันที ไม่ retry เปลืองเวลา) | `npx wrangler login` ใหม่ แล้ว `npm run cf:deploy` |
 | ซิงค์ไม่ขึ้น แต่เน็ตปกติ | ยังไม่ได้ migrate ฐานข้อมูล | `npm run cf:db:migrate:remote` |
-| ขั้น "Deploy ขึ้น Cloudflare Pages" ใน GitHub Actions แดง ทั้งที่ lint/เทสต์/build/migrate ผ่านหมด และในเครื่องไม่เคยเจอ | มี `[build]` ใน `wrangler.toml` → **Pages project ไม่รับคีย์นี้** wrangler ปฏิเสธ config ทั้งไฟล์ก่อนอัปโหลด (`Configuration file for Pages projects does not support "build"`) | ถอด `[build]` ออก (Build command ไปตั้งในแดชบอร์ดแทน ดู §17.4) → `npm run cf:check` ต้องเขียว → push เข้า `main` ให้ CI deploy ใหม่ · ด่านนี้ถูกเพิ่มใน `check-cf-deploy.mjs` และเทสต์ cf หมวด 34b แล้ว |
+| ขั้น "Deploy ขึ้น Cloudflare Pages" ใน GitHub Actions แดง **และ** check "Cloudflare Pages" แดงพร้อมกัน ทั้งที่ lint/เทสต์/build/migrate ผ่านหมด และในเครื่องไม่เคยเจอ | มี `[build]` ใน `wrangler.toml` → **Pages project ไม่รับคีย์นี้** wrangler ปฏิเสธ config ทั้งไฟล์ก่อนอัปโหลด (`Configuration file for Pages projects does not support "build"`) | ถอด `[build]` ออก (Build command ไปตั้งในแดชบอร์ดแทน ดู §17.4) → `npm run cf:check` ต้องเขียว → push เข้า `main` ให้ CI deploy ใหม่ · ด่านนี้ถูกเพิ่มใน `check-cf-deploy.mjs` และเทสต์ cf หมวด 34b แล้ว · หลักฐาน: commit `1040e47` ทั้งสองทางแดง (`46362700835`) พอถอดออกใน `f94a089` เขียวทั้งคู่ (`46363802188`) |
 | เปิด `/apk.html` แล้วค้างที่ "กำลังตรวจว่ารอบ deploy ล่าสุดแนบ APK มาด้วยไหม…" ไม่โชว์ปุ่มโหลด | สคริปต์ในหน้านั้นเป็น inline script → CSP ของร้าน (`script-src 'self'`) บล็อกเงียบ ๆ | ย้ายสคริปต์ไปไฟล์นอก `/apk-check.js` (ทำไว้แล้ว) — ถ้าแก้หน้านี้ ให้คงเป็นไฟล์นอกเสมอ เทสต์หมวด 34b ล็อกไว้ |
 | check "Cloudflare Pages" บน GitHub ขึ้น failure ทั้งที่ `cf:deploy` ในเครื่องผ่าน | Cloudflare build จาก `wrangler.toml` **ใน repo** — มักเป็นเพราะ `database_id` ยังเป็น placeholder หรือ Build command/output ใน dashboard ไม่ตรง | ดูหัวข้อ 7.1: ใส่ `database_id` จริงใน repo, ตั้ง Build command `npm run build` + output `dist`, Node 22 |
 | ตั้งคีย์ Gemini แล้วแต่ Cloudflare build ฝั่ง git ไม่รู้จักคีย์ | Git integration ใช้ secret ของ project นั้นอยู่แล้ว ไม่ต้องทำอะไรเพิ่ม | ถ้ายังแดงให้ `npm run cf:secret:list` เช็คชื่อ secret ว่าคือ `GEMINI_API_KEY` เป๊ะๆ |
@@ -964,6 +964,11 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   (ทางนี้เคยขึ้น 🚫 *Build failed* ทุก push — check "Cloudflare Pages" แดงคา PR ทุกใบ)
 - ย้อนกลับไป deploy เก่าที่รู้ว่าดี: แดชบอร์ด → **Deployments** → เลือก deployment → เมนู **⋯** → *Rollback / Promote to production*
   → production กลับเป็นของรอบนั้นทันที ไม่ต้อง build ไม่ต้อง push
+- **สิ่งที่วัดได้จริงจากรอบ 2026-11-30:** check "Cloudflare Pages" ที่โผล่บน commit ของร้าน **ไม่ใช่** งานของ GitHub Actions
+  แต่มันขึ้นตามว่า deploy รอบนั้นอัปโหลดขึ้น Cloudflare สำเร็จไหม — commit `1040e47` (มี `[build]`) แดงทั้งสองทางพร้อมกัน
+  พอถอดออกใน `f94a089` / `07b037e` เขียวทั้งคู่ ภายในไม่กี่วินาทีของกันและกัน
+  → ถ้าแดชบอร์ดเชื่อม Git integration ไว้จริง (ดูที่ Workers & Pages → motorboy-shop → Settings → Builds)
+  แปลว่าตอนนี้มี **สองทาง deploy ชนกัน** และของรอบที่เสร็จทีหลังจะทับรอบก่อน
 - **ข้อควรระวัง (อ่านก่อนใช้สองทางพร้อมกัน):** ทางแดชบอร์ด **ไม่แนบ APK** และไม่รันด่านเทสต์/migrate D1
   → ถ้าให้ทั้งสองทาง deploy พร้อมกัน ของรอบที่ deploy ทีหลังจะทับ และ `/motorboy.apk` อาจหายไปจนกว่ารอบ Actions จะ deploy ใหม่
   (หน้า `/apk.html` จะบอกตรง ๆ ว่ายังไม่มีไฟล์ พร้อมทางออก — ไม่พังเงียบ)
