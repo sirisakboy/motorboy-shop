@@ -24,13 +24,20 @@ compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 
-# บอกฝั่ง Cloudflare ว่า "build อย่างไร" — จำเป็นสำหรับทาง deploy ที่ build บนเครื่องของ Cloudflare เอง
-# (Git integration ในแดชบอร์ด / Workers Builds) ซึ่งอ่านค่าจากไฟล์นี้ ไม่ได้ถามเราตอนรัน
-# เคยเจอจริง: check "Cloudflare Pages" ขึ้น 🚫 Build failed ทุก push เพราะทางนั้นไม่รู้ว่าจะ build อะไร
-# ทาง GitHub Actions (.github/workflows/deploy-pages.yml) รัน `npm run build` เองก่อน `wrangler pages deploy`
-# จึงไม่กระทบกัน — และทั้งสองทางได้ dist/ ชุดเดียวกันจากคำสั่งเดียวกัน
-[build]
-command = "npm run build"
+# ⚠️ ห้ามใส่ [build] command ในไฟล์นี้เด็ดขาด — **wrangler ปฏิเสธ config ของ Pages project ทันที** ด้วยข้อความ:
+#      "Running configuration file validation for Pages:
+#         - Configuration file for Pages projects does not support \"build\""
+#    เคยใส่จริงตอนอยากให้ทางแดชบอร์ด build เองได้ → ขั้น "Deploy ขึ้น Cloudflare Pages" ใน GitHub Actions
+#    พังทั้งรอบ (deploy run 46362700835 บน main@1040e47) ทั้งที่ขั้น build/เทสต์/migrate ผ่านหมด
+#    ด่าน scripts/check-cf-deploy.mjs + เทสต์ cf หมวด 34b ล็อกไว้แล้วว่าการ deploy ครั้งถัดไปจะพังแบบนี้อีกไม่ได้
+#
+# อยากให้ฝั่ง Cloudflare build เอง (Git integration ในแดชบอร์ด) → ต้องไปตั้งในแดชบอร์ดเท่านั้น:
+#   Workers & Pages → motorboy-shop → Settings → Builds & deployments
+#     · Build command        = npm run build
+#     · Build output directory = dist          (ค่านี้ซ้ำกับ pages_build_output_dir ข้างบน ตั้งที่ไหนก็ได้)
+#     · Node version         = 22             (ตรงกับ .nvmrc)
+# ทางหลักของร้านยังเป็น GitHub Actions (.github/workflows/deploy-pages.yml) ซึ่งรัน `npm run build` เอง
+# ก่อน `wrangler pages deploy dist` → ได้ dist/ ชุดเดียวกัน แต่มีด่านเทสต์ 9 ชุด + migrate D1 + แนบ APK ให้ด้วย
 
 [[d1_databases]]
 binding = "DB"

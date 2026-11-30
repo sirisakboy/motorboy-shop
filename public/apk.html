@@ -52,7 +52,7 @@
       <div class="card">
         <div id="status" class="meta">กำลังตรวจว่ารอบ deploy ล่าสุดแนบ APK มาด้วยไหม…</div>
         <div style="margin-top: 14px">
-          <a id="dl" class="btn btn-main" href="/motorboy.apk" download style="display: none">⬇️ ดาวน์โหลด APK</a>
+          <a id="dl" class="btn btn-main" href="/motorboy.apk" download="motorboy-shop.apk" style="display: none">⬇️ ดาวน์โหลด APK</a>
           <a id="retry" class="btn btn-alt" href="/apk.html" style="display: none">🔄 ตรวจใหม่อีกครั้ง</a>
         </div>
         <div id="hint" class="meta"></div>
@@ -90,64 +90,8 @@
       </p>
     </div>
 
-    <script>
-      // HEAD-check ก่อนเสนอปุ่มโหลด: กันกรณีได้ไฟล์ HTML กลับมาแทน APK (กฎ _redirects ส่ง /index.html)
-      // ซึ่งจะทำให้ช่างติดตั้งไม่ผ่านแบบไม่รู้สาเหตุ
-      (function () {
-        var statusEl = document.getElementById('status');
-        var dlEl = document.getElementById('dl');
-        var retryEl = document.getElementById('retry');
-        var hintEl = document.getElementById('hint');
-
-        function showReady(size, lastModified, type) {
-          statusEl.innerHTML = '<span class="ok">✅ พร้อมโหลด</span> — รอบ deploy ล่าสุดแนบ APK มาแล้ว';
-          var bits = [];
-          if (size) bits.push('ขนาด ' + size);
-          if (lastModified) bits.push('ไฟล์เมื่อ ' + lastModified);
-          if (type) bits.push('ชนิดไฟล์ ' + type);
-          hintEl.textContent = bits.length ? bits.join(' · ') : '';
-          dlEl.style.display = 'flex';
-          retryEl.style.display = 'none';
-        }
-
-        function showMissing(reason) {
-          statusEl.innerHTML = '<span class="warn">⚠️ ยังไม่มีไฟล์ APK ในรอบ deploy นี้</span>';
-          hintEl.textContent = reason;
-          dlEl.style.display = 'none';
-          retryEl.style.display = 'flex';
-        }
-
-        function fmtBytes(n) {
-          var v = Number(n);
-          if (!v || v < 1) return '';
-          if (v > 1048576) return (v / 1048576).toFixed(1) + ' MB';
-          return Math.round(v / 1024) + ' KB';
-        }
-
-        fetch('/motorboy.apk', { method: 'HEAD', cache: 'no-store' })
-          .then(function (res) {
-            var type = res.headers.get('content-type') || '';
-            var isApk = type.indexOf('android.package-archive') !== -1;
-            var isHtml = type.indexOf('text/html') !== -1;
-            if (!res.ok) {
-              showMissing('เซิร์ฟเวอร์ตอบ ' + res.status + ' — ดูทางออกข้างล่าง');
-              return;
-            }
-            if (isHtml || (!isApk && type.indexOf('octet-stream') === -1)) {
-              showMissing('ลิงก์ /motorboy.apk ส่งหน้าเว็บกลับมาแทนไฟล์ APK = รอบ deploy นี้ไม่ได้แนบ APK มาด้วย');
-              return;
-            }
-            var lm = res.headers.get('last-modified');
-            showReady(
-              fmtBytes(res.headers.get('content-length')),
-              lm ? new Date(lm).toLocaleString('th-TH') : '',
-              type.split(';')[0]
-            );
-          })
-          .catch(function () {
-            showMissing('ตรวจไม่ได้ (เน็ตหลุดหรือออฟไลน์) — ลองใหม่เมื่ออยู่ในเน็ตร้าน');
-          });
-      })();
-    </script>
+    <!-- สคริปต์ต้องเป็นไฟล์นอกเสมอ: CSP ของร้าน (public/_headers) ตั้ง script-src 'self' -->
+    <!-- → inline script โดนบล็อกเงียบ ๆ หน้าจะค้างที่ "กำลังตรวจ…" ตลอดและไม่โชว์ปุ่มโหลด -->
+    <script src="/apk-check.js" defer></script>
   </body>
 </html>
