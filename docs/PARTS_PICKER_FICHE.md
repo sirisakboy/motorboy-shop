@@ -181,7 +181,7 @@ npm run cf:fiche:check -- --json                         # ดูคำตอบ
 npm run test:biggo   # 133 ข้อ — หมวด 10: การจัดกลุ่ม/เรียงลำดับ/ตัดซ้ำ/ลำดับการเปิด/สรุปย่อ
                      #          หมวด 11: ตรวจ wiring ของไฟล์จริง (แชท/App/aiService/service/types)
                      #          หมวด 12: เรนเดอร์จริงด้วย react-dom/server (นับการ์ด/รูป/บรรทัดสรุป)
-npm run test:cf      # 513 ข้อ — หมวด 32: ด่าน shell Android · หมวด 33: ผังอะไหล่แท้ (parity สองรันไทม์ + สคริปต์ตรวจ)
+npm run test:cf      # 519 ข้อ — หมวด 32: ด่าน shell Android · หมวด 33: ผังอะไหล่แท้ (parity สองรันไทม์ + สคริปต์ตรวจ)
 npm run android:check # ด่าน Kotlin/manifest แบบไม่ต้องมี JDK
 npm run cf:fiche:check # เดินตรวจผังอะไหล่แท้กับเซิร์ฟเวอร์จริง (ต้องมีเน็ต)
 ```

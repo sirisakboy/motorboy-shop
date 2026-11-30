@@ -101,9 +101,11 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
    **https://motorboy-shop.pages.dev/motorboy.apk**
 
    CI แนบ APK ตัวล่าสุดไปกับเว็บทุกครั้งที่ deploy (งาน `deploy-pages.yml` ดึง artifact จากรอบบิลด์ Android
-   ของ commit เดียวกัน — ไม่มีก็ถอยไปรอบล่าสุดบน `main` ที่บิลด์ผ่าน — แล้ว `cp` เข้า `dist/` ก่อนอัปโหลด
-   **ไฟล์ไบนารีจึงไม่เคยถูกคอมมิตเข้า repo**) และ `public/_headers` กำหนดให้เป็น
-   `application/vnd.android.package-archive` + `attachment` + `max-age=0` → มือถือเสนอ "ติดตั้ง" และไม่โหลดตัวเก่าค้าง
+   ของ commit เดียวกัน — ไม่มีก็ถอยไปรอบล่าสุดบน `main` ที่ผ่าน — บน `main` ยังไม่มีอีกจึงถอยไปรอบล่าสุดที่ผ่านของทุก branch
+   **พร้อมบอกที่มาชัดในสรุปของงาน** — แล้ว `cp` เข้า `dist/` ก่อนอัปโหลด **ไฟล์ไบนารีจึงไม่เคยถูกคอมมิตเข้า repo**)
+   ชนิดไฟล์ Cloudflare ตั้งจากนามสกุล `.apk` ให้เอง (`application/vnd.android.package-archive`) มือถือจึงเสนอ "ติดตั้ง"
+   ส่วน `public/_headers` ตั้งเฉพาะ `max-age=0, must-revalidate` → ช่างจะไม่โหลดตัวเก่าค้างไปติดตั้ง
+   และหน้านั้นตรวจให้ก่อนเสมอว่าไฟล์ที่มีเป็น APK จริง (ไม่ใช่หน้าเว็บที่ SPA fallback ส่งมา) แล้วค่อยโชว์ปุ่มโหลด
 
    > ทางสำรอง (ต้องล็อกอิน GitHub เพราะ repo เป็น private): แท็บ **Actions** → run ล่าสุดของ
    > `Build Android APK` → เลื่อนลง **Artifacts** → โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
