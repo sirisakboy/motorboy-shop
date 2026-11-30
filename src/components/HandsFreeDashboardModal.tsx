@@ -18,6 +18,7 @@ import {
   Bot
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
+import { matchVoiceCommand } from '../lib/voiceEngine';
 import { aiService } from '../services/aiService';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { parseActionFromText } from '../services/garageActionEngine';
@@ -124,6 +125,30 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       speechService.speak('ปิดโหมดมือเลอะแล้วจ้า', `hf-close-${Date.now()}`);
       onClose();
       return;
+    }
+
+    // ===== ทางด่วนคำสั่งระบบ (voiceEngine): ฟังรู้เรื่องว่าเป็นคำสั่ง = ทำทันทีไม่ผ่านรอบ AI =====
+    // มติลูกพี่รอบเสียง: "ใช้ผ่านโมเดล AI 100% บางทีดีเลย์และเพิ่มโทเค่น" — ประโยคที่เป็นคำสั่งในระบบ
+    // (เปิดคลัง/เปิดบิล/สแกน/ผัง/ปฏิทิน/สมุัด/โทร/สำรอง · ทวนซ้ำ · วางสาย) ทำในเครื่องได้ 0 โทเค่น
+    const cmd = matchVoiceCommand(text);
+    if (cmd) {
+      if (cmd.intent === 'repeat_last') {
+        speechService.speak(aiAnswer || 'ยังไม่มีประโยคก่อนหน้าให้ทวนจ้า', `hf-repeat-${Date.now()}`);
+        return;
+      }
+      if (cmd.intent === 'stop_listening') {
+        speechService.speak('ปิดโหมดมือเลอะแล้วจ้า', `hf-close-${Date.now()}`);
+        onClose();
+        return;
+      }
+      if (cmd.tool && onOpenTool) {
+        const confirmText = dialect === 'isan'
+          ? `ได้ยิน "${cmd.matched}" — เปิดให้แล้วเด้อครับ`
+          : `ได้ยิน "${cmd.matched}" — เปิดให้แล้วจ้า`;
+        speechService.speak(confirmText, `hf-cmd-${Date.now()}`);
+        onOpenTool(cmd.tool);
+        return;
+      }
     }
 
     // 2. Pure AI Autonomous Mechanics Analysis with hidden voicePhoneticContext
@@ -635,6 +660,14 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
               />
             ))}
           </div>
+
+          {/* เสียงไทยไม่มีในเครื่อง = บอกตรง ๆ (ไม่แอบให้เสียงอังกฤษอ่านไทยฟังไม่รู้เรื่อง) */}
+          {isAiSpeaking && !speechService.hasThaiVoice() && (
+            <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+              ⚠️ เครื่องนี้ไม่มีเสียงไทยในระบบ TTS — เสียงที่อ่านเป็นเสียงสำรองของเครื่อง
+              (ติดตั้งแอป Google หรือเลือกเสียงภาษาไทยในการตั้งค่า TTS ของเครื่องจะฟังรู้เรื่องขึ้น)
+            </div>
+          )}
 
           {/* Status & Error Only (Do not show background voice translation/transcript in UI; show final result below) */}
           {!aiAnswer && !micError && (

@@ -48,6 +48,9 @@ export function explainHealth(health) {
   if (runtime) lines.push(`ℹ️  รันไทม์: ${runtime}`);
 
   // 1) Workers AI — ชั้นที่ 2 ของแคสเคด (ฟรี ไม่ต้องมีคีย์) ต้องมี binding `[ai]` ใน wrangler.toml
+  if (ai.voice && Array.isArray(ai.voice.stt)) {
+    lines.push(`🎙️ สายเสียง: ถอดเสียง = ${ai.voice.stt.join(' → ')} · พูดตอบ = ${ai.voice.tts || '-'} · ทางด่วนคำสั่ง = ${ai.voice.commandFastPath || '-'}`);
+  }
   if (ai.workersAiReady === true) {
     lines.push('✅ Workers AI พร้อม (binding AI ผูกไว้จริงตอนรัน) — แคสเคดชั้นที่ 2 ใช้ได้จริง ไม่ต้องมีคีย์');
   } else if (localMode) {

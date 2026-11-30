@@ -2,6 +2,7 @@
 // ถ้าคำขอแนบคีย์ของเครื่องร้านมา (x-gemini-key) จะรายงาน geminiKeySource: 'client' ให้หน้าตั้งค่ารู้ว่า
 // เซิร์ฟเวอร์เห็นคีย์ที่ลูกพี่ตั้งไว้จริง — ตอบกลับแค่ "มี/ไม่มี + ปกปิดบางส่วน" ไม่เคยส่งตัวคีย์กลับ
 import { json, getQuota, resolveGeminiKey, maskGeminiKey, clientGeminiKey, type Handler } from '../_shared';
+import { WHISPER_MODEL, WHISPER_MAX_RAW_BYTES } from '../../src/lib/voiceEngine';
 import { autoModelsSummary, CASCADE_TIERS, AI_TOTAL_BUDGET_MS } from '../../src/lib/aiModelCatalog';
 import { OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // ตารางแบ่งแผนก AI — รายงานว่างานแต่ละอย่าง "ใครได้ตอบ" ในรันไทม์นี้ (พร้อมเหตุผลของชั้นที่ถูกข้าม)
@@ -35,6 +36,17 @@ export const onRequestGet: Handler = async ({ env, request }) => {
       geminiModel: env.GEMINI_MODEL || 'gemini-2.5-flash',
       offline: { id: OFFLINE_AI_ID, model: OFFLINE_AI_MODEL, ready: true, language: 'th-Isan' },
       workersAiReady: Boolean(env.AI),
+      // สถานะสายเสียง (STT/TTS) — บอกตรง ๆ ว่าชั้นไหนพร้อม ตอนไหนต้องพึ่งอะไร (ดู docs/VOICE_AI.md)
+      voice: {
+        stt: [
+          'browser-speechrecognition (ในเครื่อง ฟรี 0 โทเค่น)',
+          ...(gemini.key ? ['gemini-transcribe'] : []),
+          ...(env.AI ? [`workers-ai ${WHISPER_MODEL}`] : []),
+        ],
+        tts: 'browser-speechsynthesis (ในเครื่อง ฟรี)',
+        commandFastPath: 'voiceEngine.matchVoiceCommand (คำสั่งระบบไม่ผ่าน AI)',
+        whisperMaxRawBytes: WHISPER_MAX_RAW_BYTES,
+      },
       // สร้างจากตารางแคสเคดแหล่งเดียว (เดิมเขียนตายตัวและตกชั้น AI สาธารณะไปชั้นหนึ่ง
       // ทั้งยังเรียกชั้นสุดท้ายว่า local แทนชื่อจริงคือ offline-isan / Local-0.1)
       chain: [...(gemini.key ? ['gemini'] : []), 'workers-ai', 'public-ai', 'offline-isan'].join(' -> '),

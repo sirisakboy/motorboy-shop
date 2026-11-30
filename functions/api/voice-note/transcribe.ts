@@ -5,9 +5,24 @@
 import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Handler } from '../../_shared';
 // โมเดลถอดเสียงสายฟรีลองเรียงอัตโนมัติ — ที่เดียวกับ server.ts และหน้าตั้งค่า
 import { modelCascadeFor, GEMINI_PER_MODEL_TIMEOUT_MS, attemptBudget } from '../../../src/lib/aiModelCatalog';
+// สมองกลางงานเสียง: ชื่อโมเดล whisper + เพดานขนาด + อายุแคช (ตัวเดียวกับที่เทสต์ออฟไลน์ล็อกไว้)
+import {
+  WHISPER_MODEL, WHISPER_MAX_RAW_BYTES, TRANSCRIBE_MAX_RAW_BYTES,
+  TRANSCRIBE_CACHE_TTL_MS, TRANSCRIBE_CACHE_MAX, whisperFitsLimit,
+} from '../../../src/lib/voiceEngine';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MAX_B64_CHARS = 20_000_000; // ~15MB ดิบ
+
+// แคชผลถอดเสียงลายเซ็นเสียงเดียวกัน 10 นาที — กดซ้ำ/ลองใหม่ไม่เผาโควต้า (Gemini tokens / Workers AI neurons) ซ้ำ
+const transcribeCache = new Map<string, { text: string; provider: string; model: string; at: number }>();
+async function audioCacheKey(b64: string, model: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${model}:${b64.length}:${b64.slice(0, 4096)}:${b64.slice(-4096)}`));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function cachePut(key: string, val: { text: string; provider: string; model: string }) {
+  if (transcribeCache.size >= TRANSCRIBE_CACHE_MAX) transcribeCache.delete(transcribeCache.keys().next().value);
+  transcribeCache.set(key, { ...val, at: Date.now() });
+}
 
 export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   if (!(await rateLimit(env, `transcribe:${clientIp(request)}`, 10, 600_000))) {
@@ -24,18 +39,21 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
     if (m) { mime = m[1]; audioB64 = m[2]; }
   }
   if (!audioB64) return json({ error: 'ไม่พบข้อมูลเสียงที่ส่งมาจ้า' }, 400);
-  if (audioB64.length > MAX_B64_CHARS) return json({ error: 'คลิปเสียงใหญ่เกินไป (จำกัด ~15MB) อัดสั้นลงหรือแบ่งท่อนจ้า' }, 413);
+  // ปัดขึ้นเสมอ: กันเคสตกช่องว่างตรงเพดาน (เช่น b64 20,000,001 ตัว = 15,000,000.75 ไบต์ ต้องโดน 413)
+  const rawBytes = Math.ceil((audioB64.length * 3) / 4);
+  if (rawBytes > TRANSCRIBE_MAX_RAW_BYTES) return json({ error: 'คลิปเสียงใหญ่เกินไป (จำกัด ~15MB) อัดสั้นลงหรือแบ่งท่อนจ้า' }, 413);
   if (!/^audio\//.test(mime)) mime = 'audio/webm';
 
-  // ลำดับคีย์: เครื่องร้าน -> เซิร์ฟเวอร์ -> ไม่มี (ตอบ 502 ตรงๆ ไม่เดาข้อความถอดเสียงเอง)
+  // ---------- ชั้น 1: Gemini (คีย์เครื่องร้าน -> คีย์เซิร์ฟเวอร์) ----------
   const gemini = resolveGeminiKey(env, request);
+  const tried: string[] = [];
   if (!gemini.key) {
-    return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ — ใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI แล้วลองใหม่ หรือใช้การพิมพ์แทนจ้า' }, 502);
+    tried.push('gemini (ไม่มีคีย์)');
   }
 
   // แคสเคดโมเดลถอดเสียงสายฟรี: ตัวที่เซิร์ฟเวอร์ชอบก่อน แล้วตามด้วยแคตตาล็อก (โควต้าตัวไหนหมดขึ้นตัวถัดไปเอง)
-  const models = modelCascadeFor('transcribe', undefined, env.GEMINI_TRANSCRIBE_MODEL || '');
-  let lastErr = '';
+  const models = gemini.key ? modelCascadeFor('transcribe', undefined, env.GEMINI_TRANSCRIBE_MODEL || '') : [];
+  let lastErr = gemini.key ? '' : 'ไม่มีคีย์ Gemini — ข้ามไปชั้น Workers AI';
   // แผนแคสเคด v2 ต้องคลุมสายถอดเสียงด้วย (เดิมสายนี้ไม่มีเพดานเวลาเลย — เน็ตค้างคือคำขอค้าง)
   const startedAt = Date.now();
   for (const model of models) {
@@ -91,7 +109,52 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       lastErr = err?.message || String(err);
     }
   }
+  if (gemini.key) tried.push(`gemini (${models.length} โมเดล)`);
   // ห้าม log ตัวคีย์ — บอกแค่ว่าคีย์มาจากไหน
-  console.warn(`[VoiceNote] Gemini failed (key from ${gemini.source}):`, lastErr);
-  return json({ error: 'ถอดเสียงด้วย Gemini ไม่สำเร็จ ตรวจสอบการเชื่อมต่อหรือใช้การพิมพ์แทนจ้า' }, 502);
+  if (gemini.key) console.warn(`[VoiceNote] Gemini failed (key from ${gemini.source}):`, lastErr);
+
+  // ---------- ชั้น 2: Workers AI whisper (ไม่ต้องมีคีย์ Gemini — โควต้า Neurons ฟรีรายวัน) ----------
+  // ทำไม whisper-large-v3-turbo: รองรับภาษาไทย (ตระกูล turbo ถูกกว่า/เร็วกว่า large-v3 เต็ม)
+  // และที่สำคัญ: ไม่เผา Gemini tokens เลย — ตรงโจทย์ลูกพี่ "ประหยัดโทเค่นและเวลา ไม่ต้องผ่านโมเดลแชท 100%"
+  if (env.AI && whisperFitsLimit(rawBytes)) {
+    const ck = await audioCacheKey(audioB64, WHISPER_MODEL);
+    const hit = transcribeCache.get(ck);
+    if (hit && Date.now() - hit.at < TRANSCRIBE_CACHE_TTL_MS) {
+      return json({ text: hit.text, provider: hit.provider, model: hit.model, cached: true });
+    }
+    try {
+      // รูปแบบอินพุตลอง 2 แบบแบบล้มแล้วลุก: base64 string (เบาต่อ isolate แผนฟรี CPU 10ms)
+      // แล้วค่อย bytes array (รูปแบบในตัวอย่างเอกสาร CF) — ทั้งคู่อยู่ใต้เพดาน WHISPER_MAX_RAW_BYTES
+      let out: any = null;
+      try {
+        out = await env.AI.run(WHISPER_MODEL, { audio: audioB64 });
+      } catch (e1: any) {
+        lastErr = `whisper base64: ${e1?.message || e1}`;
+        out = await env.AI.run(WHISPER_MODEL, { audio: Array.from(Uint8Array.from(atob(audioB64), (c) => c.charCodeAt(0))) });
+      }
+      const text = String(out?.text || '').trim();
+      if (text) {
+        cachePut(ck, { text, provider: 'workers-ai', model: WHISPER_MODEL });
+        waitUntil(bumpQuota(env, 'transcribe'));
+        return json({ text, provider: 'workers-ai', model: WHISPER_MODEL });
+      }
+      lastErr = 'whisper ตอบกลับว่างเปล่า';
+    } catch (err: any) {
+      lastErr = err?.message || String(err);
+    }
+    tried.push('workers-ai whisper');
+  } else if (env.AI) {
+    tried.push(`whisper ข้าม (เสียง ${rawBytes} ไบต์ เกินเพดาน ${WHISPER_MAX_RAW_BYTES})`);
+  } else {
+    tried.push('whisper (ไม่มี binding AI)');
+  }
+
+  // ---------- จบทุกชั้น: บอกตรง ๆ ว่าลองอะไรไปบ้าง (ไม่พังเงียบ) ----------
+  console.warn(`[VoiceNote] ทุกชั้นถอดเสียงล้มเหลว:`, tried.join(' · '), '| last:', lastErr);
+  return json({
+    error: 'ถอดเสียงไม่สำเร็จทุกทาง (ลองแล้ว: ' + tried.join(' · ') + ') — ใส่คีย์ Gemini ที่เมนูตั้งค่า > เชื่อมต่อ AI หรืออัดสั้นลง/พูดชัดขึ้น หรือใช้การพิมพ์แทนจ้า',
+    reason: 'all_layers_failed',
+    tried,
+    lastError: lastErr,
+  }, 502);
 };
