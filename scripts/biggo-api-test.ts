@@ -15,6 +15,25 @@
  * รัน: npm run test:biggo
  */
 import fs from 'node:fs';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { PartOfferPicker } from '../src/components/chat/PartOfferPicker';
+import {
+  MAX_ITEMS_PER_MESSAGE,
+  MAX_OFFERS_PER_ITEM,
+  buildOfferGroup,
+  buildOfferGroups,
+  chosenDecision,
+  dataUrlToBase64,
+  dedupeOffers,
+  decisionCounts,
+  mergeOfferGroups,
+  nextPendingGroupIndex,
+  skippedDecision,
+  sortOffers,
+  summarizeDecision,
+} from '../src/lib/biggoOfferGroups';
+import type { BigGoPart, BigGoPartOfferGroup, PartDecisions } from '../src/types/chat';
 import {
   clip,
   DEFAULT_IMAGE,
@@ -386,6 +405,260 @@ async function main() {
   ];
   const leaked = touched.filter((f) => /client_secret\s*[:=]\s*['"][A-Za-z0-9_\-]{16,}['"]/.test(fs.readFileSync(f, 'utf8')));
   check('ความปลอดภัย: ไม่มีไฟล์ไหน hardcode client_secret จริง', leaked.length === 0, leaked.join(','));
+
+  // ===== 10) ตัวเลือกอะไหล่ในแชท: 1 รายการ = ไม่เกิน 4 ร้าน + เปิดทีละรายการ (มติลูกพี่ 2026-11-30) =====
+  // ปัญหาเดิม: การ์ดอะไหล่ทุกใบถูกเทต่อท้ายข้อความแชทเป็นตั้ง ๆ → ประวัติยาว ย้อนดูยาก เลือกเข้าบิลไม่ถูก
+  {
+    const mk = (over: Partial<BigGoPart> = {}): BigGoPart => ({
+      id: `p-${Math.random().toString(36).slice(2, 8)}`,
+      name: 'โซ่ DID 428',
+      compatibleModels: ['WAVE110i'],
+      price: 320,
+      merchant: 'ร้านเอ',
+      affiliateUrl: 'https://biggo.co.th/s?q=chain',
+      inStock: true,
+      ...over,
+    });
+
+    // --- การจัดกลุ่ม: เพดาน 4 ตัวเลือกต่อ 1 รายการอะไหล่ ---
+    const six = [
+      mk({ id: 'a', price: 500, merchant: 'ร้าน 1' }),
+      mk({ id: 'b', price: 300, merchant: 'ร้าน 2' }),
+      mk({ id: 'c', price: 400, merchant: 'ร้าน 3' }),
+      mk({ id: 'd', price: 350, merchant: 'ร้าน 4' }),
+      mk({ id: 'e', price: 310, merchant: 'ร้าน 5' }),
+      mk({ id: 'f', price: 900, merchant: 'ร้าน 6' }),
+    ];
+    const g = buildOfferGroup({ label: 'โซ่ DID 428', query: 'โซ่', parts: six })!;
+    check(`1 รายการอะไหล่แสดงไม่เกิน ${MAX_OFFERS_PER_ITEM} ตัวเลือก (ที่เหลือเก็บไว้ให้กด "ดูร้านเพิ่ม" ไม่เทลงแชท)`,
+      g.offers.length === MAX_OFFERS_PER_ITEM && (g.moreOffers || []).length === 2 && g.totalFound === 6);
+    check('ตัวเลือกที่โชว์ก่อนคือร้านที่ถูกสุด (ช่างซื้อเข้าร้านต้องได้ราคาก่อน)',
+      g.offers.map((o) => o.price).join(',') === '300,310,350,400');
+    check('ของในคลังร้านตัวเองขึ้นก่อนเสมอ แม้ราคาแพงกว่าตลาด (เบิกได้ทันที ไม่ต้องสั่ง)',
+      sortOffers([mk({ id: 'm', price: 200, merchant: 'ร้านตลาด' }), mk({ id: 'inv-9', price: 380, merchant: 'คลังร้าน (เหลือ 2 ชิ้น)' })])[0].id === 'inv-9');
+    check('ของที่หมดถูกดันไปท้ายสุด (ช่างจะกดเลือกของที่ไม่ต้องมีส่งไม่ได้)',
+      sortOffers([mk({ id: 'out', price: 100, inStock: false }), mk({ id: 'in', price: 900 })])[0].id === 'in');
+    check('ตัวที่ไม่มีราคาจริงไปท้ายสุด และ UI จะไม่ให้ดึงลงบิลแบบเดาราคา',
+      sortOffers([mk({ id: 'noprice', price: null }), mk({ id: 'p1', price: 999 })])[0].id === 'p1'
+      && chosenDecision(mk({ price: null })).price === undefined
+      && chosenDecision(mk({ price: 0 })).price === undefined);
+    check('ตัดตัวเลือกซ้ำ (ร้านเดิม+ราคาเดิม) ออก — 4 ช่องต้องเป็น 4 ทางเลือกจริง ไม่ใช่ของชิ้นเดียว 4 ใบ',
+      dedupeOffers([mk({ id: 'x1', merchant: 'ร้านเอ', price: 320 }), mk({ id: 'x2', merchant: 'ร้านเอ', price: 320 }), mk({ id: 'x3', merchant: 'ร้านบี', price: 320 })]).length === 2);
+    check('รายการที่ค้นไม่เจอ → ไม่สร้างกลุ่มว่างในแชท', buildOfferGroup({ query: 'ปีกนกยูง', parts: [] }) === null);
+
+    // --- หลายรายการอะไหล่: แยกกลุ่ม แล้วเปิดทีละรายการ ---
+    const groups = buildOfferGroups([
+      { label: 'โซ่', query: 'โซ่', parts: six },
+      { label: 'ผ้าเบรก', query: 'ผ้าเบรก', parts: [mk({ name: 'ผ้าเบรกหน้า', price: 180 })] },
+      { label: 'ของที่ไม่เจอ', query: 'ท่อไอเสียไทเท', parts: [] },
+    ]);
+    check('อะไหล่หลายรายการ = หลายกลุ่ม (1 กลุ่มต่อ 1 รายการ) และรายการที่ค้นไม่เจอถูกทิ้ง', groups.length === 2 && groups.every((x) => x.offers.length > 0));
+    check('กลุ่มอะไหล่ในข้อความเดียวมีเพดาน (กัน AI แนะนำมาสิบรายการจนเลือกไม่ไหว)',
+      buildOfferGroups(Array.from({ length: 12 }, (_v, i) => ({ label: `รายการ ${i}`, query: `q${i}`, parts: [mk({ id: `z${i}` })] }))).length === MAX_ITEMS_PER_MESSAGE);
+    check('id กลุ่มไม่ซ้ำกันแม้คำค้นเหมือนกัน (ใช้อ้างตอนบันทึกว่าช่างเลือกใบไหน)',
+      new Set(buildOfferGroups([{ query: 'โซ่', parts: six }, { query: 'โซ่', parts: six }]).map((x) => x.id)).size === 2);
+
+    // --- เปิดทีละรายการ: รายการถัดไปโผล่เมื่อกดเลือก/กดข้ามแล้วเท่านั้น ---
+    const decisions: PartDecisions = {};
+    check('ตอนแรกเปิดรายการที่ 1 ให้ดูก่อน (รายการอื่นยังไม่โผล่)', nextPendingGroupIndex(groups, decisions) === 0);
+    decisions[groups[0].id] = chosenDecision(groups[0].offers[1]);
+    check('กดเลือกร้านแล้ว → เปิดรายการถัดไปให้อัตโนมัติ', nextPendingGroupIndex(groups, decisions) === 1);
+    decisions[groups[1].id] = skippedDecision();
+    check('กดข้ามก็เปิดรายการถัดไปได้เหมือนกัน และครบทุกรายการแล้วคืน -1', nextPendingGroupIndex(groups, decisions) === -1);
+    const c = decisionCounts(groups, decisions);
+    check('นับสถานะได้ตรง ๆ เพื่อขึ้นแถบความคืบหน้า (เข้าบิล/ข้าม/ค้าง)', c.total === 2 && c.chosen === 1 && c.skipped === 1 && c.pending === 0);
+    delete decisions[groups[1].id];
+    check('กด "เลือกใหม่" = ลบการตัดสินใจ แล้วรายการนั้นกลับมาเปิดให้เลือกอีกครั้ง', nextPendingGroupIndex(groups, decisions) === 1);
+
+    // --- ประวัติแชทต้องสั้น: กลุ่มที่ตัดสินใจแล้วเหลือบรรทัดเดียว ---
+    const chosenSummary = summarizeDecision(groups[0], chosenDecision(groups[0].offers[0]));
+    check('รายการที่เลือกแล้วสรุปเป็นบรรทัดเดียว มีชื่ออะไหล่+ร้าน+ราคาจริง (แทนการ์ด 4 ใบ)',
+      chosenSummary.includes(groups[0].offers[0].name) && chosenSummary.includes(groups[0].offers[0].merchant)
+      && chosenSummary.includes(`฿${Number(groups[0].offers[0].price).toLocaleString('th-TH')}`) && chosenSummary.includes('เข้าบิลแล้ว'));
+    check('รายการที่ข้ามก็สรุปบรรทัดเดียว ไม่ทิ้งการ์ดค้างไว้', summarizeDecision(groups[1], skippedDecision()).startsWith('ข้ามรายการ'));
+    check('ไม่มีราคา → บอกตรง ๆ ว่าต้องระบุราคาในบิล (ห้ามโชว์ ฿0 ให้เข้าใจผิด)',
+      summarizeDecision(groups[0], chosenDecision(mk({ price: null, name: 'ยางใน' }))).includes('ไม่มีราคาในระบบ'));
+
+    // --- รวมผลค้นจากรูปถ่าย (BigGo image search) กับผลจากคำค้น ---
+    const imageGroup: BigGoPartOfferGroup = {
+      id: 'grp-image-1', label: 'อะไหล่จากรูปที่ถ่าย', query: 'image:chat-attachment', source: 'market-image',
+      offers: [mk({ id: 'img1', name: 'ลูกสูบ', price: 450, merchant: 'ร้านในตลาด', imageUrl: 'https://img.biggo/x.jpg' })],
+      totalFound: 1,
+    };
+    const textGroup: BigGoPartOfferGroup = { ...imageGroup, id: 'grp-text-1', label: 'ลูกสูบ', query: 'ลูกสูบ', source: 'catalog' };
+    const merged = mergeOfferGroups([imageGroup], [textGroup]);
+    check('กลุ่มจากรูปถ่ายขึ้นก่อนกลุ่มจากคำค้นเสมอ (ช่างถ่ายของจริงมาให้ดู ตรงกว่าคำพูด)', merged[0].id === 'grp-image-1');
+    check('รายการเดียวกันจากสองแหล่งถูกรวมเป็นกลุ่มเดียว ไม่ขึ้นการ์ดซ้ำให้แชทยาว',
+      mergeOfferGroups([{ ...textGroup, label: 'ลูกสูบ' }], [{ ...imageGroup, label: 'ลูกสูบ' }]).length === 1);
+
+    // --- อ่านรูปที่แนบในแชท (data URL) ไปส่ง BigGo ---
+    const dataUrl = 'data:image/jpeg;base64,' + 'A'.repeat(200);
+    check('แปลงรูปที่แนบในแชท (data URL) → base64 + mime เพื่อส่ง /api/parts/biggo/search',
+      dataUrlToBase64(dataUrl)?.mime === 'image/jpeg' && (dataUrlToBase64(dataUrl)?.base64 || '').length === 200);
+    check('รูปเพี้ยน/เล็กเกินไป → ไม่ส่งไปให้เสียโควตา API (คืน null)',
+      dataUrlToBase64('ไม่ใช่รูป') === null && dataUrlToBase64('data:image/png;base64,QUJD') === null);
+  }
+
+  // ===== 11) ตรวจไฟล์จริงของสายตัวเลือกอะไหล่ในแชท (wiring) =====
+  {
+    const picker = fs.readFileSync('src/components/chat/PartOfferPicker.tsx', 'utf8');
+    check('แชทใช้ตัวเลือกอะไหล่ทีละรายการ: เปิดเฉพาะกลุ่มที่ยังไม่ได้ตัดสินใจ (nextPendingGroupIndex)',
+      picker.includes('nextPendingGroupIndex(groups, decisions)') && picker.includes('const activeGroup = activeIndex >= 0 ? groups[activeIndex] : null;'));
+    check('กลุ่มที่ตัดสินใจแล้วถูกยุบเป็นบรรทัดสรุปเดียว (ไม่ใช่การ์ด 4 ใบค้างในประวัติ)',
+      picker.includes('summarizeDecision(group, decision)') && picker.includes('if (!decision || index === activeIndex) return null;'));
+    check('แสดงรูปอะไหล่จริงจาก BigGo แบบ lazy + no-referrer และโหลดไม่ได้ก็บอกตรง ๆ (ไม่โชว์รูปพัง)',
+      picker.includes('src={offer.imageUrl}') && picker.includes('loading="lazy"') && picker.includes('referrerPolicy="no-referrer"')
+      && picker.includes('onError={() => setFailed(true)}') && picker.includes('ไม่มีรูปในระบบ'));
+    check('การ์ดตัวเลือกเรียง 2 คอลัมน์บนจอแคบ และปุ่มเลือก/ข้าม/ดูร้านเพิ่มสูง ≥48px ตามกติกาทัช',
+      picker.includes('grid grid-cols-2 gap-2') && (picker.match(/min-h-\[48px\]/g) || []).length >= 3);
+    check('ตัวที่ไม่มีราคาในระบบไม่ถูกเดาเป็น 0 — ปุ่มเปลี่ยนเป็น "เลือก (ระบุราคา)"',
+      picker.includes('ไม่มีราคาในระบบ') && picker.includes('เลือก (ระบุราคา)') && !picker.includes('price ?? 0'));
+    check('มีปุ่มข้ามรายการ (ทางออกเมื่อยังไม่เอาเข้าบิล) และปุ่มดูร้านเพิ่มของรายการเดิม',
+      picker.includes('ข้ามรายการนี้') && picker.includes('ดูร้านเพิ่มอีก') && picker.includes('moreOffers'));
+    check('ขึ้นป้ายแหล่งข้อมูลตรง ๆ ว่าราคานี้มาจากคลังร้าน/รูปถ่าย/แคตตาล็อก',
+      picker.includes('OFFER_SOURCE_LABEL[activeGroup.source]') && picker.includes('แสดง {activeGroup.offers.length} ตัวเลือกจากที่เจอ'));
+
+    const analyzer = fs.readFileSync('src/components/chat/AIChatAnalyzer.tsx', 'utf8');
+    check('แชทขึ้นตัวเลือกอะไหล่แบบกลุ่มเมื่อมี partGroups และถอยกลับไปการ์ดแบบเก่าเฉพาะข้อความที่ไม่มีกลุ่ม',
+      analyzer.includes('<PartOfferPicker') && analyzer.includes('(msg.partGroups?.length || msg.partGroupsNote)')
+      && analyzer.includes('!msg.partGroups?.length && msg.parts && msg.parts.length > 0'));
+    check('ฝั่งแชทส่ง id ข้อความกลับไปด้วย (บันทึกการตัดสินใจลงข้อความที่ถูกต้อง)',
+      analyzer.includes('onPickPartOffer(msg.id, group, offer)') && analyzer.includes('onSkipPartGroup(msg.id, group)') && analyzer.includes('onUndoPartGroup(msg.id, group)'));
+
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    check('ถ่ายรูปส่งเข้าแชท → ค้นราคาตลาดจาก BigGo ขนานไปกับ AI (ไม่เพิ่มเวลารอคำตอบ)',
+      app.indexOf('marketGroupsPromise = imageToSend') < app.indexOf('await aiService.sendMessage({')
+      && app.includes('biggoService.searchMarketGroupsFromImage(imageToSend)'));
+    check('ผลค้นรูปค่อยตามมาแนบทีหลังแบบไม่บล็อกคำตอบ และเอากลุ่มจากรูปขึ้นก่อน',
+      app.includes('if (marketGroupsPromise) {') && app.includes('mergeOfferGroups(marketGroups.groups || [], msg.partGroups || [])'));
+    check('กดเลือก 1 ร้าน → ดึงอะไหล่ชิ้นจริงเข้าบิล/งานซ่อม แล้วบันทึกการตัดสินใจเพื่อเปิดรายการถัดไป',
+      app.includes('const handlePickPartOffer = (messageId: string, group: BigGoPartOfferGroup, offer: BigGoPart)')
+      && app.includes('handleAddPartToInvoice(offer)') && app.includes('[group.id]: chosenDecision(offer)'));
+    check('กดข้าม/เลือกใหม่ บันทึกสถานะลงข้อความแชท (ย้อนกลับมาแก้ได้ ไม่เสียงาน)',
+      app.includes('[group.id]: skippedDecision()') && app.includes('delete next[group.id]'));
+
+    const aiSvc = fs.readFileSync('src/services/aiService.ts', 'utf8');
+    check('AI แนะนำอะไหล่หลายชื่อ → เก็บผลค้นแยกเป็นรายรายการ แล้วจัดกลุ่ม 4 ตัวเลือกต่อรายการ',
+      aiSvc.includes('const partsByQuery: Array<{ label: string; query: string; parts: BigGoPart[] }> = [];')
+      && (aiSvc.match(/partsByQuery\.push\(/g) || []).length === 2
+      && aiSvc.includes('const partGroups = buildOfferGroups(partsByQuery);') && aiSvc.includes('partGroups,'));
+
+    const svc2 = fs.readFileSync('src/services/biggoService.ts', 'utf8');
+    check('ค้นรูปไม่สำเร็จ → บอกเหตุผลตรง ๆ ในแชท (ยังไม่ตั้งใบรับรอง/รูปใหญ่เกิน/หมดเวลา) ไม่เงียบหายไป',
+      svc2.includes('async searchMarketGroupsFromImage(') && svc2.includes('ร้านยังไม่ได้ตั้งใบรับรอง BigGo Open API')
+      && svc2.includes("failed.reason === 'not_configured'") && svc2.includes("failed.reason === 'timeout'"));
+    check('ค้นรูปมี timeout ในตัว + BigGo ล่มก็ไม่ทำให้แชทค้าง',
+      svc2.includes('Promise.race([') && svc2.includes('const timeoutMs = opts.timeoutMs ?? 15000;'));
+    check('ค้นเจอแต่ไม่มีร้านขายของหน้าตาแบบนี้ → บอกวิธีถ่ายใหม่ ไม่แต่งผลลัพธ์เอง',
+      svc2.includes('BigGo ไม่เจอร้านที่ขายอะไหล่หน้าตาแบบในรูป'));
+
+    const types = fs.readFileSync('src/types/chat.ts', 'utf8');
+    check('ข้อความแชทมีฟิลด์กลุ่มตัวเลือก + การตัดสินใจ + หมายเหตุตรง ๆ (บันทึกย้อนหลังได้)',
+      types.includes('partGroups?: BigGoPartOfferGroup[];') && types.includes('partDecisions?: PartDecisions;') && types.includes('partGroupsNote?: string;'));
+
+    const lib = fs.readFileSync('src/lib/biggoOfferGroups.ts', 'utf8');
+    check('ตัวจัดกลุ่มเป็น pure function (ไม่ fetch/ไม่แตะ DOM) → เทสต์ได้ทั้งใน CI และรันในเบราว์เซอร์/Workers',
+      !/\bfetch\s*\(/.test(lib) && !/document\.|window\./.test(lib) && lib.includes("import type {"));
+    for (const f of ['src/lib/biggoOfferGroups.ts', 'src/components/chat/PartOfferPicker.tsx']) {
+      const code = fs.readFileSync(f, 'utf8');
+      check(`${f.split('/').pop()}: ภาษาไทยล้วน ไม่มีอักขระต่างภาษาปน`,
+        !/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/.test(code));
+    }
+  }
+
+  // ===== 12) เรนเดอร์จริงของตัวเลือกอะไหล่ในแชท (SSR smoke test — พิสูจน์ว่า "เปิดทีละรายการ" ทำงาน ไม่ใช่แค่ตรวจข้อความในโค้ด) =====
+  {
+    const mkPart = (over: Partial<BigGoPart> = {}): BigGoPart => ({
+      id: `o-${Math.random().toString(36).slice(2, 7)}`,
+      name: 'โซ่ DID 428',
+      compatibleModels: ['WAVE110i'],
+      price: 320,
+      merchant: 'ร้านเอ',
+      affiliateUrl: 'https://biggo.co.th/s?q=chain',
+      inStock: true,
+      imageUrl: 'https://img.biggo.example/chain.jpg',
+      ...over,
+    });
+    const renderGroups = buildOfferGroups([
+      {
+        label: 'โซ่ DID 428',
+        query: 'โซ่',
+        parts: [
+          mkPart({ id: 'r1', price: 300, merchant: 'ร้าน 1' }),
+          mkPart({ id: 'r2', price: 310, merchant: 'ร้าน 2' }),
+          mkPart({ id: 'r3', price: 350, merchant: 'ร้าน 3' }),
+          mkPart({ id: 'r4', price: 400, merchant: 'ร้าน 4' }),
+          mkPart({ id: 'r5', price: 900, merchant: 'ร้าน 5' }),
+        ],
+      },
+      { label: 'ผ้าเบรกหน้า', query: 'ผ้าเบรก', parts: [mkPart({ id: 'b1', name: 'ผ้าเบรกหน้า', price: 180, imageUrl: '' })] },
+    ]);
+    const render = (decisions: PartDecisions, extra: Record<string, any> = {}) =>
+      renderToStaticMarkup(
+        React.createElement(PartOfferPicker, {
+          groups: renderGroups,
+          decisions,
+          addedPartNames: [],
+          onPick: () => {},
+          onSkip: () => {},
+          onUndo: () => {},
+          onOpenInvoice: () => {},
+          ...extra,
+        })
+      );
+    // นับเฉพาะ "การ์ดตัวเลือก" จริง ๆ — ต้องดูที่ป้ายบนปุ่ม เพราะบรรทัดสรุปของการข้ามก็มีคำว่า "ยังไม่เลือกเข้าบิล" อยู่ด้วย
+    const tileCount = (html: string) => (html.match(/<span>(เลือกเข้าบิล|ในบิลแล้ว|เลือก \(ระบุราคา\))<\/span>/g) || []).length;
+    const imgCount = (html: string) => (html.match(/<img /g) || []).length;
+
+    const open = render({});
+    check('ตอนยังไม่เลือก: เปิดรายการแรกให้ดูรายการเดียว พร้อมตัวเลือก 4 ร้านพอดี (ร้านที่ 5 ซ่อนหลังปุ่ม "ดูร้านเพิ่ม")',
+      tileCount(open) === 4 && imgCount(open) === 4 && open.includes('โซ่ DID 428') && open.includes('ดูร้านเพิ่มอีก 1 ร้าน')
+      && !open.includes('ผ้าเบรกหน้า'));
+    check('ตอนยังไม่เลือก: บอกความคืบหน้าตรง ๆ ว่ากำลังดูรายการที่เท่าไร และมีทางข้าม',
+      open.includes('รายการที่ 1/2') && open.includes('ข้ามรายการนี้') && open.includes('แสดง 4 ตัวเลือกจากที่เจอ 5 รายการ'));
+    check('รูปอะไหล่ทุกใบโหลดแบบ lazy + no-referrer (ไม่ยิง referer ของร้านออกไปข้างนอก)',
+      open.includes('loading="lazy"') && /referrerPolicy="no-referrer"/i.test(open)
+      && imgCount(open) === 4 && !open.includes('ไม่มีรูปในระบบ'));
+
+    const afterPick = render({ [renderGroups[0].id]: chosenDecision(renderGroups[0].offers[1]) });
+    check('ตัวเลือกที่ไม่มีรูป → ขึ้นกล่องบอกตรง ๆ ว่า "ไม่มีรูปในระบบ" แทนรูปพัง',
+      afterPick.includes('ไม่มีรูปในระบบ'));
+    check('กดเลือกร้านแล้ว: รายการแรกยุบเหลือบรรทัดสรุปเดียว (มีชื่อ+ร้าน+ราคาจริง) และเปิดรายการถัดไปให้ทันที',
+      tileCount(afterPick) === 1 && afterPick.includes(renderGroups[0].offers[1].name)
+      && afterPick.includes(renderGroups[0].offers[1].merchant)
+      && afterPick.includes(`฿${Number(renderGroups[0].offers[1].price).toLocaleString('th-TH')}`)
+      && afterPick.includes('ผ้าเบรกหน้า') && afterPick.includes('รายการที่ 2/2'));
+    check('ประวัติแชทสั้นลงจริง: HTML หลังเลือกแล้วเหลือไม่ถึงครึ่งของตอนเปิดการ์ดครบ (4 ใบ → บรรทัดเดียว)',
+      afterPick.length < open.length / 2, `open=${open.length} afterPick=${afterPick.length}`);
+
+    const done = render({ [renderGroups[0].id]: chosenDecision(renderGroups[0].offers[0]), [renderGroups[1].id]: skippedDecision() });
+    check('เลือกครบทุกรายการ: ไม่เหลือการ์ดเปิดค้าง (0 ตัวเลือก 0 รูป) เหลือแค่สรุป 2 บรรทัด + ปุ่มตรวจบิล',
+      tileCount(done) === 0 && imgCount(done) === 0 && done.includes('เลือกครบทั้ง 2 รายการ') && done.includes('เข้าบิล 1 · ข้าม 1')
+      && done.includes('ตรวจบิล') && done.includes('ข้ามรายการ') && done.includes('ผ้าเบรกหน้า')
+      && done.includes('ยังไม่เลือกเข้าบิล'));
+    check('ทุกรายการที่ตัดสินใจแล้วมีปุ่ม "เลือกใหม่" (กดผิดก็แก้ได้ ไม่ต้องถาม AI ใหม่)',
+      (done.match(/title="เลือกใหม่/g) || []).length === 2);
+
+    const noPrice = renderToStaticMarkup(
+      React.createElement(PartOfferPicker, {
+        groups: buildOfferGroups([{ label: 'ยางใน', query: 'ยางใน', parts: [mkPart({ name: 'ยางใน', price: null, imageUrl: '' })] }]),
+        decisions: {},
+        onPick: () => {},
+        onSkip: () => {},
+      })
+    );
+    check('อะไหล่ที่ไม่มีราคาในระบบ → บอกตรง ๆ และปุ่มเป็น "เลือก (ระบุราคา)" ไม่เดาเป็น ฿0',
+      noPrice.includes('ไม่มีราคาในระบบ') && noPrice.includes('เลือก (ระบุราคา)') && !noPrice.includes('฿0'));
+
+    const noteOnly = renderToStaticMarkup(
+      React.createElement(PartOfferPicker, { groups: [], decisions: {}, note: 'ค้นราคาตลาดจากรูปยังไม่ได้: ร้านยังไม่ได้ตั้งใบรับรอง BigGo Open API บนเซิร์ฟเวอร์' })
+    );
+    check('ยังไม่มีกลุ่มตัวเลือกแต่มีเหตุขัดข้อง → ขึ้นข้อความเหตุผลตรง ๆ ในแชท (ไม่เงียบหายไปเฉย ๆ)',
+      noteOnly.includes('ยังไม่ได้ตั้งใบรับรอง BigGo Open API') && noteOnly.includes('<div')
+      && !noteOnly.includes('เลือกเข้าบิล'));
+    check('ไม่มีอะไรเลย (ไม่มีกลุ่ม ไม่มีหมายเหตุ) → ไม่เรนเดอร์อะไรเพิ่มในแชท',
+      renderToStaticMarkup(React.createElement(PartOfferPicker, { groups: [], decisions: {} })).trim() === '');
+  }
 
   globalThis.fetch = realFetch;
 }

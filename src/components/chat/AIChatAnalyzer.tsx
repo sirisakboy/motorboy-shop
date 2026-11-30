@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { ChatMessage, BigGoPart } from '../../types';
+import { ChatMessage, BigGoPart, BigGoPartOfferGroup } from '../../types';
 import {
   Volume2,
   ShoppingBag,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
+import { PartOfferPicker } from './PartOfferPicker';
 import { AiSourceBadge } from './AiSourceBadge';
 import { GarageActionCard } from './GarageActionCard';
 import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
@@ -33,6 +34,13 @@ interface AIChatAnalyzerProps {
   onSpeak: (text: string, messageId?: string) => void;
   onAddToInvoice?: (part: BigGoPart) => void;
   onAddAllToInvoice?: (parts: BigGoPart[]) => void;
+  /**
+   * ตัวเลือกอะไหล่แบบทีละรายการ (มติลูกพี่ 2026-11-30):
+   * ช่างกดเลือกร้าน/รายการจริง 1 ใบ → เข้าบิล แล้วแชทค่อยเปิดรายการอะไหล่ถัดไป
+   */
+  onPickPartOffer?: (messageId: string, group: BigGoPartOfferGroup, offer: BigGoPart) => void;
+  onSkipPartGroup?: (messageId: string, group: BigGoPartOfferGroup) => void;
+  onUndoPartGroup?: (messageId: string, group: BigGoPartOfferGroup) => void;
   addedPartNames?: string[];
   onConfirmAction?: (action: any) => void;
   onCancelAction?: (actionId: string) => void;
@@ -55,6 +63,9 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   onSpeak,
   onAddToInvoice,
   onAddAllToInvoice,
+  onPickPartOffer,
+  onSkipPartGroup,
+  onUndoPartGroup,
   addedPartNames = [],
   onConfirmAction,
   onCancelAction,
@@ -403,8 +414,23 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
             />
           )}
 
-          {/* BigGo Part Recommendations Cards */}
-          {msg.parts && msg.parts.length > 0 && (
+          {/* ตัวเลือกอะไหล่แบบทีละรายการ: 1 รายการ = ไม่เกิน 4 ร้าน พร้อมรูปจริงจาก BigGo
+              (รายการที่เลือก/ข้ามแล้วจะยุบเหลือบรรทัดเดียว → ประวัติแชทไม่ยาวจนย้อนดูยาก) */}
+          {(msg.partGroups?.length || msg.partGroupsNote) && (
+            <PartOfferPicker
+              groups={msg.partGroups || []}
+              decisions={msg.partDecisions}
+              note={msg.partGroupsNote}
+              addedPartNames={addedPartNames}
+              onPick={onPickPartOffer ? (group, offer) => onPickPartOffer(msg.id, group, offer) : undefined}
+              onSkip={onSkipPartGroup ? (group) => onSkipPartGroup(msg.id, group) : undefined}
+              onUndo={onUndoPartGroup ? (group) => onUndoPartGroup(msg.id, group) : undefined}
+              onOpenInvoice={onOpenInvoice ? () => onOpenInvoice() : undefined}
+            />
+          )}
+
+          {/* BigGo Part Recommendations Cards (ทางเก่า: ใช้เฉพาะข้อความที่ยังไม่มีกลุ่มตัวเลือก) */}
+          {!msg.partGroups?.length && msg.parts && msg.parts.length > 0 && (
             <div className="mt-4 pt-3 border-t border-[var(--color-border)] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-warning)]">

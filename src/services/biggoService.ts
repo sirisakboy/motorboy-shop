@@ -1,6 +1,8 @@
 import Fuse from 'fuse.js';
 import type { BigGoPart } from '../types';
 import { db } from '../lib/db.ts';
+import { buildOfferGroup, dataUrlToBase64 } from '../lib/biggoOfferGroups';
+import type { BigGoPartOfferGroup } from '../types';
 
 export const POPULAR_PARTS_CATALOG: BigGoPart[] = [
   {
@@ -1558,6 +1560,87 @@ export const biggoService = {
     } catch (err) {
       return { ok: false, reason: 'network', message: `ต่อเซิร์ฟเวอร์ร้านไม่ได้: ${String(err)}` };
     }
+  },
+
+  /**
+   * ค้นราคาตลาดจากรูปที่แนบในแชท → จัดเป็น "กลุ่มตัวเลือก" (อะไหล่ 1 รายการ = ไม่เกิน 4 ร้าน)
+   *
+   * นี่คือทางเข้าของฟีเจอร์ "แสดงภาพอะไหล่จาก BigGo ในแชท" (มติลูกพี่ 2026-11-30):
+   * ช่างถ่ายรูปลูกค้า/รูปอะไหล่ส่งเข้าแชท แล้วระบบเอารูปนั้นไปค้นร้านที่ขายของหน้าตาเดียวกัน
+   * พร้อมรูป+ราคาจริงมาให้กดเลือกเข้าบิลทีละรายการ — ไม่ต้องเปิดเว็บเทียบราคาเอง
+   *
+   * กติกาความซื่อตรง: ใช้ไม่ได้เมื่อไหร่บอกเหตุผลตรง ๆ ผ่าน `note` (ห้ามเงียบหายไปเฉย ๆ
+   * และห้ามเดาว่าร้านตั้งใบรับรอง BigGo ไว้แล้ว)
+   */
+  async searchMarketGroupsFromImage(
+    imageDataUrl: string,
+    opts: { limit?: number; timeoutMs?: number } = {},
+  ): Promise<{ groups: BigGoPartOfferGroup[]; note?: string }> {
+    const parsed = dataUrlToBase64(imageDataUrl);
+    if (!parsed) return { groups: [] }; // ไม่ใช่รูป (เช่น data URL เพี้ยน) — ไม่ต้องฟ้องอะไรให้รกแชท
+
+    let configured = false;
+    try {
+      const status = await this.getMarketStatus();
+      configured = Boolean(status?.configured);
+    } catch {
+      configured = false;
+    }
+    if (!configured) {
+      return {
+        groups: [],
+        note:
+          'ค้นราคาตลาดจากรูปยังไม่ได้: ร้านยังไม่ได้ตั้งใบรับรอง BigGo Open API บนเซิร์ฟเวอร์ ' +
+          '(ตั้งค่า → การเชื่อมต่อ → BigGo หรือรัน npm run cf:secret:biggo) — ตอนนี้ยังใช้ราคาจากคลังร้านและแคตตาล็อกในเครื่องได้เหมือนเดิม',
+      };
+    }
+
+    const timeoutMs = opts.timeoutMs ?? 15000;
+    let res:
+      | { ok: true; items: BigGoMarketPart[] }
+      | { ok: false; reason: string; message: string };
+    try {
+      // กันแชทค้าง: ถ้า BigGo/เน็ตร้านช้าเกินกำหนด ให้ตอบแชทไปตามปกติก่อน (รูปค่อยค้นใหม่ได้)
+      res = await Promise.race([
+        this.searchMarketByImage(parsed.base64, { mime: parsed.mime, limit: opts.limit ?? 24 }),
+        new Promise<{ ok: false; reason: string; message: string }>((resolve) =>
+          setTimeout(() => resolve({ ok: false, reason: 'timeout', message: `ค้นรูปเกิน ${Math.round(timeoutMs / 1000)} วินาที` }), timeoutMs),
+        ),
+      ]);
+    } catch (err) {
+      return { groups: [], note: `ค้นรูปผ่าน BigGo ไม่ได้: ${String(err)}` };
+    }
+
+    // tsconfig ของร้านปิด strictNullChecks → narrowing ด้วย truthiness ไม่ทำงาน
+    // จึงเช็ก res.ok === false แล้ว cast เอง (ผลลัพธ์เหมือนกัน แต่อ่านง่ายและไม่พังตอนคอมไพล์)
+    if (res.ok === false) {
+      const failed = res as { ok: false; reason: string; message: string };
+      const hint =
+        failed.reason === 'not_configured'
+          ? 'เซิร์ฟเวอร์ยังไม่มีใบรับรอง BigGo (รัน npm run cf:secret:biggo แล้ว deploy ใหม่)'
+          : failed.reason === 'bad_image' || failed.reason === 'too_large'
+            ? 'รูปใหญ่หรืออ่านไม่ได้ — ลองถ่ายใหม่ให้เห็นอะไหล่เต็มเฟรม'
+            : failed.reason === 'timeout'
+              ? 'เน็ตร้านหรือ BigGo ตอบช้า — ค้นใหม่ได้จากคลังภาพช่าง'
+              : '';
+      return { groups: [], note: `ค้นรูปผ่าน BigGo ไม่ได้: ${failed.message}${hint ? ` (${hint})` : ''}` };
+    }
+
+    const found = (res as { ok: true; items: BigGoMarketPart[] }).items;
+    const cards = this.marketPartsToCards(Array.isArray(found) ? found : []);
+    if (cards.length === 0) {
+      return {
+        groups: [],
+        note: 'BigGo ไม่เจอร้านที่ขายอะไหล่หน้าตาแบบในรูป — ลองถ่ายให้เห็นตัวอะไหล่หรือเบอร์ชัด ๆ อีกครั้ง',
+      };
+    }
+    const group = buildOfferGroup({
+      id: `grp-image-${Date.now()}`,
+      label: 'อะไหล่จากรูปที่ถ่าย',
+      query: 'image:chat-attachment',
+      parts: cards,
+    });
+    return { groups: group ? [group] : [] };
   },
 
   /** แปลงผลค้นจากรูป → การ์ด BigGoPart รูปแบบเดิมของแอป (แชท/บิลใช้ต่อได้ทันที) */

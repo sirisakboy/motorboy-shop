@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   X,
   Layers,
@@ -1181,10 +1181,35 @@ interface FicheDiagram {
   regions: Array<{ marker: string; partNo: string; x1: number; y1: number; x2: number; y2: number }>;
 }
 
+/** error จากเซิร์ฟเวอร์ผังแท้พกเหตุผล+วิธีแก้มาด้วย (reason/hint จาก functions/_fiche.ts) */
+class FicheError extends Error {
+  reason?: string;
+  hint?: string;
+  status?: number;
+}
+
 async function ficheGet<T>(path: string): Promise<T> {
   const res = await fetch(path);
-  if (!res.ok) throw new Error('fiche failed');
-  return (await res.json()) as T;
+  const body: any = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new FicheError(String(body?.error || `เซิร์ฟเวอร์ผังอะไหล่ตอบ HTTP ${res.status}`));
+    err.reason = body?.reason ? String(body.reason) : undefined;
+    err.hint = body?.hint ? String(body.hint) : undefined;
+    err.status = res.status;
+    throw err;
+  }
+  return body as T;
+}
+
+/**
+ * แปลง error → ข้อความที่ขึ้นในกล่องเตือน
+ * หลัก: แสดงเหตุผลจริงที่เซิร์ฟเวอร์บอกมาก่อน แล้วค่อยถอยไปใช้ข้อความสำรองของหน้าเว็บ
+ * (เดิมทุกความล้มเหลวขึ้น "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ได้" เหมือนกันหมด เดาทางแก้ไม่ได้)
+ */
+function ficheErrorBox(err: any, fallback: string): { message: string; hint?: string } {
+  const message = String(err?.message || '').trim() || fallback;
+  const hint = String(err?.hint || '').trim();
+  return hint ? { message, hint } : { message };
 }
 
 // รุ่นรถยอดนิยมในไทยเพื่อคลิกเปิดได้เร็ว
@@ -1350,7 +1375,9 @@ export const FicheTab: React.FC<{
   // Search mode state
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; hint?: string } | null>(null);
+  // จำงานล่าสุดไว้ — กล่องเตือนจะได้มีปุ่ม "ลองใหม่" ที่กดแล้วทำงานเดิมจริง ๆ (ไม่ใช่แค่รีเฟรชทั้งหน้า)
+  const retryFicheRef = useRef<(() => void) | null>(null);
   const [results, setResults] = useState<FicheItem[]>([]);
   const [matches, setMatches] = useState<FicheMatch[] | null>(null);
   const [matchesFor, setMatchesFor] = useState<FicheItem | null>(null);
@@ -1397,24 +1424,27 @@ export const FicheTab: React.FC<{
   const [inDiagramAiParts, setInDiagramAiParts] = useState<BigGoPart[]>([]);
   const [copiedResponse, setCopiedResponse] = useState(false);
 
+  // โหลดรุ่นรถจากผังแท้ — แยกเป็นฟังก์ชันเพื่อให้ปุ่ม "ลองใหม่" เรียกซ้ำได้ตรง ๆ
+  const loadFicheModels = useCallback(async () => {
+    setModelsLoading(true);
+    setError(null);
+    retryFicheRef.current = () => {
+      void loadFicheModels();
+    };
+    try {
+      const data = await ficheGet<{ models: FicheModel[] }>('/api/parts/fiche/models');
+      setModels(data.models || []);
+    } catch (err) {
+      setError(ficheErrorBox(err, 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ได้'));
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
   // Load models on mount
   useEffect(() => {
-    let isMounted = true;
-    setModelsLoading(true);
-    ficheGet<{ models: FicheModel[] }>('/api/parts/fiche/models')
-      .then((data) => {
-        if (isMounted) setModels(data.models || []);
-      })
-      .catch(() => {
-        if (isMounted) setError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ได้');
-      })
-      .finally(() => {
-        if (isMounted) setModelsLoading(false);
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+    void loadFicheModels();
+  }, [loadFicheModels]);
 
   // Filtered models (รวมรุ่นรถมาตรฐาน OEM + รุ่นรถที่ระบบซิงค์เพิ่มอัตโนมัติ)
   const combinedModels = useMemo(() => {
@@ -1440,6 +1470,9 @@ export const FicheTab: React.FC<{
 
   // When model is selected -> fetch variants
   const handleSelectModel = async (model: FicheModel) => {
+    retryFicheRef.current = () => {
+      void handleSelectModel(model);
+    };
     setSelectedModel(model);
     setSelectedVariant(null);
     setPages([]);
@@ -1457,9 +1490,9 @@ export const FicheTab: React.FC<{
 
     if (String(targetModelId).startsWith('custom-')) {
       setVariants([]);
-      setError(
-        `รุ่น "${model.name}" ถูกบันทึกเข้าคลังรุ่นรถอัตโนมัติแล้ว สามารถกด "+ ถ่ายภาพบันทึกอาการหน้างาน" สำหรับรุ่นนี้ได้ทันที`
-      );
+      setError({
+        message: `รุ่น "${model.name}" ถูกบันทึกเข้าคลังรุ่นรถอัตโนมัติแล้ว สามารถกด "+ ถ่ายภาพบันทึกอาการหน้างาน" สำหรับรุ่นนี้ได้ทันที`,
+      });
       return;
     }
 
@@ -1474,7 +1507,7 @@ export const FicheTab: React.FC<{
         void handleSelectVariant(data.variants[0]);
       }
     } catch {
-      setError(`ไม่พบข้อมูลรุ่นย่อยของ ${model.name}`);
+      setError({ message: `ไม่พบข้อมูลรุ่นย่อยของ ${model.name}` });
     } finally {
       setVariantsLoading(false);
     }
@@ -1494,10 +1527,10 @@ export const FicheTab: React.FC<{
       );
       setPages(data.pages || []);
       if ((data.pages || []).length === 0) {
-        setError('ไม่มีภาพผังอะไหล่สำหรับรุ่นนี้');
+        setError({ message: 'ไม่มีภาพผังอะไหล่สำหรับรุ่นนี้' });
       }
-    } catch {
-      setError('ไม่สามารถดึงหน้าผังอะไหล่ได้');
+    } catch (err) {
+      setError(ficheErrorBox(err, 'ไม่สามารถดึงหน้าผังอะไหล่ได้'));
     } finally {
       setPagesLoading(false);
     }
@@ -1506,6 +1539,9 @@ export const FicheTab: React.FC<{
   // Open specific diagram page
   const handleOpenPageDiagram = async (pageNo: number) => {
     if (!selectedVariant) return;
+    retryFicheRef.current = () => {
+      void handleOpenPageDiagram(pageNo);
+    };
     setDiagramLoading(true);
     setError(null);
     setSelectedMarker(null);
@@ -1521,8 +1557,8 @@ export const FicheTab: React.FC<{
         )}&pageNo=${pageNo}`
       );
       setDiagram(data);
-    } catch {
-      setError(`เปิดผังหน้า ${pageNo} ไม่ได้`);
+    } catch (err) {
+      setError(ficheErrorBox(err, `เปิดผังหน้า ${pageNo} ไม่ได้`));
     } finally {
       setDiagramLoading(false);
     }
@@ -1540,10 +1576,10 @@ export const FicheTab: React.FC<{
       const data = await ficheGet<{ items: FicheItem[] }>(`/api/parts/fiche/search?q=${encodeURIComponent(text)}`);
       setResults(data.items || []);
       if ((data.items || []).length === 0) {
-        setError('ไม่เจอเบอร์พาร์ทนี้ในผังแท้ ลองค้นชื่อภาษาไทยหรือเบอร์อื่นจ้า');
+        setError({ message: 'ไม่เจอเบอร์พาร์ทนี้ในผังแท้ ลองค้นชื่อภาษาไทยหรือเบอร์อื่นจ้า' });
       }
-    } catch {
-      setError('ค้นผังแท้ไม่ได้ ตรวจเน็ตแล้วลองใหม่จ้า');
+    } catch (err) {
+      setError(ficheErrorBox(err, 'ค้นผังแท้ไม่ได้ ตรวจเน็ตแล้วลองใหม่จ้า'));
     } finally {
       setLoading(false);
     }
@@ -1560,9 +1596,9 @@ export const FicheTab: React.FC<{
       );
       setMatchesFor(item);
       setMatches(data.matches || []);
-      if ((data.matches || []).length === 0) setError('พาร์ทนี้ไม่มีผังระบุรุ่น (อาจเป็นอะไหล่ทั่วไป)');
-    } catch {
-      setError('หาผังของพาร์ทนี้ไม่ได้');
+      if ((data.matches || []).length === 0) setError({ message: 'พาร์ทนี้ไม่มีผังระบุรุ่น (อาจเป็นอะไหล่ทั่วไป)' });
+    } catch (err) {
+      setError(ficheErrorBox(err, 'หาผังของพาร์ทนี้ไม่ได้'));
     } finally {
       setLoading(false);
     }
@@ -1582,8 +1618,8 @@ export const FicheTab: React.FC<{
       setSelectedMarker(null);
       setImgSize(null);
       setCurrentPageNo(m.pageNo);
-    } catch {
-      setError('เปิดผังหน้านี้ไม่ได้');
+    } catch (err) {
+      setError(ficheErrorBox(err, 'เปิดผังหน้านี้ไม่ได้'));
     } finally {
       setDiagramLoading(false);
     }
@@ -1818,9 +1854,22 @@ ${partsList}${manualText}`;
       </div>
 
       {error && (
-        <div className="text-xs text-amber-300 bg-amber-950/60 border border-amber-500/40 rounded-xl px-3 py-2 flex items-center gap-2">
-          <span>⚠️</span>
-          <span>{error}</span>
+        <div className="text-xs text-amber-200 bg-amber-950/60 border border-amber-500/40 rounded-xl px-3 py-2.5 space-y-1.5">
+          <div className="flex items-start gap-2">
+            <span className="shrink-0">⚠️</span>
+            <span className="font-bold leading-relaxed">{error.message}</span>
+          </div>
+          {error.hint && <p className="text-[11px] text-amber-100/80 leading-relaxed pl-6">{error.hint}</p>}
+          {retryFicheRef.current && (
+            <button
+              type="button"
+              onClick={() => retryFicheRef.current?.()}
+              className="ml-6 min-h-[44px] px-3 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-100 text-[11px] font-bold transition cursor-pointer"
+              title="ลองดึงข้อมูลผังอะไหล่แท้อีกครั้ง (งานเดิมที่เพิ่งพลาด)"
+            >
+              🔄 ลองใหม่อีกครั้ง
+            </button>
+          )}
         </div>
       )}
 

@@ -679,7 +679,9 @@ class MainActivity : Activity() {
 
         override fun onBeginningOfSpeech() {}
 
-        override fun onRMSChanged(rmsdB: Float) {}
+        // ชื่อจริงใน API คือ onRmsChanged (ตัวพิมพ์เล็ก ms) — เคยเขียน onRMSChanged แล้ว CI พังทั้งบิลด์:
+        // "Class '<anonymous>' is not abstract and does not implement abstract member 'onRmsChanged'"
+        override fun onRmsChanged(rmsdB: Float) {}
 
         override fun onBufferReceived(buffer: ByteArray?) {}
 

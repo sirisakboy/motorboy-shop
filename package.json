@@ -34,6 +34,8 @@
     "cf:secret:list": "node scripts/cf-secret.mjs list",
     "cf:biggo:check": "node scripts/biggo-live-check.mjs",
     "cf:ai:check": "node scripts/live-ai-check.mjs",
+    "cf:fiche:check": "node scripts/fiche-live-check.mjs",
+    "android:check": "node scripts/check-android-shell.mjs",
     "cf:ci:setup": "node scripts/cf-ci-setup.mjs"
   },
   "dependencies": {

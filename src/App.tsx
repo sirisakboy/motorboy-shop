@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
-import { ChatMessage, PendingSyncItem, InventoryItem, AIConfig, BigGoPart, ActiveJob, Customer, GarageAction } from './types';
+import { ChatMessage, PendingSyncItem, InventoryItem, AIConfig, BigGoPart, ActiveJob, Customer, GarageAction, BigGoPartOfferGroup } from './types';
+import { biggoService } from './services/biggoService';
+import { mergeOfferGroups, chosenDecision, skippedDecision } from './lib/biggoOfferGroups';
 import {
   applyStockAdjustments,
   calculateInvoiceTotals,
@@ -1555,9 +1557,19 @@ export default function App() {
         lastWeeklyHygieneAt: syncManager.getLastWeeklyHygieneAt(),
       };
 
+      // ถ่ายรูปอะไหล่ส่งเข้าแชท → ค้นร้านที่ขายของหน้าตาเดียวกันจาก BigGo Open API (มีรูป+ราคาจริง)
+      // ยิงขนานไปกับ AI เสมอ: ถ้า BigGo ล่ม/ช้า แชทก็ยังตอบได้ตามปกติ (มี timeout ในตัว + ไม่เดาราคา)
+      const marketGroupsPromise = imageToSend
+        ? biggoService.searchMarketGroupsFromImage(imageToSend).catch((err) => ({
+            groups: [] as BigGoPartOfferGroup[],
+            note: `ค้นรูปผ่าน BigGo ไม่ได้: ${String(err)}`,
+          }))
+        : null;
+
       const {
         fullText,
         parts,
+        partGroups,
         learnedMemory,
         suggestions: nextSuggestions,
         aiSource,
@@ -1663,6 +1675,9 @@ export default function App() {
       const { cleanText, action: parsedAction } = parseActionFromText(fullText);
       const finalAction = parsedAction;
 
+      // ตัวเลือกอะไหล่จากคำค้น/AI แนะนำ แนบไปพร้อมคำตอบทันที (ไม่ต้องรอ BigGo ค้นรูป)
+      const chatPartGroups = partGroups || [];
+
       // ทุก action (รวมถึง open_tool) ให้รอผู้ใช้กดยืนยันด้วยตนเองบนการ์ดเพื่อความปลอดภัยของข้อมูลร้านและหน้างาน
 
       setMessages((prev) =>
@@ -1671,6 +1686,7 @@ export default function App() {
             ...msg,
             content: cleanText || fullText,
             parts: parts,
+            partGroups: chatPartGroups.length > 0 ? chatPartGroups : undefined,
             aiSource,
             aiModel,
             mediaAnalyzed,
@@ -1690,6 +1706,30 @@ export default function App() {
           } : msg
         )
       );
+
+      // ผลค้นรูปจาก BigGo (ถ้ามี) ค่อยตามมาแนบทีหลังแบบไม่บล็อกคำตอบ:
+      // เอากลุ่มจากรูปถ่ายขึ้นก่อนกลุ่มจากคำค้นเสมอ เพราะช่างถ่ายของจริงมาให้ดู — ตรงกว่าคำพูด
+      // และรายการเดียวกันจากสองแหล่งจะถูกรวมเป็นกลุ่มเดียว (ไม่ขึ้นการ์ดซ้ำให้แชทยาว)
+      if (marketGroupsPromise) {
+        marketGroupsPromise
+          .then((marketGroups) => {
+            if (!marketGroups) return;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMsgId
+                  ? {
+                      ...msg,
+                      partGroups: mergeOfferGroups(marketGroups.groups || [], msg.partGroups || []),
+                      partGroupsNote: marketGroups.note || msg.partGroupsNote,
+                    }
+                  : msg
+              )
+            );
+          })
+          .catch(() => {
+            // ค้นรูปพังก็ไม่เป็นไร — คำตอบแชทและตัวเลือกจากคลังร้านยังอยู่ครบ
+          });
+      }
 
       // ทางลัดคำถามถัดไป: ใช้ชุดที่ AI คิดเอง ถ้าไม่มี (ออฟไลน์/สำรอง) จะถอยไปใช้ชุดจากข้อมูลร้านสด
       setAiSuggestions(nextSuggestions.length > 0 ? { screenId: askedOnScreen, items: nextSuggestions } : null);
@@ -1787,6 +1827,57 @@ export default function App() {
       source: 'biggo',
     });
     showToast(<div>เพิ่ม <strong>{part.name}</strong> ลงในใบเสนอราคา + บันทึกในงานซ่อมแล้วจ้า</div>, 'success');
+  };
+
+  /**
+   * ช่างกดเลือกอะไหล่ "ร้าน/รายการจริง" 1 ใบจากตัวเลือกในแชท → ดึงเข้าบิล + งานซ่อมทันที
+   * แล้วบันทึกการตัดสินใจไว้ เพื่อให้แชทเปิดรายการอะไหล่ถัดไปให้ (และยุบรายการนี้เป็นบรรทัดเดียว)
+   */
+  const handlePickPartOffer = (messageId: string, group: BigGoPartOfferGroup, offer: BigGoPart) => {
+    if (!offer || !group) return;
+    handleAddPartToInvoice(offer);
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.id === messageId
+          ? {
+              ...msg,
+              partDecisions: {
+                ...(msg.partDecisions || {}),
+                [group.id]: chosenDecision(offer),
+              },
+            }
+          : msg
+      )
+    );
+  };
+
+  /** ข้ามอะไหล่รายการนี้ (ยังไม่เข้าบิล) — เป้าหมายเดียวคือเปิดรายการถัดไปให้ช่างเลือกต่อ */
+  const handleSkipPartGroup = (messageId: string, group: BigGoPartOfferGroup) => {
+    if (!group) return;
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.id === messageId
+          ? {
+              ...msg,
+              partDecisions: { ...(msg.partDecisions || {}), [group.id]: skippedDecision() },
+            }
+          : msg
+      )
+    );
+    showToast(`ข้ามรายการ "${group.label}" แล้ว — เปิดรายการถัดไปให้เลือกครับ`, 'info');
+  };
+
+  /** กด "เลือกใหม่" = ลบการตัดสินใจของกลุ่มนั้น (รายการถัดไปยังคงสถานะเดิมไว้ ไม่เสียงานที่ทำไป) */
+  const handleUndoPartGroup = (messageId: string, group: BigGoPartOfferGroup) => {
+    if (!group) return;
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== messageId) return msg;
+        const next = { ...(msg.partDecisions || {}) };
+        delete next[group.id];
+        return { ...msg, partDecisions: next };
+      })
+    );
   };
 
   const handleAddAllPartsToInvoice = (parts: BigGoPart[]) => {
@@ -2357,6 +2448,9 @@ export default function App() {
                 onSpeak={speakText}
                 onAddToInvoice={handleAddPartToInvoice}
                 onAddAllToInvoice={handleAddAllPartsToInvoice}
+                onPickPartOffer={handlePickPartOffer}
+                onSkipPartGroup={handleSkipPartGroup}
+                onUndoPartGroup={handleUndoPartGroup}
                 addedPartNames={(activeJob.partsUsed || []).map((p) => p.name)}
                 onConfirmAction={(action) => {
                   // Execute the action only after user confirms

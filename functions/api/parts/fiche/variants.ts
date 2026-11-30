@@ -1,10 +1,19 @@
 // GET /api/parts/fiche/variants?modelId= — รุ่นย่อย/ปี ของโมเดล (เช่น Wave110i แยกปี)
 import { json, type Handler } from '../../../_shared';
-import { pssFetchText, cacheGet, cacheSet, elementsByClass, attr, firstBoldText } from '../../../_fiche';
+import { pssFetchText, pssFailure, PssError, cacheGet, cacheSet, elementsByClass, attr, firstBoldText } from '../../../_fiche';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const modelId = new URL(request.url).searchParams.get('modelId') || '';
-  if (!modelId) return json({ error: 'ระบุรุ่นรถ' }, 400);
+  if (!modelId) {
+    return json(
+      {
+        error: 'ระบุรุ่นรถ',
+        reason: 'bad_input',
+        hint: 'เลือกรุ่นรถจาก /api/parts/fiche/models ก่อน แล้วค่อยดึงรุ่นย่อย/ปี',
+      },
+      400
+    );
+  }
   try {
     const key = `fiche:variants:${modelId}`;
     const cached = cacheGet(key, 3_600_000);
@@ -23,10 +32,11 @@ export const onRequestGet: Handler = async ({ request }) => {
         year: firstBoldText(el.inner).replace(/[^0-9]/g, ''),
       });
     }
+    if (variants.length === 0) throw new PssError('empty_result', 'รุ่นนี้ไม่มีรุ่นย่อยในผังแท้');
     const out = { variants };
     cacheSet(key, out);
     return json(out);
-  } catch {
-    return json({ error: 'ดึงรุ่นย่อยไม่ได้' }, 502);
+  } catch (err) {
+    return json(pssFailure(err, 'ดึงรุ่นย่อยไม่ได้'), 502);
   }
 };
