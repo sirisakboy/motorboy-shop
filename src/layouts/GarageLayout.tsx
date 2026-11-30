@@ -17,6 +17,7 @@ import {
   PhoneCall,
   Mic,
   LayoutDashboard,
+  MessageSquare,
   Zap,
   BatteryCharging,
   Sliders,
@@ -34,12 +35,13 @@ const MobileTab: React.FC<{
   onClick: () => void;
   primary?: boolean;
   badge?: number;
-}> = ({ icon: Icon, label, onClick, primary = false, badge }) => (
+  active?: boolean;
+}> = ({ icon: Icon, label, onClick, primary = false, badge, active = false }) => (
   <button
     type="button"
     onClick={onClick}
     className={`relative flex flex-col items-center justify-center gap-0.5 h-[3.75rem] cursor-pointer transition active:scale-95 ${
-      primary ? 'text-amber-300' : 'text-slate-300 hover:text-white'
+      primary ? 'text-amber-300' : active ? 'text-[color:var(--secondary)] font-bold' : 'text-slate-300 hover:text-white'
     }`}
   >
     {primary ? (
@@ -84,6 +86,10 @@ interface GarageLayoutProps {
   pendingItems: PendingSyncItem[];
   onOpenVoiceCall: () => void;
   onOpenHandsFree: () => void;
+  /** แท็บที่เลือกอยู่บนมือถือ (chat/dashboard/inventory) — แถบล่างมีแถวเดียวแล้วต้องไฮไลต์ให้ถูก */
+  activeTab: string;
+  /** สลับมุมมองจากแถบล่างมือถือ — ใช้ตัวเดียวกับที่ App ใช้เสมอ กันมีlogicสองชุด */
+  onNavigate: (tab: string) => void;
   onOpenToolMaintenance?: () => void;
   onOpenValveSpecs?: () => void;
   onOpenEvManual?: () => void;
@@ -119,6 +125,8 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   pendingItems,
   onOpenVoiceCall,
   onOpenHandsFree,
+  activeTab,
+  onNavigate,
   onOpenToolMaintenance,
   onOpenValveSpecs,
   onOpenEvManual,
@@ -331,10 +339,12 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
         {/* Workspace Header (Height: 64px - Central v4.4 spec) */}
         <header className={`h-[64px] px-4 sm:px-8 flex items-center justify-between border-b border-[var(--border)] shrink-0 z-20 bg-[var(--bg-1)]`}>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            {/* มือถือเปิดเมนูจากปุ่ม "เมนู" ในแถบล่างแล้ว — หัวจอจึงเหลือแฮมเบอร์เกอร์เฉพาะจอใหญ่
+                (กติกาหนึ่งการกระทำ = ปุ่มเดียวต่อจอ: เดิมมือถือมีทั้งแฮมเบอร์เกอร์หัวจอและปุ่มเมนูแถบล่าง = ซ้ำ) */}
             <button
               onClick={onToggleSidebar}
               aria-label="เปิดเมนู"
-              className="lg:hidden p-2 -ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
+              className="hidden lg:flex p-2 -ml-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/5 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -376,10 +386,11 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <span className="sm:hidden">สแกน</span>
             </button>
 
-            {/* Quick Voice Call */}
+            {/* Quick Voice Call — มือถือ/แท็บเล็ตเล็กโทรจากปุ่มกลมกลางแถบล่างแล้ว จึงโชว์ปุ่มนี้เฉพาะจอใหญ่
+                (กันปุ่มโทรโผล่สองปุ่มจอเดียวกันช่วง sm–lg) */}
             <button
               onClick={onOpenVoiceCall}
-              className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer neo-btn-secondary`}
+              className={`hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer neo-btn-secondary`}
             >
               <PhoneCall className="w-3.5 h-3.5" />
               <span>โทรคุยกับ RCMB</span>
@@ -418,27 +429,14 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <span>เคสที่กำลังตรวจเช็ค:</span>
             </span>
 
+            {/* มีเคส: ชื่อรุ่นเป็น "ข้อมูล" ไม่ใช่ปุ่ม — ปุ่มเปิดบิลของทั้งจอมีปุ่มเดียวคือแถบสรุปงานข้างล่าง
+                (เดิมชื่อรุ่นก็เปิดบิล แถบสรุปก็เปิดบิล ปุ่มเปิดบิลก็เปิดบิล = 3 ปุ่มทำการเดียวกันจอเดียว)
+                ไม่มีเคส: แถวนี้เหลือแค่ป้ายสถานะ — ปุ่มเปิดเคสปุ่มเดียวของจอไปอยู่แถว 2 เต็มความกว้าง */}
             {activeJob?.bikeModel || activeCase ? (
-              <button
-                type="button"
-                onClick={onOpenInvoice}
-                className="min-h-[44px] flex items-center gap-1.5 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-[var(--border)] hover:border-amber-500/50 transition cursor-pointer shrink-0"
-                title="กดเพื่อเปิดบิล/ใบเสนอราคาของเคสนี้ (เพิ่มอะไหล่-ค่าแรง แล้วออกลูกค้าได้เลย)"
-              >
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-[var(--border)] shrink-0">
                 <span className="font-bold text-white">{activeJob?.bikeModel || activeCase}</span>
-                <ChevronRight className="w-3.5 h-3.5 text-amber-400" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onNewCase}
-                className="min-h-[44px] flex items-center gap-1.5 px-2.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-dashed border-amber-500/50 text-amber-200 font-bold transition cursor-pointer"
-                title="ยังไม่มีเคส — กดเพื่อเปิดเคสใหม่แล้วเลือกรุ่นรถ"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span>ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ</span>
-              </button>
-            )}
+              </span>
+            ) : null}
 
             {activeJob?.customerName && (
               <span className="text-purple-300 font-medium truncate max-w-[120px] sm:max-w-[220px] flex items-center gap-1">
@@ -475,25 +473,27 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
 
           {/* จอแคบ 360dp: ปุ่มหลักกินเต็มแถว ปุ่มรองย่อเป็นไอคอน (ยังมี title บอกชื่อ) — ไม่กินความสูงจอแชท */}
           <div className="flex items-center gap-1.5 text-xs w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={onNewCase}
-              className="min-h-[48px] flex-1 sm:flex-none justify-center flex items-center gap-1.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black border border-amber-400 shadow-xs transition cursor-pointer"
-              title="เปิดเคสซ่อมใหม่ — เข้าหน้าเลือกรุ่นรถ/ลูกค้า/อาการทันที (ปุ่มเดิมย้ายมาจากเมนูแดชบอร์ด)"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>เปิดเคส · เลือกรุ่นรถ</span>
-            </button>
-
-            {(activeJob?.id || activeJob?.bikeModel) && (
+            {/* ปุ่มเปิดเคส "ปุ่มเดียว" ของจอนี้ — ไม่มีเคส: ปุ่มประเต็มแถว (ตัวที่ลูกพี่มาร์ค ✓)
+                มีเคส: ปุ่มสีเข้มสำหรับเปิดเคสถัดไป (แท็บ "เปิดเคส" กลางแถบล่างถูกลบแล้วเพราะซ้ำกับป้ายนี้) */}
+            {(activeJob?.id || activeJob?.bikeModel) ? (
               <button
                 type="button"
-                onClick={onOpenInvoice}
-                className="min-h-[44px] w-11 sm:w-auto shrink-0 justify-center flex items-center gap-1 px-2.5 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition cursor-pointer"
-                title="เปิดบิลของเคสนี้ (รายการอะไหล่และค่าแรงที่ track ไว้จะมาครบ)"
+                onClick={onNewCase}
+                className="min-h-[48px] flex-1 sm:flex-none justify-center flex items-center gap-1.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black border border-amber-400 shadow-xs transition cursor-pointer"
+                title="เปิดเคสซ่อมใหม่ — เข้าหน้าเลือกรุ่นรถ/ลูกค้า/อาการทันที"
               >
-                <FileText className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-                <span className="hidden sm:inline">เปิดบิลเคสนี้</span>
+                <PlusCircle className="w-4 h-4" />
+                <span>เปิดเคส · เลือกรุ่นรถ</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onNewCase}
+                className="min-h-[48px] flex-1 justify-center flex items-center gap-1.5 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-dashed border-amber-500/50 text-amber-200 font-bold transition cursor-pointer"
+                title="ยังไม่มีเคส — กดเพื่อเปิดเคสใหม่แล้วเลือกรุ่นรถ"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ</span>
               </button>
             )}
 
@@ -509,29 +509,39 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </div>
           </div>
 
-          {/* แถวสรุปงานของเคสนี้: ตัวเลขจริงจาก activeJob (กดแล้วเปิดบิลต่อได้เลย) */}
-          {(() => {
-            const partsCount = activeJob?.partsUsed?.length || 0;
-            const laborCount = activeJob?.laborItems?.length || 0;
-            const total = (Number(activeJob?.totalPartsCost) || 0) + (Number(activeJob?.totalLaborCost) || 0);
-            if (!activeJob || (partsCount === 0 && laborCount === 0 && total === 0)) return null;
-            return (
-              <button
-                type="button"
-                onClick={onOpenInvoice}
-                className="w-full min-h-[44px] flex items-center justify-between gap-2 px-2.5 rounded-lg bg-slate-900/60 hover:bg-slate-800/70 border border-[var(--border)] transition cursor-pointer text-left"
-                title="สรุปงานของเคสนี้ — กดเพื่อดู/แก้ไขในบิล"
-              >
-                <span className="text-[11px] text-slate-300 font-medium truncate">
-                  อะไหล่ {partsCount} รายการ · ค่าแรง {laborCount} รายการ
-                  {activeJob.symptoms ? ` · ${activeJob.symptoms}` : ''}
-                </span>
-                <span className="text-[13px] font-black font-mono text-amber-300 shrink-0">
-                  รวม ฿{total.toLocaleString('th-TH')}
-                </span>
-              </button>
-            );
-          })()}
+          {/* ปุ่มเปิดบิล "ปุ่มเดียว" ของจอนี้ = แถบสรุปงานของเคส (มีคำใบ้ "ดูบิล ›" ชัด ๆ ไม่ใช่ซ่อนไว้)
+              มีเคสแต่บิลยังว่างก็ยังโชว์ปุ่มนี้ (เปลี่ยนข้อความชวนเพิ่มอะไหล่/ค่าแรง) — ไม่งั้นจอจะไม่มีทางเข้าบิลเลย */}
+          {(activeJob?.id || activeJob?.bikeModel) &&
+            (() => {
+              const partsCount = activeJob?.partsUsed?.length || 0;
+              const laborCount = activeJob?.laborItems?.length || 0;
+              const total = (Number(activeJob?.totalPartsCost) || 0) + (Number(activeJob?.totalLaborCost) || 0);
+              const empty = partsCount === 0 && laborCount === 0 && total === 0;
+              return (
+                <button
+                  type="button"
+                  onClick={onOpenInvoice}
+                  className="w-full min-h-[44px] flex items-center justify-between gap-2 px-2.5 rounded-lg bg-slate-900/60 hover:bg-slate-800/70 border border-[var(--border)] hover:border-emerald-500/40 transition cursor-pointer text-left"
+                  title="เปิดบิลของเคสนี้ — ทั้งจอมีปุ่มเปิดบิลปุ่มเดียวตรงนี้ (ไม่ซ้ำกับชื่อรุ่น/แถบล่าง/การ์ดอื่น)"
+                >
+                  <span className="text-[11px] text-slate-300 font-medium truncate">
+                    {empty
+                      ? 'บิลของเคสนี้ยังว่าง — แตะเพื่อเพิ่มอะไหล่/ค่าแรง'
+                      : `อะไหล่ ${partsCount} รายการ · ค่าแรง ${laborCount} รายการ${activeJob.symptoms ? ` · ${activeJob.symptoms}` : ''}`}
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {!empty && (
+                      <span className="text-[13px] font-black font-mono text-amber-300">
+                        รวม ฿{total.toLocaleString('th-TH')}
+                      </span>
+                    )}
+                    <span className="text-[11px] font-bold text-emerald-300 flex items-center gap-0.5">
+                      ดูบิล <ChevronRight className="w-3 h-3" />
+                    </span>
+                  </span>
+                </button>
+              );
+            })()}
         </div>
 
         {/* Children (Chat area) — เว้นล่างเท่ากับแถบเมนูมือถือ + safe-area */}
@@ -542,16 +552,25 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
 
       {/* ---------- แถบเมนูด้านล่างสำหรับมือถือ (ต่ำกว่า lg) ----------
           เดิมทุกฟังก์ชันซ่อนอยู่หลังปุ่มแฮมเบอร์เกอร์ (17 รายการใน drawer) — บนจอ 360dp ช่างต้องเปิด-ปิดเมนู
-          ทุกครั้งที่จะสลับงาน จึงยก 5 งานที่ใช้บ่อยที่สุดมาไว้ปลายนิ้ว พร้อมปุ่มเปิดเคสตรงกลาง */}
+          ทุกครั้งที่จะสลับงาน จึงยก 5 ช่องที่ใช้บ่อยที่สุดมาไว้ปลายนิ้ว — และหลังมติลูกพี่ 2026-11-30
+          เหลือแถบล่าง "แถวเดียว" (เดิมมี MobileBottomNav ซ้อนอีกแถว = 10 ปุ่มจอเดียว) โดยแต่ละการกระทำ
+          มีปุ่มเดียวต่อจอ: เปิดเคส/เปิดบิล/มือเลอะ = ป้ายเคสข้างบน · โทร AI = ปุ่มกลมกลางแถวนี้
+          · ผังอะไหล่/ตั้งค่า/สร้างบิล/อื่น ๆ = ใน "เมนู" (ลิ้นชักรวมทุกอย่างไว้ที่เดียวอยู่แล้ว) */}
       <nav
         className="lg:hidden fixed bottom-0 inset-x-0 z-[60] grid grid-cols-5 bg-[var(--surface)]/97 backdrop-blur-xl border-t border-[var(--border)] shadow-[0_-4px_20px_rgba(0,0,0,0.45)]"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         aria-label="เมนูหลักบนมือถือ"
       >
-        <MobileTab icon={LayoutDashboard} label="งานร้าน" onClick={onOpenDashboard} />
-        <MobileTab icon={Layers} label="ผังอะไหล่" onClick={() => onOpenPartsLibrary?.()} />
-        <MobileTab icon={PlusCircle} label="เปิดเคส" onClick={onNewCase} primary />
-        <MobileTab icon={Mic} label="มือเลอะ" onClick={onOpenHandsFree} />
+        <MobileTab icon={MessageSquare} label="ผู้ช่วย AI" onClick={() => onNavigate('chat')} active={activeTab === 'chat'} />
+        <MobileTab icon={LayoutDashboard} label="หน้าร้าน" onClick={() => onNavigate('dashboard')} active={activeTab === 'dashboard'} />
+        <MobileTab icon={PhoneCall} label="โทร AI" onClick={onOpenVoiceCall} primary />
+        <MobileTab
+          icon={Package}
+          label="คลังอะไหล่"
+          onClick={() => onNavigate('inventory')}
+          active={activeTab === 'inventory'}
+          badge={lowStockCount > 0 ? lowStockCount : undefined}
+        />
         <MobileTab icon={Menu} label="เมนู" onClick={onToggleSidebar} badge={pendingCount > 0 ? pendingCount : undefined} />
       </nav>
 

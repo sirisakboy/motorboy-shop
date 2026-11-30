@@ -299,62 +299,108 @@ check('N2 เช็คว่าเครื่องรองรับก่อ�
 check('N3 ยืนยันกับยกเลิกสั่นคนละจังหวะ (แยกออกโดยไม่ต้องมองจอ)', haptics.includes('HAPTIC_CONFIRM_MS') && haptics.includes('HAPTIC_CANCEL_MS') && app.includes('haptic(HAPTIC_CONFIRM_MS)') && app.includes('haptic(HAPTIC_CANCEL_MS)'));
 check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว้แล้ว (WebView ใช้สิทธิ์นี้ตอนเรียก navigator.vibrate)', fs.readFileSync('app/src/main/AndroidManifest.xml', 'utf8').includes('android.permission.VIBRATE'));
 
-// ---------- O. ป้าย "เคสที่กำลังตรวจเช็ค" = แผงควบคุมเคส (มติลูกพี่ 2026-11-30) ----------
-// ของเดิม: ป้ายนี้เป็นแค่ข้อความโชว์สถานะ และปุ่ม "เปิดเคสใหม่" ไปซ่อนอยู่ในเมนูแดชบอร์ดที่ต้องกดกางก่อน
-// ลูกพี่สั่ง: ย้ายปุ่มมาไว้ที่ป้ายนี้ + เพิ่มปุ่มเปิดเคส/เลือกรุ่นรถ + อัปเกรดให้มันมีประโยชน์มากกว่าโชว์สถานะ
+// ---------- O. ป้ายเคส + แถบล่าง "หนึ่งการกระทำ = ปุ่มเดียวต่อจอ" (มติลูกพี่ 2026-11-30 รอบ 2) ----------
+// ลูกพี่ส่งสกรีนช็อตมาร์ค ✓/✗/✗ มาตรง ๆ:
+//   ✓ ปุ่มประ "ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ" ในป้าย = ถูกแล้ว เก็บไว้เป็นตัวเดียว
+//   ✗ ปุ่มม่วง "เปิดเคส · เลือกรุ่นรถ" ที่โผล่ซ้อนใต้ปุ่มประตอนไม่มีเคส =ซ้ำกันต้องถอด
+//   ✗ แท็บ "เปิดเคส" กลางแถบล่าง = ซ้ำกับป้าย ต้องถอด
+// และสั่งต่อ: "ตรวจ UI จุดซ้ำซ่อน กรณีคล้ายแบบนี้ ทุก ๆ หน้าต่าง การ์ด ฟีเจอร์"
+// ผลการตรวจทั้งจอจึงได้กติกาใหม่: การกระทำหนึ่งอย่างต้องมีปุ่มเดียวที่เห็นอยู่บนจอเดียวกัน
+//   เปิดเคส/เปิดบิล/มือเลอะ = ป้ายเคส · สลับจอ/คลัง/โทร/เมนู = แถบล่างแถวเดียว · สแกน = หัวจอ · อย่างอื่น = ในเมนู
 {
   const layout = fs.readFileSync('src/layouts/GarageLayout.tsx', 'utf8');
   const dash = fs.readFileSync('src/components/Dashboard.tsx', 'utf8');
+  const sales = fs.readFileSync('src/components/SalesDashboard.tsx', 'utf8');
   const appO = fs.readFileSync('src/App.tsx', 'utf8');
   const nc = fs.readFileSync('src/components/NewCaseModal.tsx', 'utf8');
   const bannerStart = layout.indexOf('Active Case Banner');
   const banner = layout.slice(bannerStart, layout.indexOf('{children}', bannerStart));
+  // อย่าตัดจาก '<nav' ตัวแรก — นั่นคือ <nav> ของลิ้นชักเมนู ต้องเอาตัวที่มี aria-label แถบล่างมือถือ
+  const navMarker = layout.indexOf('aria-label="เมนูหลักบนมือถือ"');
+  const navStart = layout.lastIndexOf('<nav', navMarker);
+  const nav = layout.slice(navStart, layout.indexOf('</nav>', navStart));
+  const header = layout.slice(layout.indexOf('<header'), layout.indexOf('</header>'));
+  const countIn = (src: string, needle: string) => src.split(needle).length - 1;
 
-  check('O1 ป้ายเคสมีปุ่ม "เปิดเคส · เลือกรุ่นรถ" ที่เรียก onNewCase (ปุ่มเดิมย้ายมาจากเมนูแดชบอร์ด)',
-    banner.includes('<span>เปิดเคส · เลือกรุ่นรถ</span>') && /onClick=\{onNewCase\}[\s\S]{0,800}?<span>เปิดเคส · เลือกรุ่นรถ<\/span>/.test(banner));
-  check('O2 ปุ่มเปิดเคสเป็นปุ่มหลักของแถบ สูง ≥48dp สำหรับมือเปียก/เลอะน้ำมัน',
-    /min-h-\[48px\][\s\S]{0,600}?<span>เปิดเคส · เลือกรุ่นรถ<\/span>/.test(banner));
-  check('O3 ปุ่มรองในป้าย (ชื่อรุ่นรถ/เปิดบิลเคสนี้/มือเลอะ/แถวสรุปงาน) สูง ≥44dp ทุกปุ่ม',
-    (banner.match(/min-h-\[44px\]/g) || []).length >= 4);
-  check('O4 ไม่มีเคส → ป้ายกลายเป็นปุ่มเชิญให้เปิดเคส ไม่ใช่ข้อความตายตัวแบบเดิม ("ยังไม่เลือกรุ่น")',
-    !banner.includes("|| 'ยังไม่เลือกรุ่น'") && banner.includes('ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ')
-    && /onClick=\{onNewCase\}[\s\S]{0,300}?ยังไม่มีเคส/.test(banner));
-  check('O5 มีเคส → กดที่ชื่อรุ่นรถเปิดบิลของเคสนั้นได้เลย (ป้ายกลายเป็นทางลัด ไม่ใช่ตัวหนังสือ)',
-    /onClick=\{onOpenInvoice\}[\s\S]{0,400}?activeJob\?\.bikeModel \|\| activeCase/.test(banner)
-    && banner.includes('เปิดบิลของเคสนี้'));
-  check('O6 แถวสรุปงานโชว์ตัวเลขจริงจาก activeJob (อะไหล่/ค่าแรง/ยอดรวม) ไม่ใช่ตัวเลขตกแต่ง',
-    banner.includes("activeJob?.partsUsed?.length || 0") && banner.includes("activeJob?.laborItems?.length || 0")
+  check('O1 ป้ายเคสมีปุ่มเปิดเคส "ปุ่มเดียวต่อสถานะ": ไม่มีเคส = ปุ่มประเต็มแถว · มีเคส = ปุ่มม่วง (ไม่โผล่พร้อมกันสองปุ่ม)',
+    countIn(banner, 'onClick={onNewCase}') === 2
+    && banner.includes('<span>เปิดเคส · เลือกรุ่นรถ</span>')
+    && banner.includes('ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ')
+    && /\{\(activeJob\?\.id \|\| activeJob\?\.bikeModel\) \? \(/.test(banner));
+  check('O2 ปุ่มเปิดเคสทั้งสองสถานะสูง ≥48dp (มือเปียก/เลอะน้ำมัน)',
+    (banner.match(/min-h-\[48px\]/g) || []).length === 2);
+  check('O3 ปุ่มเปิดบิลเหลือ "ปุ่มเดียว" ทั้งป้าย = แถบสรุปงาน (ชื่อรุ่นเป็นข้อมูลไม่ใช่ปุ่ม · ไม่มีปุ่มเปิดบิลเคสนี้ซ้อน)',
+    countIn(banner, 'onClick={onOpenInvoice}') === 1
+    && !banner.includes('เปิดบิลเคสนี้')
+    && banner.includes('<span className="font-bold text-white">{activeJob?.bikeModel || activeCase}</span>'));
+  check('O4 แถบสรุปงาน = ปุ่มเปิดบิลที่มีคำใบ้ชัด "ดูบิล ›" และโชว์ตัวเลขจริงจาก activeJob',
+    banner.includes('ดูบิล <ChevronRight') && banner.includes("activeJob?.partsUsed?.length || 0")
     && banner.includes("(Number(activeJob?.totalPartsCost) || 0) + (Number(activeJob?.totalLaborCost) || 0)")
     && banner.includes("total.toLocaleString('th-TH')"));
-  check('O7 เคสที่ยังไม่มีงาน → ไม่ขึ้นแถวสรุป (ไม่โชว์ ฿0 ให้เข้าใจผิดว่ามีบิลค้าง)',
-    banner.includes('if (!activeJob || (partsCount === 0 && laborCount === 0 && total === 0)) return null;'));
-  check('O8 แถวสรุปงานกดแล้วเปิดบิลต่อได้ (ทางเดียวจบ ไม่ต้องหาเมนู)',
-    /onClick=\{onOpenInvoice\}[\s\S]{0,500}?สรุปงานของเคสนี้/.test(banner));
-  check('O9 ป้ายนี้อยู่เหนือเนื้อหาทุกจอ (เห็นตลอด รวมถึงตอนอยู่หน้าแดชบอร์ด) ไม่ใช่ของซ่อนในเมนู',
+  check('O5 มีเคสแต่บิลยังว่างก็ยังมีทางเข้าบิล (ไม่ปล่อยจอไม่มีปุ่มบิล) — เปลี่ยนข้อความเป็นชวนเพิ่มอะไหล่/ค่าแรง',
+    banner.includes('บิลของเคสนี้ยังว่าง — แตะเพื่อเพิ่มอะไหล่/ค่าแรง'));
+  check('O6 ไม่มีเคส → ปุ่มเชิญเต็มความกว้างแถวปุ่ม (ตัวที่ลูกพี่มาร์ค ✓) สูง ≥48dp',
+    /min-h-\[48px\] flex-1 justify-center[\s\S]{0,400}?ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ/.test(banner));
+  check('O7 ป้ายสถานะงานเดิมไม่หาย (4 สถานะ + ชื่อลูกค้า + ทะเบียน) และปุ่มมือเลอะยังอยู่ปุ่มเดียว ≥44dp',
+    ['ซ่อมเสร็จ', 'รออะไหล่', 'รอตรวจเช็ค', 'กำลังซ่อม'].every((t) => banner.includes(t))
+    && banner.includes('activeJob?.customerName') && banner.includes('activeJob?.licensePlate')
+    && countIn(banner, 'onClick={onOpenHandsFree}') === 1
+    && /min-h-\[44px\] w-11 sm:w-auto[\s\S]{0,300}?title="โหมดมือเลอะ/.test(banner));
+  check('O8 ป้ายอยู่เหนือเนื้อหาทุกจอเหมือนเดิม (เห็นตลอด ไม่ใช่ของซ่อนในเมนู)',
     layout.indexOf('Active Case Banner') < layout.indexOf('{children}')
     && layout.indexOf('Active Case Banner') > layout.indexOf('</header>'));
-  check('O10 ย้ายจริง ไม่ซ้ำสองที่: แดชบอร์ดไม่มีปุ่มเปิดเคสใหม่และไม่มี prop onNewCase ค้างไว้',
-    !dash.includes('onNewCase') && !/<button onClick=\{onNewCase\}/.test(dash)
-    && !/<div className="font-bold text-sm text-white">เปิดเคสใหม่<\/div>/.test(dash)
-    && dash.includes('ย้ายไปอยู่ป้าย "เคสที่กำลังตรวจเช็ค"'));
-  check('O11 ทางเข้าเดิมยังครบ: App ยังส่ง onNewCase ให้ GarageLayout และแถบเมนูมือถือยังมีปุ่มเปิดเคส',
-    /onNewCase=\{handleNewCase\}/.test(appO) && layout.includes('<MobileTab icon={PlusCircle} label="เปิดเคส" onClick={onNewCase} primary />'));
-  check('O12 กดเปิดเคสแล้วได้เลือกรุ่นรถจริง (ไม่ใช่เปิดฟอร์มเปล่า) — โมดัลมีทั้งช่องพิมพ์และรุ่นยอดนิยมให้แตะ',
-    nc.includes('เลือกรุ่นรถที่กำลังตรวจเช็ค') && nc.includes('COMMON_BIKE_MODELS.map((model)') && nc.includes('setBikeModel'));
-  check('O13 ป้ายสถานะงานเดิมไม่หาย (รอตรวจเช็ค/กำลังซ่อม/รออะไหล่/ซ่อมเสร็จ + ชื่อลูกค้า + ทะเบียน)',
-    ['ซ่อมเสร็จ', 'รออะไหล่', 'รอตรวจเช็ค', 'กำลังซ่อม'].every((t) => banner.includes(t))
-    && banner.includes('activeJob?.customerName') && banner.includes('activeJob?.licensePlate'));
-  check('O14 จอแคบ 360dp: ปุ่มหลักยืดเต็มแถว ปุ่มรองย่อเป็นไอคอน 44dp (ป้ายไม่กินความสูงจอแชทจนเหลือที่พิมพ์นิดเดียว)',
-    /flex-1 sm:flex-none[\s\S]{0,600}?<span>เปิดเคส · เลือกรุ่นรถ<\/span>/.test(banner)
-    && (banner.match(/min-h-\[44px\] w-11 sm:w-auto shrink-0 justify-center/g) || []).length === 2
-    && (banner.match(/className="hidden sm:inline"/g) || []).length === 2);
-  check('O15 ปุ่มที่ซ่อนข้อความบนมือถือยังมี title บอกชื่อ (ไม่เห็นตัวหนังสือแต่ยังรู้ว่าปุ่มอะไร)',
-    /title="เปิดบิลของเคสนี้[\s\S]{0,300}?hidden sm:inline/.test(banner)
-    && /title="โหมดมือเลอะ[\s\S]{0,300}?hidden sm:inline/.test(banner));
-  check('O16 ป้ายในแถบสถานะยัง truncate บนจอแคบ (ชื่อลูกค้า/ทะเบียนยาว ๆ ไม่ดันปุ่มตกแถว)',
-    banner.includes('max-w-[120px] sm:max-w-[220px]') && banner.includes('truncate'));
-  check('O17 ปุ่มในป้ายเป็น type="button" ทุกปุ่ม (กันกดแล้วเผลอ submit ฟอร์ม/รีโหลดหน้า)',
-    (banner.match(/type="button"/g) || []).length >= 5 && !/<button\n?\s+onClick=\{onNewCase\}/.test(banner));
+  check('O9 แดชบอร์ดไม่ซ้ำ: ไม่มีปุ่มเปิดเคส และถอดปุ่ม "สแกนอะไหล่ด่วน" ออกแล้ว (หัวจอเป็นบ้านเดียวของปุ่มสแกน)',
+    !dash.includes('onNewCase') && !dash.includes('<span>สแกนอะไหล่ด่วน</span>')
+    && dash.includes('ย้ายไปอยู่ป้าย'));
+  check('O10 การ์ดกราฟยอดขายไม่แอบซ้ำปุ่มเปิดบิล (เดิมมี CTA "ออกบิลใบแรก" ซ้อนกับป้ายเคสตอนยังไม่มีบิล)',
+    !sales.includes('onClick={onOpenInvoice}'));
+  check('O11แถบล่างเหลือ "แถวเดียว" 5 ช่อง และไม่มีแท็บเปิดเคสซ้ำป้าย: ผู้ช่วย AI · หน้าร้าน · โทร AI · คลังอะไหล่ · เมนู',
+    (nav.match(/<MobileTab/g) || []).length === 5
+    && !nav.includes('label="เปิดเคส"')
+    && ['ผู้ช่วย AI', 'หน้าร้าน', 'โทร AI', 'คลังอะไหล่', 'เมนู'].every((t) => nav.includes(`label="${t}"`)));
+  check('O12 ปุ่มกลมกลางแถบล่าง = โทร AI (ไม่ซ้ำใครบนมือถือ เพราะปุ่มโทรหัวจอโชว์เฉพาะจอใหญ่)',
+    /label="โทร AI" onClick=\{onOpenVoiceCall\} primary/.test(nav)
+    && countIn(nav, 'primary') === 1);
+  check('O13 แถบลล่างไฮไลต์แท็บที่อยู่จริง (กันช่างกดแล้วไม่รู้ตัวเองอยู่หน้าไหน) ผ่าน activeTab/onNavigate ตัวเดียวกับ App',
+    nav.includes('active={activeTab === ') && /onNavigate=\{handleMobileNavigation\}/.test(appO)
+    && /activeTab=\{[\s\S]{0,220}?onNavigate=\{handleMobileNavigation\}/.test(appO));
+  check('O14 หัวจอไม่ซ้ำกับแถบล่าง: แฮมเบอร์เกอร์และปุ่มโทรหัวจอโชว์เฉพาะ lg (มือถือใช้แถบล่างอย่างเดียว)',
+    header.includes('hidden lg:flex p-2 -ml-2') && header.includes('hidden lg:flex items-center gap-1.5 px-3 py-1.5'));
+  check('O15 ปุ่มสแกนยังอยู่หัวจอทุกจอ (บ้านเดียว) และแดชบอร์ดเรียกตัวตรวจสภาพได้จากเมนูเท่านั้น',
+    header.includes('onClick={() => onOpenPartInspector?.()}') && dash.includes('onOpenPartInspector'));
+  check('O16 MobileBottomNav (แถวล่างแถวที่ 2) ถูกลบจริงทั้งไฟล์และ import — ไม่งั้นกลับมาซ้อนเป็น 10 ปุ่มจอเดียวอีก',
+    !fs.existsSync('src/components/MobileBottomNav.tsx')
+    && !appO.includes('components/MobileBottomNav') && !appO.includes('<MobileBottomNav'));
+  check('O17 ทางเข้าเปิดเคสยังครบสาย: App ส่ง onNewCase ให้ GarageLayout และกดแล้วได้เลือกรุ่นรถจริง',
+    /onNewCase=\{handleNewCase\}/.test(appO)
+    && nc.includes('เลือกรุ่นรถที่กำลังตรวจเช็ค') && nc.includes('COMMON_BIKE_MODELS.map((model)'));
+  check('O18 ปุ่มในป้ายเป็น type="button" ทุกปุ่มและแถบสรุปยัง truncate บนจอแคบ',
+    (banner.match(/type="button"/g) || []).length >= 4
+    && banner.includes('max-w-[120px] sm:max-w-[220px]') && banner.includes('truncate'));
+}
+
+// ---------- P. กติกา "หนึ่งการกระทำ = ปุ่มเดียวต่อจอ" ระดับทั้งโปรเจกต์ ----------
+// กันของแถมในอนาคต: ใครเพิ่มปุ่มซ้ำการกระทำเดิมโผล่บนจอเดียวกัน เทสต์ชุดนี้ต้องจับได้
+{
+  const allTsx: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = dir + '/' + e.name;
+      if (e.isDirectory()) walk(full);
+      else if (e.name.endsWith('.tsx')) allTsx.push(full);
+    }
+  };
+  walk('src');
+  const fixedNavs = allTsx.filter((f) => fs.readFileSync(f, 'utf8').includes('fixed bottom-0'));
+  check('P1 ทั้งแอปมีแถบล่างแบบ fixed เหลือแถวเดียว (เดิม GarageLayout + MobileBottomNav ซ้อนกัน)',
+    fixedNavs.length === 1 && fixedNavs[0].endsWith('src/layouts/GarageLayout.tsx'));
+  const layoutP = fs.readFileSync('src/layouts/GarageLayout.tsx', 'utf8');
+  const markerP = layoutP.indexOf('aria-label="เมนูหลักบนมือถือ"');
+  const navP = layoutP.slice(layoutP.lastIndexOf('<nav', markerP), layoutP.indexOf('</nav>', markerP));
+  check('P2 การกระทำของป้ายเคสไม่โผล่ซ้ำในแถบล่าง (เปิดเคส/เปิดบิล/มือเลอะ = ป้ายเท่านั้น)',
+    !navP.includes('onNewCase') && !navP.includes('onOpenInvoice') && !navP.includes('onOpenHandsFree'));
+  check('P3 กติกาถูกจดเป็นลายลักษณ์อักษรกันคนถัดไปเพิ่มปุ่มซ้ำโดยไม่รู้',
+    fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('หนึ่งการกระทำ = ปุ่มเดียวต่อจอ'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

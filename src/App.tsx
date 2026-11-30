@@ -19,7 +19,6 @@ import { JobPartsTracker } from './components/chat/JobPartsTracker';
 import { ChatInputBar } from './components/chat/ChatInputBar';
 import { parseActionFromText } from './services/garageActionEngine';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
-import { MobileBottomNav } from './components/MobileBottomNav';
 import { syncManager } from './lib/syncManager';
 import { syncLocalGeminiKey } from './lib/apiKeyStore';
 import type { ExtractedVideoResult } from './lib/mediaExtractor';
@@ -1929,6 +1928,16 @@ export default function App() {
       activeCase={activeCase}
       setActiveCase={handleSetActiveCase}
       activeJob={activeJob}
+      activeTab={
+        isInventoryOpen
+          ? 'inventory'
+          : isSettingsOpen
+            ? 'settings'
+            : mascotMode === 'closed'
+              ? 'dashboard'
+              : 'chat'
+      }
+      onNavigate={handleMobileNavigation}
       isOnline={isOnline}
       lowStockCount={lowStockCount}
       inventoryItems={inventoryItems}
@@ -1978,25 +1987,9 @@ export default function App() {
           </Suspense>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <MobileBottomNav
-        activeTab={
-          isInventoryOpen
-            ? 'inventory'
-            : isSettingsOpen
-              ? 'settings'
-              : mascotMode === 'closed'
-                ? 'dashboard'
-                : 'chat'
-        }
-        onNavigate={handleMobileNavigation}
-        lowStockCount={lowStockCount}
-        onOpenVoiceCall={() => {
-          speechService.primeSpeech();
-          setIsVoiceCallOpen(true);
-        }}
-        onOpenHandsFree={() => setIsHandsFreeOpen(true)}
-      />
+      {/* แถบล่างมือถือเหลือ "แถวเดียว" ใน GarageLayout แล้ว (ลบ MobileBottomNav ทิ้ง —
+          เดิมซ้อนสองแถว = 10 ปุ่มจอเดียว และซ้ำกับการกระทำที่มีปุ่มของตัวเองอยู่แล้ว:
+          เปิดเคสซ้ำป้ายเคส · หน้าร้านซ้ำงานร้าน · มือเลอะซ้ำป้าย · โทรซ้ำปุ่มกลม) */}
 
       {/* Modals (lazy chunks) */}
       <Suspense fallback={null}>

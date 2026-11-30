@@ -113,14 +113,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <h2 className="neo-heading text-2xl sm:text-3xl text-white leading-tight">ภาพรวมร้านวันนี้</h2>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={onOpenPartInspector}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition cursor-pointer active:scale-95"
-          >
-            <Camera className="w-4 h-4" />
-            <span>สแกนอะไหล่ด่วน</span>
-          </button>
+          {/* ปุ่ม "สแกนอะไหล่ด่วน" ถอดออกจากการ์ดนี้แล้ว — หัวจอมีปุ่มสแกนอยู่แล้วปุ่มเดียวทุกหน้า
+              (กติกาหนึ่งการกระทำ = ปุ่มเดียวต่อจอ: เดิมจอแดชบอร์ดเห็นปุ่มสแกน 2 ปุ่มพร้อมกัน)
+              ทางเข้าอื่นยังครบในเมนู → ตรวจสอบสภาพอะไหล่ */}
           <span className="neo-num text-xs text-slate-400">
             {new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
           </span>
