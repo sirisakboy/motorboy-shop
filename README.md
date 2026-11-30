@@ -32,7 +32,7 @@ npm ci
 npm run dev          # Express + เว็บ ที่ http://localhost:3000 (PORT=... เปลี่ยนพอร์ตได้)
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
-npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ 541 ข้อ (สาย AI 4 ชั้น + กฎซิงค์ + ด่าน deploy + ด่าน shell Android + สายเสียง STT/TTS/ทางด่วนคำสั่ง)
+npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ 542 ข้อ (สาย AI 4 ชั้น + กฎซิงค์ + ด่าน deploy + ด่าน shell Android + สายเสียง STT/TTS/ทางด่วนคำสั่ง)
 npm run test:dept    # เทสต์ "แผนก AI ของร้าน" ออฟไลน์ 81 ข้อ (งานไหนให้ AI ตัวไหนตอบ)
 npm run cf:ai:check  # ตรวจสาย AI + สายเสียงบน production จริง (Workers AI binding / คีย์ Gemini / ชั้นถอดเสียงที่พร้อม / TTS) — ไทยล้วน
 npm run cf:fiche:check  # ตรวจ "ผังอะไหล่แท้ OEM" ทั้งสายกับเซิร์ฟเวอร์จริง (พังขั้นไหน เพราะอะไร แก้ยังไง)
