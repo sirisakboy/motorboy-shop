@@ -19,6 +19,7 @@ import { onRequestGet as biggo } from '../functions/api/parts/biggo';
 import { onRequestGet as ficheModels } from '../functions/api/parts/fiche/models';
 import { onRequest as apiCatchAll } from '../functions/api/[[path]]';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import os from 'node:os';
 import { join } from 'node:path';
 import { listFontFiles, staleSources } from '../scripts/dist-checks.mjs';
@@ -1844,6 +1845,98 @@ async function main() {
       && !/^\s*Content-Disposition:/m.test(headers34b) && !/^\s*Content-Type:/m.test(headers34b));
     // หมายเหตุ: ข้อข้างบนตรวจ "บรรทัดหัวจริง" ไม่ใช่การหาสตริงทั้งไฟล์ — เพราะคอมเมนต์ใน _headers
     // เขียนอธิบายไว้ว่าทำไมถึง *ไม่* ตั้ง Content-Type/Content-Disposition (มีชื่อหัวอยู่ในข้อความนั้นด้วย)
+    // --- ทดสอบ "พฤติกรรมจริง" ของหน้า /apk.html (รันสคริปต์ใน vm + stub document/fetch) ---
+    // ทำไมต้องทดสอบแบบนี้: ตรรกะตัดสินว่า "ไฟล์ที่มีเป็น APK จริงไหม" ผิดที = ช่างถูกขวางไม่ให้โหลดแอป
+    // เคยเจอจริง 2 เคส: (1) เซิร์ฟเวอร์บางตัวส่ง Content-Type ว่างเปล่าให้นามสกุล .apk → ถ้าเชื่อชนิดไฟล์อย่างเดียว
+    // จะฟ้อง "ยังไม่มีไฟล์" ทั้งที่โหลดได้ (เตือนมั่ว)  (2) ตอนไม่มีไฟล์ กฎ _redirects ส่ง index.html กลับมา
+    // → ถ้าไม่ตรวจจะปล่อยให้ช่างโหลด HTML ไปติดตั้ง
+    const apkScript = fs.readFileSync(new URL('../public/apk-check.js', import.meta.url), 'utf-8');
+    type HeadSpec = { ok?: boolean; status?: number; type?: string | null; len?: number | null; lm?: string | null };
+    function runApkPage(head: HeadSpec, firstBytes: number[] = []) {
+      const els: Record<string, any> = {
+        status: { innerHTML: '', style: {} },
+        dl: { style: { display: 'none' } },
+        retry: { style: { display: 'none' } },
+        hint: { textContent: '' },
+      };
+      const methods: string[] = [];
+      const headers: Record<string, string | null> = {
+        'content-type': head.type === undefined ? 'application/octet-stream' : head.type,
+        'content-length': head.len === undefined ? null : String(head.len),
+        'last-modified': head.lm === undefined ? null : head.lm,
+      };
+      const fetchStub = (_url: string, opts: any) => {
+        const method = String((opts && opts.method) || 'GET');
+        methods.push(method);
+        if (method === 'GET') {
+          return Promise.resolve({ arrayBuffer: () => Promise.resolve(new Uint8Array(firstBytes).buffer) });
+        }
+        return Promise.resolve({
+          ok: head.ok === undefined ? true : head.ok,
+          status: head.status === undefined ? 200 : head.status,
+          headers: { get: (k: string) => (k in headers ? headers[k] : null) },
+        });
+      };
+      const ctx: any = {
+        document: { getElementById: (id: string) => els[id] || null },
+        fetch: fetchStub,
+        Promise, Uint8Array, Number, Date, String, Math, console,
+      };
+      vm.createContext(ctx);
+      vm.runInContext(apkScript, ctx);
+      return {
+        els,
+        methods,
+        settle: () => new Promise<void>((r) => setTimeout(r, 15)),
+      };
+    }
+
+    // เคส 1: ไม่มีไฟล์ → SPA fallback ส่ง index.html กลับมา (text/html)
+    {
+      const r = runApkPage({ type: 'text/html', len: 932 });
+      await r.settle();
+      check('หน้าโหลด APK: ไม่มีไฟล์แล้วได้ index.html กลับมา → ต้องฟ้อง "ยังไม่มี" + ซ่อนปุ่มโหลด + ชี้ทางออก (ไม่ให้ช่างติดตั้ง HTML)',
+        r.els.status.innerHTML.includes('ยังไม่มีไฟล์ APK')
+        && r.els.hint.textContent.includes('ส่งหน้าเว็บกลับมาแทนไฟล์ APK')
+        && r.els.dl.style.display === 'none' && r.els.retry.style.display === 'flex');
+    }
+    // เคส 2: มีไฟล์จริงแต่เซิร์ฟเวอร์ไม่บอกชนิดไฟล์ (เจอจริงตอน dev — Vite ตอบ Content-Type ว่าง)
+    {
+      const r = runApkPage({ type: '', len: 1695770 });
+      await r.settle();
+      check('หน้าโหลด APK: เซิร์ฟเวอร์ส่ง Content-Type ว่างแต่ไฟล์ใหญ่ 1.6 MB → ต้องรู้ว่าพร้อมโหลด (ห้ามเตือนมั่วขวางทางช่าง)',
+        r.els.status.innerHTML.includes('พร้อมโหลด') && r.els.dl.style.display === 'flex'
+        && r.els.hint.textContent.includes('1.62 MB'));
+    }
+    // เคส 3: บอกชนิดไฟล์ถูก + ขนาดครบ → พร้อมโหลด และโชว์เวลาที่บิลด์ให้รู้ว่าเป็นตัวใหม่
+    {
+      const r = runApkPage({ type: 'application/vnd.android.package-archive', len: 1695770, lm: 'Sun, 30 Nov 2026 05:56:00 GMT' });
+      await r.settle();
+      check('หน้าโหลด APK: ชนิดไฟล์เป็นของ Android + ขนาด + last-modified → โชว์ปุ่มโหลดและบอกว่าไฟล์ใหม่แค่ไหน',
+        r.els.status.innerHTML.includes('พร้อมโหลด') && r.els.dl.style.display === 'flex'
+        && /ไฟล์เมื่อ .+256\d/.test(r.els.hint.textContent));
+    }
+    // เคส 4: เซิร์ฟเวอร์ไม่บอกทั้งชนิดและขนาด → ต้องยอมโหลด 4 ไบต์แรกมาพิสูจน์ magic ของ ZIP ("PK")
+    {
+      const r = runApkPage({ type: '', len: null }, [0x50, 0x4b, 0x03, 0x04]);
+      await r.settle();
+      check('หน้าโหลด APK: ข้อมูลหัวไม่พอ → เปิด 4 ไบต์แรกพิสูจน์ว่าเป็น ZIP (PK) ก่อนบอกว่าพร้อมโหลด',
+        r.methods.includes('GET') && r.els.status.innerHTML.includes('พร้อมโหลด')
+        && r.els.hint.textContent.includes('PK'));
+      const bad = runApkPage({ type: '', len: null }, [0x3c, 0x21, 0x64, 0x6f]); // "<!do" = หน้า HTML
+      await bad.settle();
+      check('หน้าโหลด APK: หัวไฟล์ไม่ใช่ ZIP → ต้องบอกว่าไม่ใช่ APK ไม่ปล่อยให้กดโหลดไปติดตั้งแล้วพัง',
+        bad.els.status.innerHTML.includes('ยังไม่มีไฟล์ APK')
+        && bad.els.hint.textContent.includes('ไม่ใช่ APK') && bad.els.dl.style.display === 'none');
+    }
+    // เคส 5: เซิร์ฟเวอร์ตอบ error (เช่น 404 ตรง ๆ ไม่ผ่าน SPA fallback)
+    {
+      const r = runApkPage({ ok: false, status: 404, type: 'text/plain', len: 0 });
+      await r.settle();
+      check('หน้าโหลด APK: เซิร์ฟเวอร์ตอบ 404 → บอกเลขสถานะตรง ๆ พร้อมทางออก ไม่ค้างที่ "กำลังตรวจ…"',
+        r.els.status.innerHTML.includes('ยังไม่มีไฟล์ APK') && r.els.hint.textContent.includes('404'));
+    }
+
     check('service worker ห้ามแคชไฟล์ APK เด็ดขาด (ใหญ่ + ต้องได้ตัวล่าสุด) และ bump cache version ให้เครื่องเก่าล้างตาม',
       swSrc.includes("url.pathname.endsWith('.apk')") && swSrc.includes('motorboy-pwa-v3')
       && swSrc.indexOf(".apk'") > swSrc.indexOf('IMMUTABLE_PREFIXES'));
