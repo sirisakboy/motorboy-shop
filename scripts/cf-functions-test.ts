@@ -263,22 +263,38 @@ async function main() {
     check('chat: streaming ออกหลาย chunk (ไม่ใช่ก้อนเดียวจบ)', texts.length >= 1);
   }
 
-  // ===== 5) Workers AI พัง → ต้องตกไปสำรองในเครื่อง ไม่ 500 =====
+  // ===== 5) Workers AI พัง + เน็ตไม่ออก → ต้องตกไปสำรองในเครื่อง ไม่ 500 =====
+  // ต้องปิดเน็ตในเทสต์เอง: รันเนอร์ CI มีเน็ตออกจริง ชั้น public-ai (Pollinations/DuckChat) จึงตอบได้
+  // แล้วคำตอบจะไม่ใช่น้องบอยออฟไลน์ → เทสต์ตกทั้งที่โค้ดไม่ผิด (เจอบน CI จริง: annotation ชี้ข้อนี้)
+  // ในแซนด์บ็อกซ์ไม่มีเน็ตออกจึงเขียวเสมอ = เทสต์ที่เคย "เขียวเพราะสภาพแวดล้อม" ไม่ใช่วัดพฤติกรรมจริง
   {
-    const envBadAi = { ...envNoAi, AI: { run: async () => { throw new Error('workers ai down'); } } };
-    const res: any = await chat(makeCtx(envBadAi, { method: 'POST', body: { message: 'เบรกดังทำไงดี' } }));
-    check('chat: Workers AI พังก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
-    const { texts, done } = await readSse(res);
-    check('chat: ตกไปน้องบอยออฟไลน์ (ภาษาอีสาน) พร้อมวิธีแก้', texts.join('').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]') && done, texts.join('').slice(0, 60));
+    const realFetch5 = globalThis.fetch;
+    (globalThis as any).fetch = async () => { throw new Error('offline (เทสต์ปิดเน็ตเอง)'); };
+    try {
+      const envBadAi = { ...envNoAi, AI: { run: async () => { throw new Error('workers ai down'); } } };
+      const res: any = await chat(makeCtx(envBadAi, { method: 'POST', body: { message: 'เบรกดังทำไงดี' } }));
+      check('chat: Workers AI พังก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
+      const { texts, done } = await readSse(res);
+      check('chat: ตกไปน้องบอยออฟไลน์ (ภาษาอีสาน) พร้อมวิธีแก้', texts.join('').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]') && done, texts.join('').slice(0, 60));
+    } finally {
+      (globalThis as any).fetch = realFetch5;
+    }
   }
 
   // ===== 6) Gemini พัง (คีย์ผิด/เน็ตไม่ออก) → ต้องไม่ทำร้านตาย =====
+  // ปิดเน็ตในเทสต์เช่นกัน: เจตนาของหมวดคือ "คีย์พัง" ไม่ใช่ "ลุ้นว่าเน็ต CI ออกไหม"
   {
-    const envBadKey = { ...envNoAi, GEMINI_API_KEY: 'AIzaSyINVALID-invalid-invalid' };
-    const res: any = await chat(makeCtx(envBadKey, { method: 'POST', body: { message: 'สตาร์ทยาก' } }));
-    check('chat: คีย์ Gemini ใช้ไม่ได้ก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
-    const { done } = await readSse(res);
-    check('chat: ปิด [DONE] ครบแม้ Gemini ล้ม', done);
+    const realFetch6 = globalThis.fetch;
+    (globalThis as any).fetch = async () => { throw new Error('offline (เทสต์ปิดเน็ตเอง)'); };
+    try {
+      const envBadKey = { ...envNoAi, GEMINI_API_KEY: 'AIzaSyINVALID-invalid-invalid' };
+      const res: any = await chat(makeCtx(envBadKey, { method: 'POST', body: { message: 'สตาร์ทยาก' } }));
+      check('chat: คีย์ Gemini ใช้ไม่ได้ก็ยังตอบ 200', res.status === 200, `status=${res.status}`);
+      const { done } = await readSse(res);
+      check('chat: ปิด [DONE] ครบแม้ Gemini ล้ม', done);
+    } finally {
+      (globalThis as any).fetch = realFetch6;
+    }
   }
 
   // ===== 7) system prompt ต้องมีกฎ action whitelist + การ์ดยืนยัน (ไม่รันอัตโนมัติ) =====
@@ -2036,6 +2052,11 @@ async function main() {
     check('voice: หน้าจอโทรก็ใช้ทางด่วนเดียวกัน (เปิดเครื่องมือ/ทวนซ้ำ/วางสาย) โดยไม่ส่งคำสั่งระบบเข้าแชท AI',
       vcSrc.indexOf('matchVoiceCommand(cleanQuery)') < vcSrc.indexOf('aiService.sendMessage')
       && vcSrc.includes("h.role === 'assistant'"));
+    check('voice: เทสต์ชั้นสำรองในเครื่องต้อง "ปิดเน็ตเอง" เสมอ (CI มีเน็ต → public-ai ตอบได้ → เทสต์แกว่ง)',
+      ownSrc.includes("throw new Error('offline (เทสต์ปิดเน็ตเอง)')")
+      && /5\) Workers AI พัง \+ เน็ตไม่ออก/.test(ownSrc)
+      && ownSrc.indexOf('realFetch5') < ownSrc.indexOf('ตกไปน้องบอยออฟไลน์')
+      && ownSrc.indexOf('realFetch6') < ownSrc.indexOf('ปิด [DONE] ครบแม้ Gemini ล้ม'));
     check('voice: เทสต์ชุดนี้รายงานผลขึ้น annotation + job summary ตอนรันใน CI และป้อนเวลาเองไม่พึ่งนาฬิกาจริง',
       ownSrc.includes('function reportToCi(') && ownSrc.includes('process.env.GITHUB_ACTIONS')
       && ownSrc.includes('GITHUB_STEP_SUMMARY') && ownSrc.includes('::error title=เทสต์ CF ตก::')
