@@ -9,9 +9,13 @@
 #   1) เทสต์ 5 ชุด + lint (ตกข้อเดียว = ไม่deploy)
 #   2) build เว็บ (dist/)
 #   3) มิกเรต D1 เฉพาะตารางที่ยังไม่ถูก_apply (idempotent — รันซ้ำปลอดภัย)
-#   4) อัปโหลด dist/ ขึ้น Pages (production)
-#   5) ถ้ามี secret GEMINI_API_KEY ตั้งไว้ให้ → ใส่เป็น Pages secret ให้เอง
-#   6) health check หลัง deploy (retry) แล้วสรุปผล
+#   4) แนบ APK ตัวล่าสุด (จากรอบบิลด์ Android) เข้า dist/ → โหลดตรงได้จากเว็บร้านโดยไม่ต้องล็อกอิน GitHub
+#   5) อัปโหลด dist/ ขึ้น Pages (production)
+#   6) ถ้ามี secret GEMINI_API_KEY ตั้งไว้ให้ → ใส่เป็น Pages secret ให้เอง
+#   7) health check หลัง deploy (retry) แล้วสรุปผล
+#
+# อยาก redeploy ด้วยมือ (ไม่ต้องแก้โค้ด): แท็บ Actions → "Deploy to Cloudflare Pages (push เข้า main)"
+#   → Run workflow (เวิร์กโฟลว์นี้เปิด workflow_dispatch ไว้แล้ว) หรือรันในเครื่องร้าน: npm run cf:deploy
 #
 # ยังไม่ได้รัน npm run cf:ci:setup? เวิร์กโฟลว์จะ "ข้ามการ deploy อย่างสุภาพ" พร้อมบอกวิธีตั้ง
 name: Deploy to Cloudflare Pages (push เข้า main)
@@ -30,6 +34,10 @@ jobs:
     name: Test → Build → Migrate D1 → Deploy → Health check
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # สิทธิ์เท่าที่ใช้จริง: checkout (contents) + ดึง artifact APK จากรอบบิลด์ Android (actions)
+    permissions:
+      contents: read
+      actions: read
     # สำคัญ: secrets ห้ามโผล่ใน if: ของ step/job เด็ดขาด (GitHub จะปฏิเสธทั้งไฟล์ตอน startup
     # ด้วย "Unrecognized named-value: 'secrets'" → run แดงแบบ 0 jobs) — ต้องอ่านผ่าน env เท่านั้น
     env:
@@ -86,9 +94,80 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != '' && env.GEMINI_API_KEY != ''
         run: printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop
 
+      # แนบ APK ตัวล่าสุดไปกับเว็บ → เจ้าของร้านกดโหลดจากมือถือได้ลิงก์เดียว **ไม่ต้องล็อกอิน GitHub**
+      # (repo นี้เป็น private: ทั้ง artifact และ Release ของ GitHub ต้องล็อกอินก่อนกดโหลดเสมอ — ไม่สะดวกตอนอยู่หน้างาน)
+      # กติกาความปลอดภัย: ขั้นนี้ **ห้ามทำให้ deploy พังเด็ดขาด** → ทุกคำสั่งมี set +e และจบด้วย exit 0 เสมอ
+      - name: แนบ APK ล่าสุดไปกับเว็บ (motorboy-shop.pages.dev/motorboy.apk)
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          APK=""
+          APK_OK=""
+          RUN_ID=""
+          # 1) push นี้แตะโค้ด Android ไหม → ถ้าแตะจะมีรอบบิลด์ APK ของ commit เดียวกัน ให้รอเอาตัวนั้นเลย
+          RUN_ID=$(gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null)
+          if [ -n "$RUN_ID" ]; then
+            echo "เจอรอบบิลด์ APK ของ commit นี้ (run $RUN_ID) — รอให้จบ (สูงสุด ~8 นาที)"
+            for i in $(seq 1 32); do
+              ST=$(gh run view "$RUN_ID" --json status,conclusion -q '.status+" "+(.conclusion//"")' 2>/dev/null)
+              echo "  [$(($i * 15)) วิ] $ST"
+              case "$ST" in
+                "completed success") APK_OK=1; break ;;
+                completed*) echo "  รอบบิลด์ APK ของ commit นี้ไม่ผ่าน — ถอยไปใช้ตัวล่าสุดที่ผ่านแทน"; break ;;
+              esac
+              sleep 15
+            done
+          fi
+          # 2) ไม่มีรอบของ commit นี้ (งานเว็บล้วน) หรือรอบนั้นพัง → ใช้รอบล่าสุดบน main ที่บิลด์ผ่าน
+          APK_FROM=""
+          if [ "$APK_OK" != "1" ]; then
+            RUN_ID=$(gh run list --workflow=build-apk.yml --branch=main --conclusion=success --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null)
+            APK_FROM="main"
+          fi
+          # 3) บน main ยังไม่เคยมีรอบบิลด์ APK ที่ผ่านเลย (เช่นเพิ่งย้ายมา deploy ทาง Actions ครั้งแรก)
+          #    → ถอยไปรอบล่าสุดของทุก branch ที่บิลด์ผ่าน แล้ว **บอกที่มาให้ชัดในสรุป** ไม่แอบใช้ของเงียบ ๆ
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --workflow=build-apk.yml --conclusion=success --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null)
+            APK_FROM="branch อื่น (บน main ยังไม่มีรอบบิลด์ APK ที่ผ่าน)"
+          fi
+          if [ -n "$RUN_ID" ]; then
+            APK_BRANCH=$(gh run view "$RUN_ID" --json headBranch -q '.headBranch' 2>/dev/null)
+            [ -n "$APK_BRANCH" ] && APK_FROM="branch $APK_BRANCH"
+          fi
+          if [ -n "$RUN_ID" ]; then
+            rm -rf /tmp/apk
+            gh run download "$RUN_ID" -n motorboy-shell-debug-apk -D /tmp/apk >/dev/null 2>&1
+            if [ -f /tmp/apk/app-debug.apk ]; then APK=/tmp/apk/app-debug.apk; fi
+          fi
+          if [ -n "$APK" ]; then
+            cp "$APK" dist/motorboy.apk
+            SIZE=$(du -h dist/motorboy.apk | cut -f1)
+            VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -1)
+            echo "แนบ APK ไปกับ deploy: dist/motorboy.apk ($SIZE, versionCode $VC) จากรัน $RUN_ID"
+            {
+              echo "## 📱 APK ตัวล่าสุดโหลดตรงได้จากเว็บร้าน (ไม่ต้องล็อกอิน GitHub)"
+              echo ""
+              echo "**หน้าโหลด (ส่งลิงก์นี้ให้ช่าง): https://motorboy-shop.pages.dev/apk.html**"
+              echo ""
+              echo "ลิงก์ตรงตัวไฟล์: https://motorboy-shop.pages.dev/motorboy.apk"
+              echo ""
+              echo "- ขนาด $SIZE · versionCode $VC (ตาม app/build.gradle.kts รอบนี้) · APK มาจาก build-apk run $RUN_ID ($APK_FROM)"
+              echo "- เปิดลิงก์ในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (debug build เซ็นอัตโนมัติ ติดตั้งทับได้เลย)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ยังหา APK ที่บิลด์ผ่านไม่ได้ — deploy เว็บต่อตามปกติ (APK จะถูกแนบในรอบถัดไปที่บิลด์ผ่าน)"
+          fi
+          exit 0
+
       - name: Deploy ขึ้น Cloudflare Pages (production)
         if: env.CLOUDFLARE_API_TOKEN != ''
-        run: npx wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true
+        run: |
+          npx wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true
+          # บอกทางโหลดแอปตรง ๆ ท้าย log ของรอบ deploy (ไม่ต้องเปิด artifact ใน GitHub ให้ยุ่ง)
+          echo ""
+          echo "📱 โหลดแอปร้าน (APK ตัวล่าสุดที่แนบไปกับเว็บนี้): https://motorboy-shop.pages.dev/apk.html"
 
       - name: Health check หลัง deploy (retry 5 ครั้ง เว้น 10 วิ)
         if: env.CLOUDFLARE_API_TOKEN != ''

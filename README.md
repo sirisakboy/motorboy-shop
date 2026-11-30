@@ -16,6 +16,15 @@
 - **งานจักรยานไฟฟ้า / รถไฟฟ้า (E-Bike 350W)**: คู่มือซ่อมในแอป (สเปก 36V/48V/60-72V, ลำดับวินิจฉัย 6 อาการหลัก, แรงขัน, ตารางเช็คระยะ EV, รหัสสีสายไฟ, โค้ดบนจอ) + ข้อห้ามความปลอดภัยงานไฟ/แบตลิเธียม + อะไหล่-ค่าแรงกลุ่ม `ebike` ในบิล — AI ห้ามตอบสเปกวาล์ว/หัวเทียนใส่รถที่ไม่มีเครื่องยนต์ ดูรายละเอียดที่ **[docs/EV_EBIKE_SUPPORT.md](docs/EV_EBIKE_SUPPORT.md)**
 - **Night Shift / High Contrast Theme**: ธีมมืดสไตล์การแข่งรถ และโหมดถนอมสายตา
 
+## ลิงก์สำคัญของร้าน (กดจากมือถือได้เลย)
+
+| ของ | ลิงก์ |
+| --- | --- |
+| เว็บร้าน (production) | https://motorboy-shop.pages.dev/ |
+| **โหลดแอปร้าน (APK)** | **https://motorboy-shop.pages.dev/apk.html** — ตรวจให้ก่อนว่ารอบ deploy ล่าสุดแนบไฟล์มาจริง แล้วค่อยโชว์ปุ่มโหลด (ไม่ต้องล็อกอิน GitHub) |
+| ตรวจสุขภาพระบบ + ชั้น AI ที่พร้อม | https://motorboy-shop.pages.dev/api/health |
+| deploy ใหม่โดยไม่แตะ Git | GitHub → Actions → *Deploy to Cloudflare Pages (push เข้า main)* → **Run workflow** (ตั้ง secret ครั้งเดียวตาม docs/DEPLOY_CLOUDFLARE.md §17.3) |
+
 ## รันในเครื่อง (พัฒนา)
 
 ```bash
@@ -23,7 +32,7 @@ npm ci
 npm run dev          # Express + เว็บ ที่ http://localhost:3000 (PORT=... เปลี่ยนพอร์ตได้)
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
-npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ 493 ข้อ (สาย AI 4 ชั้น + กฎซิงค์ + ด่าน deploy + ด่าน shell Android)
+npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ 511 ข้อ (สาย AI 4 ชั้น + กฎซิงค์ + ด่าน deploy + ด่าน shell Android)
 npm run test:dept    # เทสต์ "แผนก AI ของร้าน" ออฟไลน์ 81 ข้อ (งานไหนให้ AI ตัวไหนตอบ)
 npm run cf:ai:check  # ตรวจสาย AI บน production จริง (Workers AI binding / คีย์ Gemini / ชั้นที่พร้อม) — ไทยล้วน
 npm run cf:fiche:check  # ตรวจ "ผังอะไหล่แท้ OEM" ทั้งสายกับเซิร์ฟเวอร์จริง (พังขั้นไหน เพราะอะไร แก้ยังไง)

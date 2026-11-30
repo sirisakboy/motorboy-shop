@@ -96,8 +96,17 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
    > เคยปิด trigger อัตโนมัติไว้ชั่วคราวเพื่อประหยัดโควตา Actions — **เปิดคืนแล้ว**ตามมติเจ้าของร้านรอบตรวจ shell versionCode 5
    > และลบ `android-ci.yml` (เวิร์กโฟลว์ Android ซ้ำซ้อนที่พังทุกครั้งที่ step ติดตั้ง SDK และไม่อัปโหลด artifact) ทิ้ง
    > เทสต์ล็อกไว้ว่าห้ามมีเวิร์กโฟลว์ Android สองตัวอีก
-2. เปิดแท็บ **Actions** ของ repo → เลือก run ล่าสุดของ `Build Android APK` → เลื่อนลง **Artifacts** →
-   โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
+2. **โหลด APK (ทางที่สะดวกสุด — ลิงก์เดียว เปิดในมือถือได้เลย ไม่ต้องล็อกอิน GitHub):**
+
+   **https://motorboy-shop.pages.dev/motorboy.apk**
+
+   CI แนบ APK ตัวล่าสุดไปกับเว็บทุกครั้งที่ deploy (งาน `deploy-pages.yml` ดึง artifact จากรอบบิลด์ Android
+   ของ commit เดียวกัน — ไม่มีก็ถอยไปรอบล่าสุดบน `main` ที่บิลด์ผ่าน — แล้ว `cp` เข้า `dist/` ก่อนอัปโหลด
+   **ไฟล์ไบนารีจึงไม่เคยถูกคอมมิตเข้า repo**) และ `public/_headers` กำหนดให้เป็น
+   `application/vnd.android.package-archive` + `attachment` + `max-age=0` → มือถือเสนอ "ติดตั้ง" และไม่โหลดตัวเก่าค้าง
+
+   > ทางสำรอง (ต้องล็อกอิน GitHub เพราะ repo เป็น private): แท็บ **Actions** → run ล่าสุดของ
+   > `Build Android APK` → เลื่อนลง **Artifacts** → โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
 3. ย้ายไฟล์เข้ามือถือแล้วแตะติดตั้ง (ต้องอนุญาต "ติดตั้งแอปจากแหล่งที่ไม่รู้จัก" ครั้งแรก)
 4. `versionCode` ต้องเพิ่มทุกครั้งที่แก้ shell — ไม่งั้นเครื่องจะติดตั้งทับรุ่นเดิมไม่ได้
    (ปัจจุบัน `5` / `5.0-shell-hardening`)

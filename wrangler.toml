@@ -24,6 +24,14 @@ compatibility_date = "2026-11-27"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 
+# บอกฝั่ง Cloudflare ว่า "build อย่างไร" — จำเป็นสำหรับทาง deploy ที่ build บนเครื่องของ Cloudflare เอง
+# (Git integration ในแดชบอร์ด / Workers Builds) ซึ่งอ่านค่าจากไฟล์นี้ ไม่ได้ถามเราตอนรัน
+# เคยเจอจริง: check "Cloudflare Pages" ขึ้น 🚫 Build failed ทุก push เพราะทางนั้นไม่รู้ว่าจะ build อะไร
+# ทาง GitHub Actions (.github/workflows/deploy-pages.yml) รัน `npm run build` เองก่อน `wrangler pages deploy`
+# จึงไม่กระทบกัน — และทั้งสองทางได้ dist/ ชุดเดียวกันจากคำสั่งเดียวกัน
+[build]
+command = "npm run build"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "motorboy-db"

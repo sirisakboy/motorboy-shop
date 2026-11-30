@@ -415,7 +415,7 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 493 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # 511 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
@@ -684,7 +684,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
 | `src/lib/aiDepartments.ts` | **ตารางแบ่งแผนก AI ของร้าน (แหล่งเดียว)** — งานเงิน/ราคา/EV/รูป/เรื่องร้าน/ถอดเสียง/คุยทั่วไป ใช้ลำดับชั้นคนละชุดกัน พร้อมเหตุผลภาษาไทยของชั้นที่ถูกข้าม · pure module ใช้ร่วมกันทั้ง Functions/Express/เบราว์เซอร์ |
 | `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 81 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 493 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 511 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด) |
 | `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 115 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
@@ -733,7 +733,7 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 493 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ 511 ข้อ (ออฟไลน์)
 npm run test:dept                            # เทสต์แผนก AI ของร้าน 81 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
@@ -872,7 +872,78 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
 - **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 30 วัน — โหลดจากแท็บ Artifacts ของ run
   แล้ว sideload ได้เลย (debug build เซ็นอัตโนมัติ) · ขึ้นข้อความสรุปวิธีติดตั้งไว้ใน job summary
-- **เวอร์ชัน:** `versionCode 4 / 4.0-mobile-fit` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
+- **เวอร์ชัน:** `versionCode 5 / 5.0-shell-hardening` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
+
+### 17.1 โหลด APK จากมือถือโดยไม่ต้องแตะ GitHub (ลิงก์เดียวจบ)
+
+> **repo นี้เป็น private** — ลิงก์ artifact และ Release ของ GitHub จึง **ต้องล็อกอิน GitHub ก่อนกดโหลดเสมอ**
+> ซึ่งไม่สะดวกตอนอยู่หน้างานลูกค้า จึงให้ CI **แนบ APK ตัวล่าสุดไปกับตัวเว็บที่ deploy** ด้วย:
+
+**ลิงก์หลัก (ส่งให้ช่างได้เลย): https://motorboy-shop.pages.dev/apk.html**
+→ ไฟล์นี้อยู่ใน repo จึงมีบน production **เสมอ** กดเข้าไปจะตรวจให้ก่อนว่ารอบ deploy ล่าสุดแนบ APK มาจริงไหม
+แล้วค่อยโชว์ปุ่ม "⬇️ ดาวน์โหลด APK" (พร้อมขนาดไฟล์และเวลาที่บิลด์) — ถ้ายังไม่มีจะบอกเหตุผล + ทางออกให้ตรง ๆ
+ไม่ใช่ให้ช่างโหลดไฟล์ HTML ชื่อ `.apk` ไปติดตั้งแล้วพังแบบงง ๆ (กฎใน `_redirects` ส่ง `/index.html` กลับมาแทนเมื่อไม่เจอไฟล์จริง)
+
+ลิงก์ตรงตัวไฟล์ (ข้ามหน้ากลาง): **https://motorboy-shop.pages.dev/motorboy.apk**
+
+- เปิดในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (ทับของเดิมได้เลยเพราะเซ็นด้วยคีย์ debug ตัวเดิม)
+- `public/sw.js` (v3) กันไม่ให้ service worker แคชไฟล์ `.apk` — ไม่งั้นช่างจะได้ตัวเก่าค้างไปติดตั้ง
+- CI ทำอย่างไร: งาน `deploy-pages.yml` ดูว่ามีรอบบิลด์ APK ของ commit เดียวกันไหม (แตะ `app/**` จะบิลด์) —
+  มีก็รอให้จบแล้วเอาตัวนั้น · ไม่มี (งานเว็บล้วน) หรือรอบนั้นพัง ก็ถอยไปใช้รอบล่าสุดบน `main` ที่บิลด์ผ่าน
+  แล้ว `cp` เข้า `dist/motorboy.apk` ก่อนอัปโหลด → **ไฟล์ไบนารีไม่ถูกคอมมิตเข้า repo เลย** (เทสต์หมวด 34 ล็อกไว้)
+- ขั้นแนบ APK **ห้ามทำให้ deploy พังเด็ดขาด**: หา APK ไม่เจอก็ deploy เว็บต่อตามปกติ และขั้นนี้จบด้วย `exit 0` เสมอ
+- หัวไฟล์ (`public/_headers`) กำหนดให้ APK เป็น `application/vnd.android.package-archive` + `attachment`
+  และ `max-age=0, must-revalidate` — เบราว์เซอร์จึงเสนอ "ติดตั้ง" แทนที่จะเปิดเป็นไฟล์แปลก และช่างจะไม่โหลดตัวเก่าค้างไปติดตั้ง
+- ลิงก์จะมีไฟล์จริง **หลัง deploy รอบแรกที่มี `CLOUDFLARE_API_TOKEN` แล้ว** (ขั้นนี้ทำงานต่อจากขั้น build)
+
+### 17.2 อยาก redeploy ด้วยมือ (ไม่ต้องแก้โค้ด ไม่ต้อง push)
+
+| ทาง | ทำอย่างไร |
+| --- | --- |
+| **ผ่าน GitHub (ไม่ต้องมีเครื่อง)** | แท็บ **Actions** → เวิร์กโฟลว์ *"Deploy to Cloudflare Pages (push เข้า main)"* → **Run workflow** → branch `main` → Run (เปิด `workflow_dispatch` ไว้แล้ว) |
+| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ 9 ชุด + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
+| **อัตโนมัติ** | push เข้า `main` → เวิร์กโฟลว์เดียวกันรันเองทุกครั้ง |
+
+ทุกทางใช้ด่านชุดเดียวกัน: **ตกเทสต์ข้อเดียว = ไม่ deploy** และจบด้วย health check `/api/health` บน production
+
+> ยังไม่มี `CLOUDFLARE_API_TOKEN` ใน GitHub secrets = เวิร์กโฟลว์จะ **ข้ามอย่างสุภาพ** (job เขียว แต่ไม่ deploy)
+> และพิมพ์บอกไว้ใน log ว่าต้องทำอะไร — ไม่แดงมั่วให้ตกใจ
+
+### 17.3 ตั้ง secret ครั้งเดียวจบ (ทำจากมือถือก็ได้ ไม่ต้องมีเครื่อง dev)
+
+สองค่านี้ทำให้ **push เข้า `main` = เว็บขึ้นเองอัตโนมัติ** และทำให้ปุ่ม *Run workflow* deploy ได้จริง:
+
+1. สร้างโทเคนฝั่ง Cloudflare: `dash.cloudflare.com` → ไอคอนโปรไฟล์มุมขวาบน → **API Tokens** → **Create Token**
+   → เลือก **Custom token** แล้วตั้งสิทธิ์ 3 บรรทัด (Account ทั้งหมด = บัญชีของร้าน):
+   - Account · **Pages** · Edit
+   - Account · **D1** · Edit  ← จำเป็น เพราะเวิร์กโฟลว์รัน migration ให้เองก่อน deploy
+   - Account · **Account Settings** · Read
+   → **Continue to summary** → **Create Token** → คัดลอกโทเคน (โชว์ครั้งเดียว)
+2. ฝั่ง GitHub: `github.com/sirisakboy/motorboy-shop` → **Settings** → **Secrets and variables** → **Actions**
+   → **New repository secret** → เพิ่ม 2 ตัว:
+
+   | ชื่อ secret (พิมพ์ให้ตรง) | ค่า |
+   | --- | --- |
+   | `CLOUDFLARE_API_TOKEN` | โทเคนจากข้อ 1 |
+   | `CLOUDFLARE_ACCOUNT_ID` | `866cd87cf2afc77d8789e9be1f58030e` (id บัญชีร้าน — ไม่ใช่ความลับ เห็นได้จาก URL แดชบอร์ด) |
+
+   (ทางเลือกถ้าอยู่หน้าเครื่องร้าน: `npm run cf:ci:setup` ถามสองค่านี้แล้วตั้งให้เอง)
+3. กลับแท็บ **Actions** → *Deploy to Cloudflare Pages (push เข้า main)* → **Run workflow** → `main` → Run
+   → รอ job เขียว แล้วเปิด https://motorboy-shop.pages.dev/api/health กับ **/apk.html** ตรวจ
+
+> โทเคนนี้แก้ได้/ถอนได้ตลอดเวลาในหน้า API Tokens — ถ้าหลุด ให้ **Roll** (หมุน) ทิ้งแล้วใส่ค่าใหม่ใน GitHub secret
+
+### 17.4 ถ้าอยาก redeploy "จากฝั่ง Cloudflare ล้วน ๆ" (ไม่แตะ GitHub เลย)
+
+- `wrangler.toml` ประกาศ `[build] command = "npm run build"` + `pages_build_output_dir = "dist"` ไว้แล้ว
+  → ทาง **Git integration ในแดชบอร์ด** (Workers & Pages → motorboy-shop → Settings → Builds) build เองได้
+  ก่อนหน้านี้ทางนั้นขึ้น 🚫 *Build failed* ทุก push เพราะไม่รู้ว่าต้อง build อะไร (check "Cloudflare Pages" แดงคา PR ทุกใบ)
+- ย้อนกลับไป deploy เก่าที่รู้ว่าดี: แดชบอร์ด → **Deployments** → เลือก deployment → เมนู **⋯** → *Rollback / Promote to production*
+  → production กลับเป็นของรอบนั้นทันที ไม่ต้อง build ไม่ต้อง push
+- **ข้อควรระวัง (อ่านก่อนใช้สองทางพร้อมกัน):** ทางแดชบอร์ด **ไม่แนบ APK** และไม่รันด่านเทสต์/migrate D1
+  → ถ้าให้ทั้งสองทาง deploy พร้อมกัน ของรอบที่ deploy ทีหลังจะทับ และ `/motorboy.apk` อาจหายไปจนกว่ารอบ Actions จะ deploy ใหม่
+  (หน้า `/apk.html` จะบอกตรง ๆ ว่ายังไม่มีไฟล์ พร้อมทางออก — ไม่พังเงียบ)
+  **แนะนำ:** ตั้ง secret ตามข้อ 17.3 แล้ว **Disconnect** Git integration ในแดชบอร์ด ให้เหลือทางเดียวที่มีด่านครบ
 - Gradle root ครบชุดใน repo: `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`
   (คู่เวอร์ชันล็อกที่เดียวในแคตตาล็อก: AGP 8.8.2 + Kotlin 2.1.10 จับคู่ Gradle 8.11.1 ในเวิร์กโฟลว์) · สัญญาทั้งหมดล็อกด้วยเทสต์หัวข้อ 23
 

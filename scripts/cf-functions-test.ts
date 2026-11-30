@@ -1754,6 +1754,86 @@ async function main() {
       && !/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/.test(ficheGateSrc));
   }
 
+  // ===== 34) ทางโหลด APK ตรงจากเว็บร้าน + ทาง redeploy ด้วยมือ (มติลูกพี่ 2026-11-30) =====
+  // ลูกพี่อยู่หน้างาน (กำลังซ่อม Wave 100s) เข้า GitHub ไม่สะดวก และ repo นี้เป็น **private**
+  // → ลิงก์ artifact/Release ของ GitHub ต้องล็อกอินก่อนกดโหลดเสมอ จึงแนบ APK ไปกับตัวเว็บที่ deploy
+  // (ไฟล์ไม่ได้คอมมิตเข้า repo — CI ดึง artifact จากรอบบิลด์ Android มาใส่ dist/ ก่อนอัปโหลด)
+  {
+    const deployCi34 = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
+    const headers34 = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+
+    check('push เข้า main = deploy อัตโนมัติเสมอ และยังกด redeploy ด้วยมือได้จากแท็บ Actions (workflow_dispatch)',
+      /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(deployCi34) && deployCi34.includes('workflow_dispatch: {}')
+      && deployCi34.includes('Run workflow'));
+    check('CI แนบ APK เข้า dist/ ก่อน deploy โดยใช้รอบบิลด์ของ commit เดียวกัน (ไม่มีจึงถอยไปรอบล่าสุดที่ผ่านบน main)',
+      deployCi34.includes('cp "$APK" dist/motorboy.apk')
+      && deployCi34.includes('gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA"')
+      && deployCi34.includes('--branch=main --conclusion=success'));
+    // ตัดเอาเฉพาะ "ขั้นแนบ APK" มาตรวจ (ไม่ใช้ระยะตัวอักษรตายตัว — ขั้นนี้ยาวขึ้นเรื่อย ๆ ตามทาง fallback ที่เพิ่ม)
+    const apkStepStart = deployCi34.indexOf('แนบ APK ล่าสุดไปกับเว็บ');
+    const apkStep = apkStepStart >= 0
+      ? deployCi34.slice(apkStepStart, deployCi34.indexOf('wrangler pages deploy dist', apkStepStart))
+      : '';
+    check('ขั้นแนบ APK ห้ามทำให้ deploy พังเด็ดขาด (set +e เปิดหัวขั้น + exit 0 ปิดท้ายขั้น) และต้องอยู่ก่อนขั้น deploy',
+      apkStep.length > 500 && /set \+e/.test(apkStep.slice(0, 400)) && /\n\s*exit 0\s*\n/.test(apkStep)
+      && apkStepStart >= 0 && apkStepStart < deployCi34.indexOf('wrangler pages deploy dist'));
+    check('token ของงาน deploy มีสิทธิ์เท่าที่ใช้จริง (contents:read + actions:read สำหรับดึง artifact)',
+      /permissions:\s*\n\s*contents: read\s*\n\s*actions: read/.test(deployCi34));
+    check('APK ถูกเสิร์ฟด้วย MIME ของ Android + ห้ามแคชค้าง (ไม่งั้นช่างโหลดตัวเก่าไปติดตั้งแล้วงง)',
+      headers34.includes('/motorboy.apk')
+      && headers34.includes('application/vnd.android.package-archive')
+      && /\/motorboy\.apk\n[\s\S]{0,220}?max-age=0, must-revalidate/.test(headers34));
+    check('ไม่มีไฟล์ APK ไบนารีถูกคอมมิตเข้า repo (ของใหญ่และเปลี่ยนทุกบิลด์ — ให้ CI แนบตอน deploy เท่านั้น)',
+      !fs.existsSync(new URL('../public/motorboy.apk', import.meta.url))
+      && !fs.existsSync(new URL('../dist/motorboy.apk', import.meta.url))
+      && !fs.existsSync(new URL('../app-debug.apk', import.meta.url)));
+    check('log ของรอบ deploy บอกทางโหลดแอปไว้ท้ายสุด (เปิดดูในมือถือได้ไม่ต้องไล่หา artifact)',
+      deployCi34.includes('https://motorboy-shop.pages.dev/apk.html'));
+    check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
+      /gh run list --workflow=build-apk\.yml --conclusion=success --limit 1/.test(deployCi34)
+      && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
+      && deployCi34.indexOf('--branch=main --conclusion=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --conclusion=success --limit 1'));
+  }
+
+  // ===== 34b) ทาง deploy ที่ build บนเครื่อง Cloudflare เอง + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
+  // ลูกพี่สั่งตรง ๆ: "ให้ redeploy จากฝั่ง Cloudflare ได้เลย / push เข้า main แล้วขึ้นเอง" และ "ขอลิงก์โหลด APK ลิงก์เดียว"
+  // สองเรื่องนี้ผูกกัน: ทางแดชบอร์ดอ่านวิธี build จาก wrangler.toml (เคย 🚫 Build failed ทุก push เพราะไม่มี [build])
+  // และทางนั้น **ไม่แนบ APK** → /motorboy.apk จะโดนกฎ _redirects ส่ง index.html กลับมาแทน (ได้ HTML ชื่อ .apk = พังแบบงง)
+  // จึงต้องมีหน้ากลาง /apk.html ที่คอมมิตเข้า repo (มีบน production เสมอ) ตรวจก่อนแล้วว่าไฟล์จริงเป็น APK ใช่ไหม
+  {
+    const wrangler34 = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf-8');
+    const apkPage = fs.readFileSync(new URL('../public/apk.html', import.meta.url), 'utf-8');
+    const swSrc = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf-8');
+    const headers34b = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+
+    check('wrangler.toml บอกวิธี build ไว้ → ทาง Cloudflare (Git integration/Workers Builds) build เองได้ ไม่ต้องพึ่ง GitHub secret',
+      /\[build\]\s*\ncommand = "npm run build"/.test(wrangler34) && wrangler34.includes('pages_build_output_dir = "dist"'));
+    check('wrangler.toml: คีย์ระดับบน (name/pages_build_output_dir) ต้องมาก่อน section แรก ไม่งั้นค่าจะไปโผล่ใน section ผิด',
+      wrangler34.indexOf('pages_build_output_dir') < wrangler34.indexOf('[build]')
+      && wrangler34.indexOf('name = "motorboy-shop"') < wrangler34.indexOf('[build]')
+      && wrangler34.indexOf('compatibility_date') < wrangler34.indexOf('[build]'));
+    check('wrangler.toml ยังไม่หลุด binding เดิม ([ai] + D1 id จริง) ตอนเพิ่ม [build]',
+      wrangler34.includes('binding = "AI"') && wrangler34.includes('bb9c94c0-9113-4717-90b5-75b4044ad795'));
+
+    check('มีหน้ากลาง /apk.html คอมมิตเข้า repo (จึงมีบน production เสมอ แม้รอบ deploy มาจากทางที่ไม่แนบ APK)',
+      apkPage.includes('<!doctype html>') && apkPage.includes('lang="th"') && apkPage.includes('/motorboy.apk'));
+    check('/apk.html ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด — กันได้ index.html กลับมาแทน APK แล้วช่างติดตั้งไม่ผ่านแบบไม่รู้สาเหตุ',
+      apkPage.includes("method: 'HEAD'") && apkPage.includes('android.package-archive')
+      && apkPage.includes('text/html') && apkPage.includes('showMissing'));
+    check('/apk.html บอกความจริงทั้งสองทาง: พร้อมโหลด (ขนาด/เวลาไฟล์) หรือยังไม่มี + ทางออก ไม่ใช่ spinner ค้าง',
+      apkPage.includes('showReady') && apkPage.includes('content-length') && apkPage.includes('last-modified')
+      && apkPage.includes('npm run cf:release') && apkPage.includes('Run workflow'));
+    check('/apk.html ปุ่มโหลดต้องใหญ่พอมือเลอะ (≥48dp) และมี download attribute ให้มือถือเซฟเป็นไฟล์',
+      /min-height: 56px/.test(apkPage) && apkPage.includes('download') && apkPage.includes('btn-main'));
+    check('/apk.html มีวิธีติดตั้งจริงบน Android (อนุญาตแหล่งที่ไม่รู้จัก + ติดทับได้ + เปิดแล้วเข้าเว็บร้าน)',
+      apkPage.includes('ติดตั้งแอปจากแหล่งที่ไม่รู้จัก') && apkPage.includes('motorboy-shop.pages.dev'));
+    check('_headers: /apk.html ห้ามค้างแคช (ไม่งั้นช่างเห็นข้อความสถานะรอบเก่า)',
+      /\/apk\.html\n\s*Cache-Control: public, max-age=0, must-revalidate/.test(headers34b));
+    check('service worker ห้ามแคชไฟล์ APK เด็ดขาด (ใหญ่ + ต้องได้ตัวล่าสุด) และ bump cache version ให้เครื่องเก่าล้างตาม',
+      swSrc.includes("url.pathname.endsWith('.apk')") && swSrc.includes('motorboy-pwa-v3')
+      && swSrc.indexOf(".apk'") > swSrc.indexOf('IMMUTABLE_PREFIXES'));
+  }
+
   // ---------- สรุป ----------
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {
