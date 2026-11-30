@@ -402,20 +402,46 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           </div>
         </header>
 
-        {/* Active Case Banner */}
-        <div className="bg-[var(--surface)] border-b border-[var(--border)] px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 z-10">
+        {/* ===================== Active Case Banner (อัปเกรด 2026-11-30 ตามมติลูกพี่) =====================
+            เดิม: เป็นแค่ "ป้ายโชว์สถานะ" และปุ่มเปิดเคสใหม่ไปซ่อนอยู่ในเมนูแดชบอร์ดที่ต้องกดกางก่อน
+            ใหม่: ป้ายนี้กลายเป็นแผงควบคุมเคสที่เห็นอยู่ทุกจอ —
+              · ปุ่ม "เปิดเคส · เลือกรุ่นรถ" ย้ายมาอยู่ที่นี่ (กดแล้วเข้าหน้าเลือกรุ่นรถทันที)
+              · ไม่มีเคส → ป้ายเปลี่ยนเป็นปุ่มเชิญให้เปิดเคส ไม่ใช่ข้อความตาย "ยังไม่เลือกรุ่น"
+              · มีเคส → กดที่ชื่อรุ่น/แถบสรุปงานเพื่อเปิดบิลของเคสนั้นได้เลย
+              · โชว์ตัวเลขงานจริงของเคส (อะไหล่/ค่าแรง/ยอดรวม) จาก activeJob — ไม่มีการเดาตัวเลข
+            กติกาทัช: ปุ่มหลัก ≥48dp ปุ่มรอง ≥44dp (มือเปียก/เลอะน้ำมันหน้างาน) */}
+        <div className="bg-[var(--surface)] border-b border-[var(--border)] px-3 sm:px-8 py-2 flex flex-col gap-1.5 text-xs shrink-0 z-10">
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
           <div className="flex items-center gap-2 flex-wrap min-w-0">
             <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-semibold border border-amber-500/30 text-[11px] shrink-0">
               <Wrench className="w-3 h-3 text-amber-400" />
               <span>เคสที่กำลังตรวจเช็ค:</span>
             </span>
 
-            <span className="font-bold text-white shrink-0">
-              {activeJob?.bikeModel || activeCase || 'ยังไม่เลือกรุ่น'}
-            </span>
+            {activeJob?.bikeModel || activeCase ? (
+              <button
+                type="button"
+                onClick={onOpenInvoice}
+                className="min-h-[44px] flex items-center gap-1.5 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-[var(--border)] hover:border-amber-500/50 transition cursor-pointer shrink-0"
+                title="กดเพื่อเปิดบิล/ใบเสนอราคาของเคสนี้ (เพิ่มอะไหล่-ค่าแรง แล้วออกลูกค้าได้เลย)"
+              >
+                <span className="font-bold text-white">{activeJob?.bikeModel || activeCase}</span>
+                <ChevronRight className="w-3.5 h-3.5 text-amber-400" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onNewCase}
+                className="min-h-[44px] flex items-center gap-1.5 px-2.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-dashed border-amber-500/50 text-amber-200 font-bold transition cursor-pointer"
+                title="ยังไม่มีเคส — กดเพื่อเปิดเคสใหม่แล้วเลือกรุ่นรถ"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>ยังไม่มีเคส — กดเปิดเคสแล้วเลือกรุ่นรถ</span>
+              </button>
+            )}
 
             {activeJob?.customerName && (
-              <span className="text-purple-300 font-medium truncate max-w-[150px] sm:max-w-none flex items-center gap-1">
+              <span className="text-purple-300 font-medium truncate max-w-[120px] sm:max-w-[220px] flex items-center gap-1">
                 <Users className="w-3.5 h-3.5" /> {activeJob.customerName}
               </span>
             )}
@@ -447,15 +473,65 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs">
+          {/* จอแคบ 360dp: ปุ่มหลักกินเต็มแถว ปุ่มรองย่อเป็นไอคอน (ยังมี title บอกชื่อ) — ไม่กินความสูงจอแชท */}
+          <div className="flex items-center gap-1.5 text-xs w-full sm:w-auto">
             <button
-              onClick={onOpenHandsFree}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 transition cursor-pointer"
+              type="button"
+              onClick={onNewCase}
+              className="min-h-[48px] flex-1 sm:flex-none justify-center flex items-center gap-1.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black border border-amber-400 shadow-xs transition cursor-pointer"
+              title="เปิดเคสซ่อมใหม่ — เข้าหน้าเลือกรุ่นรถ/ลูกค้า/อาการทันที (ปุ่มเดิมย้ายมาจากเมนูแดชบอร์ด)"
             >
-              <Mic className="w-3 h-3" />
-              <span>โหมดมือเลอะ</span>
+              <PlusCircle className="w-4 h-4" />
+              <span>เปิดเคส · เลือกรุ่นรถ</span>
+            </button>
+
+            {(activeJob?.id || activeJob?.bikeModel) && (
+              <button
+                type="button"
+                onClick={onOpenInvoice}
+                className="min-h-[44px] w-11 sm:w-auto shrink-0 justify-center flex items-center gap-1 px-2.5 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition cursor-pointer"
+                title="เปิดบิลของเคสนี้ (รายการอะไหล่และค่าแรงที่ track ไว้จะมาครบ)"
+              >
+                <FileText className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                <span className="hidden sm:inline">เปิดบิลเคสนี้</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenHandsFree}
+              className="min-h-[44px] w-11 sm:w-auto shrink-0 justify-center flex items-center gap-1 px-2.5 rounded-full bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 transition cursor-pointer"
+              title="โหมดมือเลอะ: สั่งงานด้วยเสียงโดยไม่ต้องจับจอ (มือเปียก/เลอะน้ำมัน)"
+            >
+              <Mic className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+              <span className="hidden sm:inline">โหมดมือเลอะ</span>
             </button>
           </div>
+          </div>
+
+          {/* แถวสรุปงานของเคสนี้: ตัวเลขจริงจาก activeJob (กดแล้วเปิดบิลต่อได้เลย) */}
+          {(() => {
+            const partsCount = activeJob?.partsUsed?.length || 0;
+            const laborCount = activeJob?.laborItems?.length || 0;
+            const total = (Number(activeJob?.totalPartsCost) || 0) + (Number(activeJob?.totalLaborCost) || 0);
+            if (!activeJob || (partsCount === 0 && laborCount === 0 && total === 0)) return null;
+            return (
+              <button
+                type="button"
+                onClick={onOpenInvoice}
+                className="w-full min-h-[44px] flex items-center justify-between gap-2 px-2.5 rounded-lg bg-slate-900/60 hover:bg-slate-800/70 border border-[var(--border)] transition cursor-pointer text-left"
+                title="สรุปงานของเคสนี้ — กดเพื่อดู/แก้ไขในบิล"
+              >
+                <span className="text-[11px] text-slate-300 font-medium truncate">
+                  อะไหล่ {partsCount} รายการ · ค่าแรง {laborCount} รายการ
+                  {activeJob.symptoms ? ` · ${activeJob.symptoms}` : ''}
+                </span>
+                <span className="text-[13px] font-black font-mono text-amber-300 shrink-0">
+                  รวม ฿{total.toLocaleString('th-TH')}
+                </span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Children (Chat area) — เว้นล่างเท่ากับแถบเมนูมือถือ + safe-area */}

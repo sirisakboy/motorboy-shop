@@ -1614,6 +1614,226 @@ async function main() {
       webCi31.includes('npm run test:dept') && deployCi31.includes('npm run test:dept') && RELEASE_TESTS.includes('test:dept'));
   }
 
+  // ===== 32) ด่าน shell Android — บิลด์ APK ต้องไม่พังด้วยบั๊กที่ "ตรวจได้โดยไม่ต้องมี JDK" =====
+  // ประวัติจริง (run 46349778474 บน main d10b329): เขียน MIME glob (ทับตามด้วยดาว) ไว้ใน KDoc ของ ShellFileProvider.kt
+  //   → Kotlin ให้ block comment ซ้อนกันได้ คอมเมนต์ตัวนอกเลยไม่ถูกปิด → "Syntax error: Unclosed comment"
+  //   → ทั้งคลาสหายไป → MainActivity ขึ้น "Unresolved reference 'ShellFileProvider'" อีก 3 จุด
+  // และ override fun onRMSChanged ทั้งชื่อจริงใน Android API คือ onRmsChanged → "does not implement abstract member"
+  // เครื่อง dev ไม่มี JDK/Gradle → gradle คือที่เดียวที่จับได้ และกินเวลารอบละนาที + log อ่านยาก
+  // จึงมี scripts/check-android-shell.mjs (npm run android:check) จับก่อนเสมอ และล็อกผลของมันไว้ที่นี่
+  {
+    // @ts-ignore - ไฟล์ .mjs ไม่มี declaration (ตั้งใจ: สคริปต์นี้ต้องรันได้ด้วย node เปล่าใน CI ก่อน npm install ตัว tsx)
+    const gate: any = await import('./check-android-shell.mjs');
+    const manifest = fs.readFileSync(new URL('../app/src/main/AndroidManifest.xml', import.meta.url), 'utf-8');
+    const activity = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/MainActivity.kt', import.meta.url), 'utf-8');
+    const provider = fs.readFileSync(new URL('../app/src/main/java/com/example/motorboy/ShellFileProvider.kt', import.meta.url), 'utf-8');
+    const pkgScripts = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts || {};
+
+    const real = gate.checkAll(new URL('..', import.meta.url).pathname.replace(/\/$/, ''));
+    check('โค้ด shell Android ตัวจริงผ่านด่านครบ (คอมเมนต์ปิดครบ · override ตรง API · authority ตรง manifest · สิทธิ์ครบ · XML ไม่พัง)',
+      Array.isArray(real.errors) && real.errors.length === 0);
+    check('ด่านตรวจไม่ปล่อยไฟล์ Kotlin ที่มี block comment ซ้อน/ไม่ปิด (บั๊กที่ทำให้ CI พังจริงทั้งไฟล์)', (() => {
+      const bad = '/** doc\n * input accept="image/' + '*" capture="environment"\n */\nclass A';
+      const r = gate.scanKotlinComments(bad);
+      return r.nestedAt.length === 1 && r.unclosed === 1;
+    })());
+    check('ด่านตรวจจับชื่อเมธอด RecognitionListener ที่พิมพ์ผิด พร้อมบอกว่าที่ถูกคือชื่ออะไร', (() => {
+      const bad = 'val l = object : RecognitionListener {\n  override fun onRMSChanged(r: Float) {}\n}';
+      const r = gate.checkRecognitionListener(bad);
+      return r.ok === false && r.wrongCase.length === 1 && r.wrongCase[0].includes('onRmsChanged') && r.missing.length === 9;
+    })());
+    check('authority ของ FileProvider ต้องตรงกันทั้งสองฝั่ง (manifest กับ Kotlin) — ไม่ตรง = ถ่ายรูปพังตอนรันแบบ SecurityException',
+      gate.authoritySuffix('<provider android:authorities="${applicationId}.other" />', 'fun authorityFor(context: Context): String = "${context.packageName}.shellfile"').match === false
+      && gate.authoritySuffix(manifest, provider).match === true);
+    check('สิทธิ์ที่โค้ดเรียกใช้จริงต้องประกาศใน manifest (SpeechRecognizer ต้องมี RECORD_AUDIO แม้โค้ดไม่เอ่ยถึง)',
+      JSON.stringify(gate.missingPermissions('SpeechRecognizer.createSpeechRecognizer(this)', '<uses-permission android:name="android.permission.CAMERA" />')) === '["RECORD_AUDIO"]'
+      && gate.missingPermissions(activity, manifest).length === 0);
+    check('แท็ก XML ใน manifest ต้องปิดครบ (เคยพังเพราะใส่คอมเมนต์คั่นกลางรายการ attribute)',
+      gate.tagBalance('<manifest><application><provider /></application></manifest>').ok === true
+      && gate.tagBalance('<manifest><application><provider /></manifest>').ok === false);
+    check('ShellFileProvider/MainActivity ตัวจริงไม่มีลำดับเปิดคอมเมนต์ซ้อน และไม่มีการ์ดคอมเมนต์ค้าง',
+      gate.scanKotlinComments(provider).nestedAt.length === 0 && gate.scanKotlinComments(provider).unclosed === 0
+      && gate.scanKotlinComments(activity).nestedAt.length === 0 && gate.scanKotlinComments(activity).unclosed === 0);
+    check('ตัวรู้จำเสียงใน shell override onRmsChanged (ตัวพิมพ์เล็ก) ครบทุกเมธอดบังคับของ RecognitionListener',
+      activity.includes('override fun onRmsChanged(rmsdB: Float)') && !activity.includes('onRMSChanged(')
+      && gate.checkRecognitionListener(activity).ok === true);
+    const apkCi = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
+    check('CI บิลด์ APK รันด่าน android:check "ก่อน" gradle เสมอ (พังตั้งแต่ 20 วินาทีแรก ไม่ต้องเสียโควตารอบละนาที)',
+      apkCi.includes('npm run android:check')
+      && apkCi.indexOf('npm run android:check') < apkCi.indexOf('gradle :app:assembleDebug')
+      && pkgScripts['android:check'] === 'node scripts/check-android-shell.mjs');
+    const gateSrc = fs.readFileSync(new URL('../scripts/check-android-shell.mjs', import.meta.url), 'utf-8');
+    check('ด่าน shell เป็น node ล้วน ไม่ดึง dependency (รันได้แม้ยังไม่ได้ npm install ครบ) และเป็นภาษาไทยล้วน',
+      !/from '(?!node:)[a-z@]/m.test(gateSrc.replace(/from 'node:[^']*'/g, '')) && gateSrc.includes("import * as fs from 'node:fs'")
+      && !/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/.test(gateSrc));
+  }
+
+  // ===== 33) ผังอะไหล่แท้ OEM — เวลาพังต้องบอกได้ว่าพังที่ใคร (ต้นทาง/เน็ต/โค้ดแกะข้อมูล) =====
+  // ลูกพี่แจ้งว่า "ผังอะไหล่แท้ใช้งานไม่ได้" (2026-11-30) แต่ฟีเจอร์นี้พึ่งเว็บต้นทาง suparat.net ที่เราคุมไม่ได้
+  // เดิมทุกความล้มเหลวตอบข้อความเดียว ("ดึงรุ่นรถจากผังแท้ไม่ได้") → ทั้งช่างและคนแก้โค้ดเดาทางต่อไม่ได้เลย
+  // ตอนนี้ทุก error พก reason + upstreamStatus + hint มาด้วย และมีสคริปต์เดินตรวจทั้งสายกับเซิร์ฟเวอร์จริง
+  {
+    // @ts-ignore - ไฟล์ .mjs ไม่มี declaration (สคริปต์ตรวจต้องรันได้ด้วย node เปล่า)
+    const ficheGate: any = await import('./fiche-live-check.mjs');
+    const ficheShared = fs.readFileSync(new URL('../functions/_fiche.ts', import.meta.url), 'utf-8');
+    const serverSrc33 = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+    const partsLib33 = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
+    const pkg33 = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts || {};
+    const handlerFiles = ['models', 'search', 'matches', 'variants', 'pages', 'diagram'];
+
+    check('ตัวช่วยผังแท้มีชนิดความล้มเหลวแยกชัด (เน็ต/หมดเวลา/HTTP/ไม่ใช่ JSON/ไม่มีข้อมูล/markup เปลี่ยน/คำขอขาด)',
+      ['upstream_http', 'network', 'timeout', 'not_json', 'empty_result', 'bad_html', 'bad_input']
+        .every((r) => ficheShared.includes(`'${r}'`))
+      && ficheShared.includes('export class PssError') && ficheShared.includes('export function pssFailure')
+      && ficheShared.includes('export function pssParseJson') && ficheShared.includes('export const PSS_TIMEOUT_MS'));
+    check('ทุก endpoint ผังแท้ฝั่ง Pages Functions ตอบ reason + hint (และยังคงคีย์ error เดิมไว้ให้ UI เก่าไม่พัง)',
+      handlerFiles.every((name) => {
+        const src = fs.readFileSync(new URL(`../functions/api/parts/fiche/${name}.ts`, import.meta.url), 'utf-8');
+        return src.includes('pssFailure(err,') && src.includes('catch (err)');
+      }));
+    check('ฝั่ง Express ใช้ตัวช่วยชุดเดียวกับ Functions (import จาก functions/_fiche.ts — ไม่เขียนซ้ำจนค่อย ๆ เพี้ยน)',
+      serverSrc33.includes('from "./functions/_fiche.ts"')
+      && (serverSrc33.match(/res\.status\(502\)\.json\(pssFailure\(err,/g) || []).length === handlerFiles.length
+      && serverSrc33.includes("throw new PssError('timeout'") && serverSrc33.includes("throw new PssError('network'")
+      && serverSrc33.includes("throw new PssError('upstream_http'"));
+    check('JSON จากต้นทางถูกอ่านผ่าน pssParseJson ทุกจุด (รู้ว่าโดนหน้า HTML/หน้าล็อกอินแทน JSON ไม่ใช่พังเงียบ)',
+      handlerFiles.every((name) => {
+        const src = fs.readFileSync(new URL(`../functions/api/parts/fiche/${name}.ts`, import.meta.url), 'utf-8');
+        return !/JSON\.parse\(raw\)|JSON\.parse\(listRaw\)/.test(src);
+      })
+      // ฝั่ง Express ตัดมาเฉพาะช่วงโค้ดผังแท้ (ไฟล์เดียวกันมี JSON.parse ของ cloud-sync อยู่ด้วย อย่าเหมารวม)
+      && (() => {
+        const from = serverSrc33.indexOf('ผังอะไหล่แท้ OEM');
+        const to = serverSrc33.indexOf("app.get('/api/voice-note/status'");
+        const ficheOnly = from > 0 && to > from ? serverSrc33.slice(from, to) : '';
+        return ficheOnly.length > 2000
+          && !/JSON\.parse\(raw\)|JSON\.parse\(listRaw\)/.test(ficheOnly)
+          && (ficheOnly.match(/pssParseJson\(/g) || []).length === 4;
+      })());
+    check('ต้นทางตอบ 200 แต่ข้อมูลว่าง = พัง ต้องฟ้อง (ไม่ใช่ขึ้น "ไม่มีข้อมูล" เฉย ๆ แล้วให้ช่างงง)',
+      fs.readFileSync(new URL('../functions/api/parts/fiche/pages.ts', import.meta.url), 'utf-8').includes("throw new PssError('bad_html', 'อ่านหน้าผังจากต้นทางไม่ได้")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/variants.ts', import.meta.url), 'utf-8').includes("throw new PssError('empty_result'")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/search.ts', import.meta.url), 'utf-8').includes("throw new PssError('empty_result'")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/diagram.ts', import.meta.url), 'utf-8').includes("throw new PssError('bad_html', 'ไม่พบภาพผังในหน้านี้"));
+    check('หน้าเว็บแสดงเหตุผลจริงจากเซิร์ฟเวอร์ + วิธีแก้ + ปุ่มลองใหม่ (เดิมทิ้ง error ทิ้งแล้วขึ้นข้อความครอบจักรวาล)',
+      partsLib33.includes('class FicheError extends Error') && partsLib33.includes('function ficheErrorBox(')
+      && !partsLib33.includes("throw new Error('fiche failed')")
+      && partsLib33.includes('{error.hint &&') && partsLib33.includes('ลองใหม่อีกครั้ง')
+      && partsLib33.includes('retryFicheRef'));
+
+    // ตรวจตรรกะของสคริปต์เดินสายตรวจ (pure — รันออฟไลน์ได้)
+    check('สคริปต์ตรวจผังแท้เดินตามทางที่ช่างใช้จริงครบ 6 ขั้น เรียงลำดับถูก',
+      JSON.stringify(ficheGate.FICHE_STEPS.map((x: any) => x.id)) === '["models","variants","pages","diagram","search","matches"]');
+    check('แปล reason เป็นคำวินิจฉัยถูก: ต้นทางบล็อก (401/403) กับ markup เปลี่ยน = ❌ พร้อมบอกทางแก้',
+      ficheGate.explainFicheError({ reason: 'upstream_http', upstreamStatus: 403 }, 502).verdict === '❌'
+      && ficheGate.explainFicheError({ reason: 'upstream_http', upstreamStatus: 403 }, 502).help.includes('session')
+      && ficheGate.explainFicheError({ reason: 'bad_html' }, 502).verdict === '❌'
+      && ficheGate.explainFicheError({ reason: 'not_json' }, 502).headline.includes('ไม่ใช่ JSON'));
+    check('ต้นทางช้า/ไม่มีข้อมูล = ⚠️ (ไม่ใช่บั๊กของเรา) และ route หาย (404) = ❌ บอกให้ deploy ใหม่',
+      ficheGate.explainFicheError({ reason: 'timeout' }, 502).verdict === '⚠️'
+      && ficheGate.explainFicheError({ reason: 'empty_result' }, 502).verdict === '⚠️'
+      && ficheGate.explainFicheError({}, 404).headline.includes('deploy'));
+    check('เลือกรุ่นรถทดสอบเองได้: เอารุ่นยอดนิยมในไทยก่อน (WAVE/PCX/CLICK) ไม่งั้นตัวแรกของรายการ',
+      ficheGate.pickModel([{ id: '9', name: 'CRF300' }, { id: '2', name: 'WAVE 110i' }]).id === '2'
+      && ficheGate.pickModel([{ id: '9', name: 'CRF300' }]).id === '9'
+      && ficheGate.pickModel([]) === null);
+    check('ขั้น "เปิดผัง 1 หน้า" ต้องมีทั้งภาพ+รายการพาร์ท+พิกัดจิ้ม (ขาดอย่างใดอย่างหนึ่งถือว่าใช้ไม่ได้)',
+      ficheGate.summarizeDiagram({ imageDataUrl: `data:image/png;base64,${'A'.repeat(4000)}`, parts: [1], regions: [1] }).ok === true
+      && ficheGate.summarizeDiagram({ imageDataUrl: '', parts: [], regions: [] }).ok === false
+      && ficheGate.summarizeDiagram({ imageDataUrl: `data:image/png;base64,${'A'.repeat(4000)}`, parts: [1], regions: [] }).problems.length === 1);
+    check('ขั้นค้นราคาต้องเจอรายการ "ที่มีราคาแท้" ด้วย (กฎร้าน: ห้ามเอาอะไหล่ราคา 0 ไปคิดบิล)',
+      ficheGate.summarizeSearch([{ partNo: 'A1', name: 'โซ่', price: 320 }]).ok === true
+      && ficheGate.summarizeSearch([{ partNo: 'A1', name: 'โซ่', price: 0 }]).ok === false
+      && ficheGate.summarizeSearch([]).ok === false);
+    check('สคริปต์ตรวจผังแท้ต่อเข้า npm script และเป็น node ล้วน (รันได้ก่อน npm install ครบ)',
+      pkg33['cf:fiche:check'] === 'node scripts/fiche-live-check.mjs'
+      && ficheShared.includes('https://www.suparat.net/pssretail/'));
+    const ficheGateSrc = fs.readFileSync(new URL('../scripts/fiche-live-check.mjs', import.meta.url), 'utf-8');
+    check('สคริปต์ตรวจผังแท้ไม่พึ่ง dependency ภายนอก และเป็นภาษาไทยล้วน',
+      !/^import (?!\* as fs)/m.test(ficheGateSrc.replace(/^import \* as fs.*$/m, ''))
+      && !/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/.test(ficheGateSrc));
+  }
+
+  // ===== 34) ทางโหลด APK ตรงจากเว็บร้าน + ทาง redeploy ด้วยมือ (มติลูกพี่ 2026-11-30) =====
+  // ลูกพี่อยู่หน้างาน (กำลังซ่อม Wave 100s) เข้า GitHub ไม่สะดวก และ repo นี้เป็น **private**
+  // → ลิงก์ artifact/Release ของ GitHub ต้องล็อกอินก่อนกดโหลดเสมอ จึงแนบ APK ไปกับตัวเว็บที่ deploy
+  // (ไฟล์ไม่ได้คอมมิตเข้า repo — CI ดึง artifact จากรอบบิลด์ Android มาใส่ dist/ ก่อนอัปโหลด)
+  {
+    const deployCi34 = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
+    const headers34 = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+
+    check('push เข้า main = deploy อัตโนมัติเสมอ และยังกด redeploy ด้วยมือได้จากแท็บ Actions (workflow_dispatch)',
+      /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(deployCi34) && deployCi34.includes('workflow_dispatch: {}')
+      && deployCi34.includes('Run workflow'));
+    check('CI แนบ APK เข้า dist/ ก่อน deploy โดยใช้รอบบิลด์ของ commit เดียวกัน (ไม่มีจึงถอยไปรอบล่าสุดที่ผ่านบน main)',
+      deployCi34.includes('cp "$APK" dist/motorboy.apk')
+      && deployCi34.includes('gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA"')
+      && deployCi34.includes('--branch=main --conclusion=success'));
+    // ตัดเอาเฉพาะ "ขั้นแนบ APK" มาตรวจ (ไม่ใช้ระยะตัวอักษรตายตัว — ขั้นนี้ยาวขึ้นเรื่อย ๆ ตามทาง fallback ที่เพิ่ม)
+    const apkStepStart = deployCi34.indexOf('แนบ APK ล่าสุดไปกับเว็บ');
+    const apkStep = apkStepStart >= 0
+      ? deployCi34.slice(apkStepStart, deployCi34.indexOf('wrangler pages deploy dist', apkStepStart))
+      : '';
+    check('ขั้นแนบ APK ห้ามทำให้ deploy พังเด็ดขาด (set +e เปิดหัวขั้น + exit 0 ปิดท้ายขั้น) และต้องอยู่ก่อนขั้น deploy',
+      apkStep.length > 500 && /set \+e/.test(apkStep.slice(0, 400)) && /\n\s*exit 0\s*\n/.test(apkStep)
+      && apkStepStart >= 0 && apkStepStart < deployCi34.indexOf('wrangler pages deploy dist'));
+    check('token ของงาน deploy มีสิทธิ์เท่าที่ใช้จริง (contents:read + actions:read สำหรับดึง artifact)',
+      /permissions:\s*\n\s*contents: read\s*\n\s*actions: read/.test(deployCi34));
+    check('APK ถูกเสิร์ฟด้วย MIME ของ Android + ห้ามแคชค้าง (ไม่งั้นช่างโหลดตัวเก่าไปติดตั้งแล้วงง)',
+      headers34.includes('/motorboy.apk')
+      && headers34.includes('application/vnd.android.package-archive')
+      && /\/motorboy\.apk\n[\s\S]{0,220}?max-age=0, must-revalidate/.test(headers34));
+    check('ไม่มีไฟล์ APK ไบนารีถูกคอมมิตเข้า repo (ของใหญ่และเปลี่ยนทุกบิลด์ — ให้ CI แนบตอน deploy เท่านั้น)',
+      !fs.existsSync(new URL('../public/motorboy.apk', import.meta.url))
+      && !fs.existsSync(new URL('../dist/motorboy.apk', import.meta.url))
+      && !fs.existsSync(new URL('../app-debug.apk', import.meta.url)));
+    check('log ของรอบ deploy บอกทางโหลดแอปไว้ท้ายสุด (เปิดดูในมือถือได้ไม่ต้องไล่หา artifact)',
+      deployCi34.includes('https://motorboy-shop.pages.dev/apk.html'));
+    check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
+      /gh run list --workflow=build-apk\.yml --conclusion=success --limit 1/.test(deployCi34)
+      && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
+      && deployCi34.indexOf('--branch=main --conclusion=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --conclusion=success --limit 1'));
+  }
+
+  // ===== 34b) ทาง deploy ที่ build บนเครื่อง Cloudflare เอง + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
+  // ลูกพี่สั่งตรง ๆ: "ให้ redeploy จากฝั่ง Cloudflare ได้เลย / push เข้า main แล้วขึ้นเอง" และ "ขอลิงก์โหลด APK ลิงก์เดียว"
+  // สองเรื่องนี้ผูกกัน: ทางแดชบอร์ดอ่านวิธี build จาก wrangler.toml (เคย 🚫 Build failed ทุก push เพราะไม่มี [build])
+  // และทางนั้น **ไม่แนบ APK** → /motorboy.apk จะโดนกฎ _redirects ส่ง index.html กลับมาแทน (ได้ HTML ชื่อ .apk = พังแบบงง)
+  // จึงต้องมีหน้ากลาง /apk.html ที่คอมมิตเข้า repo (มีบน production เสมอ) ตรวจก่อนแล้วว่าไฟล์จริงเป็น APK ใช่ไหม
+  {
+    const wrangler34 = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf-8');
+    const apkPage = fs.readFileSync(new URL('../public/apk.html', import.meta.url), 'utf-8');
+    const swSrc = fs.readFileSync(new URL('../public/sw.js', import.meta.url), 'utf-8');
+    const headers34b = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf-8');
+
+    check('wrangler.toml บอกวิธี build ไว้ → ทาง Cloudflare (Git integration/Workers Builds) build เองได้ ไม่ต้องพึ่ง GitHub secret',
+      /\[build\]\s*\ncommand = "npm run build"/.test(wrangler34) && wrangler34.includes('pages_build_output_dir = "dist"'));
+    check('wrangler.toml: คีย์ระดับบน (name/pages_build_output_dir) ต้องมาก่อน section แรก ไม่งั้นค่าจะไปโผล่ใน section ผิด',
+      wrangler34.indexOf('pages_build_output_dir') < wrangler34.indexOf('[build]')
+      && wrangler34.indexOf('name = "motorboy-shop"') < wrangler34.indexOf('[build]')
+      && wrangler34.indexOf('compatibility_date') < wrangler34.indexOf('[build]'));
+    check('wrangler.toml ยังไม่หลุด binding เดิม ([ai] + D1 id จริง) ตอนเพิ่ม [build]',
+      wrangler34.includes('binding = "AI"') && wrangler34.includes('bb9c94c0-9113-4717-90b5-75b4044ad795'));
+
+    check('มีหน้ากลาง /apk.html คอมมิตเข้า repo (จึงมีบน production เสมอ แม้รอบ deploy มาจากทางที่ไม่แนบ APK)',
+      apkPage.includes('<!doctype html>') && apkPage.includes('lang="th"') && apkPage.includes('/motorboy.apk'));
+    check('/apk.html ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด — กันได้ index.html กลับมาแทน APK แล้วช่างติดตั้งไม่ผ่านแบบไม่รู้สาเหตุ',
+      apkPage.includes("method: 'HEAD'") && apkPage.includes('android.package-archive')
+      && apkPage.includes('text/html') && apkPage.includes('showMissing'));
+    check('/apk.html บอกความจริงทั้งสองทาง: พร้อมโหลด (ขนาด/เวลาไฟล์) หรือยังไม่มี + ทางออก ไม่ใช่ spinner ค้าง',
+      apkPage.includes('showReady') && apkPage.includes('content-length') && apkPage.includes('last-modified')
+      && apkPage.includes('npm run cf:release') && apkPage.includes('Run workflow'));
+    check('/apk.html ปุ่มโหลดต้องใหญ่พอมือเลอะ (≥48dp) และมี download attribute ให้มือถือเซฟเป็นไฟล์',
+      /min-height: 56px/.test(apkPage) && apkPage.includes('download') && apkPage.includes('btn-main'));
+    check('/apk.html มีวิธีติดตั้งจริงบน Android (อนุญาตแหล่งที่ไม่รู้จัก + ติดทับได้ + เปิดแล้วเข้าเว็บร้าน)',
+      apkPage.includes('ติดตั้งแอปจากแหล่งที่ไม่รู้จัก') && apkPage.includes('motorboy-shop.pages.dev'));
+    check('_headers: /apk.html ห้ามค้างแคช (ไม่งั้นช่างเห็นข้อความสถานะรอบเก่า)',
+      /\/apk\.html\n\s*Cache-Control: public, max-age=0, must-revalidate/.test(headers34b));
+    check('service worker ห้ามแคชไฟล์ APK เด็ดขาด (ใหญ่ + ต้องได้ตัวล่าสุด) และ bump cache version ให้เครื่องเก่าล้างตาม',
+      swSrc.includes("url.pathname.endsWith('.apk')") && swSrc.includes('motorboy-pwa-v3')
+      && swSrc.indexOf(".apk'") > swSrc.indexOf('IMMUTABLE_PREFIXES'));
+  }
+
   // ---------- สรุป ----------
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {

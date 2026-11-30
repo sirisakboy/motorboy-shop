@@ -8,7 +8,6 @@ import {
   Layers,
   Activity,
   Users,
-  PlusCircle,
   History,
   Camera,
   CalendarDays,
@@ -39,7 +38,6 @@ interface DashboardProps {
   onOpenVoiceCall: () => void;
   onOpenHandsFree: () => void;
   onOpenToolMaintenance?: () => void;
-  onNewCase?: () => void;
   onOpenCustomers?: () => void;
   onOpenHistory?: () => void;
   /** เปิดปฏิทินนัดหมายงานซ่อม (คิวงานเก็บในเครื่องร้าน — ไม่ผูกกับ Google Calendar แล้ว) */
@@ -60,7 +58,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenVoiceCall,
   onOpenHandsFree,
   onOpenToolMaintenance,
-  onNewCase,
   onOpenCustomers,
   onOpenHistory,
   onOpenCalendar,
@@ -246,7 +243,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         
         {showFullMenu && (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 animate-in fade-in slide-in-from-top-2">
-            {onNewCase && <button onClick={onNewCase} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-amber-500/50"><PlusCircle className="w-5 h-5 text-amber-400 mb-2" /><div className="font-bold text-sm text-white">เปิดเคสใหม่</div></button>}
+            {/* ปุ่ม "เปิดเคสใหม่" ย้ายไปอยู่ป้าย "เคสที่กำลังตรวจเช็ค" ด้านบนสุดของทุกจอแล้ว (มติลูกพี่ 2026-11-30)
+                เพราะของเดิมซ่อนอยู่ในเมนูที่ต้องกดกางก่อน — ป้ายนั้นกดเปิดเคส+เลือกรุ่นรถได้ทันทีและเห็นตลอดเวลา */}
             <button onClick={onOpenInvoice} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-emerald-500/50"><FileText className="w-5 h-5 text-emerald-400 mb-2" /><div className="font-bold text-sm text-white">สร้างบิล</div></button>
             {onOpenCustomers && <button onClick={onOpenCustomers} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-purple-500/50"><Users className="w-5 h-5 text-purple-400 mb-2" /><div className="font-bold text-sm text-white">ฐานข้อมูลลูกค้า</div></button>}
             {onOpenHistory && <button onClick={onOpenHistory} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-indigo-500/50"><History className="w-5 h-5 text-indigo-400 mb-2" /><div className="font-bold text-sm text-white">ประวัติงานซ่อม</div></button>}

@@ -16,7 +16,11 @@ import java.io.File
  *
  * ทำไมต้องมี: ตั้งแต่ Android 7 (API 24) ส่ง `file://` ข้ามแอปไม่ได้แล้ว (FileUriExposedException)
  * งาน 2 อย่างของแอปนี้จึงต้องมี `content://` ของตัวเอง:
- *  1) ถ่ายรูปจากในแอป — เว็บสั่ง `<input type="file" accept="image/*" capture="environment">`
+ *  1) ถ่ายรูปจากในแอป — เว็บสั่ง input type=file accept="image/ *" capture="environment"
+ *     หมายเหตุ: บรรทัดบนจงใจเว้นวรรคระหว่างทับกับดาว เพราะ Kotlin ให้ block comment "ซ้อนกัน" ได้
+ *     ถ้าเขียน MIME glob ติดกันในคอมเมนต์ มันจะเปิดคอมเมนต์ซ้อน แล้วตัวปิดท้ายบล็อกจะไปปิดตัวซ้อน
+ *     เหลือคอมเมนต์ตัวนอกไม่ถูกปิด = "Syntax error: Unclosed comment" และทั้งคลาส resolve ไม่ได้
+ *     (เคยทำให้ CI บิลด์ APK พังมาแล้วทั้งไฟล์ — ด่าน scripts/check-android-shell.mjs คอยจับเรื่องนี้)
  *     ต้องส่ง URI ให้แอปกล้องเขียนไฟล์กลับมา (MediaStore.EXTRA_OUTPUT)
  *  2) แชร์รูปบิลเข้า LINE / Messenger ผ่าน ACTION_SEND
  *

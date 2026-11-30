@@ -76,6 +76,18 @@ jobs:
           fi
           ls "$SDK/platforms" "$SDK/build-tools"
 
+      # ด่านตรวจโค้ด Android แบบไม่ต้องมี JDK (วินาทีเดียว จบก่อนเสียเวลา gradle 1 นาที)
+      # จับบั๊กที่เคยทำให้บิลด์พังจริง: block comment ซ้อนใน Kotlin ("Unclosed comment" → Unresolved reference ทั้งไฟล์)
+      # และชื่อเมธอด RecognitionListener พิมพ์ผิด (onRMSChanged → onRmsChanged) + authority/สิทธิ์/แท็ก manifest ไม่ตรง
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: ตรวจโค้ด shell ก่อนบิลด์ (ไม่ต้องมี JDK)
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run android:check
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'

@@ -4,10 +4,12 @@
  *   - หน้าเว็บ (navigation): network-first เสมอ → ได้เวอร์ชันใหม่ทันทีที่ deploy
  *     ถ้าออฟไลน์จึงตกไปใช้ shell ที่แคชไว้ล่าสุด
  *   - /api/*: ไม่แคชเด็ดขาด (ข้อมูลสด rate limit และความเป็นส่วนตัวต้องเหมือนเดิม)
+ *   - *.apk: ไม่แคชเด็ดขาด (ไฟล์ใหญ่ และต้องได้ตัวล่าสุดเสมอ — แคชค้าง = ช่างติดตั้งรุ่นเก่าแล้วงง)
  *   - asset ชื่อ hash (/assets/*) + ไอคอน: cache-first (ชื่อไฟล์เปลี่ยนทุก build จึงไม่เก่าค้าง)
  */
 // v2: ย้ายฟอนต์มาโฮสต์เอง (ไทย+ละติน+โมโน) → บังคับล้างแคชเก่าที่เก็บ CSS แบบไม่มีฟอนต์ไทย
-const CACHE = 'motorboy-pwa-v2';
+// v3: กันไฟล์ APK เข้าแคชของ service worker (หน้า /apk.html สำหรับโหลดแอป)
+const CACHE = 'motorboy-pwa-v3';
 const PRECACHE = [
   '/',
   '/manifest.webmanifest',
@@ -40,6 +42,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // ฟอนต์/ทรัพยากรข้ามถิ่น: ให้เครือข่ายจัดการเอง
   if (url.pathname.startsWith('/api/')) return;    // API = สดเสมอ ไม่เข้าแคช
+  if (url.pathname.endsWith('.apk')) return;       // APK = สดเสมอ และไม่กินพื้นที่แคชของ PWA
 
   // เปิดหน้าเว็บ: ต้องได้เวอร์ชันใหม่ล่าสุดก่อน ถ้าออฟไลน์ค่อยใช้ shell ที่แคชไว้
   if (request.mode === 'navigate') {

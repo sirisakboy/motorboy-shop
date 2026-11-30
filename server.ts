@@ -18,6 +18,7 @@ import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { base64ToBytes, biggoConfigured, biggoSearchByImage, BigGoApiError } from "./src/lib/biggoOpenApi";
+import { PssError, pssFailure, pssParseJson, PSS_TIMEOUT_MS } from "./functions/_fiche.ts";
 import crypto from "crypto";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
@@ -1538,29 +1539,45 @@ function pssCacheGet(key: string, ttlMs: number): any | null {
 async function pssFetchText(path: string, params: Record<string, string>, method: 'GET' | 'POST' = 'GET'): Promise<string> {
   const url = new URL(path, PSS_BASE);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    if (method === 'GET') {
-      for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-      const res = await fetch(url.toString(), {
-        headers: { 'User-Agent': 'Mozilla/5.0 (MotorBoy Garage App)' },
-        signal: ctrl.signal,
-      });
-      if (!res.ok) throw new Error(`pss ${res.status}`);
-      return await res.text();
+  const timer = setTimeout(() => ctrl.abort(), PSS_TIMEOUT_MS);
+  const run = async (): Promise<string> => {
+    let res: Response;
+    try {
+      if (method === 'GET') {
+        for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+        res = await fetch(url.toString(), {
+          headers: { 'User-Agent': 'Mozilla/5.0 (MotorBoy Garage App)' },
+          signal: ctrl.signal,
+        });
+      } else {
+        res = await fetch(url.toString(), {
+          method: 'POST',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (MotorBoy Garage App)',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams(params).toString(),
+          signal: ctrl.signal,
+        });
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (ctrl.signal.aborted || /abort/i.test(msg) || err?.name === 'AbortError') {
+        throw new PssError('timeout', `ต้นทางผังแท้ไม่ตอบใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`);
+      }
+      throw new PssError('network', `ต่อเว็บผังแท้ไม่ได้ (${msg || path})`);
     }
-    const body = new URLSearchParams(params);
-    const res = await fetch(url.toString(), {
-      method: 'POST',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (MotorBoy Garage App)',
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: body.toString(),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) throw new Error(`pss ${res.status}`);
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new PssError('upstream_http', `เว็บผังแท้ตอบ HTTP ${res.status} (${path})`, {
+        upstreamStatus: res.status,
+        snippet: body.slice(0, 120).replace(/\s+/g, ' '),
+      });
+    }
     return await res.text();
+  };
+  try {
+    return await run();
   } finally {
     clearTimeout(timer);
   }
@@ -1593,14 +1610,14 @@ app.get('/api/parts/fiche/models', async (_req, res) => {
       return;
     }
     const raw = await pssFetchText('Cart/GetWebModelList', { BrandId: '00001' });
-    const list = JSON.parse(raw)
+    const list = pssParseJson(raw, 'รายการรุ่นรถ')
       .filter((m: any) => m && m.Value !== '00000')
       .map((m: any) => ({ id: String(m.Value), name: String(m.Text) }));
     const out = { models: list };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
   } catch (err: any) {
-    res.status(502).json({ error: 'ดึงรุ่นรถจากผังแท้ไม่ได้ ลองใหม่จ้า' });
+    res.status(502).json(pssFailure(err, 'ดึงรุ่นรถจากผังแท้ไม่ได้ ลองใหม่จ้า'));
   }
 });
 
@@ -1609,7 +1626,11 @@ app.get('/api/parts/fiche/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim().slice(0, 60);
     if (!q) {
-      res.status(400).json({ error: 'ระบุคำค้น (ชื่อหรือเบอร์พาร์ท)' });
+      res.status(400).json({
+        error: 'ระบุคำค้น (ชื่อหรือเบอร์พาร์ท)',
+        reason: 'bad_input',
+        hint: 'พิมพ์ชื่ออะไหล่หรือเบอร์พาร์ทในช่องค้น แล้วระบบจะดึงราคาแท้จากผังให้',
+      });
       return;
     }
     const key = `fiche:search:${q}`;
@@ -1619,7 +1640,7 @@ app.get('/api/parts/fiche/search', async (req, res) => {
       return;
     }
     const raw = await pssFetchText('Cart/GetPartList', { FilterPart: q });
-    const items = (JSON.parse(raw) as any[])
+    const items = (pssParseJson(raw, 'ผลค้นอะไหล่แท้') as any[])
       .filter((m) => m && m.PART_NO)
       .slice(0, 30)
       .map((m: any) => ({
@@ -1636,7 +1657,7 @@ app.get('/api/parts/fiche/search', async (req, res) => {
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
   } catch (err: any) {
-    res.status(502).json({ error: 'ค้นผังแท้ไม่ได้ ลองใหม่จ้า' });
+    res.status(502).json(pssFailure(err, 'ค้นผังแท้ไม่ได้ ลองใหม่จ้า'));
   }
 });
 
@@ -1645,7 +1666,11 @@ app.get('/api/parts/fiche/matches', async (req, res) => {
   try {
     const { productID = '', brandID = '', partNo = '' } = req.query as Record<string, string>;
     if (!partNo) {
-      res.status(400).json({ error: 'ระบุเบอร์พาร์ท' });
+      res.status(400).json({
+        error: 'ระบุเบอร์พาร์ท',
+        reason: 'bad_input',
+        hint: 'ส่งเบอร์พาร์ท (partNo) มากับคำขอ เพื่อดูว่าเบอร์นี้อยู่ในผังรุ่นไหนบ้าง',
+      });
       return;
     }
     const key = `fiche:matches:${productID}:${brandID}:${partNo}`;
@@ -1660,7 +1685,7 @@ app.get('/api/parts/fiche/matches', async (req, res) => {
       modelID: '',
       partNo: String(partNo),
     });
-    const matches = (JSON.parse(raw) as any[])
+    const matches = (pssParseJson(raw, 'ผังของเบอร์พาร์ท') as any[])
       .filter((m: any) => m && m.ImageType === 0 && Number(m.PAGE_NO) > 0 && m.MODEL_ID)
       .map((m: any) => ({
         productId: String(m.PRODUCT_ID || ''),
@@ -1676,8 +1701,8 @@ app.get('/api/parts/fiche/matches', async (req, res) => {
     const out = { matches };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
-  } catch {
-    res.status(502).json({ error: 'หาผังของพาร์ทนี้ไม่ได้' });
+  } catch (err: any) {
+    res.status(502).json(pssFailure(err, 'หาผังของพาร์ทนี้ไม่ได้'));
   }
 });
 
@@ -1686,7 +1711,11 @@ app.get('/api/parts/fiche/variants', async (req, res) => {
   try {
     const modelId = String(req.query.modelId || '');
     if (!modelId) {
-      res.status(400).json({ error: 'ระบุรุ่นรถ' });
+      res.status(400).json({
+        error: 'ระบุรุ่นรถ',
+        reason: 'bad_input',
+        hint: 'ส่ง modelID มาเพื่อดึงรุ่นย่อย/หน้าผังของรุ่นนั้น',
+      });
       return;
     }
     const key = `fiche:variants:${modelId}`;
@@ -1714,8 +1743,8 @@ app.get('/api/parts/fiche/variants', async (req, res) => {
     const out = { variants };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
-  } catch {
-    res.status(502).json({ error: 'ดึงรุ่นย่อยไม่ได้' });
+  } catch (err: any) {
+    res.status(502).json(pssFailure(err, 'ดึงรุ่นย่อยไม่ได้'));
   }
 });
 
@@ -1728,7 +1757,11 @@ app.get('/api/parts/fiche/pages', async (req, res) => {
     const modelID = q.modelID || q.modelId || '';
     const lineNo = q.lineNo || q.ModelLineNo || '';
     if (!modelID) {
-      res.status(400).json({ error: 'ระบุรุ่นรถ' });
+      res.status(400).json({
+        error: 'ระบุรุ่นรถ',
+        reason: 'bad_input',
+        hint: 'ส่ง modelID มาเพื่อดึงรุ่นย่อย/หน้าผังของรุ่นนั้น',
+      });
       return;
     }
     const key = `fiche:pages:${productID}:${brandID}:${modelID}:${lineNo}`;
@@ -1758,8 +1791,8 @@ app.get('/api/parts/fiche/pages', async (req, res) => {
     const out = { pages };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
-  } catch {
-    res.status(502).json({ error: 'ดึงหน้าผังไม่ได้' });
+  } catch (err: any) {
+    res.status(502).json(pssFailure(err, 'ดึงหน้าผังไม่ได้'));
   }
 });
 
@@ -1772,7 +1805,11 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
     const modelID = q.modelID || q.modelId || '';
     const pageNo = q.pageNo || q.PageNo || '';
     if (!modelID || !pageNo) {
-      res.status(400).json({ error: 'ระบุรุ่นรถและเลขหน้า' });
+      res.status(400).json({
+        error: 'ระบุรุ่นรถและเลขหน้า',
+        reason: 'bad_input',
+        hint: 'ต้องส่ง modelID + pageNo (ดูเลขหน้าได้จาก /api/parts/fiche/pages)',
+      });
       return;
     }
     const key = `fiche:diagram:${productID}:${brandID}:${modelID}:${pageNo}`;
@@ -1787,8 +1824,9 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
     ]);
     const $ = cheerioLoad(html);
     const imgSrc = $('#partImage').attr('src') || '';
-    if (!imgSrc.includes(',')) throw new Error('no image');
-    const partsList = JSON.parse(listRaw) as any[];
+    // ภาพผังแท้มาเป็น data URL (มีจุลภาคคั่น base64) — ถ้าไม่ใช่แปลว่าต้นทางเปลี่ยนโครงสร้างหน้า
+    if (!imgSrc.includes(',')) throw new PssError('bad_html', 'ไม่พบภาพผังในหน้านี้ (ต้นทางอาจเปลี่ยนโครงสร้าง)');
+    const partsList = pssParseJson(listRaw, 'รายการพาร์ทในผัง') as any[];
     const parts = partsList
       .filter((m) => m && m.PART_NO)
       .map((m: any) => ({
@@ -1826,8 +1864,8 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
     };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
-  } catch {
-    res.status(502).json({ error: 'เปิดผังหน้านี้ไม่ได้' });
+  } catch (err: any) {
+    res.status(502).json(pssFailure(err, 'เปิดผังหน้านี้ไม่ได้'));
   }
 });
 

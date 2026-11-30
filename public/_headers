@@ -16,6 +16,17 @@
   #   - frame-ancestors เผื่อโดเมนพรีวิวของ Arena ไว้ด้วย
   Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https: wss: ws://localhost:* http://localhost:* http://*.local; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://*.e2b.app
 
+# APK ของแอปร้าน (CI แนบมาตอน deploy — ไม่ได้คอมมิตไฟล์ไบนารีเข้า repo)
+# หัวใจคือ Content-Type: ต้องเป็น package ของ Android เบราว์เซอร์ถึงจะเสนอ "ติดตั้ง" แทนที่จะเปิดเป็นไฟล์แปลก
+# และห้ามแคชยาว — ไม่งั้นช่างจะโหลด APK ตัวเก่าค้างไปติดตั้งแล้วงงว่าทำไมไม่อัปเดต
+/apk.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/motorboy.apk
+  Content-Type: application/vnd.android.package-archive
+  Content-Disposition: attachment; filename="motorboy-shop.apk"
+  Cache-Control: public, max-age=0, must-revalidate
+
 # sw.js ต้องไม่ค้างแคช — เบราว์เซอร์ต้องถามหาตัวใหม่ทุกครั้งที่เปิดแอป
 /sw.js
   Cache-Control: public, max-age=0, must-revalidate

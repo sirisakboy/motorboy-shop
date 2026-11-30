@@ -22,6 +22,50 @@ export interface BigGoPart {
   cloudStatus?: 'pending' | 'synced' | 'error';
 }
 
+/** แหล่งที่มาของตัวเลือกอะไหล่ 1 กลุ่ม — ใช้ขึ้นป้ายในแชทให้ช่างรู้ว่าราคานี้มาจากไหน */
+export type OfferGroupSource = 'inventory' | 'market-image' | 'catalog' | 'mixed';
+
+/**
+ * อะไหล่ 1 "รายการ" พร้อมตัวเลือกไม่เกิน 4 ร้าน (มติลูกพี่ 2026-11-30)
+ * ฝั่งแชท (PartOfferPicker) เปิดให้ดูทีละรายการ — รายการถัดไปโผล่เมื่อกดเลือก/กดข้ามแล้วเท่านั้น
+ */
+export interface BigGoPartOfferGroup {
+  /** id กลุ่ม (ใช้อ้างตอนบันทึกว่าช่างเลือกใบไหน) */
+  id: string;
+  /** ชื่อรายการอะไหล่ที่แสดงเป็นหัวกลุ่ม เช่น "โซ่ DID 428" */
+  label: string;
+  /** คำค้นจริงที่ใช้ดึงข้อมูล (ไว้ดีบัก/ค้นซ้ำ) */
+  query: string;
+  /** แหล่งข้อมูลของกลุ่มนี้ */
+  source: OfferGroupSource;
+  /** ตัวเลือกที่โชว์ทันที (ไม่เกิน 4) */
+  offers: BigGoPart[];
+  /** ตัวเลือกสำรองในรายการเดียวกัน (ปุ่ม "ดูร้านเพิ่ม") */
+  moreOffers?: BigGoPart[];
+  /** เจอทั้งหมดกี่รายการ (บอกช่างตรง ๆ ว่ามีอีก) */
+  totalFound: number;
+}
+
+/** สถานะการตัดสินใจของช่างต่อ 1 รายการอะไหล่ */
+export type PartDecisionStatus = 'chosen' | 'skipped';
+
+export interface PartDecision {
+  status: PartDecisionStatus;
+  /** id ของตัวเลือกที่ถูกเลือก (เมื่อ status = chosen) */
+  offerId?: string;
+  /** ชื่อที่แสดงในสรุปย่อ (ประวัติแชทจะได้สั้น) */
+  offerName?: string;
+  /** ราคาที่ดึงลงบิลจริง — ห้ามเดา ถ้าไม่มีราคาเป็น undefined */
+  price?: number;
+  /** ชื่อร้าน/แหล่งที่เลือก */
+  merchant?: string;
+  /** เวลาที่กด (ms) */
+  at: number;
+}
+
+/** ตารางตัดสินใจของทั้งข้อความแชท: groupId → การตัดสินใจ */
+export type PartDecisions = Record<string, PartDecision>;
+
 export type AIProvider = 'gemini' | 'public';
 /** ชั้น AI ที่ตอบจริง — ต้องตรงกับค่า source ที่เซิร์ฟเวอร์ส่งมาใน meta (แผนแคสเคด v2) */
 export type AISourceType = 'gemini' | 'workers_ai' | 'backup_ai' | 'offline_isan' | 'offline_fallback';
@@ -69,6 +113,16 @@ export interface ChatMessage {
   videoFrames?: string[];
   timestamp: string;
   parts?: BigGoPart[];
+  /**
+   * ตัวเลือกอะไหล่แบบ "1 รายการ = ไม่เกิน 4 ร้าน" (มติลูกพี่ 2026-11-30)
+   * ฝั่งแชทเปิดให้ดูทีละรายการ และยุบรายการที่ตัดสินใจแล้วเหลือบรรทัดเดียว
+   * (`parts` แบบเดิมยังเก็บไว้เพื่อความเข้ากันได้ย้อนหลัง/บิลเก่า)
+   */
+  partGroups?: BigGoPartOfferGroup[];
+  /** บันทึกว่าช่างเลือก/ข้ามรายการไหนไปแล้ว (groupId → การตัดสินใจ) */
+  partDecisions?: PartDecisions;
+  /** ข้อความตรง ๆ เมื่อค้นรูปผ่าน BigGo ไม่ได้ (เช่น ยังไม่ตั้งใบรับรอง) — ห้ามเดาว่าพร้อม */
+  partGroupsNote?: string;
   provider?: AIProvider;
   aiSource?: AISourceType;
   aiModel?: string;

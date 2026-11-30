@@ -96,8 +96,17 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
    > เคยปิด trigger อัตโนมัติไว้ชั่วคราวเพื่อประหยัดโควตา Actions — **เปิดคืนแล้ว**ตามมติเจ้าของร้านรอบตรวจ shell versionCode 5
    > และลบ `android-ci.yml` (เวิร์กโฟลว์ Android ซ้ำซ้อนที่พังทุกครั้งที่ step ติดตั้ง SDK และไม่อัปโหลด artifact) ทิ้ง
    > เทสต์ล็อกไว้ว่าห้ามมีเวิร์กโฟลว์ Android สองตัวอีก
-2. เปิดแท็บ **Actions** ของ repo → เลือก run ล่าสุดของ `Build Android APK` → เลื่อนลง **Artifacts** →
-   โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
+2. **โหลด APK (ทางที่สะดวกสุด — ลิงก์เดียว เปิดในมือถือได้เลย ไม่ต้องล็อกอิน GitHub):**
+
+   **https://motorboy-shop.pages.dev/motorboy.apk**
+
+   CI แนบ APK ตัวล่าสุดไปกับเว็บทุกครั้งที่ deploy (งาน `deploy-pages.yml` ดึง artifact จากรอบบิลด์ Android
+   ของ commit เดียวกัน — ไม่มีก็ถอยไปรอบล่าสุดบน `main` ที่บิลด์ผ่าน — แล้ว `cp` เข้า `dist/` ก่อนอัปโหลด
+   **ไฟล์ไบนารีจึงไม่เคยถูกคอมมิตเข้า repo**) และ `public/_headers` กำหนดให้เป็น
+   `application/vnd.android.package-archive` + `attachment` + `max-age=0` → มือถือเสนอ "ติดตั้ง" และไม่โหลดตัวเก่าค้าง
+
+   > ทางสำรอง (ต้องล็อกอิน GitHub เพราะ repo เป็น private): แท็บ **Actions** → run ล่าสุดของ
+   > `Build Android APK` → เลื่อนลง **Artifacts** → โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
 3. ย้ายไฟล์เข้ามือถือแล้วแตะติดตั้ง (ต้องอนุญาต "ติดตั้งแอปจากแหล่งที่ไม่รู้จัก" ครั้งแรก)
 4. `versionCode` ต้องเพิ่มทุกครั้งที่แก้ shell — ไม่งั้นเครื่องจะติดตั้งทับรุ่นเดิมไม่ได้
    (ปัจจุบัน `5` / `5.0-shell-hardening`)
@@ -182,3 +191,39 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 10. ปิดเน็ตแล้วเปิดแอป → ต้องเห็นหน้าจอบอกว่า "ยังต่อเน็ตไม่ได้" พร้อมปุ่มลองใหม่ (ไม่ใช่หน้าขาว)
 
 ทุกข้อที่เทสต์แล้วล็อกกันถอยหลังไว้ใน `scripts/cf-functions-test.ts` หัวข้อ 27 (37 เช็ก)
+และหัวข้อ 32 (ด่าน `npm run android:check` + บั๊กที่เคยทำให้ CI บิลด์ APK พังจริง)
+
+---
+
+## ด่านตรวจก่อนบิลด์: `npm run android:check` (ไม่ต้องมี JDK)
+
+**ทำไมต้องมี:** เครื่อง dev (และแซนด์บ็อกซ์ที่ผู้ช่วยทำงาน) ไม่มี JDK/Gradle/kotlinc → Kotlin คอมไพล์ได้จริงที่เดียวคือ CI
+ซึ่งกินเวลารอบละประมาณนาที และ error ที่ได้อ่านยาก รอบหนึ่งเคยพังจริง 2 แบบนี้:
+
+| อาการใน log CI | สาเหตุ |
+|---|---|
+| `ShellFileProvider.kt:105 Syntax error: Unclosed comment` ตามด้วย `Unresolved reference 'ShellFileProvider'` ที่ MainActivity 3 จุด | เขียน MIME glob (ทับตามด้วยดาว) ไว้**ใน KDoc** — Kotlin ให้ block comment **ซ้อนกันได้** ลำดับนั้นจึงเปิดคอมเมนต์ซ้อน แล้วตัวปิดท้ายบล็อกไปปิดตัวซ้อน → คอมเมนต์ตัวนอกไม่ถูกปิด ทั้งคลาสเลยหายไปกับคอมเมนต์ |
+| `'onRMSChanged' overrides nothing` + `Class '<anonymous>' is not abstract and does not implement abstract member 'onRmsChanged'` | ชื่อจริงใน `RecognitionListener` คือ `onRmsChanged` (ms ตัวเล็ก) |
+
+**กติกาการเขียนคอมเมนต์ใน Kotlin ของ repo นี้:** ห้ามเขียนลำดับทับ-ดาวติดกันในคอมเมนต์ทุกชนิด —
+ให้เว้นวรรคคั่น (`image/ *`) หรือสะกดเป็นคำ ("MIME glob ของรูป") แทน
+
+`scripts/check-android-shell.mjs` (node ล้วน ไม่ดึง dependency · รันไม่ถึงวินาที) จับ:
+
+1. block comment ซ้อนกัน / ปิดไม่ครบ ในไฟล์ Kotlin ทุกไฟล์ของ `app/src/main/java/com/example/motorboy/`
+2. ชื่อเมธอด `RecognitionListener` พิมพ์ผิด (พร้อมบอกว่าที่ถูกคือชื่ออะไร) และ implement ไม่ครบ 9 เมธอดบังคับ
+3. authority ของ FileProvider ตรงกันทั้งสองฝั่ง (`${applicationId}.shellfile` ใน manifest ↔ `authorityFor()` ใน Kotlin)
+4. สิทธิ์ที่โค้ดเรียกใช้จริงประกาศไว้ใน manifest ครบ (รวมกฎ `SpeechRecognizer` → ต้องมี `RECORD_AUDIO`
+   และ `ACTION_IMAGE_CAPTURE` → ต้องมี `CAMERA`)
+5. แท็ก XML ใน `AndroidManifest.xml` ปิดครบ (เคยพังเพราะคอมเมนต์ XML คั่นกลางรายการ attribute)
+   และไฟล์ `@xml/...` ที่ manifest อ้างต้องมีจริง
+6. อ่าน `versionCode`/`versionName` จาก `app/build.gradle.kts` ได้ (มือถือติดตั้งทับไม่ได้ถ้า versionCode ไม่เพิ่ม)
+7. ไม่มี `app/src/main/assets` มาฝังเว็บเก่าบังอัปเดต (นโยบายร้าน: แก้เว็บแล้วไม่ต้องออก APK ใหม่)
+
+**ต่อเข้า CI สองที่:**
+
+- `.github/workflows/build-apk.yml` — รัน**ก่อน** gradle (พังตั้งแต่ 20 วินาทีแรก ไม่ต้องเสียโควตารอบละนาที)
+- `.github/workflows/web-ci.yml` — รันทุก PR (ถูกมากจนไม่คุ้มจะข้าม)
+
+ผลของด่านถูกล็อกไว้ด้วย `npm run test:cf` หมวด 32 (10 ข้อ) ซึ่งรวมฟิกซ์เชอร์ของบั๊กจริงทั้งสองตัว:
+ป้อนโค้ดที่เคยพังให้ด่านตรวจ แล้วต้องฟ้องออกมาถูกชนิด

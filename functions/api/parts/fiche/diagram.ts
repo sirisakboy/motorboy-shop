@@ -1,6 +1,6 @@
 // GET /api/parts/fiche/diagram — ผังระเบิด 1 หน้า: ภาพ base64 + รายการพาร์ท + พิกัดจิ้ม (เหมือนฝั่ง Express)
 import { json, type Handler } from '../../../_shared';
-import { pssFetchText, cacheGet, cacheSet, findTags, attr, elementById } from '../../../_fiche';
+import { pssFetchText, pssParseJson, pssFailure, PssError, cacheGet, cacheSet, findTags, attr, elementById } from '../../../_fiche';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const q = new URL(request.url).searchParams;
@@ -8,7 +8,16 @@ export const onRequestGet: Handler = async ({ request }) => {
   const brandID = q.get('brandID') || q.get('brandId') || '';
   const modelID = q.get('modelID') || q.get('modelId') || '';
   const pageNo = q.get('pageNo') || q.get('PageNo') || '';
-  if (!modelID || !pageNo) return json({ error: 'ระบุรุ่นรถและเลขหน้า' }, 400);
+  if (!modelID || !pageNo) {
+    return json(
+      {
+        error: 'ระบุรุ่นรถและเลขหน้า',
+        reason: 'bad_input',
+        hint: 'ต้องส่ง modelID + pageNo (ดูเลขหน้าได้จาก /api/parts/fiche/pages)',
+      },
+      400
+    );
+  }
   try {
     const key = `fiche:diagram:${productID}:${brandID}:${modelID}:${pageNo}`;
     // ภาพเป็น base64 ใหญ่ (หลาย MB) — แคชสั้น 5 นาทีกัน RAM isolate บวม
@@ -22,9 +31,10 @@ export const onRequestGet: Handler = async ({ request }) => {
 
     const imgTag = elementById(html, 'partImage');
     const imgSrc = attr(imgTag, 'src');
-    if (!imgSrc.includes(',')) throw new Error('no image');
+    // ภาพผังแท้มาเป็น data URL (มีจุลภาคคั่น base64) — ถ้าไม่ใช่แปลว่าต้นทางเปลี่ยนโครงสร้างหน้า
+    if (!imgSrc.includes(',')) throw new PssError('bad_html', 'ไม่พบภาพผังในหน้านี้ (ต้นทางอาจเปลี่ยนโครงสร้าง)');
 
-    const partsList = JSON.parse(listRaw) as any[];
+    const partsList = pssParseJson(listRaw, 'รายการพาร์ทในผัง') as any[];
     const parts = partsList
       .filter((m) => m && m.PART_NO)
       .map((m: any) => ({
@@ -56,7 +66,7 @@ export const onRequestGet: Handler = async ({ request }) => {
     };
     cacheSet(key, out);
     return json(out);
-  } catch {
-    return json({ error: 'เปิดผังหน้านี้ไม่ได้' }, 502);
+  } catch (err) {
+    return json(pssFailure(err, 'เปิดผังหน้านี้ไม่ได้'), 502);
   }
 };

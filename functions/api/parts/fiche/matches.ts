@@ -1,13 +1,22 @@
 // GET /api/parts/fiche/matches — ผังของพาร์ทนี้อยู่รุ่น/หน้าไหนบ้าง
 import { json, type Handler } from '../../../_shared';
-import { pssFetchText, cacheGet, cacheSet } from '../../../_fiche';
+import { pssFetchText, pssParseJson, pssFailure, cacheGet, cacheSet } from '../../../_fiche';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const q = new URL(request.url).searchParams;
   const productID = q.get('productID') || q.get('productId') || '';
   const brandID = q.get('brandID') || q.get('brandId') || '';
   const partNo = q.get('partNo') || '';
-  if (!partNo) return json({ error: 'ระบุเบอร์พาร์ท' }, 400);
+  if (!partNo) {
+    return json(
+      {
+        error: 'ระบุเบอร์พาร์ท',
+        reason: 'bad_input',
+        hint: 'ส่งเบอร์พาร์ท (partNo) มากับคำขอ เพื่อดูว่าเบอร์นี้อยู่ในผังรุ่นไหนบ้าง',
+      },
+      400
+    );
+  }
   try {
     const key = `fiche:matches:${productID}:${brandID}:${partNo}`;
     const cached = cacheGet(key, 600_000);
@@ -18,7 +27,7 @@ export const onRequestGet: Handler = async ({ request }) => {
       modelID: '',
       partNo: String(partNo),
     });
-    const matches = (JSON.parse(raw) as any[])
+    const matches = (pssParseJson(raw, 'ผังของเบอร์พาร์ท') as any[])
       .filter((m: any) => m && m.ImageType === 0 && Number(m.PAGE_NO) > 0 && m.MODEL_ID)
       .map((m: any) => ({
         productId: String(m.PRODUCT_ID || ''),
@@ -34,7 +43,7 @@ export const onRequestGet: Handler = async ({ request }) => {
     const out = { matches };
     cacheSet(key, out);
     return json(out);
-  } catch {
-    return json({ error: 'หาผังของพาร์ทนี้ไม่ได้' }, 502);
+  } catch (err) {
+    return json(pssFailure(err, 'หาผังของพาร์ทนี้ไม่ได้'), 502);
   }
 };

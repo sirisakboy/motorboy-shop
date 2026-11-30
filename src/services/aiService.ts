@@ -1,5 +1,7 @@
 import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../types';
 import { biggoService } from './biggoService';
+import { buildOfferGroups } from '../lib/biggoOfferGroups';
+import type { BigGoPartOfferGroup } from '../types/chat';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
 import { keyHeaders } from '../lib/apiKeyUtils';
@@ -75,6 +77,11 @@ export const aiService = {
   async sendMessage(options: SendMessageOptions): Promise<{
     fullText: string;
     parts: BigGoPart[];
+    /**
+     * ตัวเลือกอะไหล่แบบ "1 รายการ = ไม่เกิน 4 ร้าน" — ฝั่งแชทเปิดให้ดูทีละรายการ
+     * (มติลูกพี่ 2026-11-30: การ์ดเป็นตั้ง ๆ ท้ายแชททำให้ย้อนดูงานเก่ายาก)
+     */
+    partGroups: BigGoPartOfferGroup[];
     learnedMemory: (AIMemoryItem & { isUpdated?: boolean }) | null;
     /** ทางลัดคำถามถัดไปที่ AI คิดให้เอง (ไม่ตายตัว) */
     suggestions: string[];
@@ -262,6 +269,9 @@ export const aiService = {
 
     // --- Intelligent Parts Extraction (Strictly clean spare parts only) ---
     // 1. Check for AI's explicit <!--RECOMMENDED_PARTS:[...]--> tag
+    // เก็บแยกเป็น "ถังตามรายการอะไหล่" ด้วย — 1 ถัง = อะไหล่ 1 รายการ (ตัวเลือกในถังคือร้าน/รายการที่เจอ)
+    // ถ้าเทรวมเหมือนเดิม จะแยกไม่ออกว่าการ์ดใบไหนเป็นตัวเลือกของอะไหล่ชิ้นไหน → ขึ้นเป็นตั้ง ๆ ในแชท
+    const partsByQuery: Array<{ label: string; query: string; parts: BigGoPart[] }> = [];
     const partsTagMatch = fullText.match(/<!--RECOMMENDED_PARTS:([\s\S]*?)-->/);
     if (partsTagMatch) {
       try {
@@ -272,6 +282,7 @@ export const aiService = {
             if (cleanItemName) {
               const matches = await biggoService.searchParts(cleanItemName);
               recommendedParts.push(...matches);
+              partsByQuery.push({ label: cleanItemName, query: cleanItemName, parts: matches });
             }
           }
         }
@@ -288,9 +299,13 @@ export const aiService = {
         if (cleanUserPart) {
           const matches = await biggoService.searchParts(cleanUserPart);
           recommendedParts.push(...matches);
+          partsByQuery.push({ label: cleanUserPart, query: cleanUserPart, parts: matches });
         }
       }
     }
+
+    // จัดเป็นกลุ่ม "1 รายการอะไหล่ = ไม่เกิน 4 ร้าน" — รายการที่ค้นไม่เจอจะถูกทิ้ง (ไม่ขึ้นกลุ่มว่างในแชท)
+    const partGroups = buildOfferGroups(partsByQuery);
 
     // Deduplicate parts by ID or name
     const uniqueParts: BigGoPart[] = [];
@@ -333,6 +348,7 @@ export const aiService = {
     return {
       fullText: cleanedFullText,
       parts: uniqueParts,
+      partGroups,
       learnedMemory,
       suggestions,
       aiSource: resolvedMeta.source,
