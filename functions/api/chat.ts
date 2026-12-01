@@ -27,7 +27,7 @@ import {
 // (offlineIsanProbe = ลองถามเครื่องก่อนสำหรับแผนกรู้เรื่องร้าน พร้อมธงบอกว่าตอบจากข้อมูลจริงของร้านไหม)
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
-import { groundedPartsAnswer } from '../../src/lib/partsKnowledge';
+import { groundedPartsAnswer, partsFactsForPrompt } from '../../src/lib/partsKnowledge';
 // ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
 import {
   routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
@@ -272,6 +272,12 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
         `\n(คำสั่ง: ช่างพูดในอู่ซ่อมรถที่มีเสียงรบกวน ไมค์อาจสะกดเพี้ยนตามเสียงพ้อง เช่น คาปู=คาร์บู, วาว=วาล์ว, คัด=คลัตช์, สะเตอ=สเตอร์ ให้ใช้เสียงพินอินและศัพท์ช่างตีความเจตนาที่แท้จริงให้แม่นยำ แล้วตอบเฉพาะผลลัพธ์/คำแนะนำ/การสั่งการตรงประเด็นทันที ห้ามแสดงพินอินหรือขั้นตอนแปลในคำตอบ)`;
     }
   }
+
+  // [โหมดออนไลน์เรียนจากออฟไลน์] แนบ "ข้อเท็จจริงชิ้นส่วนจากคลังร้าน" เข้าพรอมต์ (คลังร้าน = แหล่งความจริง)
+  // เพราะข้อมูลออนไลน์มาจากหลายที่ทำให้งง — แนบเฉพาะตอนเจอคำชิ้นส่วนที่คลังรู้จัก
+  // ประโยคทั่วไป/คำสั่งระบบได้พรอมต์เดิมทุกตัวอักษร (ไม่บวม ไม่เปลืองโทเค่น — เทสต์ล็อกไว้)
+  const partsFacts = partsFactsForPrompt(String(body?.message || finalMessage || ''));
+  if (partsFacts) s += `\n\n${partsFacts}`;
 
   s += `\n\n[ทางลัดคำถามถัดไป (บังคับรูปแบบ)]: ปิดท้ายคำตอบทุกครั้งด้วยแท็กซ่อนบรรทัดสุดท้าย 1 บรรทัด: <!--SUGGESTIONS:["...","...","..."]--> เป็น JSON array 3 ข้อที่ช่างน่าจะถาม/สั่งต่อจากคำตอบนี้จริงๆ`;
 

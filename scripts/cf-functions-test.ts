@@ -217,27 +217,42 @@ async function main() {
   const envNoAi = { DB: db, APP_NAME: 'MotorBoy', GEMINI_MODEL: 'gemini-2.5-flash' };
 
   // ===== 1) สายสำรองในเครื่อง: ไม่มี Gemini ไม่มี Workers AI ก็ต้องตอบภาษาไทยได้เสมอ =====
+  // ต้อง "ปิดเน็ตในเทสต์เอง" กติกาเดียวกับหมวด 5/6 — รันเนอร์ CI มีเน็ตออกจริง ชั้น public-ai
+  // (Pollinations/DuckChat) จึงตอบแทนเครื่องได้ ทำให้เทสต์ชั้นสำรองแกว่ง/แดงทั้งที่โค้ดไม่พัง
+  // (เคสจริง 2026-12-02: CI แดงที่ข้อตรวจการทักทาย เพราะ AI ภายนอกตอบแทนเครื่องแล้วเผลอพูดถึงวาล์ว)
+  // หมายเหตุ: อย่าเขียนชื่อข้อตรวจเต็มไว้ในคอมเมนต์ก่อนจุด stub — ด่านตรวจท้ายไฟล์เทียบลำดับด้วย indexOf
   {
-    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
-    check('chat: ตอบ 200 แม้ไม่มี AI ตัวไหน', res.status === 200, `status=${res.status}`);
-    check('chat: Content-Type เป็น SSE', String(res.headers.get('content-type')).includes('text/event-stream'));
-    const { texts, done } = await readSse(res);
-    check('chat: ปิดท้ายด้วย [DONE]', done);
-    const joined = texts.join('');
-    check('chat: ตอบคำถามวัน-เวลาได้จริง (ไม่ใช่ error page)', /วัน(จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์)/.test(joined), joined.slice(0, 80));
-    check('chat: ไม่หลุดข้อความ error ดิบให้ช่างเห็น', !/TypeError|is not a function|undefined is not/.test(joined));
+    const realFetch1 = globalThis.fetch;
+    (globalThis as any).fetch = async () => { throw new Error('offline (เทสต์ปิดเน็ตเอง)'); };
+    try {
+      const res: any = await chat(makeCtx(envNoAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
+      check('chat: ตอบ 200 แม้ไม่มี AI ตัวไหน', res.status === 200, `status=${res.status}`);
+      check('chat: Content-Type เป็น SSE', String(res.headers.get('content-type')).includes('text/event-stream'));
+      const { texts, done } = await readSse(res);
+      check('chat: ปิดท้ายด้วย [DONE]', done);
+      const joined = texts.join('');
+      check('chat: ตอบคำถามวัน-เวลาได้จริง (ไม่ใช่ error page)', /วัน(จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์)/.test(joined), joined.slice(0, 80));
+      check('chat: ไม่หลุดข้อความ error ดิบให้ช่างเห็น', !/TypeError|is not a function|undefined is not/.test(joined));
+    } finally {
+      (globalThis as any).fetch = realFetch1;
+    }
   }
 
-  // ===== 2) สำรองในเครื่อง: ทักทาย (ไทยกลาง + อีสาน) =====
+  // ===== 2) สำรองในเครื่อง: ทักทาย (ไทยกลาง + อีสาน) — ปิดเน็ตเองเหมือนหมวด 1 =====
   {
-    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'สวัสดีครับ', dialect: 'auto' } }));
-    const { texts } = await readSse(res);
-    check('chat: ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ', /สวัสดี/.test(texts.join('')) && !/วาล์ว|ผ้าเบรก/.test(texts.join('')), texts.join('').slice(0, 60));
-  }
-  {
-    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'ว่าไง', dialect: 'isan' } }));
-    const { texts } = await readSse(res);
-    check('chat: โหมดอีสานตอบเป็นอีสาน', /เด้อ|ครับลูกพี่/.test(texts.join('')), texts.join('').slice(0, 60));
+    const realFetch2 = globalThis.fetch;
+    (globalThis as any).fetch = async () => { throw new Error('offline (เทสต์ปิดเน็ตเอง)'); };
+    try {
+      const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'สวัสดีครับ', dialect: 'auto' } }));
+      const { texts } = await readSse(res);
+      check('chat: ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ', /สวัสดี/.test(texts.join('')) && !/วาล์ว|ผ้าเบรก/.test(texts.join('')), texts.join('').slice(0, 60));
+
+      const resIsan: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'ว่าไง', dialect: 'isan' } }));
+      const isanOut = await readSse(resIsan);
+      check('chat: โหมดอีสานตอบเป็นอีสาน', /เด้อ|ครับลูกพี่/.test(isanOut.texts.join('')), isanOut.texts.join('').slice(0, 60));
+    } finally {
+      (globalThis as any).fetch = realFetch2;
+    }
   }
 
   // ===== 3) input ว่างต้อง 400 (ไม่ให้ยิง AI เปลืองโควต้าฟรี) =====
@@ -2056,7 +2071,9 @@ async function main() {
       ownSrc.includes("throw new Error('offline (เทสต์ปิดเน็ตเอง)')")
       && /5\) Workers AI พัง \+ เน็ตไม่ออก/.test(ownSrc)
       && ownSrc.indexOf('realFetch5') < ownSrc.indexOf('ตกไปน้องบอยออฟไลน์')
-      && ownSrc.indexOf('realFetch6') < ownSrc.indexOf('ปิด [DONE] ครบแม้ Gemini ล้ม'));
+      && ownSrc.indexOf('realFetch6') < ownSrc.indexOf('ปิด [DONE] ครบแม้ Gemini ล้ม')
+      && ownSrc.indexOf('realFetch1') < ownSrc.indexOf('ตอบคำถามวัน-เวลาได้จริง')
+      && ownSrc.indexOf('realFetch2') < ownSrc.indexOf('ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ'));
     check('voice: เทสต์ชุดนี้รายงานผลขึ้น annotation + job summary ตอนรันใน CI และป้อนเวลาเองไม่พึ่งนาฬิกาจริง',
       ownSrc.includes('function reportToCi(') && ownSrc.includes('process.env.GITHUB_ACTIONS')
       && ownSrc.includes('GITHUB_STEP_SUMMARY') && ownSrc.includes('::error title=เทสต์ CF ตก::')
@@ -2104,8 +2121,8 @@ async function main() {
     pk.rememberPartNames(st, 'โซ่พิเศษ xyz', ['ชุดโซ่พิเศษแท้ (JT-001)'], 'fiche', 1000);
     pk.rememberPartNames(st, 'โซ่พิเศษ xyz', ['โซ่พิเศษ aftermarket'], 'online', 2000);
     const learned = pk.lookupLearnedPart(st, 'อยากค้นโซ่พิเศษ xyz');
-    check('parts: ชั้น learned รวมชื่อของคำค้นเดียวกัน + รับแหล่ง/เวลาใหม่สุดเสมอ',
-      learned?.names.length === 2 && learned?.source === 'online' && learned?.ts === 2000);
+    check('parts: ชั้น learned รวมชื่อของคำค้นเดียวกัน + เว้นเวลาใหม่สุด แต่แหล่งเชื่อถือสูงกว่าไม่โดนลดขั้น',
+      learned?.names.length === 2 && learned?.source === 'fiche' && learned?.ts === 2000);
     check('parts: การจำจากผังแท้ต้องพกรหัสชิ้นส่วนติดมาด้วย (มีค่าสุดตอนค้นอะไหล่)',
       (() => { const s2 = fakeStore(); pk.rememberFicheItems(s2, 'ผ้าเบรกหน้า', [{ name: 'PAD SET, FR BRAKE', partNo: '06455-KVB-901' }], 5);
         return (pk.lookupLearnedPart(s2, 'ผ้าเบรกหน้า')?.names[0] || '').includes('06455-KVB-901'); })());
@@ -2150,6 +2167,131 @@ async function main() {
       pvlSrc.includes('rememberFicheItems(') && pvlSrc.includes('defaultKnowledgeStore()'));
     check('parts: กติกาถูกจดเป็นเอกสารกันคนย้อนไปแปะพรอมต์สอนโมเดล (ทางที่ลูกพี่ห้าม)',
       fs.existsSync('docs/PARTS_KNOWLEDGE.md') && fs.readFileSync('docs/PARTS_KNOWLEDGE.md', 'utf-8').includes('ห้ามแปะระบบพรอมต์เพื่อสอนโมเดล'));
+  }
+
+  // ===== 37) ผังชิ้นส่วนแยกชนิดเครื่องยนต์ + ตัวแปลกลาง + โหมดออนไลน์เรียนจากออฟไลน์ =====
+  // มติลูกพี่ 2026-12-02: "ทำผังจริง ออฟไลน์ อย่างละรุ่น 2จังหวะ 4จังหวะ ATออโตเมติก สำหรับเป็นฐานของคำศัพท์อะไหล่"
+  // และ "เป็นที่รวมสำหรับตัวแปลกลาง แค่นั้นก่อน เดี๋ยวไปต่อการแปล Amazon อีก มันจะทำเพี้ยนอีกถ้าไม่แก้จุดนี้ก่อน"
+  // หลัก: ข้อมูลออนไลน์มาจากหลายที่ทำให้งง → คลังร้านต้องเป็นราก และโหมดออนไลน์ต้องเรียนจากออฟไลน์
+  {
+    const pk = await import('../src/lib/partsKnowledge');
+    const fakeStore = () => { let v: string | null = null; return { get: () => v, set: (x: string) => { v = x; } }; };
+
+    // --- ผังจริง 3 ชนิดเครื่องยนต์ (ฐานคำศัพท์ของร้าน) ---
+    check('engine: มีผังจริงครบ 3 ชนิด (2 จังหวะ/4 จังหวะ/AT) และทุกคำในคลังถูกระบุชนิดรถ (ห้ามเดาเอาเอง)',
+      pk.ENGINE_CHARTS.length === 3
+      && pk.ENGINE_CHARTS.map((c) => c.kind).sort().join(',') === '2stroke,4stroke,at'
+      && pk.PART_TERMS.every((t) => pk.enginesForPart(t.id).length > 0));
+    check('engine: ผังอ้างเฉพาะชิ้นที่มีจริงในคลัง (ไม่มี id ลอย) และมีระบบหลักครบทุกผัง',
+      pk.ENGINE_CHARTS.every((c) => c.systems.length >= 5
+        && [...c.systems.flatMap((x) => x.partIds), ...c.absent.flatMap((a) => [a.partId, a.insteadId || ''])]
+          .filter(Boolean).every((id) => pk.termById(id) !== null)));
+    check('engine: ชิ้นเฉพาะชนิดอยู่ถูกผัง — ลิ้นปีกผีเสื้อ/ปั๊มน้ำมันข้าง = 2 จังหวะ · สายพาน CVT/ชามคลัตช์/น้ำมันเฟืองท้าย = AT',
+      pk.enginesForPart('reed-valve').join() === '2stroke'
+      && pk.enginesForPart('autolube-pump').join() === '2stroke'
+      && pk.enginesForPart('cvt-belt').join() === 'at'
+      && pk.enginesForPart('clutch-at').join() === 'at'
+      && pk.enginesForPart('gear-oil').join() === 'at'
+      && pk.enginesForPart('drive-chain').join() === '2stroke,4stroke');
+    check('engine: อ่านชนิดรถจากคำชัดเท่านั้น — ไม่มีคำชัดต้องไม่เดา (กันฟันธงผิดรุ่น)',
+      pk.detectEngineKind('เวฟ 100s') === '4stroke' && pk.detectEngineKind('คลิก 125') === 'at'
+      && pk.detectEngineKind('rxz เครื่อง 2 จังหวะ') === '2stroke'
+      && pk.detectEngineKind('ยางรถรั่ว') === null && pk.detectEngineKind('') === null);
+    check('engine: ผังข้อความมีทั้ง "ชิ้นที่มี" และ "ชิ้นที่รถชนิดนี้ไม่มี" (ความรู้เชิงห้ามเบิกผิดรุ่น)',
+      (() => { const c = pk.renderEngineChart('at'); return c.includes('สายพานขับ') && c.includes('ไม่มี') && c.includes('โซ่ขับ') && c.includes('ห้ามเบิกผิด'); })());
+
+    // --- ความรู้เชิงห้าม: กันเสนอ/เบิกของผิดรุ่นซ้ำรอยเคสโซ่ราวลิ้น ---
+    check('engine: ถามโซ่ขับในรถ AT → บอกตรง ๆ ว่าไม่มี + ชี้สายพาน CVT ที่ทำหน้าที่แทน',
+      (() => { const a = pk.groundedPartsAnswer('โซ่ขับ รถคลิกออโต้') || ''; return a.includes('ไม่มีชิ้นนี้') && a.includes('สายพานขับ') && a.includes('AT'); })());
+    check('engine: ถามโซ่ราวลิ้นในรถ 2 จังหวะ → บอกว่าไม่มี + ชี้ลิ้นปีกผีเสื้อแทน',
+      (() => { const a = pk.groundedPartsAnswer('โซ่ราวลิ้น rxz 2 จังหวะ') || ''; return a.includes('ไม่มีชิ้นนี้') && a.includes('ลิ้นปีกผีเสื้อ'); })());
+    check('engine: คำตอบชิ้นส่วนปกติต้องบอกด้วยว่ามีในรถชนิดไหนบ้าง (ช่างรู้ก่อนสั่ง)',
+      (pk.groundedPartsAnswer('โซ่ราวลิ้น เวฟ 100s') || '').includes('มีในรถชนิด: 4 จังหวะ'));
+    check('engine: ขอผังชนิดรถตอบจากเครื่องได้ · แต่คำสั่ง "เปิดผังอะไหล่แท้" ยังเดินทางเดิม (ไม่แย่งตอบ)',
+      (pk.groundedPartsAnswer('ขอผังชิ้นส่วนรถออโต้') || '').includes('ผังชิ้นส่วนรถชนิด AT')
+      && pk.chartQueryKind('เปิดผังอะไหล่แท้') === null && pk.groundedPartsAnswer('เปิดผังอะไหล่แท้') === null);
+
+    // --- โหมดออนไลน์เรียนจากออฟไลน์: แนบข้อเท็จจริงคลังร้านเข้าพรอมต์ ---
+    check('prompt-facts: เจอคำชิ้นส่วน → แนบชื่อจริง/ระบบ/หน้าที่/เส้นห้ามสับสน/คำค้น/ชนิดรถ ให้ชั้นออนไลน์ยึดตาม',
+      (() => { const f = pk.partsFactsForPrompt('โซ่ราวลิ้น เวฟ 100s');
+        return f.includes('ข้อเท็จจริงชิ้นส่วนจากคลังร้าน') && f.includes('"โซ่ราวลิ้น"') && f.includes('ห้ามสับสนหรือแนะนำแทนด้วย')
+          && f.includes('timing chain') && f.includes('4 จังหวะ') && f.length < 900; })());
+    check('prompt-facts: ประโยคทั่วไป/คำสั่งระบบ/ไม่รู้จักคำ → คืนค่าว่าง = พรอมต์เหมือนเดิมทุกตัวอักษร (กันพรอมต์บวมตามมติลูกพี่)',
+      pk.partsFactsForPrompt('สวัสดีครับ มื้อนี้มีกี่คิว') === '' && pk.partsFactsForPrompt('เปิดตารางวาล์วให้หน่อย') === ''
+      && pk.partsFactsForPrompt('เปิดคลังอะไหล่') === '' && pk.partsFactsForPrompt('') === '');
+    check('prompt-facts: ทั้ง 2 รันไทม์แนบก้อนความจริงเดียวกันเข้าพรอมต์ (Functions + Express)',
+      (() => { const c = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+        const v = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+        return c.includes('partsFactsForPrompt(String(body?.message || finalMessage') && c.includes('if (partsFacts) s +=')
+          && v.includes('partsFactsForPrompt(sanitizedMessage') && v.includes('systemInstruction +='); })());
+
+    // --- ด่านตรวจผลจากตลาด/AI ก่อนโชว์ให้ช่างกด ---
+    check('vet: ถามโซ่ราวลิ้นแต่ได้ชุดโซ่สเตอร์ทั้งกลุ่ม → drop พร้อมเหตุผล (ไม่ให้โชว์จนกดสั่งผิด)',
+      (() => { const v = pk.vetOfferGroup({ asked: 'โซ่ราวลิ้น', names: ['ชุดโซ่สเตอร์ Jomthai 428', 'โซ่ขับ DID 428'] });
+        return v.verdict === 'drop' && v.wrongNames.length === 2 && v.reason.includes('คนละชิ้น'); })());
+    check('vet: ปนกันถูก/ผิดชิ้น → flag (โชว์ได้แต่ต้องเตือน) · ตรงชิ้นทั้งหมด → ok',
+      pk.vetOfferGroup({ asked: 'โซ่ราวลิ้น', names: ['โซ่ราวลิ้น DID', 'ชุดโซ่สเตอร์ 428'] }).verdict === 'flag'
+      && pk.vetOfferGroup({ asked: 'โซ่ราวลิ้น', names: ['โซ่ราวลิ้น DID', 'โซ่แคมแท้ศูนย์'] }).verdict === 'ok');
+    check('vet: คำที่คลังไม่รู้จัก → ไม่ตัดสิน (ยอมให้ตลาดตอบ ดีกว่าเดาแล้วตัดของถูกทิ้ง)',
+      pk.vetOfferGroup({ asked: 'ของแต่งแปลก ๆ', names: ['อะไรก็ได้'] }).verdict === 'ok'
+      && pk.vetOfferGroup({ asked: 'โซ่ราวลิ้น', names: [] }).verdict === 'ok');
+    check('vet: aiService ตัด/เตือนจริงและไม่เงียบ — เขียนเหตุผลลงแชท + บันทึกข้อขัดแย้งในเครื่อง',
+      (() => { const a = fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8');
+        return a.includes('vetOfferGroup({ asked, names })') && a.includes('recordPartConflict(')
+          && a.includes('vet.verdict !== \'drop\'') && a.includes('ตรวจกับคลังชิ้นส่วนของร้านก่อนโชว์ตัวเลือก'); })());
+
+    // --- ลำดับแหล่งความจริง + บันทึกข้อขัดแย้ง (ในเครื่องก่อน แล้วค่อยซิงค์ตามรอบ) ---
+    check('source: ลำดับความจริงบังคับในโค้ด — online ทับ fiche/user ไม่ได้ แต่ fiche เลื่อนขั้นได้',
+      (() => { const st = fakeStore();
+        pk.rememberPartNames(st, 'โซ่ราวลิ้น เวฟ', ['โซ่ราวลิ้นแท้ (12345)'], 'fiche', 1);
+        pk.rememberPartNames(st, 'โซ่ราวลิ้น เวฟ', ['โซ่ราวลิ้นตลาด'], 'online', 2);
+        const afterOnline = pk.lookupLearnedPart(st, 'โซ่ราวลิ้น เวฟ');
+        pk.rememberPartNames(st, 'โซ่ใหม่ที่ยังไม่รู้', ['ชื่อตลาด'], 'online', 3);
+        pk.rememberPartNames(st, 'โซ่ใหม่ที่ยังไม่รู้', ['ชื่อจากผังแท้'], 'fiche', 4);
+        return afterOnline?.source === 'fiche' && afterOnline?.names.length === 2
+          && pk.lookupLearnedPart(st, 'โซ่ใหม่ที่ยังไม่รู้')?.source === 'fiche'
+          && pk.SOURCE_PRIORITY.fiche > pk.SOURCE_PRIORITY.user && pk.SOURCE_PRIORITY.user > pk.SOURCE_PRIORITY.online; })());
+    check('conflict: บันทึกข้อขัดแย้งได้ + dedupe รายการเดิม + มีเพดานกันบวมเครื่องร้าน',
+      (() => { const st = fakeStore();
+        pk.recordPartConflict({ asked: 'โซ่ราวลิ้น', shopTerm: 'โซ่ราวลิ้น', got: ['ชุดโซ่สเตอร์'], verdict: 'drop', reason: 'คนละชิ้น' }, st);
+        pk.recordPartConflict({ asked: 'โซ่ราวลิ้น', shopTerm: 'โซ่ราวลิ้น', got: ['ชุดโซ่สเตอร์'], verdict: 'drop', reason: 'คนละชิ้น' }, st);
+        for (let i = 0; i < pk.PART_CONFLICTS_MAX + 10; i++) {
+          pk.recordPartConflict({ asked: `คำ ${i}`, shopTerm: 'x', got: ['y'], verdict: 'flag', reason: 'r' }, st);
+        }
+        return pk.listPartConflicts(st).length === pk.PART_CONFLICTS_MAX; })());
+    check('conflict: ช่างกด "รับของออนไลน์" → เลื่อนเป็นแหล่ง user (รอบหลังออนไลน์ทับไม่ได้)',
+      (() => { const cst = fakeStore(); const lst = fakeStore();
+        const [rec] = pk.recordPartConflict({ asked: 'โซ่พิเศษ abc', shopTerm: 'โซ่พิเศษ abc', got: ['โซ่พิเศษแท้ JT-9'], verdict: 'flag', reason: 'ไม่ชัด' }, cst);
+        pk.resolvePartConflict(rec.id, 'online', cst, lst);
+        const learned = pk.lookupLearnedPart(lst, 'โซ่พิเศษ abc');
+        pk.rememberPartNames(lst, 'โซ่พิเศษ abc', ['ชื่อตลาดอื่น'], 'online', 9);
+        return learned?.names.includes('โซ่พิเศษแท้ JT-9') === true
+          && pk.listPartConflicts(cst)[0]?.resolved === 'online'
+          && pk.lookupLearnedPart(lst, 'โซ่พิเศษ abc')?.source === 'user'; })());
+    check('conflict: ช่างกด "ยึดของร้าน" → ไม่เขียนความรู้ใหม่ (คลังร้านยังเป็นความจริงเหมือนเดิม)',
+      (() => { const cst = fakeStore(); const lst = fakeStore();
+        const [rec] = pk.recordPartConflict({ asked: 'โซ่ราวลิ้น', shopTerm: 'โซ่ราวลิ้น', got: ['ชุดโซ่สเตอร์'], verdict: 'drop', reason: 'คนละชิ้น' }, cst);
+        pk.resolvePartConflict(rec.id, 'shop', cst, lst);
+        return pk.listPartConflicts(cst)[0]?.resolved === 'shop' && pk.loadLearnedParts(lst).length === 0; })());
+
+    // --- ตัวแปลกลาง (hub) ที่ต้องเสร็จก่อนไปต่อ AWS Translate ---
+    check('hub: terminologyPairs คลุมทุกคำในคลัง → คำมาตรฐานร้าน (ไม่มีวงเล็บ) + คำอังกฤษ + ชนิดรถ',
+      (() => { const pairs = pk.terminologyPairs();
+        return pairs.length > 100 && pk.PART_TERMS.every((t) => pairs.some((p) => p.partId === t.id))
+          && pairs.every((p) => !!p.canonical && !p.canonical.includes('('))
+          && pairs.find((p) => p.source === 'โซ่แคม')?.english.includes('TIMING CHAIN') === true; })());
+    check('hub: ตัวแปลกลางแปลงคำตลาด→คำมาตรฐานรอบเดียว (ไม่ซ้อนกันจนคำพัง) และไม่แตะประโยคที่ไม่มีคำชิ้นส่วน',
+      (() => { const a = pk.toCanonicalPartText('ขอโซ่แคมเส้นใหม่ กับ ชามคลัตช์');
+        return a.text === 'ขอโซ่ราวลิ้นเส้นใหม่ กับ ชุดคลัตช์ออโต้' && a.replaced.length === 2
+          && pk.toCanonicalPartText('เบิ้ลเครื่องแล้วดัง').replaced.length === 0; })());
+    check('hub: ส่งออกเป็น AWS Custom Terminology (th,en) ได้ทันทีที่พร้อม — แต่ยังไม่เรียก AWS จริงในรอบนี้',
+      (() => { const csv = pk.toCustomTerminologyCsv(); const lines = csv.split('\n');
+        return lines[0] === 'th,en' && lines.length > 50 && lines.some((l) => l.startsWith('โซ่ราวลิ้น,TIMING CHAIN'))
+          && !csv.includes('undefined'); })());
+    check('hub: กติการอบ 2 ถูกจดเป็นเอกสาร (ผังชนิดเครื่องยนต์ · ตัวแปลกลาง · ลำดับแหล่งความจริง · ข้อขัดแย้ง)',
+      (() => { const d = fs.readFileSync('docs/PARTS_KNOWLEDGE.md', 'utf-8');
+        return d.includes('ผังจริงออฟไลน์แยกชนิดเครื่องยนต์') && d.includes('ตัวแปลกลาง') && d.includes('Custom Terminology')
+          && d.includes('fiche (ผังแท้) > user (ช่างสอน) > online') && d.includes('เรียนจากออฟไลน์'); })());
   }
 
   // ---------- สรุป ----------

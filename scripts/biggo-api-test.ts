@@ -538,10 +538,11 @@ async function main() {
       app.includes('[group.id]: skippedDecision()') && app.includes('delete next[group.id]'));
 
     const aiSvc = fs.readFileSync('src/services/aiService.ts', 'utf8');
-    check('AI แนะนำอะไหล่หลายชื่อ → เก็บผลค้นแยกเป็นรายรายการ แล้วจัดกลุ่ม 4 ตัวเลือกต่อรายการ',
+    check('AI แนะนำอะไหล่หลายชื่อ → เก็บผลค้นแยกเป็นรายรายการ แล้วจัดกลุ่ม 4 ตัวเลือกต่อรายการ + ตรวจกับคลังชิ้นส่วนของร้านก่อนโชว์',
       aiSvc.includes('const partsByQuery: Array<{ label: string; query: string; parts: BigGoPart[] }> = [];')
       && (aiSvc.match(/partsByQuery\.push\(/g) || []).length === 2
-      && aiSvc.includes('const partGroups = buildOfferGroups(partsByQuery);') && aiSvc.includes('partGroups,'));
+      && aiSvc.includes('buildOfferGroups(partsByQuery).filter((group) =>') && aiSvc.includes('partGroups,')
+      && aiSvc.includes('vetOfferGroup({ asked, names })') && aiSvc.includes('recordPartConflict('));
 
     const svc2 = fs.readFileSync('src/services/biggoService.ts', 'utf8');
     check('ค้นรูปไม่สำเร็จ → บอกเหตุผลตรง ๆ ในแชท (ยังไม่ตั้งใบรับรอง/รูปใหญ่เกิน/หมดเวลา) ไม่เงียบหายไป',
