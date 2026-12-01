@@ -217,27 +217,42 @@ async function main() {
   const envNoAi = { DB: db, APP_NAME: 'MotorBoy', GEMINI_MODEL: 'gemini-2.5-flash' };
 
   // ===== 1) สายสำรองในเครื่อง: ไม่มี Gemini ไม่มี Workers AI ก็ต้องตอบภาษาไทยได้เสมอ =====
+  // ต้อง "ปิดเน็ตในเทสต์เอง" กติกาเดียวกับหมวด 5/6 — รันเนอร์ CI มีเน็ตออกจริง ชั้น public-ai
+  // (Pollinations/DuckChat) จึงตอบแทนเครื่องได้ ทำให้เทสต์ชั้นสำรองแกว่ง/แดงทั้งที่โค้ดไม่พัง
+  // (เคสจริง 2026-12-02: CI แดงที่ข้อตรวจการทักทาย เพราะ AI ภายนอกตอบแทนเครื่องแล้วเผลอพูดถึงวาล์ว)
+  // หมายเหตุ: อย่าเขียนชื่อข้อตรวจเต็มไว้ในคอมเมนต์ก่อนจุด stub — ด่านตรวจท้ายไฟล์เทียบลำดับด้วย indexOf
   {
-    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
-    check('chat: ตอบ 200 แม้ไม่มี AI ตัวไหน', res.status === 200, `status=${res.status}`);
-    check('chat: Content-Type เป็น SSE', String(res.headers.get('content-type')).includes('text/event-stream'));
-    const { texts, done } = await readSse(res);
-    check('chat: ปิดท้ายด้วย [DONE]', done);
-    const joined = texts.join('');
-    check('chat: ตอบคำถามวัน-เวลาได้จริง (ไม่ใช่ error page)', /วัน(จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์)/.test(joined), joined.slice(0, 80));
-    check('chat: ไม่หลุดข้อความ error ดิบให้ช่างเห็น', !/TypeError|is not a function|undefined is not/.test(joined));
+    const realFetch1 = globalThis.fetch;
+    (globalThis as any).fetch = async () => { throw new Error('offline (เทสต์ปิดเน็ตเอง)'); };
+    try {
+      const res: any = await chat(makeCtx(envNoAi, { method: 'POST', url: 'https://x/api/chat', body: { message: 'วันนี้วันอะไร' } }));
+      check('chat: ตอบ 200 แม้ไม่มี AI ตัวไหน', res.status === 200, `status=${res.status}`);
+      check('chat: Content-Type เป็น SSE', String(res.headers.get('content-type')).includes('text/event-stream'));
+      const { texts, done } = await readSse(res);
+      check('chat: ปิดท้ายด้วย [DONE]', done);
+      const joined = texts.join('');
+      check('chat: ตอบคำถามวัน-เวลาได้จริง (ไม่ใช่ error page)', /วัน(จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์)/.test(joined), joined.slice(0, 80));
+      check('chat: ไม่หลุดข้อความ error ดิบให้ช่างเห็น', !/TypeError|is not a function|undefined is not/.test(joined));
+    } finally {
+      (globalThis as any).fetch = realFetch1;
+    }
   }
 
-  // ===== 2) สำรองในเครื่อง: ทักทาย (ไทยกลาง + อีสาน) =====
+  // ===== 2) สำรองในเครื่อง: ทักทาย (ไทยกลาง + อีสาน) — ปิดเน็ตเองเหมือนหมวด 1 =====
   {
-    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'สวัสดีครับ', dialect: 'auto' } }));
-    const { texts } = await readSse(res);
-    check('chat: ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ', /สวัสดี/.test(texts.join('')) && !/วาล์ว|ผ้าเบรก/.test(texts.join('')), texts.join('').slice(0, 60));
-  }
-  {
-    const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'ว่าไง', dialect: 'isan' } }));
-    const { texts } = await readSse(res);
-    check('chat: โหมดอีสานตอบเป็นอีสาน', /เด้อ|ครับลูกพี่/.test(texts.join('')), texts.join('').slice(0, 60));
+    const realFetch2 = globalThis.fetch;
+    (globalThis as any).fetch = async () => { throw new Error('offline (เทสต์ปิดเน็ตเอง)'); };
+    try {
+      const res: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'สวัสดีครับ', dialect: 'auto' } }));
+      const { texts } = await readSse(res);
+      check('chat: ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ', /สวัสดี/.test(texts.join('')) && !/วาล์ว|ผ้าเบรก/.test(texts.join('')), texts.join('').slice(0, 60));
+
+      const resIsan: any = await chat(makeCtx(envNoAi, { method: 'POST', body: { message: 'ว่าไง', dialect: 'isan' } }));
+      const isanOut = await readSse(resIsan);
+      check('chat: โหมดอีสานตอบเป็นอีสาน', /เด้อ|ครับลูกพี่/.test(isanOut.texts.join('')), isanOut.texts.join('').slice(0, 60));
+    } finally {
+      (globalThis as any).fetch = realFetch2;
+    }
   }
 
   // ===== 3) input ว่างต้อง 400 (ไม่ให้ยิง AI เปลืองโควต้าฟรี) =====
@@ -2056,7 +2071,9 @@ async function main() {
       ownSrc.includes("throw new Error('offline (เทสต์ปิดเน็ตเอง)')")
       && /5\) Workers AI พัง \+ เน็ตไม่ออก/.test(ownSrc)
       && ownSrc.indexOf('realFetch5') < ownSrc.indexOf('ตกไปน้องบอยออฟไลน์')
-      && ownSrc.indexOf('realFetch6') < ownSrc.indexOf('ปิด [DONE] ครบแม้ Gemini ล้ม'));
+      && ownSrc.indexOf('realFetch6') < ownSrc.indexOf('ปิด [DONE] ครบแม้ Gemini ล้ม')
+      && ownSrc.indexOf('realFetch1') < ownSrc.indexOf('ตอบคำถามวัน-เวลาได้จริง')
+      && ownSrc.indexOf('realFetch2') < ownSrc.indexOf('ทักทายตอบสุภาพ ไม่ยัดอาการเสียรถ'));
     check('voice: เทสต์ชุดนี้รายงานผลขึ้น annotation + job summary ตอนรันใน CI และป้อนเวลาเองไม่พึ่งนาฬิกาจริง',
       ownSrc.includes('function reportToCi(') && ownSrc.includes('process.env.GITHUB_ACTIONS')
       && ownSrc.includes('GITHUB_STEP_SUMMARY') && ownSrc.includes('::error title=เทสต์ CF ตก::')
