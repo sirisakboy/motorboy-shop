@@ -1,7 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Sparkles, Pencil, Trash2, Check } from 'lucide-react';
+import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Sparkles, Pencil, Trash2, Check, Camera, Eye } from 'lucide-react';
 import { InventoryItem } from '../types';
 import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/autoBillService';
+// ภาพอะไหล่: ฟิลด์ใส่ภาพ (ย่อเองก่อนเก็บ) + กล่องดูภาพขยาย + ตัวตรวจงบพื้นที่ในเครื่องร้าน
+import { PartImageField } from './parts/PartImageField';
+import { PartImageViewer } from './parts/PartImageViewer';
+import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
 
 interface InventoryTrackerModalProps {
   isOpen: boolean;
@@ -45,8 +49,12 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     costPrice: 0,
     sellPrice: 0,
     location: '',
+    imageDataUrl: '',
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // ภาพอะไหล่ของฟอร์มเพิ่มใหม่ + กล่องดูภาพขยาย (null = ไม่ได้ดูอยู่)
+  const [newImage, setNewImage] = useState('');
+  const [viewer, setViewer] = useState<{ image: string; title: string; subtitle?: string } | null>(null);
 
   // ใบสั่งซื้อค้าง (สร้างอัตโนมัติตอนออกบิลแล้วของหมด — ก่อนหน้านี้ไม่มีที่ดู)
   const [pendingPOs, setPendingPOs] = useState<Awaited<ReturnType<typeof getPendingPurchaseOrders>>>([]);
@@ -70,6 +78,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costPrice: item.costPrice,
       sellPrice: item.sellPrice,
       location: item.location || '',
+      imageDataUrl: item.imageDataUrl || '',
     });
   };
 
@@ -85,6 +94,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costPrice: Math.max(0, Number(editForm.costPrice) || 0),
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
       location: editForm.location.trim(),
+      // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
+      imageDataUrl: editForm.imageDataUrl || '',
     });
     setEditingId(null);
   };
@@ -95,6 +106,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   };
 
   if (!isOpen) return null;
+
+  // ตรวจงบพื้นที่ก่อนโชว์รายการ: ภาพอะไหล่กิน localStorage จริง → เกินงบต้องเตือนตรง ๆ
+  // (ของเดิม useLocalStorage กลืน error ตอนพื้นที่เต็มด้วย console.warn = บันทึกพลาดแบบเงียบ ซึ่งผิดกติการ้าน)
+  const storageReport = inventoryStorageReport(items);
 
   const filtered = items.filter(
     (i) =>
@@ -116,11 +131,13 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costPrice,
       sellPrice,
       location,
+      imageDataUrl: newImage || undefined,
     });
 
     setIsAdding(false);
     setName('');
     setPartNo('');
+    setNewImage('');
   };
 
   return (
@@ -263,6 +280,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                 />
               </div>
             </div>
+            <PartImageField value={newImage} onChange={setNewImage} itemName={name} partNo={partNo} />
             <button
               type="submit"
               className="w-full py-2 bg-sky-600 hover:bg-sky-500 font-bold text-xs text-white rounded-lg transition"
@@ -270,6 +288,13 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
               บันทึกอะไหล่เข้าคลัง
             </button>
           </form>
+        )}
+
+        {storageReport.overBudget && (
+          <div className="mx-3 mt-3 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-semibold leading-snug flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{storageReport.warning}</span>
+          </div>
         )}
 
         {/* Item List */}
@@ -423,6 +448,12 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         />
                       </div>
                     </div>
+                    <PartImageField
+                      value={editForm.imageDataUrl}
+                      onChange={(dataUrl) => setEditForm((f) => ({ ...f, imageDataUrl: dataUrl }))}
+                      itemName={editForm.name}
+                      partNo={editForm.partNo}
+                    />
                     <div className="flex items-center justify-between gap-2">
                       <input
                         type="text"
@@ -442,7 +473,28 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   </form>
                 ) : (
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {/* การ์ดภาพอะไหล่: มีภาพแล้วแตะดูขยาย · ยังไม่มีภาพแตะเพื่อถ่าย/เลือกรูป (เข้าเมนูแก้ไขให้เลย) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = partImageDataUrl(item.imageDataUrl);
+                          if (url) setViewer({ image: url, title: item.name, subtitle: item.partNo ? `รหัสพาร์ท: ${item.partNo}` : undefined });
+                          else startEditItem(item);
+                        }}
+                        className="w-14 h-14 shrink-0 rounded-xl border border-slate-700 bg-slate-900 overflow-hidden flex flex-col items-center justify-center gap-0.5 hover:border-sky-500/50 transition cursor-pointer"
+                        title={partImageDataUrl(item.imageDataUrl) ? 'ดูภาพอะไหล่ขยาย' : 'ถ่ายภาพ/เลือกรูปอะไหล่ชิ้นนี้'}
+                      >
+                        {partImageDataUrl(item.imageDataUrl) ? (
+                          <img src={partImageDataUrl(item.imageDataUrl)} alt={`ภาพ ${item.name}`} className="w-full h-full object-cover" />
+                        ) : (
+                          <>
+                            <Camera className="w-4 h-4 text-slate-500" />
+                            <span className="text-[9px] text-slate-500 font-bold">เพิ่มภาพ</span>
+                          </>
+                        )}
+                      </button>
+                    <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-bold text-sm text-white">{item.name}</h4>
                         {isLow && (
@@ -456,6 +508,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         {item.location && <span>ตำแหน่ง: {item.location}</span>}
                         <span>ทุน ฿{item.costPrice.toLocaleString()} | ขาย ฿{item.sellPrice.toLocaleString()}</span>
                       </div>
+                    </div>
                     </div>
 
                     <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
@@ -478,6 +531,24 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
+
+                      {partImageDataUrl(item.imageDataUrl) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewer({
+                              image: partImageDataUrl(item.imageDataUrl),
+                              title: item.name,
+                              subtitle: item.partNo ? `รหัสพาร์ท: ${item.partNo}` : undefined,
+                            })
+                          }
+                          className="min-h-[48px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                          title="ดูภาพอะไหล่ขยาย"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>ดูภาพ</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -542,6 +613,15 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           })}
         </div>
       </div>
+
+      {viewer && (
+        <PartImageViewer
+          image={viewer.image}
+          title={viewer.title}
+          subtitle={viewer.subtitle}
+          onClose={() => setViewer(null)}
+        />
+      )}
     </div>
   );
 };

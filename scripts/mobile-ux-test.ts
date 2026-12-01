@@ -20,6 +20,22 @@
  * รัน: npm run test:ux
  */
 import fs from 'node:fs';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { PartImageField } from '../src/components/parts/PartImageField';
+import { PartImageViewer } from '../src/components/parts/PartImageViewer';
+import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
+import {
+  INVENTORY_STORAGE_BUDGET_CHARS,
+  PART_IMAGE_MAX_BASE64_CHARS,
+  PART_IMAGE_MAX_DIM,
+  compressPartImage,
+  estimateInventoryImageChars,
+  inventoryStorageReport,
+  partImageDataUrl,
+  stripImagesForSync,
+} from '../src/lib/partImages';
+import type { InventoryItem } from '../src/types';
 import {
   approvalPromptForAction,
   buildQuickRow,
@@ -401,6 +417,122 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     !navP.includes('onNewCase') && !navP.includes('onOpenInvoice') && !navP.includes('onOpenHandsFree'));
   check('P3 กติกาถูกจดเป็นลายลักษณ์อักษรกันคนถัดไปเพิ่มปุ่มซ้ำโดยไม่รู้',
     fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('หนึ่งการกระทำ = ปุ่มเดียวต่อจอ'));
+}
+
+// ===== Q. ภาพอะไหล่ในคลัง (มติลูกพี่ 2026-12-02: ใส่ภาพในเมนูแก้ไข + ปุ่มดูภาพ + การ์ดแสดงภาพ) =====
+// หลัก: ภาพต้องย่อเองก่อนเก็บ (localStorage มีเพดาน) · ล้มเหลวต้องบอกตรง ๆ · ปุ่ม ≥48px · ภาพไม่ซิงค์ขึ้นคลาวด์
+{
+  const IMG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAg';
+  const mkItem = (over: Partial<InventoryItem> = {}): InventoryItem => ({
+    id: 'inv-1',
+    name: 'ผ้าเบรกหน้า Wave 110i',
+    partNo: '06455-KVB-901',
+    category: 'เบรก',
+    stock: 3,
+    minThreshold: 2,
+    costPrice: 120,
+    sellPrice: 200,
+    location: 'ชั้น A2',
+    ...over,
+  });
+
+  // --- Q1 ตรรกะบริสุทธิ์: แปลงค่าที่เก็บไว้เป็น data URL ที่ใช้ได้จริง ---
+  check('Q1 ภาพที่เก็บเป็น base64 เปลือยก็แปลงเป็น data URL ได้ · ไม่มีภาพคืนค่าว่าง (ไม่ขึ้น img src พร่อง)',
+    partImageDataUrl('/9j/4AAQSkZJRg==') === 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+    && partImageDataUrl(IMG) === IMG && partImageDataUrl('') === '' && partImageDataUrl(undefined) === ''
+    && partImageDataUrl('http://example.com/x.jpg') === '');
+
+  // --- Q2 งบพื้นที่: เกินงบต้องเตือนเป็นคำที่ช่างทำอะไรต่อได้ ---
+  check('Q2 นับพื้นที่ภาพจริง + เกินงบต้องเตือนตรง ๆ ว่าต้องลบภาพ (ห้ามปล่อยให้บันทึกพลาดเงียบ)', (() => {
+    const items = [mkItem({ imageDataUrl: IMG }), mkItem({ id: 'inv-2', imageDataUrl: '' })];
+    const ok = inventoryStorageReport(items);
+    const tight = inventoryStorageReport(items, 10);
+    return ok.withImage === 1 && ok.items === 2 && ok.overBudget === false && ok.warning === ''
+      && estimateInventoryImageChars(items) === IMG.length
+      && tight.overBudget === true && tight.warning.includes('ลบภาพบางรายการ') && tight.warning.includes('MB');
+  })());
+  check('Q3 เพดานที่ตั้งไว้สมเหตุสมผล: ย่อเหลือไม่เกิน 640px · ~150KB/รูป · งบรวม 4MB (ใต้เพดานจริง ~5MB)',
+    PART_IMAGE_MAX_DIM === 640 && PART_IMAGE_MAX_BASE64_CHARS === 200_000
+    && Math.round((PART_IMAGE_MAX_BASE64_CHARS * 0.75) / 1024) >= 140
+    && INVENTORY_STORAGE_BUDGET_CHARS === 4_000_000);
+
+  // --- Q4 แยกภาพออกก่อนขึ้นคลาวด์/เข้า snapshot โดยไม่ทำข้อมูลอื่นหาย ---
+  check('Q4 stripImagesForSync ตัดเฉพาะภาพ (ฟิลด์อื่นครบ) นับจำนวนที่ถูกตัด และไม่แก้ array ต้นฉบับ', (() => {
+    const src = [mkItem({ imageDataUrl: IMG }), mkItem({ id: 'inv-2' })];
+    const { items, stripped } = stripImagesForSync(src);
+    return stripped === 1 && items.length === 2
+      && (items[0] as any).imageDataUrl === undefined && items[0].name === 'ผ้าเบรกหน้า Wave 110i'
+      && items[0].partNo === '06455-KVB-901' && items[0].sellPrice === 200
+      && src[0].imageDataUrl === IMG;
+  })());
+
+  // --- Q5 ย่อรูปไม่สำเร็จต้องบอกเหตุผล (Node ไม่มี createImageBitmap = จำลองเครื่องที่ไม่สนับสนุน) ---
+  const noFile = await compressPartImage(null);
+  const notImage = await compressPartImage({ type: 'application/pdf' } as unknown as File);
+  const unsupported = await compressPartImage({ type: 'image/jpeg', arrayBuffer: async () => new ArrayBuffer(8) } as unknown as File);
+  check('Q5 ใส่ภาพไม่สำเร็จทุกทางต้องมีเหตุผลภาษาไทย และห้ามคืน data URL เสียให้เก็บลงคลัง',
+    !!noFile.error && noFile.error.includes('ยังไม่ได้เลือกรูป') && !noFile.dataUrl
+    && !!notImage.error && notImage.error.includes('ไม่ใช่รูปภาพ') && !notImage.dataUrl
+    && !!unsupported.error && unsupported.error.includes('ย่อรูปไม่ได้') && !unsupported.dataUrl);
+
+  // --- Q6/Q7 ฟิลด์ใส่ภาพในเมนูแก้ไข: เรนเดอร์จริงด้วย react-dom/server ---
+  const fieldWith = renderToStaticMarkup(
+    React.createElement(PartImageField, { value: IMG, itemName: 'ผ้าเบรกหน้า', partNo: '06455-KVB-901', onChange: () => {} })
+  );
+  const fieldEmpty = renderToStaticMarkup(
+    React.createElement(PartImageField, { value: '', itemName: 'โซ่ราวลิ้น', onChange: () => {} })
+  );
+  check('Q6 ฟิลด์ภาพ (มีภาพแล้ว): แสดงตัวอย่าง + ปุ่มดูภาพ/เปลี่ยนภาพ/ลบภาพ + input รับเฉพาะรูป + ปุ่มสูง ≥48px',
+    fieldWith.includes('<img') && fieldWith.includes(IMG.slice(0, 40)) && fieldWith.includes('ดูภาพ')
+    && fieldWith.includes('เปลี่ยนภาพ') && fieldWith.includes('ลบภาพ')
+    && fieldWith.includes('type="file"') && fieldWith.includes('accept="image/*"')
+    && fieldWith.includes('min-h-[48px]') && fieldWith.includes('ไม่ขึ้นคลาวด์'));
+  check('Q7 ฟิลด์ภาพ (ยังไม่มีภาพ): ชวนถ่าย/เลือกรูป และไม่โชว์ปุ่มลบภาพลอย ๆ ให้งง',
+    fieldEmpty.includes('ถ่ายภาพ / เลือกรูป') && !fieldEmpty.includes('ลบภาพ') && fieldEmpty.includes('<img') === false);
+
+  // --- Q8/Q9 กล่องดูภาพขยาย ---
+  const viewerHtml = renderToStaticMarkup(
+    React.createElement(PartImageViewer, { image: IMG, title: 'ผ้าเบรกหน้า Wave 110i', subtitle: 'รหัสพาร์ท: 06455-KVB-901', onClose: () => {} })
+  );
+  const viewerEmpty = renderToStaticMarkup(React.createElement(PartImageViewer, { image: '', onClose: () => {} }));
+  check('Q8 กล่องดูภาพ: มีรูปขยาย + ชื่อ/รหัสกำกับ + ปุ่มปิด ≥48px + เป็น dialog ที่อ่านด้วยเครื่องอ่านหน้าจอได้',
+    viewerHtml.includes('<img') && viewerHtml.includes('ผ้าเบรกหน้า Wave 110i') && viewerHtml.includes('06455-KVB-901')
+    && viewerHtml.includes('role="dialog"') && viewerHtml.includes('aria-modal="true"')
+    && viewerHtml.includes('min-h-[48px]') && viewerHtml.includes('ปิด'));
+  check('Q9 ไม่มีภาพ = ไม่เรนเดอร์กล่องว่างให้ช่างงง', viewerEmpty === '');
+
+  // --- Q10 การ์ดในหน้าคลังอะไหล่: มีภาพ→ดูภาพ · ไม่มีภาพ→เพิ่มภาพ ---
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(InventoryTrackerModal, {
+      isOpen: true,
+      onClose: () => {},
+      items: [mkItem({ imageDataUrl: IMG }), mkItem({ id: 'inv-2', name: 'โซ่ราวลิ้น', partNo: 'PN-2', imageDataUrl: '' })],
+      onUpdateStock: () => {},
+      onUpdateItem: () => {},
+      onAddItem: () => {},
+      onSendToChat: () => {},
+      onDeleteItem: () => {},
+    })
+  );
+  check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
+    modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
+    && modalHtml.includes('ผ้าเบรกหน้า Wave 110i') && modalHtml.includes('โซ่ราวลิ้น'));
+
+  // --- Q11-Q13 การต่อสายจริงในไฟล์ (กันคนถอดออกเงียบ ๆ) ---
+  const invSrc = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  check('Q11 ฟิลด์ภาพอยู่ใน "เมนูแก้ไขของแต่ละชิ้น" และในฟอร์มเพิ่มอะไหล่ใหม่ + บันทึกค่าลง item จริง',
+    (invSrc.match(/<PartImageField/g) || []).length === 2
+    && invSrc.includes('imageDataUrl: editForm.imageDataUrl') && invSrc.includes('imageDataUrl: newImage || undefined')
+    && invSrc.includes('<PartImageViewer') && invSrc.includes('inventoryStorageReport(items)')
+    && invSrc.includes('storageReport.overBudget') && invSrc.includes('storageReport.warning'));
+  const syncSrc = fs.readFileSync('src/lib/syncManager.ts', 'utf8');
+  check('Q12 ภาพไม่เข้า snapshot/ไม่ขึ้นคลาวด์ (withoutPartImages) และตอน merge ภาพในเครื่องต้องไม่หาย',
+    (syncSrc.match(/withoutPartImages\(/g) || []).length === 2
+    && syncSrc.includes('stripImagesForSync(payload.inventoryItems)')
+    && syncSrc.includes('resolvedItem.imageDataUrl = li.imageDataUrl'));
+  check('Q13 ฟิลด์ภาพถูกประกาศใน type ของคลังอะไหล่จริง (ไม่ใช่ยัด field นอกแบบ)',
+    fs.readFileSync('src/types/index.ts', 'utf8').includes('imageDataUrl?: string;')
+    && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ภาพอะไหล่ในคลัง'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

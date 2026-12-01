@@ -14,6 +14,11 @@ export interface InventoryItem {
   location?: string;
   supplier?: string;
   updatedAt?: string;
+  /**
+   * ภาพอะไหล่ที่ช่างถ่าย/เลือกเอง (data URL ของรูปที่ย่อแล้ว) — เก็บในเครื่องร้านเท่านั้น
+   * ไม่เข้า snapshot และไม่ขึ้นคลาวด์ เพราะ localStorage/payload มีเพดาน (ดู src/lib/partImages.ts)
+   */
+  imageDataUrl?: string;
 }
 
 export interface Customer {
