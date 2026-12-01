@@ -1048,11 +1048,12 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               referrerPolicy="no-referrer"
             />
             <div>
-              <div className="flex items-center gap-2">
+              {/* จอแคบ 360px: ให้ป้ายตกทั้งเม็ดลงบรรทัดใหม่แทนการตัดคำกลาง-pill (เคยเห็น "โซเชีย ล" บนจอจริง) */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <h3 className="font-bold text-sm sm:text-base text-white">
                   {editingInvoice ? `แก้ไขบิล #${invoiceNo}` : 'สร้างบิล & บันทึกภาพส่งลูกค้า'}
                 </h3>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                <span className={`whitespace-nowrap text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   editingInvoice
                     ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
                     : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
@@ -1089,7 +1090,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 }`}
               >
                 <Eye className="w-3.5 h-3.5 text-amber-300" />
-                <span>ตัวอย่างภาพสลิป</span>
+                <span className="hidden sm:inline">ตัวอย่างภาพสลิป</span>
               </button>
             </div>
 
@@ -1283,8 +1284,12 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 {repairSummaryState.workDone.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {repairSummaryState.workDone.slice(0, 6).map((w) => (
-                      <span key={w} className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
-                        {w}
+                      <span
+                        key={w}
+                        title={w}
+                        className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700"
+                      >
+                        {w.length > 60 ? `${w.slice(0, 60).trimEnd()}…` : w}
                       </span>
                     ))}
                   </div>

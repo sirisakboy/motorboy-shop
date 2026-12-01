@@ -230,9 +230,13 @@ function extractDiagnosisFromChat(history: ChatSnippet[] = []): string {
   for (const m of assistants) {
     const lines = m.content.split('\n').map((l) => l.trim()).filter(Boolean);
     for (const line of lines) {
-      if (/สาเหตุ|วินิจฉัย|วิเคราะห์|สรุปงาน|พบว่า|น่าจะเป็นที่/i.test(line)) {
-        const c = cleanText(line, 160);
-        if (c.length > 8) candidates.push(c);
+      // ตัดหมายเลขข้อหน้าบรรทัดออกก่อน ("2. สาเหตุที่...") — ไม่งั้นคำวินิจฉัยจะขึ้นต้นด้วยเลขข้อหลุดบริบท
+      const bare = line.replace(/^\s*(?:\d+|[a-z])[.)]\s*/, '');
+      if (/สาเหตุ|วินิจฉัย|วิเคราะห์|สรุปงาน|พบว่า|น่าจะเป็นที่/i.test(bare)) {
+        const c = cleanText(bare, 160);
+        // กันสรุปซ้ำ: ข้อความ AI มักย้ำหัวเรื่องเดิมหลายบรรทัด → เคยเห็น "สาเหตุ... / สาเหตุ..." ซ้อนในการ์ดเดียว
+        const head = c.slice(0, 24);
+        if (c.length > 8 && !candidates.some((prev) => prev.slice(0, 24) === head || prev.includes(c))) candidates.push(c);
       }
     }
   }
