@@ -8,6 +8,7 @@ import { keyHeaders } from '../lib/apiKeyUtils';
 import { getLocalGeminiKey } from '../lib/apiKeyStore';
 // ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
+import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
 
 export interface AIResponseMeta {
@@ -280,9 +281,10 @@ export const aiService = {
           for (const item of rawList) {
             const cleanItemName = typeof item === 'string' ? item.trim() : '';
             if (cleanItemName) {
-              const matches = await biggoService.searchParts(cleanItemName);
+              // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
+              const matches = await biggoService.searchParts(primarySearchTerm(cleanItemName) || cleanItemName);
               recommendedParts.push(...matches);
-              partsByQuery.push({ label: cleanItemName, query: cleanItemName, parts: matches });
+              partsByQuery.push({ label: cleanItemName, query: primarySearchTerm(cleanItemName) || cleanItemName, parts: matches });
             }
           }
         }
@@ -297,11 +299,21 @@ export const aiService = {
       if (isAskingForParts) {
         const cleanUserPart = biggoService.cleanPartSearchQuery(message);
         if (cleanUserPart) {
-          const matches = await biggoService.searchParts(cleanUserPart);
+          const enrichedQuery = primarySearchTerm(cleanUserPart) || cleanUserPart;
+          const matches = await biggoService.searchParts(enrichedQuery);
           recommendedParts.push(...matches);
-          partsByQuery.push({ label: cleanUserPart, query: cleanUserPart, parts: matches });
+          partsByQuery.push({ label: cleanUserPart, query: enrichedQuery, parts: matches });
         }
       }
+    }
+
+    // บันทึก "ความเข้าใจออนไลน์" ลงคลังในเครื่อง (localStorage) — โหมดออฟไลน์/ครั้งถัดไปใช้ได้ทันที
+    // โดยไม่ต้องเผาโควต้าค้นซ้ำ: จำคู่ "คำที่ช่างพิมพ์ → ชื่อชิ้นส่วนที่ค้นเจอจริง" พร้อม provenance
+    if (partsByQuery.length) {
+      const learnedNames = Array.from(
+        new Set(partsByQuery.flatMap((g) => [g.label, ...g.parts.slice(0, 3).map((x) => x.name)])),
+      ).slice(0, 12);
+      rememberPartNames(defaultKnowledgeStore(), message, learnedNames, 'online');
     }
 
     // จัดเป็นกลุ่ม "1 รายการอะไหล่ = ไม่เกิน 4 ร้าน" — รายการที่ค้นไม่เจอจะถูกทิ้ง (ไม่ขึ้นกลุ่มว่างในแชท)

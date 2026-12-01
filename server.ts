@@ -24,6 +24,7 @@ import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiSe
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
+import { groundedPartsAnswer } from "./src/lib/partsKnowledge.ts";
 // ตารางแบ่งแผนก AI — แหล่งเดียวกับ functions/api/chat.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
 import { routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, departmentSummary, DEPARTMENT_SHORT_NAME } from "./src/lib/aiDepartments.ts";
 import {
@@ -1116,7 +1117,7 @@ app.post("/api/chat", async (req, res) => {
   /** ชั้นท้ายสุดของแคสเคด: Local-0.1 (ภาษาอีสาน) ตอบเสมอ ล้มไม่ได้ */
   const answerFromLocal = () => {
     const outOfTime = !hasBudget(cascadeStartedAt);
-    const probe = offlineIsanProbe(sanitizedMessage, localCtx());
+    const probe = offlineIsanProbe(sanitizedMessage, localCtx(), groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' }));
     writeMeta({
       source: 'offline_isan',
       model: OFFLINE_AI_MODEL,
@@ -1158,7 +1159,7 @@ app.post("/api/chat", async (req, res) => {
    */
   const probeFirst = Boolean(plan.steps[0]?.probe);
   if (probeFirst && provider !== "public") {
-    const probe = offlineIsanProbe(sanitizedMessage, localCtx());
+    const probe = offlineIsanProbe(sanitizedMessage, localCtx(), groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' }));
     if (probe.grounded) {
       console.log(`[Chat] แผนก${deptMeta.departmentName}: เครื่องมีของจริงตอบ (หัวข้อ ${probe.topic}) — ตอบจากเครื่อง ไม่เรียกคลาวด์`);
       writeMeta({

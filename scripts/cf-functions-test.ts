@@ -2067,6 +2067,91 @@ async function main() {
       && fs.readFileSync('docs/VOICE_AI.md', 'utf-8').includes('ลิมิตของ Cloudflare ที่เกี่ยว'));
   }
 
+  // ===== 36) คลังความรู้ชิ้นส่วน: คำไหน = ชิ้นไหน + บันทึกความเข้าใจออนไลน์เป็นฐานออฟไลน์ =====
+  // มติลูกพี่ 2026-12-01 (แชท "ค้นหาอะไหล่ โซ่ราวลิ้น เวฟ 100s" ที่แอปตอบผิดเป็นโซ่ขับ/โซ่สเตอร์):
+  // ห้ามแก้พรอมต์สอนโมเดล (ยิ่งแก้ยิ่งงง) — ให้เพิ่มคลังความรู้ที่ตรวจ/เทสต์ได้ และให้ผังอะไหล่แท้ที่มีอยู่แล้ว
+  // เป็นแหล่งชื่อทางการ/รหัสชิ้นส่วน แล้วบันทึกความเข้าใจไว้เป็นฐานของโหมดออฟไลน์
+  {
+    const pk = await import('../src/lib/partsKnowledge');
+    const fakeStore = () => { let v: string | null = null; return { get: () => v, set: (x: string) => { v = x; } }; };
+
+    // --- คลังศัพท์ช่าง: คำปากตลาด → ชิ้นที่ใช่ (ต้องแยกโซ่สองชนิดออกได้) ---
+    check('parts: โซ่ราวลิ้น/โซ่แคม/โซ่ไทม์มิ่ง ชี้ชิ้นเดียวกัน = โซ่ในฝาสูบตั้งจังหวะวาล์ว',
+      pk.lookupPartTerm('โซ่ราวลิ้น')?.term.id === 'timing-chain'
+      && pk.lookupPartTerm('โซ่แคม')?.term.id === 'timing-chain'
+      && pk.lookupPartTerm('โซ่ไทม์มิ่ง เวฟ 100s')?.term.id === 'timing-chain');
+    check('parts: โซ่สเตอร์/โซ่ขับ ต้องไม่ปนกับโซ่ราวลิ้น (คนละชิ้น คนละอาการเสีย)',
+      pk.lookupPartTerm('โซ่สเตอร์')?.term.id === 'drive-chain'
+      && pk.lookupPartTerm('โซ่ขับ')?.term.id === 'drive-chain');
+    check('parts: คำตอบอิงความรู้ของโซ่ราวลิ้นต้องบอกหน้าที่จริง (เพลาลูกเบี้ยว/จังหวะวาล์ว) + เตือนจุดสับสน + คำค้น',
+      (() => { const a = pk.groundedPartsAnswer('ค้นหาอะไหล่ โซ่ราวลิ้น เวฟ 100s') || '';
+        return a.includes('เพลาลูกเบี้ยว') && a.includes('จังหวะเปิด-ปิดวาล์ว') && a.includes('ระวังสับสนกับ') && a.includes('โซ่ขับ') && a.includes('คำค้นอะไหล่ที่ได้ผล'); })());
+    check('parts: ชุดคำค้นต้องไม่ซ้ำกันและขึ้นต้นด้วยชื่อการค้า (ยิงเข้าระบบค้นภายนอกได้ทันที)',
+      pk.searchTermsForPart('โซ่แคม')[0] === 'โซ่ราวลิ้น'
+      && new Set(pk.searchTermsForPart('โซ่แคม')).size === pk.searchTermsForPart('โซ่แคม').length);
+    check('parts: primarySearchTerm แปลงคำปากตลาดเป็นคำแคตตาล็อก และคืนค่าว่างเมื่อไม่รู้จัก (ไม่เดาคำค้น)',
+      pk.primarySearchTerm('ขอซื้อโซ่ไทม์มิ่ง') === 'โซ่ราวลิ้น' && pk.primarySearchTerm('อะไหล่ต่างโลก') === '');
+    check('parts: normalize ตัดคำกริยา/คำสุภาพภาษาไทยได้จริง (ของเดิมใช้ \\b ซึ่งไม่ทำงานกับไทย)',
+      pk.normalizePartText('ค้นหาอะไหล่ โซ่แคม หน่อยครับ') === 'โซ่แคม'
+      && pk.normalizePartText('เพลาข้อเหวี่ยง') === 'เพลาข้อเหวี่ยง'
+      && pk.normalizePartText('ดุมล้อหน้า') === 'ดุมล้อหน้า');
+    check('parts: คำกำกวมสั้น ๆ อย่าง "โซ่" เฉย ๆ ต้องไม่ยึดคำตอบ (กันตอบผิดชิ้นซ้ำรอยโซ่ราวลิ้น)',
+      pk.lookupPartTerm('โซ่พิเศษ xyz') === null && pk.lookupPartTerm('โซ่') === null
+      && pk.lookupPartTerm('โซ่สเตอร์')?.term.id === 'drive-chain');
+
+    // --- ชั้น learned: บันทึกความเข้าใจออนไลน์เป็นฐานรากออฟไลน์ (เพดาน + dedupe + provenance) ---
+    const st = fakeStore();
+    pk.rememberPartNames(st, 'โซ่พิเศษ xyz', ['ชุดโซ่พิเศษแท้ (JT-001)'], 'fiche', 1000);
+    pk.rememberPartNames(st, 'โซ่พิเศษ xyz', ['โซ่พิเศษ aftermarket'], 'online', 2000);
+    const learned = pk.lookupLearnedPart(st, 'อยากค้นโซ่พิเศษ xyz');
+    check('parts: ชั้น learned รวมชื่อของคำค้นเดียวกัน + รับแหล่ง/เวลาใหม่สุดเสมอ',
+      learned?.names.length === 2 && learned?.source === 'online' && learned?.ts === 2000);
+    check('parts: การจำจากผังแท้ต้องพกรหัสชิ้นส่วนติดมาด้วย (มีค่าสุดตอนค้นอะไหล่)',
+      (() => { const s2 = fakeStore(); pk.rememberFicheItems(s2, 'ผ้าเบรกหน้า', [{ name: 'PAD SET, FR BRAKE', partNo: '06455-KVB-901' }], 5);
+        return (pk.lookupLearnedPart(s2, 'ผ้าเบรกหน้า')?.names[0] || '').includes('06455-KVB-901'); })());
+    check('parts: ชั้น learned มีเพดานกันบวม localStorage เครื่องร้านตลอดกาล',
+      (() => { const s3 = fakeStore(); for (let i = 0; i < pk.LEARNED_PARTS_MAX + 25; i++) pk.rememberPartNames(s3, `คำ ${i}`, [`ชื่อ ${i}`], 'online', i);
+        return pk.loadLearnedParts(s3).length === pk.LEARNED_PARTS_MAX; })());
+    check('parts: คำที่ไม่อยู่ในคลังศัพท์แต่เคยค้น/บันทึกไว้ ออฟไลน์ต้องตอบได้จากชั้น learned + บอกแหล่งตรง ๆ',
+      (() => { const a = pk.groundedPartsAnswer('โซ่พิเศษ xyz', { store: st }) || '';
+        return a.includes('ชุดโซ่พิเศษแท้ (JT-001)') && a.includes('แหล่ง:'); })());
+
+    // --- การเชื่อมเข้าชั้นออฟไลน์อีสาน (ฉีดทางพารามิเตอร์ เพราะ offlineIsanAi ห้ามมี import) ---
+    const off = await import('../src/lib/offlineIsanAi');
+    const know = pk.groundedPartsAnswer('โซ่ราวลิ้น เวฟ 100s', { dialect: 'isan' });
+    const probe = off.offlineIsanProbe('โซ่ราวลิ้น เวฟ 100s', undefined, know);
+    check('parts: offlineIsan ที่ได้รับความรู้ต้องตอบแบบ grounded ทันที (topic parts-knowledge) ไม่เผาโควต้าคลาวด์',
+      probe.grounded === true && probe.topic === 'parts-knowledge' && probe.text.includes('เพลาลูกเบี้ยว'));
+    check('parts: ไม่ฉีดความรู้ต้องได้พฤติกรรมเดิมเป๊ะ (กันทำเทสต์เก่าพัง)',
+      off.offlineIsanProbe('โซ่ราวลิ้น เวฟ 100s').grounded === false);
+    check('parts: ประโยคคำสั่ง/เปิดจอต้องไม่โดนคลังความรู้แย่งตอบ (คำสั่งเดินทางเดิมเสมอ)',
+      pk.groundedPartsAnswer('เปิดตารางวาล์วให้หน่อย') === null
+      && pk.groundedPartsAnswer('เปิดคลังอะไหล่') === null
+      && pk.groundedPartsAnswer('ออกบิลลูกค้าหน่อย') === null
+      && pk.isPartsQuestion('โซ่ราวลิ้น เวฟ 100s') === true
+      && pk.isPartsQuestion('โซ่สเตอร์สึกเปลี่ยนไหม') === true);
+
+    // --- ความ pure + การต่อเข้ารันไทม์จริง (ตรวจแบบสตริง กันคนถอดสายเงียบ ๆ) ---
+    const pkSrc = fs.readFileSync(new URL('../src/lib/partsKnowledge.ts', import.meta.url), 'utf-8');
+    check('parts: partsKnowledge ต้อง pure ไม่มี import (รันได้ทั้ง Node/Workers/เบราว์เซอร์ เหมือน voiceEngine)',
+      !pkSrc.split('\n').some((l) => l.startsWith('import ')));
+    const chatSrc = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+    const srvSrc = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
+    const aiSrc = fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8');
+    const pvlSrc = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
+    check('parts: ทั้งสองรันไทม์ (Functions + Express) ส่งความรู้เข้า probe/answer ชั้นเดียวกัน',
+      chatSrc.includes("groundedPartsAnswer(message, { dialect: 'isan' })")
+      && chatSrc.includes('offlineIsanProbe(message, offlineCtx, partsKnowledgeText)')
+      && srvSrc.includes("groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' })"));
+    check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก + บันทึกความเข้าใจออนไลน์ลงคลังเครื่องทุกครั้งที่ได้กลุ่มอะไหล่',
+      aiSrc.includes('primarySearchTerm(cleanItemName) || cleanItemName')
+      && aiSrc.includes("rememberPartNames(defaultKnowledgeStore(), message, learnedNames, 'online')"));
+    check('parts: เปิดผังอะไหล่แท้สำเร็จต้องจำชื่อทางการ+รหัสลงคลังเครื่อง (แหล่ง fiche = เชื่อถือสูงสุด)',
+      pvlSrc.includes('rememberFicheItems(') && pvlSrc.includes('defaultKnowledgeStore()'));
+    check('parts: กติกาถูกจดเป็นเอกสารกันคนย้อนไปแปะพรอมต์สอนโมเดล (ทางที่ลูกพี่ห้าม)',
+      fs.existsSync('docs/PARTS_KNOWLEDGE.md') && fs.readFileSync('docs/PARTS_KNOWLEDGE.md', 'utf-8').includes('ห้ามแปะระบบพรอมต์เพื่อสอนโมเดล'));
+  }
+
   // ---------- สรุป ----------
   const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
   console.log(`\n🧪  Cloudflare Pages Functions: ${pass} passed, ${failures.length} failed (รัน ${elapsedSec} วิ)\n`);

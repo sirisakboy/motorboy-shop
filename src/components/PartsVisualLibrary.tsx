@@ -37,6 +37,8 @@ import { POPULAR_PARTS_CATALOG, biggoService, fileToCompressedBase64, type BigGo
 import { aiMemoryService } from '../services/aiMemoryService';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
+// ผังอะไหล่แท้ = แหล่งชื่อทางการ+รหัสชิ้นส่วนที่จริงที่สุด → จำไว้เป็นฐานความรู้ตอนออฟไลน์
+import { rememberFicheItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
 import { DiagramZoomViewer, type DiagramZoomViewerHandle } from './parts/DiagramZoomViewer';
 import type { CustomBikeModelRecord } from '../lib/db';
 import type { BigGoPart } from '../types/chat';
@@ -1575,6 +1577,15 @@ export const FicheTab: React.FC<{
     try {
       const data = await ficheGet<{ items: FicheItem[] }>(`/api/parts/fiche/search?q=${encodeURIComponent(text)}`);
       setResults(data.items || []);
+      // ลูกพี่ชี้ทางไว้: "แค่ดูผังอะไหล่แท้ก็รู้ว่าอะไรคือส่วนไหน" → บันทึกชื่อทางการ+รหัสจากผังแท้
+      // ลงคลังในเครื่องทันทีที่ค้นสำเร็จ (แหล่ง 'fiche' = เชื่อถือสูงสุด) ไว้ใช้ตอนออฟไลน์/สอนคำค้น
+      if ((data.items || []).length) {
+        rememberFicheItems(
+          defaultKnowledgeStore(),
+          text,
+          (data.items || []).slice(0, 8).map((i) => ({ name: i.name, partNo: i.partNo })),
+        );
+      }
       if ((data.items || []).length === 0) {
         setError({ message: 'ไม่เจอเบอร์พาร์ทนี้ในผังแท้ ลองค้นชื่อภาษาไทยหรือเบอร์อื่นจ้า' });
       }
