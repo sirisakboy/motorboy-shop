@@ -47,6 +47,13 @@ import {
   paymentQrSvg,
 } from '../src/lib/paymentLink';
 import {
+  thaiIdCheckDigit,
+  normalizePromptPayInput,
+  buildThaiQrPayload,
+  crc16ccitt,
+  resolvePaymentQr,
+} from '../src/lib/promptPayQr';
+import {
   approvalPromptForAction,
   buildQuickRow,
   pressQuickRowApproval,
@@ -660,10 +667,93 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const set = fs.readFileSync('src/components/SettingsModal.tsx', 'utf8');
   check('S8 หน้าตั้งค่า → ร้านและระบบ: การ์ดช่องทางรับเงิน แก้ลิงก์ได้ + ตัวอย่าง QR + สวิตช์ประทับสลิป',
     set.includes('ช่องทางรับเงิน (TrueMoney)') && set.includes('บันทึกลิงก์')
-    && set.includes('ประทับ QR ลงภาพสลิปที่ส่งลูกค้า') && set.includes('paymentQrSvg'));
+    && set.includes('ประทับ QR ลงภาพสลิปที่ส่งลูกค้า') && set.includes('resolvePaymentQr'));
 
   check('S9 เอกสารล็อกกติกาช่องทางรับเงิน (ไม่ปล่อยหลุดมือ)',
     fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ช่องทางรับเงิน TrueMoney'));
+}
+
+// ─── หมวด T: Thai QR พร้อมเพย์ฝังยอด (มาตรฐาน EMV/Thai Payment Standards) ───
+{
+  const walkTags = (p: string): Array<[string, string]> => {
+    const out: Array<[string, string]> = [];
+    let i = 0;
+    while (i < p.length) {
+      const tag = p.slice(i, i + 2);
+      const len = parseInt(p.slice(i + 4 - 2, i + 4), 10);
+      const val = p.slice(i + 4, i + 4 + len);
+      if (val.length !== len) throw new Error(`TLV เพี้ยนที่ tag ${tag}`);
+      out.push([tag, val]);
+      i += 4 + len;
+    }
+    if (i !== p.length) throw new Error('มีเศษท้าย payload');
+    return out;
+  };
+
+  const phone1 = normalizePromptPayInput('082-213-4904');
+  const phone2 = normalizePromptPayInput('0822134904');
+  const badPhone = normalizePromptPayInput('12345');
+  check('T1 พร้อมเพย์เบอร์โทร: ทนขีด/ช่องว่าง → รูปแบบกลาง 66+9 หลัก · เลขแปลกปฏิเสธพร้อมเหตุผลไทย',
+    phone1.ok === true && phone1.info.kind === 'phone' && phone1.info.value === '66822134904' && phone1.display === '082-213-4904'
+    && phone2.ok === true && phone2.info.value === '66822134904'
+    && badPhone.ok === false && badPhone.reason.includes('รองรับเบอร์มือถือ'));
+
+  const base12 = '123456789012';
+  const cd = thaiIdCheckDigit(base12);
+  const goodId = normalizePromptPayInput(base12 + String(cd));
+  const badId = normalizePromptPayInput(base12 + String((cd + 1) % 10));
+  check('T2 เลขบัตร 13 หลักต้องผ่านเช็คซัม mod-11 (กัน QR ไปเข้าบัญชีคนอื่นตอนพิมพ์ผิด)',
+    goodId.ok === true && goodId.info.kind === 'citizen' && goodId.info.value === base12 + String(cd)
+    && badId.ok === false && badId.reason.includes('เช็คซัม'));
+
+  const dyn = buildThaiQrPayload({ kind: 'phone', value: '66822134904' }, 900);
+  const dynTags = walkTags(dyn);
+  const has = (t: string) => dynTags.some(([tag]) => tag === t);
+  check('T3 payload Thai QR ฝังยอด: TLV เดินครบจบพอดี + tag ครตามสเปก + CRC16 ตรง',
+    dyn.startsWith('000201')
+    && dynTags.some(([t, v]) => t === '01' && v === '12')
+    && dyn.includes('0010A000000677011166822134904')
+    && dynTags.some(([t, v]) => t === '54' && v === '900.00')
+    && dynTags.some(([t, v]) => t === '53' && v === '764')
+    && dynTags.some(([t, v]) => t === '58' && v === 'TH')
+    && has('52') && has('59') && has('60')
+    && dyn.slice(-4) === crc16ccitt(dyn.slice(0, -4)));
+
+  const stat = buildThaiQrPayload({ kind: 'citizen', value: base12 + String(cd) });
+  const statTags = walkTags(stat);
+  check('T4 ไม่มียอด → static (01=11) และต้องไม่มี tag 54 (ให้ลูกค้าพิมพ์ยอดเอง)',
+    statTags.some(([t, v]) => t === '01' && v === '11')
+    && !statTags.some(([t]) => t === '54')
+    && stat.slice(-4) === crc16ccitt(stat.slice(0, -4)));
+
+  const withPp = resolvePaymentQr({ url: DEFAULT_PAYMENT_URL, promptPay: { kind: 'phone', value: '66822134904' } }, 900, 96);
+  const noPp = resolvePaymentQr({ url: DEFAULT_PAYMENT_URL, promptPay: null }, 900, 96);
+  check('T5 เลือกช่อง QR ถูก: มีพร้อมเพย์ → Thai QR ฝังยอด+ป้าย ฿ · ไม่มี → QR ทรูมันนี่เดิม',
+    withPp.channel === 'promptpay' && withPp.caption.includes('พร้อมเพย์') && withPp.caption.includes('฿900')
+    && noPp.channel === 'truemoney' && noPp.caption === 'TrueMoney Wallet');
+
+  const slipPp = renderToStaticMarkup(React.createElement(CustomerInvoiceSlip, {
+    customerName: 'คุณหนิง', bikeModel: 'EV 350W', items: [], totalPrice: 900, balanceDue: 900,
+    paymentUrl: DEFAULT_PAYMENT_URL, promptPay: { kind: 'phone', value: '66822134904' },
+  }));
+  check('T6 สลิปตั้งพร้อมเพย์ → ตราประทับเปลี่ยนเป็นพร้อมเพย์+ยอดฝัง (ไม่เหลือป้ายทรูมันนี่)',
+    slipPp.includes('สแกนจ่ายผ่านพร้อมเพย์') && slipPp.includes('ฝังยอด ฿900')
+    && !slipPp.includes('สแกนจ่ายผ่าน TrueMoney Wallet'));
+
+  const set = fs.readFileSync('src/components/SettingsModal.tsx', 'utf8');
+  check('T7 ตั้งค่า: ช่องเลขพร้อมเพย์ + บันทึก/ลบ + สถานะเลขที่ใช้ (ปุ่ม ≥48px)',
+    set.includes('บันทึกเลขพร้อมเพย์') && set.includes('ลบเลข')
+    && set.includes('normalizePromptPayInput') && set.includes('เลขพร้อมเพย์ (ไม่บังคับ)'));
+
+  const qim = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
+  check('T8 โมดัลบิล: ส่ง promptPay เข้าสลิปทั้ง 2 จุด + แผงรับเงินใช้ resolvePaymentQr',
+    (qim.match(/promptPay=\{paymentSettings\.promptPay\}/g) || []).length === 2
+    && qim.includes('resolvePaymentQr') && qim.includes('payQrView.svg'));
+
+  const badSave = savePaymentSettings({ url: DEFAULT_PAYMENT_URL, showOnSlip: true, promptPay: { kind: 'phone', value: '123' } });
+  check('T9 ค่าเริ่มต้นไม่มีเลขพร้อมเพย์ (ไม่ฝังเลขใครในโค้ด) + เซฟเลขเพี้ยนถูกปฏิเสธพร้อมเหตุผลไทย',
+    loadPaymentSettings().promptPay === null
+    && badSave.ok === false && badSave.reason.includes('พร้อมเพย์'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

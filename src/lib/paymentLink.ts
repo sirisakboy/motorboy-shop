@@ -8,6 +8,7 @@
  *  - เก็บในเครื่อง (localStorage) ไม่ซิงค์ขึ้นคลาวด์ ไม่เข้า git
  */
 import qrcode from 'qrcode-generator';
+import type { PromptPayInfo } from './promptPayQr';
 
 /** ลิงก์หน้ารับเงิน TrueMoney ของร้าน (ลูกพี่ส่งมา 2026-11-12) */
 export const DEFAULT_PAYMENT_URL = 'https://profile.truemoney.com/QP1RQYTO';
@@ -19,6 +20,8 @@ export interface PaymentSettings {
   url: string;
   /** ประทับ QR ลงภาพสลิปที่ส่งลูกค้าไหม */
   showOnSlip: boolean;
+  /** เลขพร้อมเพย์สำหรับ Thai QR ฝังยอด (null = ยังไม่ตั้ง → ใช้ QR ทรูมันนี่) */
+  promptPay?: PromptPayInfo | null;
 }
 
 export type NormalizeResult = { ok: true; url: string } | { ok: false; reason: string };
@@ -42,7 +45,20 @@ export function normalizePaymentUrl(raw: string): NormalizeResult {
   }
 }
 
-const DEFAULTS: PaymentSettings = { url: DEFAULT_PAYMENT_URL, showOnSlip: true };
+const DEFAULTS: PaymentSettings = { url: DEFAULT_PAYMENT_URL, showOnSlip: true, promptPay: null };
+
+/** ตรวจรูปฟอร์มค่าพร้อมเพย์ที่เก็บไว้ (กันค่าเพี้ยนใน localStorage ทำ QR ผิดบัญชี) */
+function sanitizePromptPay(v: unknown): PromptPayInfo | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as { kind?: unknown; value?: unknown };
+  if (o.kind === 'phone' && typeof o.value === 'string' && /^66\d{9}$/.test(o.value)) {
+    return { kind: 'phone', value: o.value };
+  }
+  if (o.kind === 'citizen' && typeof o.value === 'string' && /^\d{13}$/.test(o.value)) {
+    return { kind: 'citizen', value: o.value };
+  }
+  return null;
+}
 
 /** อ่านค่าจากเครื่อง — ไม่มี/พัง/เพี้ยน ใช้ค่าเริ่มต้นร้าน (ไม่ล้มเหลวเงียบ แต่ไม่พังจอ) */
 export function loadPaymentSettings(): PaymentSettings {
@@ -54,7 +70,7 @@ export function loadPaymentSettings(): PaymentSettings {
     const url = typeof parsed.url === 'string' && normalizePaymentUrl(parsed.url).ok
       ? (normalizePaymentUrl(parsed.url) as { ok: true; url: string }).url
       : DEFAULT_PAYMENT_URL;
-    return { url, showOnSlip: parsed.showOnSlip !== false };
+    return { url, showOnSlip: parsed.showOnSlip !== false, promptPay: sanitizePromptPay(parsed.promptPay) };
   } catch {
     return { ...DEFAULTS };
   }
@@ -67,8 +83,14 @@ export function savePaymentSettings(next: PaymentSettings): { ok: true } | { ok:
   if (typeof localStorage === 'undefined') {
     return { ok: false, reason: 'เครื่องนี้ไม่ให้บันทึกข้อมูล (localStorage ถูกปิด) ค่าจะใช้ชั่วคราวรอบนี้เท่านั้น' };
   }
+  if (next.promptPay && !sanitizePromptPay(next.promptPay)) {
+    return { ok: false, reason: 'เลขพร้อมเพย์รูปแบบไม่ถูกครับ (เบอร์ต้องเป็น 66 + 9 หลัก / บัตรต้อง 13 หลัก)' };
+  }
   try {
-    localStorage.setItem(PAYMENT_SETTINGS_KEY, JSON.stringify({ url: norm.url, showOnSlip: next.showOnSlip !== false }));
+    localStorage.setItem(
+      PAYMENT_SETTINGS_KEY,
+      JSON.stringify({ url: norm.url, showOnSlip: next.showOnSlip !== false, promptPay: next.promptPay || null }),
+    );
     return { ok: true };
   } catch {
     return { ok: false, reason: 'บันทึกไม่ติดครับ พื้นที่เก็บข้อมูลในเครื่องอาจเต็ม — ลองลบรูปอะไหล่เก่าแล้วเซฟใหม่' };

@@ -11,6 +11,7 @@ import {
 
 import { PAYMENT_METHOD_LABELS } from '../services/invoiceMath';
 import { paymentQrSvg, paymentShortLabel } from '../lib/paymentLink';
+import { resolvePaymentQr, type PromptPayInfo } from '../lib/promptPayQr';
 import type { PaymentMethod, PaymentStatus } from '../types/job';
 
 export interface CustomerInvoiceSlipProps {
@@ -45,6 +46,8 @@ export interface CustomerInvoiceSlipProps {
   billMode?: 'shop' | 'own-parts';
   /** ลิงก์หน้ารับเงิน TrueMoney — มีค่าจะประทับ QR ลงสลิปให้ลูกค้าสแกนจ่ายได้ทันที */
   paymentUrl?: string;
+  /** เลขพร้อมเพย์ร้าน (ตั้งแล้ว → สลิปเปลี่ยนเป็น Thai QR ฝังยอดคงเหลือให้เอง) */
+  promptPay?: PromptPayInfo | null;
 }
 
 export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvoiceSlipProps>(
@@ -62,6 +65,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
       balanceDue,
       paymentMethod = 'cash',
       paymentUrl,
+      promptPay,
       paymentStatus = 'paid',
       symptoms,
       diagnosis,
@@ -316,27 +320,43 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
           )}
         </div>
 
-        {/* ตราประทับรับเงิน: QR TrueMoney บนสลิป — ลูกค้าเปิดภาพในไลน์แล้วสแกนจ่ายได้ทันที */}
-        {paymentUrl && (
-          <div className="px-5 py-3 bg-white border-t border-slate-200 flex items-center gap-3">
-            <div
-              className="shrink-0 rounded-lg border-2 border-orange-500 overflow-hidden"
-              style={{ width: 96, height: 96 }}
-              dangerouslySetInnerHTML={{ __html: paymentQrSvg(paymentUrl, 96) }}
-            />
-            <div className="flex-1 min-w-0 text-left space-y-0.5">
-              <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                <span>📲 สแกนจ่ายผ่าน TrueMoney Wallet</span>
+        {/* ตราประทับรับเงิน: ตั้งพร้อมเพย์ไว้ → Thai QR ฝังยอด · ไม่ตั้ง → QR ทรูมันนี่เดิม */}
+        {paymentUrl && (() => {
+          const qrView = resolvePaymentQr(
+            { url: paymentUrl, promptPay },
+            promptPay ? (remaining > 0 ? remaining : totalPrice) : undefined,
+            96,
+          );
+          return (
+            <div className="px-5 py-3 bg-white border-t border-slate-200 flex items-center gap-3">
+              <div
+                className="shrink-0 rounded-lg border-2 border-orange-500 overflow-hidden"
+                style={{ width: 96, height: 96 }}
+                dangerouslySetInnerHTML={{ __html: qrView.svg }}
+              />
+              <div className="flex-1 min-w-0 text-left space-y-0.5">
+                {qrView.channel === 'promptpay' ? (
+                  <>
+                    <div className="text-xs font-extrabold text-slate-800">📲 สแกนจ่ายผ่านพร้อมเพย์</div>
+                    <div className="text-[10px] font-bold text-orange-600">{qrView.caption}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                      <span>📲 สแกนจ่ายผ่าน TrueMoney Wallet</span>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-600 break-all">{paymentShortLabel(paymentUrl)}</div>
+                    {remaining > 0 && (
+                      <div className="text-[10px] font-bold text-orange-600">
+                        ยอดคงเหลือ ฿{remaining.toLocaleString()} — สแกนจ่ายได้ทันทีครับ
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-              <div className="text-[10px] font-mono text-slate-600 break-all">{paymentShortLabel(paymentUrl)}</div>
-              {remaining > 0 && (
-                <div className="text-[10px] font-bold text-orange-600">
-                  ยอดคงเหลือ ฿{remaining.toLocaleString()} — สแกนจ่ายได้ทันทีครับ
-                </div>
-              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Cute & Friendly Garage Footer */}
         <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 text-center space-y-1">
