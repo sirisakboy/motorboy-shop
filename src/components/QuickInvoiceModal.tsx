@@ -15,7 +15,10 @@ import {
   Eye,
   Camera,
   Layers,
-  RefreshCw
+  RefreshCw,
+  QrCode,
+  ChevronDown,
+  ExternalLink
 } from 'lucide-react';
 import { toBlob as htmlToImageToBlob } from 'html-to-image';
 import { domToBlob } from 'modern-screenshot';
@@ -23,6 +26,13 @@ import { PendingSyncItem, Customer, InventoryItem } from '../types';
 import type { ActiveJob, DeductedPartRecord, PaymentMethod } from '../types/job';
 import { MOTORBOY_LOGO } from '../assets/logo';
 import { CustomerInvoiceSlip } from './CustomerInvoiceSlip';
+import {
+  loadPaymentSettings,
+  savePaymentSettings,
+  paymentQrSvg,
+  paymentShortLabel,
+  type PaymentSettings,
+} from '../lib/paymentLink';
 import { generateRepairSummary, coerceInvoiceLineItems, type RepairSummary } from '../services/repairSummaryService';
 import { checkStockAndSuggestOrder, createPurchaseOrdersForBill, createAutoBill } from '../services/autoBillService';
 import {
@@ -111,6 +121,9 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   const [discount, setDiscount] = useState<number>(0);
   const [deposit, setDeposit] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  // ช่องทางรับเงิน TrueMoney ของร้าน — อ่านจากเครื่องตอนเปิดโมดัล (แก้ได้ที่หน้าตั้งค่า)
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(() => loadPaymentSettings());
+  const [paymentSheetOpen, setPaymentSheetOpen] = useState(false);
 
   const [items, setItems] = useState<InvoiceItem[]>([
     {
@@ -440,6 +453,33 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
       setIsRefreshing(false);
       setTimeout(() => setToastMessage(null), 5000);
     }
+  };
+
+  const handleToggleSlipQr = () => {
+    const next = { ...paymentSettings, showOnSlip: !paymentSettings.showOnSlip };
+    const res = savePaymentSettings(next);
+    setPaymentSettings(next);
+    if (res.ok === false) {
+      setToastMessage({ text: res.reason, type: 'info' });
+    } else {
+      setToastMessage({
+        text: next.showOnSlip ? 'ประทับ QR รับเงินลงสลิปทุกใบแล้วครับลูกพี่ ✨' : 'ถอด QR ออกจากสลิปชั่วคราวแล้วครับ',
+        type: 'success',
+      });
+    }
+    setTimeout(() => setToastMessage(null), 5000);
+  };
+
+  const handleCopyPaymentLink = () => {
+    void (async () => {
+      try {
+        await navigator.clipboard.writeText(paymentSettings.url);
+        setToastMessage({ text: 'คัดลอกลิงก์รับเงินแล้ว วางส่งไลน์ให้ลูกค้าได้เลยครับ', type: 'success' });
+      } catch {
+        setToastMessage({ text: 'เครื่องนี้ไม่ให้เข้าถึงคลิปบอร์ด — กดปุ่มเปิดหน้ารับเงินแล้วคัดลอกจากแถบที่อยู่แทนนะครับ', type: 'info' });
+      }
+      setTimeout(() => setToastMessage(null), 5000);
+    })();
   };
 
   const totals = calculateInvoiceTotals({
@@ -1034,6 +1074,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
           invoiceNo={invoiceNo}
           dateStr={invoiceDateStr}
           billMode={billMode}
+          paymentUrl={paymentSettings.showOnSlip ? paymentSettings.url : undefined}
         />
       </div>
 
@@ -1600,6 +1641,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 invoiceNo={invoiceNo}
                 dateStr={invoiceDateStr}
                 billMode={billMode}
+                paymentUrl={paymentSettings.showOnSlip ? paymentSettings.url : undefined}
               />
             </div>
           </div>
@@ -1726,6 +1768,67 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-sky-300 font-bold text-right tabular-nums focus:outline-none focus:border-sky-500"
               />
             </div>
+          </div>
+
+          {/* ช่องทางรับเงิน TrueMoney — ปุ่มเดียวพับได้ ไม่กินที่จอจนกว่าจะกาง */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPaymentSheetOpen(!paymentSheetOpen)}
+                className="min-h-[48px] px-3 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/40 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                title="เปิด/ปิดแผง QR รับเงิน TrueMoney ของร้าน"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>รับเงิน TrueMoney</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${paymentSheetOpen ? 'rotate-180' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSlipQr}
+                className={`min-h-[48px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border ${
+                  paymentSettings.showOnSlip
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800/80 text-slate-400 border-slate-700'
+                }`}
+                title="เปิด/ปิดการประทับ QR รับเงินลงภาพสลิปที่ส่งลูกค้า"
+              >
+                {paymentSettings.showOnSlip ? '✅ QR บนสลิป' : 'QR บนสลิป'}
+              </button>
+            </div>
+            {paymentSheetOpen && (
+              <div className="p-3 rounded-xl bg-slate-900 border border-orange-500/30 flex items-start gap-3">
+                <div
+                  className="shrink-0 rounded-lg border border-slate-700 overflow-hidden bg-white"
+                  dangerouslySetInnerHTML={{ __html: paymentQrSvg(paymentSettings.url, 132) }}
+                />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="text-[11px] font-mono text-slate-300 break-all">{paymentShortLabel(paymentSettings.url)}</div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyPaymentLink}
+                      className="min-h-[48px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>คัดลอกลิงก์</span>
+                    </button>
+                    <a
+                      href={paymentSettings.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[48px] px-3 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/40 text-[11px] font-bold flex items-center gap-1.5 transition"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>เปิดหน้ารับเงิน</span>
+                    </a>
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-relaxed">
+                    ลูกค้าเปิดภาพสลิปในไลน์แล้วสแกน QR จ่ายได้ทันที · แก้ลิงก์ได้ที่ ตั้งค่า → ร้านและระบบ
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Summary stats */}
