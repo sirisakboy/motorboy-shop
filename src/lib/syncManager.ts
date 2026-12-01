@@ -27,9 +27,24 @@ import {
   type WeeklyOldDataAnalysis,
 } from './centralKnowledgeService';
 import { Customer, InventoryItem, RepairRecord } from '../types';
+// ภาพอะไหล่เป็นเรื่องของ "เครื่องนั้น" (ช่างถ่ายที่ร้าน) → แยกออกก่อนเข้า snapshot/ขึ้นคลาวด์
+// เพราะ base64 หลายร้อย KB ต่อชิ้นจะทำให้ localStorage เต็มและ payload ซิงค์พังได้ทั้งระบบ (ดู src/lib/partImages.ts)
+import { stripImagesForSync } from './partImages';
 
 export const CUSTOM_BIKE_MODELS_KEY = 'motorboy:custom_bike_models_v1';
 export const SYNC_HASH_REGISTRY_KEY = 'motorboy:sync_hash_registry_v1';
+
+/**
+ * แยก "ภาพอะไหล่" ออกจาก payload ก่อนเข้า snapshot / ขึ้นคลาวด์ (ฟิลด์อื่นคงเดิมทุกตัว)
+ *
+ * ทำไม: ภาพเก็บในเครื่องร้านเท่านั้น — ถ้าให้ base64 หลายร้อย KB ต่อชิ้นไหลเข้า snapshot 5 ชุด
+ * และ payload ซิงค์ จะชนเพดาน localStorage และทำให้การซิงค์ทั้งระบบพังได้ (ซึ่งพังแบบเงียบด้วย)
+ * รอบหน้าถ้าต้องการซิงค์ภาพข้ามเครื่อง ต้องใช้ object storage (เช่น R2) แล้วเก็บแค่ URL แทน base64
+ */
+function withoutPartImages<T extends { inventoryItems?: InventoryItem[] }>(payload: T): T {
+  if (!payload || !Array.isArray(payload.inventoryItems) || payload.inventoryItems.length === 0) return payload;
+  return { ...payload, inventoryItems: stripImagesForSync(payload.inventoryItems).items as InventoryItem[] };
+}
 export const SYNC_SNAPSHOTS_KEY = 'motorboy:sync_snapshots_v1';
 export const SYNC_CONFLICTS_KEY = 'motorboy:sync_conflicts_v1';
 export const WEEKLY_HYGIENE_LAST_KEY = 'motorboy:weekly_hygiene_last_at';
@@ -820,7 +835,7 @@ export class SyncManager {
       summary:
         summary ||
         `จุดสำรองอัตโนมัติ (${reason === 'pre_pull_auto' ? 'ก่อนดึงข้อมูลคลาวด์' : reason === 'pre_restore' ? 'ก่อนนำเข้าไฟล์' : 'บันทึกด้วยมือ'})`,
-      payloadJson: JSON.stringify(payload),
+      payloadJson: JSON.stringify(withoutPartImages(payload)),
     };
 
     const nextList = [snap, ...this.getSnapshotsSync()].slice(0, 5);
@@ -1177,7 +1192,12 @@ export class SyncManager {
                     resolvedAt: now,
                   });
                 }
-                iMap.set(li.id, res.resolvedData);
+                // ภาพอะไหล่ไม่ซิงค์ → ไม่ว่าฝั่งไหนชนะ ต้องไม่ทำภาพที่ถ่ายไว้ในเครื่องนี้หาย
+                const resolvedItem = res.resolvedData as InventoryItem;
+                if (resolvedItem && !resolvedItem.imageDataUrl && li.imageDataUrl) {
+                  resolvedItem.imageDataUrl = li.imageDataUrl;
+                }
+                iMap.set(li.id, resolvedItem);
               }
             }
             mergedInventory = Array.from(iMap.values());
@@ -1358,7 +1378,7 @@ export class SyncManager {
           revision: nextRevision,
           syncHash: currentHash,
           updatedAt: now,
-          ...payload,
+          ...withoutPartImages(payload),
           centralKnowledge,
         }),
       });
