@@ -154,7 +154,7 @@ function appUsageIsan(msg: string, app: OfflineAppInfo): string | null {
 }
 
 /** หัวข้อที่คลังออฟไลน์ตอบได้ — ใช้บอกแผนก AI ว่าคำตอบนี้ "อิงของจริง" หรือแค่คำแนะนำทั่วไป */
-export type OfflineTopic = 'appointments' | 'ev' | 'bill-price' | 'hint' | 'datetime' | 'app-usage' | 'greeting' | 'none';
+export type OfflineTopic = 'appointments' | 'ev' | 'bill-price' | 'hint' | 'datetime' | 'app-usage' | 'greeting' | 'parts-knowledge' | 'none';
 
 /**
  * หัวข้อที่ "อิงของจริง" (ข้อมูลในเครื่องร้านหรือคู่มือที่เขียนไว้ใน repo) — ไม่ใช่การเดา
@@ -162,11 +162,21 @@ export type OfflineTopic = 'appointments' | 'ev' | 'bill-price' | 'hint' | 'date
  *   appointments = คิวงานจริงจากปฏิทินในเครื่อง · bill-price = ช่วงราคาจากบิลจริงของร้าน
  *   ev = คู่มือ EV 350W (ลำดับวินิจฉัย + ค่ามาตรฐาน) · datetime = นาฬิกาเครื่อง
  *   app-usage = สถานะซิงค์/สต็อก/การตั้งค่าจริงในเครื่อง
+ *   parts-knowledge = คลังศัพท์ชิ้นส่วน/ความเข้าใจที่บันทึกไว้ (curated + ผังแท้ + ที่ออนไลน์สอนไว้)
+ *     — ความรู้ถูก "ฉีดเข้า" ทางพารามิเตอร์ เพราะไฟล์นี้ห้ามมี import (ล็อกไว้ในเทสต์ cf)
  * ที่เหลือ (hint/greeting/none) เป็นคำแนะนำทั่วไป → ไม่นับว่าอิงของจริง
  */
-export const OFFLINE_GROUNDED_TOPICS: OfflineTopic[] = ['appointments', 'bill-price', 'ev', 'datetime', 'app-usage'];
+export const OFFLINE_GROUNDED_TOPICS: OfflineTopic[] = ['appointments', 'bill-price', 'ev', 'datetime', 'app-usage', 'parts-knowledge'];
 
-function composeOfflineIsan(message: string, ctx?: OfflineCtx): { text: string; realShopData: boolean; topic: OfflineTopic } {
+function composeOfflineIsan(
+  message: string,
+  ctx?: OfflineCtx,
+  knowledgeText?: string | null,
+): { text: string; realShopData: boolean; topic: OfflineTopic } {
+  // คลังความรู้ชิ้นส่วนตอบได้ = ตอบเลย (อิงของจริงในเครื่อง ไม่เผาโควต้าคลาวด์)
+  if (knowledgeText) {
+    return { realShopData: true, topic: 'parts-knowledge', text: knowledgeText };
+  }
   const msg = norm(message);
 
   if (/(คิว|นัด|นัดหมาย|จอง)/.test(msg) && ctx?.appointments) {
@@ -249,8 +259,9 @@ function composeOfflineIsan(message: string, ctx?: OfflineCtx): { text: string; 
 export function offlineIsanProbe(
   message: string,
   ctx?: OfflineCtx,
+  knowledgeText?: string | null,
 ): { text: string; realShopData: boolean; topic: OfflineTopic; grounded: boolean } {
-  const out = composeOfflineIsan(message, ctx);
+  const out = composeOfflineIsan(message, ctx, knowledgeText);
   const warn = ctx?.mediaAttached && !out.realShopData ? MEDIA_WARN : '';
   return {
     text: `${TAG}${warn}\n${out.text}`,
@@ -265,8 +276,8 @@ export function offlineIsanProbe(
  * ตอบแบบออฟไลน์เป็นภาษาอีสาน — การันตีได้ข้อความเสมอ (ชั้นท้ายสุดของแคสเคด ห้ามล้ม)
  * รันได้ทุกที่: Express, Pages Functions และในเบราว์เซอร์ (ตอนเครื่องไม่มีเน็ตจริง)
  */
-export function answerOfflineIsan(message: string, ctx?: OfflineCtx): string {
-  const { text, realShopData } = composeOfflineIsan(message, ctx);
+export function answerOfflineIsan(message: string, ctx?: OfflineCtx, knowledgeText?: string | null): string {
+  const { text, realShopData } = composeOfflineIsan(message, ctx, knowledgeText);
   // แนบสื่อมาแต่อ่านไม่ได้ → บอกตรงๆ ทุกคำตอบ (ยกเว้นคำตอบที่เป็นข้อมูลจริงในเครื่อง เช่น คิวงาน/วันเวลา
   // เพราะไม่ได้เดาจากไฟล์แนบอยู่แล้ว เดี๋ยวช่างจะงงว่าเตือนทำไม)
   const warn = ctx?.mediaAttached && !realShopData ? MEDIA_WARN : '';

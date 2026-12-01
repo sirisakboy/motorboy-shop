@@ -218,8 +218,16 @@ async function main() {
   })());
 
   // ===== 5) คลังออฟไลน์: อะไรนับว่า "อิงของจริง" =====
-  check('หัวข้อที่นับว่าอิงของจริง = คิวงาน/ราคาจากบิล/EV/วันเวลา/การใช้แอป (คำแนะนำทั่วไปและคำทักทายไม่นับ)',
-    JSON.stringify(OFFLINE_GROUNDED_TOPICS.slice().sort()) === JSON.stringify(['appointments', 'app-usage', 'bill-price', 'datetime', 'ev'].sort()));
+  check('หัวข้อที่นับว่าอิงของจริง = คิวงาน/ราคาจากบิล/EV/วันเวลา/การใช้แอป/คลังความรู้ชิ้นส่วน (คำแนะนำทั่วไปและคำทักทายไม่นับ)',
+    JSON.stringify(OFFLINE_GROUNDED_TOPICS.slice().sort()) === JSON.stringify(['appointments', 'app-usage', 'bill-price', 'datetime', 'ev', 'parts-knowledge'].sort()));
+  // คลังความรู้ชิ้นส่วน (docs/PARTS_KNOWLEDGE.md) = ข้อมูลจริงที่ตรวจได้ในเครื่อง/ผังแท้ที่บันทึกไว้ → นับว่า grounded
+  // แต่ถ้า "ไม่ฉีดความรู้" (ไม่รู้คำนั้นจริง) ต้องไม่นับ — กันคลังเดาชื่อชิ้นส่วนแล้วตอบมั่วแบบเคสโซ่ราวลิ้น
+  check('คลังความรู้ชิ้นส่วน: ฉีดความรู้ที่รู้จักจริง → grounded · ไม่รู้จัก → ไม่นับ (ยกให้ชั้นออนไลน์)', (() => {
+    const known = offlineIsanProbe('โซ่ราวลิ้น เวฟ 100s', undefined, 'น้องมีข้อมูลชิ้นส่วนจริงเด้อ: "โซ่ราวลิ้น"');
+    const unknown = offlineIsanProbe('โซ่ราวลิ้น เวฟ 100s');
+    return known.grounded === true && known.topic === 'parts-knowledge' && known.text.includes('โซ่ราวลิ้น')
+      && unknown.grounded === false && unknown.topic !== 'parts-knowledge';
+  })());
   check('ถามคิวงานพร้อมข้อมูลจริงในเครื่อง → grounded + หัวข้อ appointments', (() => {
     const p = offlineIsanProbe('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 1, next7Days: 3, upcoming: ['คุณสมชาย'] } });
     return p.grounded === true && p.topic === 'appointments' && p.text.includes('2 คิว');

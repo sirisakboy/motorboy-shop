@@ -26,6 +26,8 @@ import {
 // ชั้นท้ายสุดของแคสเคด: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
 // (offlineIsanProbe = ลองถามเครื่องก่อนสำหรับแผนกรู้เรื่องร้าน พร้อมธงบอกว่าตอบจากข้อมูลจริงของร้านไหม)
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
+// คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
+import { groundedPartsAnswer } from '../../src/lib/partsKnowledge';
 // ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
 import {
   routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
@@ -563,6 +565,9 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       // (ไม่ให้ดูเหมือนแอปเพิกเฉยต่อสิ่งที่ร้านตั้งค่าไว้)
       const publicBlocked = publicOnly ? publicAiBlockedReason(plan) : '';
 
+      // คลังความรู้ชิ้นส่วน (คำนวณครั้งเดียวต่อคำขอ): รู้จักคำที่ช่างพูด → ตอบอิงความรู้จริงทันที
+      // ทั้งโหมด "ถามเครื่องก่อน" และชั้นปิดท้าย — ประหยัดโทเค่นและกันตอบผิดแบบเคสโซ่ราวลิ้น
+      const partsKnowledgeText = groundedPartsAnswer(message, { dialect: 'isan' });
       // บริบทของชั้นออฟไลน์ — ต้องเป็นข้อมูลจริงจากเครื่องร้านเท่านั้น (คิวงาน + สต็อก) ห้ามแต่งตัวเลขเอง
       const inv = body.storeContext?.inventoryStats;
       const offlineCtx = {
@@ -660,7 +665,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
         // [ชั้น Local-0.1] — (ก) โหมด "ถามเครื่องก่อน" ของแผนกรู้เรื่องร้าน (ข) ชั้นปิดท้ายของทุกแผนก
         if (step.tier === 'offline-isan') {
           if (step.probe) {
-            const probe = offlineIsanProbe(message, offlineCtx);
+            const probe = offlineIsanProbe(message, offlineCtx, partsKnowledgeText);
             // ยอมรับคำตอบจากเครื่องเฉพาะตอนที่ "อิงของจริง" (grounded): คิวงานในเครื่อง · ราคาจากบิลจริง ·
             // คู่มือ EV 350W · นาฬิกาเครื่อง · สถานะซิงค์/สต็อก — คำแนะนำทั่วไปหรือคำทักทาย "ไม่นับ"
             // เพราะแผนกนี้จะกลายเป็นตอบมั่วแทนที่จะยกให้โมเดลคลาวด์ที่เก่งกว่า
@@ -700,7 +705,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
               ...deptMeta,
             },
           });
-          send({ response: answerOfflineIsan(message, offlineCtx) });
+          send({ response: answerOfflineIsan(message, offlineCtx, partsKnowledgeText) });
           answered = true;
           continue;
         }
@@ -717,7 +722,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
             ...deptMeta,
           },
         });
-        send({ response: answerOfflineIsan(message, offlineCtx) });
+        send({ response: answerOfflineIsan(message, offlineCtx, partsKnowledgeText) });
       }
 
       if (usedGemini) waitUntil(bumpQuota(env, 'chat'));
