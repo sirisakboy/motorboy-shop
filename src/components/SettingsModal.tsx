@@ -43,10 +43,10 @@ import {
   loadPaymentSettings,
   savePaymentSettings,
   normalizePaymentUrl,
-  paymentQrSvg,
   paymentShortLabel,
   type PaymentSettings,
 } from '../lib/paymentLink';
+import { normalizePromptPayInput, resolvePaymentQr } from '../lib/promptPayQr';
 import { autoModelsLine, autoModelsSummary, AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
 // ตารางแบ่งแผนก AI — งานไหนให้ AI ตัวไหนตอบ (แหล่งเดียวกับเซิร์ฟเวอร์ทั้งสองรันไทม์)
 import { AI_DEPARTMENTS, DEPARTMENT_SHORT_NAME } from '../lib/aiDepartments';
@@ -160,6 +160,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [payDraft, setPayDraft] = useState<string>(() => loadPaymentSettings().url);
   const [payError, setPayError] = useState('');
   const [payNotice, setPayNotice] = useState('');
+  const [payPpDraft, setPayPpDraft] = useState('');
 
   const handleSavePaymentUrl = () => {
     const norm = normalizePaymentUrl(payDraft);
@@ -189,6 +190,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPayError('');
     setPaySettings({ ...paySettings, showOnSlip: next });
     setPayNotice(next ? 'เปิดประทับ QR รับเงินบนภาพสลิปแล้วครับ' : 'ปิดประทับ QR บนสลิปแล้วครับ');
+  };
+
+  const handleSavePromptPay = () => {
+    const norm = normalizePromptPayInput(payPpDraft);
+    if (norm.ok === false) {
+      setPayError(norm.reason);
+      setPayNotice('');
+      return;
+    }
+    const res = savePaymentSettings({ ...paySettings, promptPay: norm.info });
+    if (res.ok === false) {
+      setPayError(res.reason);
+      setPayNotice('');
+      return;
+    }
+    setPayError('');
+    setPaySettings({ ...paySettings, promptPay: norm.info });
+    setPayPpDraft('');
+    setPayNotice(`บันทึก ${norm.display} แล้ว — สลิปจะเปลี่ยนเป็น Thai QR ฝังยอดคงเหลือให้เองครับ`);
+  };
+
+  const handleClearPromptPay = () => {
+    const res = savePaymentSettings({ ...paySettings, promptPay: null });
+    if (res.ok === false) {
+      setPayError(res.reason);
+      return;
+    }
+    setPayError('');
+    setPaySettings({ ...paySettings, promptPay: null });
+    setPayPpDraft('');
+    setPayNotice('ลบเลขพร้อมเพย์แล้ว — สลิปกลับใช้ QR ทรูมันนี่ตามเดิมครับ');
   };
 
   // ---- สถานะการเชื่อมต่อ (ถามจากเซิร์ฟเวอร์จริง) ----
@@ -1100,16 +1132,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {paySettings.showOnSlip ? 'เปิดอยู่' : 'ปิดอยู่'}
               </button>
             </div>
+            <div className="space-y-2 pt-2 border-t border-[var(--color-border)]">
+              <div className="text-[10px] font-bold text-[var(--color-text-secondary)] opacity-70">
+                เลขพร้อมเพย์ (ไม่บังคับ) — ตั้งแล้วสลิปจะเปลี่ยนเป็น Thai QR ฝังยอดคงเหลือใน QR ให้เอง
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={payPpDraft}
+                  onChange={(e) => { setPayPpDraft(e.target.value); setPayError(''); setPayNotice(''); }}
+                  placeholder="082-213-4904 หรือเลขบัตร 13 หลัก"
+                  className="flex-1 min-w-0 bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-xs font-mono text-[var(--color-text-primary)] focus:outline-none focus:border-orange-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleSavePromptPay}
+                  className="min-h-[48px] px-4 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 text-orange-400 border border-orange-500/40 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+                >
+                  <span>บันทึกเลขพร้อมเพย์</span>
+                </button>
+                {paySettings.promptPay && (
+                  <button
+                    type="button"
+                    onClick={handleClearPromptPay}
+                    className="min-h-[48px] px-4 rounded-lg bg-[var(--color-surface-1)] text-[var(--color-text-secondary)] border border-[var(--color-border)] text-xs font-bold transition cursor-pointer shrink-0"
+                  >
+                    ลบเลข
+                  </button>
+                )}
+              </div>
+              {paySettings.promptPay && (
+                <div className="text-[10px] font-mono text-emerald-400">
+                  ใช้อยู่: {paySettings.promptPay.kind === 'phone' ? 'เบอร์มือถือ' : 'เลขบัตร 13 หลัก'} {paySettings.promptPay.value}
+                </div>
+              )}
+            </div>
             {normalizePaymentUrl(payDraft).ok && (
               <div className="flex items-center gap-3 pt-1">
                 <div
                   className="shrink-0 rounded-lg border border-[var(--color-border)] overflow-hidden bg-white"
-                  dangerouslySetInnerHTML={{ __html: paymentQrSvg((normalizePaymentUrl(payDraft) as { ok: true; url: string }).url, 96) }}
+                  dangerouslySetInnerHTML={{ __html: resolvePaymentQr({ url: (normalizePaymentUrl(payDraft) as { ok: true; url: string }).url, promptPay: paySettings.promptPay }, undefined, 96).svg }}
                 />
                 <div className="min-w-0 text-[10px] text-[var(--color-text-secondary)] space-y-1">
+                  <div className="font-bold text-orange-400">
+                    QR ที่ใช้จริงตอนนี้: {paySettings.promptPay ? 'พร้อมเพย์ (Thai QR)' : 'TrueMoney Wallet'}
+                  </div>
                   <div className="font-mono break-all">{paymentShortLabel((normalizePaymentUrl(payDraft) as { ok: true; url: string }).url)}</div>
                   <p className="opacity-70 leading-relaxed">
-                    ตัวอย่าง QR ที่จะได้บนสลิป — ลูกค้าเปิดภาพในไลน์แล้วสแกนจ่ายได้ทันที ไม่ต้องพิมพ์ลิงก์
+                    ตัวอย่าง QR บนสลิป — ตั้งเลขพร้อมเพย์แล้วลูกค้าสแกนยอดเด้งทันที ไม่ตั้งก็ยังสแกนหน้าทรูมันนี่ได้
                   </p>
                 </div>
               </div>

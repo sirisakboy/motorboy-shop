@@ -29,10 +29,10 @@ import { CustomerInvoiceSlip } from './CustomerInvoiceSlip';
 import {
   loadPaymentSettings,
   savePaymentSettings,
-  paymentQrSvg,
   paymentShortLabel,
   type PaymentSettings,
 } from '../lib/paymentLink';
+import { resolvePaymentQr } from '../lib/promptPayQr';
 import { generateRepairSummary, coerceInvoiceLineItems, type RepairSummary } from '../services/repairSummaryService';
 import { checkStockAndSuggestOrder, createPurchaseOrdersForBill, createAutoBill } from '../services/autoBillService';
 import {
@@ -493,6 +493,12 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   const totalPrice = totals.netTotal;
   const totalProfit = totals.netProfit;
   const balanceDue = totals.balanceDue;
+  // QR ที่โชว์ในแผงรับเงิน: ตั้งพร้อมเพย์ไว้ → Thai QR ฝังยอดค้าง · ไม่ตั้ง → QR ทรูมันนี่
+  const payQrView = resolvePaymentQr(
+    { url: paymentSettings.url, promptPay: paymentSettings.promptPay },
+    paymentSettings.promptPay ? (balanceDue > 0 ? balanceDue : totalPrice) : undefined,
+    132,
+  );
 
   const handleAddItem = (type: 'part' | 'labor') => {
     setItems((prev) => [
@@ -1075,6 +1081,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
           dateStr={invoiceDateStr}
           billMode={billMode}
           paymentUrl={paymentSettings.showOnSlip ? paymentSettings.url : undefined}
+          promptPay={paymentSettings.promptPay}
         />
       </div>
 
@@ -1642,6 +1649,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 dateStr={invoiceDateStr}
                 billMode={billMode}
                 paymentUrl={paymentSettings.showOnSlip ? paymentSettings.url : undefined}
+                promptPay={paymentSettings.promptPay}
               />
             </div>
           </div>
@@ -1800,9 +1808,10 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               <div className="p-3 rounded-xl bg-slate-900 border border-orange-500/30 flex items-start gap-3">
                 <div
                   className="shrink-0 rounded-lg border border-slate-700 overflow-hidden bg-white"
-                  dangerouslySetInnerHTML={{ __html: paymentQrSvg(paymentSettings.url, 132) }}
+                  dangerouslySetInnerHTML={{ __html: payQrView.svg }}
                 />
                 <div className="min-w-0 flex-1 space-y-2">
+                  <div className="text-[11px] font-bold text-orange-300">{payQrView.caption}</div>
                   <div className="text-[11px] font-mono text-slate-300 break-all">{paymentShortLabel(paymentSettings.url)}</div>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -1824,7 +1833,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                     </a>
                   </div>
                   <p className="text-[10px] text-slate-400 leading-relaxed">
-                    ลูกค้าเปิดภาพสลิปในไลน์แล้วสแกน QR จ่ายได้ทันที · แก้ลิงก์ได้ที่ ตั้งค่า → ร้านและระบบ
+                    ลูกค้าเปิดภาพสลิปในไลน์แล้วสแกน QR จ่ายได้ทันที · แก้ลิงก์/ตั้งเลขพร้อมเพย์ฝังยอดได้ที่ ตั้งค่า → ร้านและระบบ
                   </p>
                 </div>
               </div>
