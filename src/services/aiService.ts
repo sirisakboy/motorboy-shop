@@ -8,7 +8,7 @@ import { keyHeaders } from '../lib/apiKeyUtils';
 import { getLocalGeminiKey } from '../lib/apiKeyStore';
 // ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
-import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore } from '../lib/partsKnowledge';
+import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
 
 export interface AIResponseMeta {
@@ -317,7 +317,29 @@ export const aiService = {
     }
 
     // จัดเป็นกลุ่ม "1 รายการอะไหล่ = ไม่เกิน 4 ร้าน" — รายการที่ค้นไม่เจอจะถูกทิ้ง (ไม่ขึ้นกลุ่มว่างในแชท)
-    const partGroups = buildOfferGroups(partsByQuery);
+    // พร้อม "ด่านตรวจกับคลังชิ้นส่วนของร้าน": ผลจากตลาด/AI ที่เป็นคนละชิ้นกับที่ช่างถาม ต้องไม่โผล่ให้กดสั่งผิด
+    // (มติลูกพี่ 2026-12-02: ข้อมูลออนไลน์มาจากหลายที่ทำให้งง → คลังร้านต้องเป็นราก และห้ามพังเงียบ ต้องบอกเหตุผล)
+    const vetNotes: string[] = [];
+    const partGroups = buildOfferGroups(partsByQuery).filter((group) => {
+      const asked = group.label || group.query;
+      const names = [...group.offers, ...(group.moreOffers || [])].map((o) => String(o?.name || '')).filter(Boolean);
+      const vet = vetOfferGroup({ asked, names });
+      if (vet.verdict === 'ok') return true;
+      // บันทึกข้อขัดแย้งไว้ในเครื่องก่อน (แล้วค่อยซิงค์ตามรอบ) ให้ช่างตัดสินว่ายึดของร้านหรือรับของออนไลน์
+      recordPartConflict({
+        asked,
+        shopTerm: lookupPartTerm(asked)?.term.trade || asked,
+        got: vet.wrongNames.length ? vet.wrongNames : vet.unsureNames,
+        verdict: vet.verdict,
+        reason: vet.reason,
+      });
+      vetNotes.push(vet.verdict === 'drop' ? `ตัดตัวเลือก "${asked}" ออก — ${vet.reason}` : vet.reason);
+      return vet.verdict !== 'drop';
+    });
+    if (vetNotes.length) {
+      // ไม่ตัดทิ้งเงียบ ๆ — บอกช่างตรง ๆ ในแชทว่าตรวจกับคลังร้านแล้วเจออะไร
+      fullText = `${String(fullText || '').trim()}\n\n⚠️ ตรวจกับคลังชิ้นส่วนของร้านก่อนโชว์ตัวเลือก: ${vetNotes.join(' · ')}`;
+    }
 
     // Deduplicate parts by ID or name
     const uniqueParts: BigGoPart[] = [];
