@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import { PAYMENT_METHOD_LABELS } from '../services/invoiceMath';
+import { paymentQrSvg, paymentShortLabel } from '../lib/paymentLink';
 import type { PaymentMethod, PaymentStatus } from '../types/job';
 
 export interface CustomerInvoiceSlipProps {
@@ -42,6 +43,8 @@ export interface CustomerInvoiceSlipProps {
   theme?: 'clean_white' | 'warm_garage' | 'cute_pastel';
   /** โหมดราคา: own-parts = ลูกค้านำอะไหล่มาเอง (โชว์ป้าย + แถวอะไหล่ 0฿ ขึ้น "นำมาเอง") */
   billMode?: 'shop' | 'own-parts';
+  /** ลิงก์หน้ารับเงิน TrueMoney — มีค่าจะประทับ QR ลงสลิปให้ลูกค้าสแกนจ่ายได้ทันที */
+  paymentUrl?: string;
 }
 
 export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvoiceSlipProps>(
@@ -58,6 +61,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
       deposit = 0,
       balanceDue,
       paymentMethod = 'cash',
+      paymentUrl,
       paymentStatus = 'paid',
       symptoms,
       diagnosis,
@@ -311,6 +315,28 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
             </div>
           )}
         </div>
+
+        {/* ตราประทับรับเงิน: QR TrueMoney บนสลิป — ลูกค้าเปิดภาพในไลน์แล้วสแกนจ่ายได้ทันที */}
+        {paymentUrl && (
+          <div className="px-5 py-3 bg-white border-t border-slate-200 flex items-center gap-3">
+            <div
+              className="shrink-0 rounded-lg border-2 border-orange-500 overflow-hidden"
+              style={{ width: 96, height: 96 }}
+              dangerouslySetInnerHTML={{ __html: paymentQrSvg(paymentUrl, 96) }}
+            />
+            <div className="flex-1 min-w-0 text-left space-y-0.5">
+              <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <span>📲 สแกนจ่ายผ่าน TrueMoney Wallet</span>
+              </div>
+              <div className="text-[10px] font-mono text-slate-600 break-all">{paymentShortLabel(paymentUrl)}</div>
+              {remaining > 0 && (
+                <div className="text-[10px] font-bold text-orange-600">
+                  ยอดคงเหลือ ฿{remaining.toLocaleString()} — สแกนจ่ายได้ทันทีครับ
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Cute & Friendly Garage Footer */}
         <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 text-center space-y-1">

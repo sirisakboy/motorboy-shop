@@ -24,6 +24,7 @@ import {
   Trash2,
   ShieldAlert,
   Cloud,
+  QrCode,
 } from 'lucide-react';
 import { AIConfig, AIProvider, DialectMode } from '../types';
 import { speechService } from '../services/speechService';
@@ -38,6 +39,14 @@ import {
   testKeyViaServer,
 } from '../lib/apiKeyUtils';
 import { clearLocalGeminiKey, getLocalGeminiKey, saveLocalGeminiKey } from '../lib/apiKeyStore';
+import {
+  loadPaymentSettings,
+  savePaymentSettings,
+  normalizePaymentUrl,
+  paymentQrSvg,
+  paymentShortLabel,
+  type PaymentSettings,
+} from '../lib/paymentLink';
 import { autoModelsLine, autoModelsSummary, AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
 // ตารางแบ่งแผนก AI — งานไหนให้ AI ตัวไหนตอบ (แหล่งเดียวกับเซิร์ฟเวอร์ทั้งสองรันไทม์)
 import { AI_DEPARTMENTS, DEPARTMENT_SHORT_NAME } from '../lib/aiDepartments';
@@ -145,6 +154,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [speechRate, setSpeechRate] = useState<number>(speechService.getSpeechRate());
   const [conciseVoice, setConciseVoice] = useState<boolean>(speechService.getConciseVoiceMode());
   const [tab, setTab] = useState<TabId>('ai');
+
+  // ---- ช่องทางรับเงิน TrueMoney (เก็บในเครื่อง ไม่ซิงค์คลาวด์) ----
+  const [paySettings, setPaySettings] = useState<PaymentSettings>(() => loadPaymentSettings());
+  const [payDraft, setPayDraft] = useState<string>(() => loadPaymentSettings().url);
+  const [payError, setPayError] = useState('');
+  const [payNotice, setPayNotice] = useState('');
+
+  const handleSavePaymentUrl = () => {
+    const norm = normalizePaymentUrl(payDraft);
+    if (norm.ok === false) {
+      setPayError(norm.reason);
+      setPayNotice('');
+      return;
+    }
+    const res = savePaymentSettings({ url: norm.url, showOnSlip: paySettings.showOnSlip });
+    if (res.ok === false) {
+      setPayError(res.reason);
+      setPayNotice('');
+      return;
+    }
+    setPayError('');
+    setPaySettings({ url: norm.url, showOnSlip: paySettings.showOnSlip });
+    setPayDraft(norm.url);
+    setPayNotice('บันทึกแล้ว — บิลถัดไปจะประทับ QR รับเงินตามลิงก์นี้ครับ');
+  };
+
+  const handleTogglePayOnSlip = (next: boolean) => {
+    const res = savePaymentSettings({ url: paySettings.url, showOnSlip: next });
+    if (res.ok === false) {
+      setPayError(res.reason);
+      return;
+    }
+    setPayError('');
+    setPaySettings({ ...paySettings, showOnSlip: next });
+    setPayNotice(next ? 'เปิดประทับ QR รับเงินบนภาพสลิปแล้วครับ' : 'ปิดประทับ QR บนสลิปแล้วครับ');
+  };
 
   // ---- สถานะการเชื่อมต่อ (ถามจากเซิร์ฟเวอร์จริง) ----
   const [connState, setConnState] = useState<Record<ConnId, ConnState>>({
@@ -1006,6 +1051,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Phone className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" /> <a href="tel:0822134904" className="hover:text-[var(--color-accent)] transition-colors underline decoration-dotted decoration-[var(--color-accent)]/50">082-213-4904</a>
               </p>
             </div>
+          </div>
+
+          {/* Payment Channel: TrueMoney — QR บนสลิป + ปุ่มรับเงินในโมดัลบิล */}
+          <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-orange-500/10 text-orange-500 border border-orange-500/20 shrink-0">
+                <QrCode className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold">ช่องทางรับเงิน (TrueMoney)</div>
+                <div className="text-[10px] text-[var(--color-text-secondary)] opacity-70">
+                  QR ประทับบนภาพสลิป + ปุ่มรับเงินในเมนูบิล — เก็บในเครื่องนี้ ไม่ซิงค์ขึ้นคลาวด์
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                value={payDraft}
+                onChange={(e) => { setPayDraft(e.target.value); setPayError(''); setPayNotice(''); }}
+                placeholder="https://profile.truemoney.com/XXXX"
+                className="flex-1 min-w-0 bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-xs font-mono text-[var(--color-text-primary)] focus:outline-none focus:border-orange-500"
+              />
+              <button
+                type="button"
+                onClick={handleSavePaymentUrl}
+                className="min-h-[48px] px-4 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>บันทึกลิงก์</span>
+              </button>
+            </div>
+            {payError && <p className="text-[11px] text-rose-400 font-bold">{payError}</p>}
+            {payNotice && !payError && <p className="text-[11px] text-emerald-400 font-bold">{payNotice}</p>}
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] font-bold text-[var(--color-text-secondary)] opacity-70">
+                ประทับ QR ลงภาพสลิปที่ส่งลูกค้า
+              </span>
+              <button
+                type="button"
+                onClick={() => handleTogglePayOnSlip(!paySettings.showOnSlip)}
+                className={`min-h-[48px] px-4 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  paySettings.showOnSlip
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                    : 'bg-[var(--color-surface-1)] text-[var(--color-text-secondary)] border-[var(--color-border)]'
+                }`}
+              >
+                {paySettings.showOnSlip ? 'เปิดอยู่' : 'ปิดอยู่'}
+              </button>
+            </div>
+            {normalizePaymentUrl(payDraft).ok && (
+              <div className="flex items-center gap-3 pt-1">
+                <div
+                  className="shrink-0 rounded-lg border border-[var(--color-border)] overflow-hidden bg-white"
+                  dangerouslySetInnerHTML={{ __html: paymentQrSvg((normalizePaymentUrl(payDraft) as { ok: true; url: string }).url, 96) }}
+                />
+                <div className="min-w-0 text-[10px] text-[var(--color-text-secondary)] space-y-1">
+                  <div className="font-mono break-all">{paymentShortLabel((normalizePaymentUrl(payDraft) as { ok: true; url: string }).url)}</div>
+                  <p className="opacity-70 leading-relaxed">
+                    ตัวอย่าง QR ที่จะได้บนสลิป — ลูกค้าเปิดภาพในไลน์แล้วสแกนจ่ายได้ทันที ไม่ต้องพิมพ์ลิงก์
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Offline Mode Status Simulation Toggle */}

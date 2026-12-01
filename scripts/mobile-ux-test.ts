@@ -37,6 +37,15 @@ import {
 } from '../src/lib/partImages';
 import type { InventoryItem } from '../src/types';
 import { generateRepairSummary } from '../src/services/repairSummaryService';
+import { CustomerInvoiceSlip } from '../src/components/CustomerInvoiceSlip';
+import {
+  DEFAULT_PAYMENT_URL,
+  normalizePaymentUrl,
+  loadPaymentSettings,
+  savePaymentSettings,
+  paymentShortLabel,
+  paymentQrSvg,
+} from '../src/lib/paymentLink';
 import {
   approvalPromptForAction,
   buildQuickRow,
@@ -582,6 +591,79 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('R7 มาสคอตต้องซ่อนตัวเองขณะโมดัลเต็มจอ/lightbox เปิด (กันตัวลอยทับฟอร์มบน WebView เก่า)',
     mo.includes('VEIL_SELECTOR') && mo.includes('if (veiled) return null;')
     && mo.includes('div.fixed.inset-0.z-90') && mo.includes('MutationObserver'));
+}
+
+// ─── หมวด S: ช่องทางรับเงิน TrueMoney (QR ประทับบนสลิป + ปุ่มพับได้ + ตั้งค่าลิงก์) ───
+{
+  const TM = DEFAULT_PAYMENT_URL;
+  check('S1 ค่าเริ่มต้นร้าน = ลิงก์ TrueMoney ของลูกพี่ + เปิดประทับ QR บนสลิป (อ่านได้ในเครื่องที่ไม่มี localStorage)',
+    loadPaymentSettings().url === TM && loadPaymentSettings().showOnSlip === true);
+
+  const bare = normalizePaymentUrl('profile.truemoney.com/QP1RQYTO');
+  const empty = normalizePaymentUrl('   ');
+  const junk = normalizePaymentUrl('ไม่ใช่ลิงก์::งง');
+  check('S2 ตรวจลิงก์: เติม https ให้เอง / ว่างหรือเพี้ยนต้องปฏิเสธพร้อมเหตุผลภาษาไทย (ห้ามล้มเหลวเงียบ)',
+    bare.ok === true && bare.url === TM
+    && empty.ok === false && empty.reason.includes('ลิงก์ยังว่างอยู่')
+    && junk.ok === false && junk.reason.length > 0);
+
+  check('S3 ป้ายสั้นใต้ QR ตัด https:// และ slash ท้าย ให้จอเล็กอ่านง่าย',
+    paymentShortLabel(TM) === 'profile.truemoney.com/QP1RQYTO'
+    && paymentShortLabel('https://www.example.com/') === 'example.com');
+
+  const svg = paymentQrSvg(TM, 96);
+  const tiny = paymentQrSvg(TM, 10);
+  check('S4 QR สร้างออฟไลน์เป็น SVG พื้นขาวโมดูลดำ + quiet zone 4 โมดูล + ห้ามเล็กกว่า 48px',
+    svg.startsWith('<svg') && svg.includes('fill="#ffffff"') && svg.includes('fill="#111111"')
+    && svg.includes('shape-rendering="crispEdges"')
+    && /viewBox="0 0 37 37"/.test(svg)
+    && tiny.includes('width="48"'));
+
+  const slipHtml = renderToStaticMarkup(React.createElement(CustomerInvoiceSlip, {
+    customerName: 'คุณหนิง', bikeModel: 'EV 350W', items: [], totalPrice: 900, balanceDue: 900, paymentUrl: TM,
+  }));
+  const slipNoPay = renderToStaticMarkup(React.createElement(CustomerInvoiceSlip, {
+    customerName: 'คุณหนิง', bikeModel: 'EV 350W', items: [], totalPrice: 900,
+  }));
+  check('S5 สลิปมี paymentUrl → ตราประทับ QR + ยอดคงเหลือ / ไม่มี → ไม่_render_แถวจ่ายเงิน',
+    slipHtml.includes('สแกนจ่ายผ่าน TrueMoney Wallet')
+    && slipHtml.includes('profile.truemoney.com/QP1RQYTO')
+    && slipHtml.includes('<svg')
+    && slipHtml.includes('ยอดคงเหลือ')
+    && !slipNoPay.includes('สแกนจ่ายผ่าน TrueMoney Wallet'));
+
+  // localStorage จำลองใน node — เทสต์เซฟ/โหลด/พื้นที่เต็ม
+  const store = new Map<string, string>();
+  let boom = false;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => { if (boom) throw new Error('QuotaExceeded'); store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+  };
+  const saved = savePaymentSettings({ url: 'profile.truemoney.com/ABC123', showOnSlip: false });
+  const reloaded = loadPaymentSettings();
+  boom = true;
+  const quota = savePaymentSettings({ url: TM, showOnSlip: true });
+  boom = false;
+  check('S6 เซฟ/โหลดวนกลับได้ + ลิงก์เปลือยถูกแต่งเป็น https + พื้นที่เต็มต้องบอกเหตุผลภาษาไทย',
+    saved.ok === true
+    && reloaded.url === 'https://profile.truemoney.com/ABC123' && reloaded.showOnSlip === false
+    && quota.ok === false && quota.reason.includes('พื้นที่เก็บข้อมูล'));
+
+  const qim = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
+  check('S7 โมดัลบิล: ปุ่มพับได้ TrueMoney + สวิตช์ QR บนสลิป + แผง QR/คัดลอก/เปิดลิงก์ (ปุ่มใหม่สูง ≥48px) + ส่ง paymentUrl เข้าสลิปทั้ง 2 จุด',
+    qim.includes('รับเงิน TrueMoney') && qim.includes('QR บนสลิป')
+    && qim.includes('คัดลอกลิงก์') && qim.includes('เปิดหน้ารับเงิน')
+    && (qim.match(/paymentUrl=\{paymentSettings\.showOnSlip \? paymentSettings\.url : undefined\}/g) || []).length === 2
+    && (qim.match(/min-h-\[48px\]/g) || []).length >= 4);
+
+  const set = fs.readFileSync('src/components/SettingsModal.tsx', 'utf8');
+  check('S8 หน้าตั้งค่า → ร้านและระบบ: การ์ดช่องทางรับเงิน แก้ลิงก์ได้ + ตัวอย่าง QR + สวิตช์ประทับสลิป',
+    set.includes('ช่องทางรับเงิน (TrueMoney)') && set.includes('บันทึกลิงก์')
+    && set.includes('ประทับ QR ลงภาพสลิปที่ส่งลูกค้า') && set.includes('paymentQrSvg'));
+
+  check('S9 เอกสารล็อกกติกาช่องทางรับเงิน (ไม่ปล่อยหลุดมือ)',
+    fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ช่องทางรับเงิน TrueMoney'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
