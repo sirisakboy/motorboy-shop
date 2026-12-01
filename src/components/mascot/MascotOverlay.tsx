@@ -12,8 +12,11 @@ interface Pos {
 
 const EDGE = 8;
 const GAP = 8;
-/** ซ้อนเหนือทุกหน้าต่างของแอป (โมดัลใช้ z-50/60) แต่อยู่ใต้หน้าต่างแชทเต็ม (z-90) */
+/** ซ้อนเหนือ UI ปกติ แต่อยู่ใต้เลเยอร์โมดัลเต็มจอ (z-90/95) และ lightbox ภาพอะไหล่ (z-[80]) */
 const Z = 85;
+/* เลเยอร์โมดัลเต็มจอ — ระหว่างที่เปิดอยู่ให้ซ่อนมาสคอตทั้งตัว:
+   WebView เก่าบนเครื่องจริงเรียงเลเยอร์ backdrop-filter เพี้ยน ทำให้เห็นช่างลอยทับฟอร์มบนโมดัล */
+const VEIL_SELECTOR = 'div.fixed.inset-0.z-90, div.fixed.inset-0.z-95, div.fixed.inset-0.z-\\[80\\]';
 let liveInstances = 0;
 
 const isSmUp = (w: number) => w >= 640;
@@ -129,6 +132,26 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [state, onToggleBubble]);
 
+  // โมดัลเต็มจอเปิดอยู่ → เก็บมาสคอตก่อน (กันตัวลอยทับฟิลด์กรอก / ทะลุฉากทึบบน WebView เก่า)
+  const [veiled, setVeiled] = useState(false);
+  useEffect(() => {
+    let raf = 0;
+    const scan = () => {
+      raf = 0;
+      setVeiled(!!document.querySelector(VEIL_SELECTOR));
+    };
+    const queue = () => {
+      if (!raf) raf = requestAnimationFrame(scan);
+    };
+    queue();
+    const obs = new MutationObserver(queue);
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+    return () => {
+      obs.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+  if (veiled) return null;
   if (state === 'hidden') return null;
 
   const safeBottom = (px: number) => `calc(${px}px + env(safe-area-inset-bottom, 0px))`;

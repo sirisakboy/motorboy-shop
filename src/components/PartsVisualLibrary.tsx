@@ -535,10 +535,10 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-bold text-sm sm:text-base text-white">ไดอะแกรมและคลังผังอะไหล่แท้ OEM</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
+                <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
                   ระบบใหม่ • ผังระเบิดตรงรุ่น
                 </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
+                <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
                   Cloud Sync v{cloudRevision} • รุ่นรถสะสม +{customBikeModels.length} รุ่น
                 </span>
               </div>
@@ -561,9 +561,10 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               disabled={isPushing || isPulling}
               className="px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
               title="Push ข้อมูลที่แก้ไขและรุ่นรถใหม่ขึ้น Cloud ทันที"
+              aria-label="Push ข้อมูลขึ้น Cloud"
             >
               {isPushing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
-              <span>Push</span>
+              <span className="hidden sm:inline">Push</span>
             </button>
             <button
               type="button"
@@ -571,9 +572,10 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               disabled={isPushing || isPulling}
               className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
               title="Pull ดึงข้อมูลล่าสุดจาก Cloud โดยไม่ทับข้อมูลที่เพิ่งแก้ในเครื่อง"
+              aria-label="Pull ข้อมูลจาก Cloud"
             >
               {isPulling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudDownload className="w-3.5 h-3.5" />}
-              <span>Pull</span>
+              <span className="hidden sm:inline">Pull</span>
             </button>
             <button
               onClick={onClose}
@@ -597,7 +599,8 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
-              <span>📐 ไดอะแกรมผังแท้ OEM</span>
+              <span className="hidden sm:inline">📐 ไดอะแกรมผังแท้ OEM</span>
+              <span className="sm:hidden">📐 ผังแท้ OEM</span>
             </button>
             <button
               type="button"
@@ -609,7 +612,8 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
+              <span className="hidden sm:inline">📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
+              <span className="sm:hidden">📸 บันทึกภาพ</span>
               <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">
                 {fieldCases.length}
               </span>
@@ -624,7 +628,8 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>🖼️ แคตตาล็อกราคาตลาด BigGo</span>
+              <span className="hidden sm:inline">🖼️ แคตตาล็อกราคาตลาด BigGo</span>
+              <span className="sm:hidden">🖼️ ราคา BigGo</span>
             </button>
           </div>
 

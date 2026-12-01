@@ -36,6 +36,7 @@ import {
   stripImagesForSync,
 } from '../src/lib/partImages';
 import type { InventoryItem } from '../src/types';
+import { generateRepairSummary } from '../src/services/repairSummaryService';
 import {
   approvalPromptForAction,
   buildQuickRow,
@@ -533,6 +534,54 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Q13 ฟิลด์ภาพถูกประกาศใน type ของคลังอะไหล่จริง (ไม่ใช่ยัด field นอกแบบ)',
     fs.readFileSync('src/types/index.ts', 'utf8').includes('imageDataUrl?: string;')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ภาพอะไหล่ในคลัง'));
+}
+
+// ─── หมวด R: การ์ดและหัวโมดัลบนจอแคบ — ล็อกจากรีวิวจอจริง (X10Think 2026-11-29) ───
+// ปัญหารูปธรรมที่พบบนจอ 360px: หัวโมดัลถูกบีบจนชื่อหัก 3-4 บรรทัด, pill หักกลางคำ,
+// แถวแท็บสูงไม่เท่ากัน, chip งานที่ทำกลายเป็นย่อหน้า, สรุปวินิจฉัยซ้ำหัวเรื่อง, มาสคอตลอยทับฟอร์ม
+{
+  const qim = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
+  const pvl = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+  const mo = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
+
+  check('R1 ป้ายสถานะหัวโมดัลบิลต้อง nowrap ทั้งเม็ด + แถวหัวข้อ wrap ได้ (กันpillหักกลางคำเป็น "โซเชีย ล")',
+    qim.includes('whitespace-nowrap text-[10px] font-bold px-2 py-0.5 rounded-full border')
+    && qim.includes('flex flex-wrap items-center gap-x-2 gap-y-1'));
+  check('R2 จอแคบปุ่มสลับแท็บบิลเหลือไอคอน (ป้ายข้อความ hidden sm:inline ทั้งสองแท็บ)',
+    qim.includes('<span className="hidden sm:inline">รายการบิล</span>')
+    && qim.includes('<span className="hidden sm:inline">ตัวอย่างภาพสลิป</span>'));
+  check('R3 chip งานที่ทำต้อง clamp 60 ตัวอักษรตอนแสดง + เก็บข้อความเต็มใน title (กันแชทดิบกลายเป็น pill ยักษ์)',
+    qim.includes('w.length > 60 ? `${w.slice(0, 60).trimEnd()}…` : w') && qim.includes('title={w}'));
+  check('R4 หัวคลังผัง: pill ทั้งเม็ด nowrap + ปุ่ม Push/Pull จอแคบเหลือไอคอนแต่ยังมี aria-label',
+    (pvl.match(/whitespace-nowrap text-\[10px\] px-2 py-0\.5 rounded-full/g) || []).length >= 2
+    && pvl.includes('<span className="hidden sm:inline">Push</span>')
+    && pvl.includes('<span className="hidden sm:inline">Pull</span>')
+    && pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
+    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"'));
+  check('R5 แถวแท็บคลังผังมีป้ายย่อบนจอแคบครบ 3 แท็บ (กันปุ่มแท็บสูง 2-5 บรรทัดไม่เท่ากัน)',
+    pvl.includes('<span className="sm:hidden">📐 ผังแท้ OEM</span>')
+    && pvl.includes('<span className="sm:hidden">📸 บันทึกภาพ</span>')
+    && pvl.includes('<span className="sm:hidden">🖼️ ราคา BigGo</span>'));
+
+  // R6: สรุปวินิจฉัยจากแชท — ห้ามซ้ำหัวเรื่อง และห้ามขึ้นต้นด้วยเลขข้อหลุดบริบท
+  const jobLite = { bikeModel: 'EV 350W', status: 'repairing', customerName: 'คุณหนิง', partsUsed: [], laborItems: [] };
+  const dupSum = generateRepairSummary(jobLite as never, [
+    { role: 'assistant', content: 'สรุปงาน\n2. สาเหตุที่น่าจะเป็นและความเร่งด่วน: คอยล์ไหม้จากไฟเกิน (ความเร่งด่วน: สูงมาก)\n2. สาเหตุที่น่าจะเป็นและความเร่งด่วน: คอยล์ไหม้จากไฟเกินซ้ำ' },
+  ] as never);
+  const twoSum = generateRepairSummary(jobLite as never, [
+    { role: 'assistant', content: 'วินิจฉัย: จุดช็อตสายเฟส\n3) สาเหตุที่เป็นไปได้: ฮอลล์เซนเซอร์เสื่อม' },
+  ] as never);
+  check('R6 คำวินิจฉัยจากแชท: ตัดเลขข้อหน้าบรรทัด + ห้ามซ้ำหัวเรื่องเดิม แต่ยังมีข้อมูลต่างประเด็นครบ',
+    !/^\d+[.)]/.test(dupSum.diagnosis)
+    && (dupSum.diagnosis.match(/สาเหตุที่น่าจะเป็นและความเร่งด่วน/g) || []).length === 1
+    && !dupSum.diagnosis.includes(' / ')
+    && twoSum.diagnosis.startsWith('วินิจฉัย:')
+    && twoSum.diagnosis.includes(' / ')
+    && twoSum.diagnosis.includes('ฮอลล์เซนเซอร์เสื่อม'));
+
+  check('R7 มาสคอตต้องซ่อนตัวเองขณะโมดัลเต็มจอ/lightbox เปิด (กันตัวลอยทับฟอร์มบน WebView เก่า)',
+    mo.includes('VEIL_SELECTOR') && mo.includes('if (veiled) return null;')
+    && mo.includes('div.fixed.inset-0.z-90') && mo.includes('MutationObserver'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
