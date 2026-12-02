@@ -60,6 +60,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: package-lock.json
 
       # .npmrc ใน repo มี ignore-scripts=true อยู่แล้ว — กัน npm ci พังตอน NODE_ENV=production แบบที่เคยเจอ
       - name: npm ci

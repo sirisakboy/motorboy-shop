@@ -8,7 +8,7 @@
 # ประหยัดโควตา: ใส่ paths filter ไว้ จึงบิลด์เฉพาะ commit ที่แตะโค้ด Android/Gradle จริง
 # (งานฝั่งเว็บล้วน ๆ จะไม่แตะ workflow นี้เลย — และงานฝั่งเว็บก็ไม่ต้องออก APK ใหม่ด้วย)
 #
-# ผลลัพธ์: artifact ชื่อ motorboy-shell-debug-apk (app-debug.apk) เก็บ 30 วัน
+# ผลลัพธ์: artifact ชื่อ motorboy-shell-debug-apk (app-debug.apk) เก็บ 7 วัน (มติ 2026-11-12 ประหยัดโควตาพื้นที่)
 # หมายเหตุ: เป็น debug build (เซ็นด้วย debug keystore อัตโนมัติ) ติดตั้ง sideload ได้เลย —
 #           ถ้าวันหนึ่งต้องการขึ้น store ค่อยเพิ่ม signing config ของ release ทีหลัง
 #
@@ -82,6 +82,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: '.nvmrc'
+          cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: ตรวจโค้ด shell ก่อนบิลด์ (ไม่ต้องมี JDK)
         run: |
@@ -163,5 +165,5 @@ jobs:
         with:
           name: motorboy-shell-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+          retention-days: 7
           if-no-files-found: error
