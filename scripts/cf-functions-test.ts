@@ -1949,7 +1949,7 @@ async function main() {
     check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
       /gh run list --workflow=build-apk\.yml --status=success --limit 20/.test(deployCi34)
       && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
-      && deployCi34.indexOf('--branch=main --status=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --conclusion=success --limit 1'));
+      && deployCi34.indexOf('--branch=main --status=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --status=success --limit 20'));
   }
 
   // ===== 34b) ทาง deploy ของ Cloudflare + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
