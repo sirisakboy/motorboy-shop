@@ -165,7 +165,7 @@ jobs:
       - name: Deploy ขึ้น Cloudflare Pages (production)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
-          # เก็บ output ไว้แปลเป็น "คำบอก lỗiภาษาไทย" ใน annotation — log เต็ม ๆ ของ Actions
+          # เก็บ output ไว้แปลเป็น "คำบอกข้อผิดพลาดภาษาไทย" ใน annotation — log เต็ม ๆ ของ Actions
           # บางทีเปิดอ่านไม่ได้ (ลิงก์ log อยู่คนละโดเมน) แต่ annotation อ่านได้จากหน้า run เสมอ
           set +e
           OUT=$(npx wrangler pages deploy dist --project-name motorboy-shop --commit-dirty=true 2>&1)

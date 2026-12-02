@@ -47,6 +47,26 @@ import {
   paymentQrSvg,
 } from '../src/lib/paymentLink';
 import {
+  SHOP_CODES,
+  SHOP_GOLDEN_RULES,
+  SHOP_PINNED_TERMS,
+  SHOP_SLANG,
+  SHOP_TERMS,
+  SHOP_TERMS_COUNT,
+  normalizeShopWord,
+  shopTermById,
+} from '../src/data/shopDictionary';
+import {
+  BINARY_BITS,
+  auditShopBinary,
+  binaryGrouped,
+  binaryTag,
+  binaryToTerm,
+  parseBinaryTags,
+} from '../src/lib/shopBinary';
+import { ENGINE_CODE_LABEL, buildPick, goldenRules, resolveShopSpeak } from '../src/lib/shopSpeak';
+import { ShopDictionaryPanel } from '../src/components/chat/ShopDictionaryPanel';
+import {
   loadChatOrderSettings,
   saveChatOrderSettings,
   orderMessages,
@@ -863,6 +883,175 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
 
   check('V5 เอกสารล็อกกติกาลำดับแชท (กันเซชันหน้าเผลอกลับไปเรียงปกติเงียบ ๆ)',
     fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ลำดับแชทอ่านล่างขึ้นบน'));
+}
+
+// ─── หมวด W: พจนานุกรมร้าน "ช่าง = AI" + รหัสไบนารี 12 บิต (แตะ ไม่ต้องพิมพ์) ───
+{
+  // W1 — สัญญา append-only: เลขไบนารีต้องคงที่ตลอดไป ห้ามเลื่อน (แชทเก่า/โน้ตช่างต้องชี้คำเดิม)
+  const audit = auditShopBinary();
+  const pinnedOk = SHOP_PINNED_TERMS.every((p) => {
+    const t = SHOP_TERMS.find((x) => x.binary === p.binary);
+    return !!t && t.th === p.th && t.en === p.en;
+  });
+  check('W1 รหัสไบนารี 12 บิตถูก audit ผ่าน + คำปักหมุดเลขไม่เลื่อน (append-only)',
+    audit.ok === true && audit.ok === true && (audit as { value: { count: number } }).value.count === SHOP_TERMS_COUNT
+    && SHOP_TERMS_COUNT === 52 && pinnedOk && SHOP_PINNED_TERMS.length === 12);
+
+  // W2 — ความสมบูรณ์ของตาราง: ไม่มีเลขซ้ำ/id ซ้ำ/คำซ้ำ และทุกคำต้องมีครบ 4 ช่อง
+  const bins = new Set(SHOP_TERMS.map((t) => t.binary));
+  const ids = new Set(SHOP_TERMS.map((t) => t.id));
+  const ths = new Set(SHOP_TERMS.map((t) => normalizeShopWord(t.th)));
+  const allFull = SHOP_TERMS.every((t) => !!t.th && !!t.en && !!t.single && !!t.set && /^[01]{12}$/.test(t.binary));
+  const cats = ['outside', 'inside', 'electrical', 'consumable'];
+  const catCount = cats.map((c) => SHOP_TERMS.filter((t) => t.category === c).length);
+  check('W2 ตารางศัพท์ครบ 4 หมวด ไม่มีเลข/id/คำซ้ำ ทุกคำมี ไทย+อังกฤษ+ชิ้นเดียว+ยกชุด (กฎทองข้อ 3)',
+    bins.size === SHOP_TERMS.length && ids.size === SHOP_TERMS.length && ths.size === SHOP_TERMS.length
+    && allFull && catCount.every((n) => n >= 4) && catCount[0] === 22 && catCount[1] === 16
+    && catCount[2] === 8 && catCount[3] === 6 && BINARY_BITS === 12);
+
+  // W3 — ไทยคำไหน = อังกฤษคำนั้น (ห้ามแปลมั่ว) ตามตาราง PART 2 ของลูกพี่
+  const pairs: Array<[string, string]> = [
+    ['ผ้าเบรกหน้า', 'Front Brake Pad'], ['ผ้าเบรกหลัง', 'Rear Brake Pad'], ['จานเบรก', 'Brake Disc'],
+    ['ชุดโซ่สเตอร์', 'Chain Sprocket Set'], ['ลูกสูบ', 'Piston'], ['ชุดลูกสูบ', 'Piston Kit'],
+    ['เสื้อสูบ', 'Cylinder Block'], ['ข้อเหวี่ยง', 'Crankshaft'], ['วาล์วไอดี', 'Intake Valve'],
+    ['แคมชาฟท์', 'Camshaft'], ['โซ่ราวลิ้น', 'Timing Chain'], ['สายพาน', 'V-Belt'],
+    ['เม็ดตุ้ม', 'Roller Weight'], ['ชามหน้า', 'Front Variator'], ['ผ้าคลัตช์ออโต้', 'Clutch Shoe'],
+    ['แบตเตอรี่', 'Battery'], ['หัวเทียน', 'Spark Plug'], ['กรองอากาศ', 'Air Filter'],
+    ['รีเลย์ไฟเลี้ยว', 'Turn Signal Relay'], ['น้ำมัน 2T', '2T Oil'],
+  ];
+  const pairsOk = pairs.every(([th, en]) => SHOP_TERMS.some((t) => t.th === th && t.en === en));
+  const ledOk = SHOP_TERMS.some((t) => t.th === 'หลอดไฟหน้า' && t.en === 'Headlight Halogen Bulb'
+    && t.enLed === 'Headlight LED Bulb' && t.enSet === 'Headlight LED Kit Full Set')
+    && SHOP_TERMS.some((t) => t.th === 'หลอดไฟเลี้ยว' && t.en === 'Turn Signal LED Bulb'
+      && t.enSet === 'LED Turn Signal Set 4 Pcs');
+  check('W3 คู่ไทย-อังกฤษตรงคำทั้ง 20 คู่ + ฝั่งไฟมีอังกฤษของหลอดเก่า/LED/ชุดครบ (ห้ามแปลมั่ว)', pairsOk && ledOk);
+
+  // W4 — รหัส 7 ตัวที่ตกลงกัน + ทนการพิมพ์ (เว้นวรรค/ขีด/อังกฤษล้วน/ตัวพิมพ์เล็ก)
+  const codesOk = SHOP_CODES.length === 7
+    && SHOP_CODES.some((c) => c.code === 'นอก-ชิ้น' && c.aiReads === 'OUT-1PC' && c.scope === 'out' && c.mode === 'single')
+    && SHOP_CODES.some((c) => c.code === 'ใน-ชุด' && c.aiReads === 'IN-1LOT' && c.scope === 'in' && c.mode === 'set')
+    && SHOP_CODES.some((c) => c.code === '2T' && c.aiReads === '2-STROKE' && c.engine === '2stroke')
+    && SHOP_CODES.some((c) => c.code === '4T-มือ' && c.aiReads === '4T-MANUAL' && c.engine === '4stroke')
+    && SHOP_CODES.some((c) => c.code === '4T-ออโต้' && c.aiReads === '4T-AUTO' && c.engine === 'at');
+  const spellings = ['นอก-ชิ้น / ผ้าเบรกหน้า', 'OUT-1PC / ผ้าเบรกหน้า', 'out1pc / ผ้าเบรกหน้า'];
+  const spellOk = spellings.every((s) => {
+    const r = resolveShopSpeak(s);
+    return r.codes.some((c) => c.aiReads === 'OUT-1PC') && r.terms.some((t) => t.term.id === 'brake-pad-front');
+  });
+  check('W4 รหัส 7 ตัวตรงมติลูกพี่ + อ่านออกทั้ง "นอก-ชิ้น"/OUT-1PC/out1pc (ทนนิ้วเปียก)', codesOk && spellOk);
+
+  // W5 — 3 ประโยคตัวอย่างของลูกพี่ ต้องแปลออกมาตรงเป๊ะ
+  const ex1 = resolveShopSpeak('นอก-ชิ้น / ผ้าเบรก / Wave 110i / 4T-มือ');
+  const ex2 = resolveShopSpeak('ใน-ชุด / ลูกสูบ / Click / 4T-ออโต้');
+  const ex3 = resolveShopSpeak('นอก-ชุด / สายพาน / PCX / 4T-ออโต้');
+  check('W5 ตัวอย่างเว้าตรงกัน 100% ทั้ง 3 ประโยค (รหัส+อังกฤษ+รุ่นรถ+ชนิดรถ = ข้อความไทยที่ช่างใช้จริง)',
+    ex1.ok && ex1.engineKind === '4stroke' && ex1.model === 'Wave 110i'
+      && ex1.terms[0].text === 'ผ้าเบรกหน้า 1 คู่' && ex1.understood.includes('OUT-1PC')
+    && ex2.ok && ex2.engineKind === 'at' && ex2.model === 'Click'
+      && ex2.terms[0].text === 'ชุดลูกสูบ แหวน สลัก กิ๊บ ครบชุด' && ex2.understood.includes('IN-1LOT')
+    && ex3.ok && ex3.engineKind === 'at' && ex3.model === 'PCX'
+      && ex3.terms[0].text === 'สายพาน+เม็ด+ชาม ครบชุด' && ex3.understood.includes('OUT-1LOT'));
+
+  // W6 — สายพาน/เม็ด/ชาม: ช่างเรียก "นอก-ชุด" หรือ "ใน-ชุด" ก็ได้ผลเหมือนกัน (ไม่บล็อก ไม่เถียง)
+  const inBelt = resolveShopSpeak('ใน-ชุด / สายพาน / PCX / 4T-ออโต้');
+  const outBelt = resolveShopSpeak('นอก-ชุด / สายพาน / PCX / 4T-ออโต้');
+  const belt = shopTermById('v-belt');
+  check('W6 งาน CVT รับทั้งสองรหัส (ใน-ชุด = นอก-ชุด) เพราะ scopeAlias — ใช้ง่ายไว้ก่อน ไม่ต้องจำให้ถูก',
+    !!belt && belt.scope === 'in' && (belt.scopeAlias || []).includes('out')
+    && inBelt.terms[0].text === outBelt.terms[0].text && inBelt.ok && outBelt.ok);
+
+  // W7 — คำสแลง 7 แถว: AI ต้องแปลตรงตาราง + ห้ามแปลเป็นคำที่ล็อกไว้ + กำกวมต้องถามกลับ
+  const slangOk = SHOP_SLANG.length === 7
+    && SHOP_SLANG.every((s) => !!s.says && !!s.customerSays && !!s.means && !!s.neverSay && s.termIds.length > 0
+      && s.termIds.every((id) => !!shopTermById(id)));
+  const met = resolveShopSpeak('เม็ดเบิ่ด รถอืด ออกตัวช้า');
+  const seal = resolveShopSpeak('ซีลรั่ว น้ำมันเยิ้ม');
+  const valve2t = resolveShopSpeak('วาล์วยัน / 2T');
+  check('W7 คำสแลง: เม็ดเบิ่ด=เม็ดตุ้ม+สายพาน (ห้ามเป็นเม็ดลูกปืน) · ซีลรั่วต้องถามกลับ · วาล์วยัน+2T ต้องบล็อก',
+    slangOk
+    && met.terms.some((t) => t.term.id === 'roller-weight') && met.terms.some((t) => t.term.id === 'v-belt')
+    && met.slang[0].neverSay === 'เม็ดลูกปืน' && met.ok === false && !!met.askMore
+    && seal.ok === false && seal.askMore.includes('รั่วตรงไหน')
+    && valve2t.ok === false && valve2t.blocked.length === 2 && valve2t.blocked[0].includes('กฎทอง'));
+
+  // W8 — กฎทอง 4 ข้อ ทำงานจริงทุกข้อ
+  const r1typed = resolveShopSpeak('ใน-ชิ้น / วาล์วไอดี / 2T');
+  const r2 = resolveShopSpeak('นอก-ชิ้น / สายคลัตช์ / 4T-ออโต้');
+  const r3 = resolveShopSpeak('นอก-ชุด / กระจก');
+  const r4 = resolveShopSpeak('ชุดไฟเลี้ยว LED 4 ดวง / 4T-มือ');
+  const oil = resolveShopSpeak('นอก-ชิ้น / น้ำมัน 2T / 4T-มือ');
+  check('W8 กฎทอง: 1) 2T+วาล์ว=เตือนไม่บล็อกเมื่อช่างพิมพ์เอง 2) ออโต้+สายคลัตช์=เตือน 3) ชุด=ได้ครบชุด 4) LED=เตือนรีเลย์ + น้ำมัน 2T กับรถ 4T=เตือน',
+    SHOP_GOLDEN_RULES.length === 4 && goldenRules().length === 4
+    && r1typed.ok === true && r1typed.warnings.length === 1 && r1typed.warnings[0].includes('ไม่บล็อก')
+    && r2.warnings.some((w) => w.includes('ไม่มีสายคลัตช์'))
+    && r3.terms[0].text === 'กระจกคู่ ซ้าย-ขวา' && r3.mode === 'set'
+    && r4.terms[0].text === 'ชุดไฟเลี้ยว LED 4 ดวง ครบชุด'
+    && r4.warnings.some((w) => w.includes('รีเลย์ไฟเลี้ยว') && w.includes('#b'))
+    && oil.warnings.some((w) => w.includes('มีเฉพาะรถ 2T')));
+
+  // W9 — อ่านรหัสไบนารี: เต็ม/กลุ่ม 4 บิต/สั้นฐานสิบ/ไม่รู้ ⇒ เหตุผลภาษาไทยเสมอ (ห้ามเงียบ)
+  const beltTerm = shopTermById('v-belt')!;
+  const tagFull = parseBinaryTags(`เอา ${binaryTag(beltTerm)} มา 1 เส้น`);
+  const tagGrouped = parseBinaryTags(`#b${binaryGrouped(shopTermById('brake-pad-front')!)}`);
+  const tagShort = parseBinaryTags('#1');
+  const tagBad = binaryToTerm('000000000046');
+  const tagZero = binaryToTerm('000000000000');
+  const tagUnknown = resolveShopSpeak('#b999999999999');
+  check('W9 รหัสไบนารีอ่านได้ทั้ง #bเต็ม/กลุ่ม 4 บิต/#1 สั้น · เลขไม่ใช่ 0-1 และเลขที่ยังไม่มี ⇒ เหตุผลไทย ไม่เงียบ',
+    tagFull.length === 1 && tagFull[0].term?.id === 'v-belt'
+    && tagGrouped.length === 1 && tagGrouped[0].term?.id === 'brake-pad-front'
+    && tagShort.length === 1 && tagShort[0].term?.binary === '000000000001'
+    && tagBad.ok === false && tagBad.reason.includes('ไม่ใช่เลข 0/1')
+    && tagZero.ok === false && tagZero.reason.includes(`มีอยู่ ${SHOP_TERMS_COUNT} คำ`)
+    && tagUnknown.ok === false && tagUnknown.blocked[0].includes('พจนานุกรมร้าน')
+    && tagUnknown.warnings.some((w) => w.includes('ไม่ใช่เลข 0/1')));
+
+  // W10 — แผงศัพท์ร้านแตะทีเดียว: ได้ประโยครหัส + AI เข้าใจ + คำเตือนกฎทอง (round-trip ต้องไม่เพี้ยน)
+  const pick1 = buildPick({ termId: 'brake-pad-front', mode: 'single', engineCode: '4T-มือ' });
+  const pick2 = buildPick({ termId: 'headlight-bulb', mode: 'single', led: true });
+  const pick3 = buildPick({ termId: 'headlight-bulb', mode: 'single' });
+  const pick4 = buildPick({ termId: 'valve-intake', mode: 'set', engineCode: '2T' });
+  const pick5 = buildPick({ termId: 'no-such-part', mode: 'set' });
+  const rt1 = resolveShopSpeak(pick1.insert);
+  const rt2 = resolveShopSpeak(pick2.insert);
+  check('W10 แตะคำเดียวได้ประโยครหัสครบ + round-trip ตรง + หลอดเก่า VS LED แยกกัน + ผิดกฎทองได้คำเตือน + คำมั่วมีเหตุผลไทย',
+    pick1.insert === 'นอก-ชิ้น / ผ้าเบรกหน้า / 4T-มือ / '
+    && rt1.terms[0].term.id === 'brake-pad-front' && rt1.terms[0].text === 'ผ้าเบรกหน้า 1 คู่'
+    && pick2.insert.includes('LED') && rt2.terms[0].text === 'หลอด LED ขาว 6000K'
+    && pick3.insert === 'นอก-ชิ้น / หลอดไฟหน้า / ' && resolveShopSpeak(pick3.insert).terms[0].text === 'หลอดไส้ ธรรมดา 35W'
+    && pick4.warnings.some((w) => w.includes('กฎทองข้อ 1'))
+    && pick5.insert === '' && !!pick5.reason && pick5.reason.includes('พจนานุกรมร้าน'));
+
+  // W11 — แผง UI จริง: เปิดแล้วต้องเป็นปุ่มใหญ่ภาษาไทยครบ 5 แถบ · พับแล้วไม่กินที่หน้าจอเลย
+  const renderPanel = (initialTab?: 'outside' | 'inside' | 'electrical' | 'consumable' | 'slang') => renderToStaticMarkup(
+    React.createElement(ShopDictionaryPanel, { open: true, onClose: () => {}, onPick: () => {}, initialTab }),
+  );
+  const html = renderPanel('outside');
+  const htmlLed = renderPanel('electrical');
+  const htmlSlang = renderPanel('slang');
+  const closed = renderToStaticMarkup(
+    React.createElement(ShopDictionaryPanel, { open: false, onClose: () => {}, onPick: () => {} }),
+  );
+  const panelSrc = fs.readFileSync('src/components/chat/ShopDictionaryPanel.tsx', 'utf8');
+  check('W11 แผงศัพท์ร้าน: ภาษาไทยล้วน + 5 แถบ + ปุ่ม ≥48px + โชว์รหัสไบนารี/กฎทอง/คำช่าง + พับแล้วไม่กินที่จอ',
+    closed === '' && html.includes('ศัพท์ร้าน (ช่าง = AI)') && html.includes('แตะเลย ไม่ต้องพิมพ์')
+    && ['ข้างนอก', 'ข้างใน', 'ไฟ', 'สิ้นเปลือง', 'คำช่าง'].every((t) => html.includes(t))
+    && ['ยังไม่ระบุรถ', '2T', '4T-มือ', '4T-ออโต้'].every((t) => html.includes(t))
+    && html.includes('min-h-[48px]') && html.includes('0000 0000') && html.includes('ยกชุด')
+    && htmlLed.includes('หลอดเก่า') && htmlLed.includes('LED') && htmlLed.includes('เก่า:')
+    && htmlSlang.includes('กฎทอง 4 ข้อ') && htmlSlang.includes('ห้ามแปลเป็น')
+    && htmlSlang.includes('เม็ดลูกปืน') && htmlSlang.includes('รั่วตรงไหน')
+    && !panelSrc.includes('fetch(') && !panelSrc.includes('http://') && !panelSrc.includes('https://')
+    && panelSrc.includes('เครื่องนี้ไม่ให้คัดลอกอัตโนมัติ'));
+
+  // W12 — ต่อสายจริงในแชท + ไม่ลบงานที่ช่างพิมพ์ค้าง + เอกสารล็อกกติกา
+  const aca2 = fs.readFileSync('src/components/chat/AIChatAnalyzer.tsx', 'utf8');
+  const app2 = fs.readFileSync('src/App.tsx', 'utf8');
+  check('W12 ต่อสายแผงศัพท์ร้านในแชทจริง (ปุ่ม ≥48px + เติมข้อความต่อท้ายโดยไม่ลบของเดิม + โชว์ว่า AI เข้าใจอะไร)',
+    aca2.includes('ศัพท์ร้าน') && aca2.includes('ShopDictionaryPanel') && aca2.includes('onInsertText')
+    && aca2.includes('AI เข้าใจว่า') && aca2.includes('dictOpen')
+    && app2.includes('onInsertText={(text) => {') && app2.includes('setInput((prev) =>')
+    && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('พจนานุกรมร้าน (ช่าง = AI)'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
