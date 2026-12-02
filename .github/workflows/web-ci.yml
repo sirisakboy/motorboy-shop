@@ -1,10 +1,11 @@
 name: Web CI - Typecheck, Bill/Cloudflare Tests & Build
 
 on:
-  push:
-    branches: [ main, master ]
+  # push เข้า main ไม่รันซ้ำที่นี่ — deploy-pages รันเทสต์+บิลด์+health check ครบในตัวอยู่แล้ว
+  # (มติ 2026-11-12: ลดรันซ้ำซ้อน = ประหยัดนาที Actions + เน็ต/ดิสก์ตอนติดตั้งแพคเกจ)
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch: 
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +21,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: package-lock.json
       # npm ci แบบเข้มงวด — ถ้า package-lock.json ไม่ซิงก์กับ package.json ให้ตกทันที จับ deploy พังก่อนถึง production
       # (เคยพังจริง: lock ค้างเวอร์ชันเก่าทั้งที่ package.json ขอเวอร์ชันใหม่ — ซิงค์ lock ใหม่แล้ว)
       - run: npm ci --no-audit --no-fund

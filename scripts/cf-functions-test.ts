@@ -1015,7 +1015,7 @@ async function main() {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
-    check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 30 วัน', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 30') && apkWf.includes('if-no-files-found: error'));
+    check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
     // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
     // (android-ci.yml ตัวเก่าเป็นงานซ้ำ — พังทุกครั้งที่ step ติดตั้ง SDK, รันทุก PR, ไม่อัปโหลด artifact → ลบทิ้งแล้ว)
     const wfFiles = fs.readdirSync(new URL('../.github/workflows', import.meta.url));
