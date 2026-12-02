@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PhoneOff, PhoneCall, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench, WifiOff } from 'lucide-react';
 import { speechService } from '../services/speechService';
-import { matchVoiceCommand } from '../lib/voiceEngine';
+import { isVoiceConfirmation, matchVoiceCommand } from '../lib/voiceEngine';
 import { aiService } from '../services/aiService';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { parseActionFromText } from '../services/garageActionEngine';
@@ -121,17 +121,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     const cleanQuery = queryText.trim();
     if (!cleanQuery || processingLockRef.current) return;
 
-    // Check voice confirmation if there's a pending action
-    const lowerQ = cleanQuery.toLowerCase();
-    const isAffirmative =
-      lowerQ.includes('ตกลง') ||
-      lowerQ.includes('โอเค') ||
-      lowerQ.includes('ยืนยัน') ||
-      lowerQ.includes('เอาเลย') ||
-      lowerQ.includes('เปิดเลย') ||
-      lowerQ.includes('จัดไป') ||
-      lowerQ.includes('แม่นแล้ว') ||
-      lowerQ.includes('ตามนั้น');
+    // คำยืนยันแบบ fail-closed: คำปฏิเสธ/ลังเลต้องไม่สามารถอนุมัติ action ได้
+    const isAffirmative = isVoiceConfirmation(cleanQuery);
 
     if (pendingAction && isAffirmative && pendingAction.status !== 'executed') {
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -579,7 +570,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const questions = dialect === 'isan' ? quickQuestionsIsan : quickQuestionsCentral;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
+    <div role="dialog" aria-modal="true" aria-label="โทรคุยกับ Racing MotorBoy" className="fixed inset-0 z-[100] flex items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-md">
       <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-3xl w-full max-w-md p-5 sm:p-6 flex flex-col items-center text-center shadow-2xl space-y-4 max-h-[92dvh] overflow-hidden">
         {/* Header Avatar & Call Info */}
         <div className="flex flex-col items-center space-y-2 shrink-0">
