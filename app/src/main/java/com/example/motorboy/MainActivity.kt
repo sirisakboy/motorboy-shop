@@ -78,7 +78,8 @@ class MainActivity : Activity() {
         private const val PREFS_NAME = "motorboy_shell"
         private const val KEY_URL = "shop_web_url"
         private const val REQ_FILE_PICKER = 1001
-        private const val REQ_PERMISSIONS = 1002
+        private const val REQ_WEB_PERMISSIONS = 1002
+        private const val REQ_SPEECH_PERMISSION = 1004
         private const val REQ_STORAGE = 1003
         private const val BG_DARK = "#050507"
         private const val CARD_DARK = "#151B24"
@@ -95,6 +96,7 @@ class MainActivity : Activity() {
     private var webView: WebView? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
+    private var pendingWebPermissionResources: Array<String>? = null
     private val captureUris = mutableListOf<Uri>()
 
     // เมนูของ shell (กดปุ่มย้อนกลับค้าง / ปุ่มเมนูของเครื่อง) + ตัวกันกดค้างซ้ำ
@@ -121,8 +123,6 @@ class MainActivity : Activity() {
         root.setBackgroundColor(Color.parseColor(BG_DARK))
         setContentView(root)
         applySystemBarInsets()
-
-        ensureRuntimePermissions()
 
         val saved = prefs.getString(KEY_URL, null)
         val startUrl = if (!saved.isNullOrBlank()) saved else BuildConfig.SHOP_WEB_URL
@@ -352,11 +352,13 @@ class MainActivity : Activity() {
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
-                // หน้าเว็บขอใช้ไมค์/กล้อง (โหมดเสียง, ถ่ายรูปวินิจฉัย AI, วิเคราะห์เสียงเครื่อง)
-                if (ensureRuntimePermissions()) {
-                    request.grant(request.resources)
-                } else {
-                    pendingPermissionRequest = request
+                handleWebPermissionRequest(request)
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                if (request != null && pendingPermissionRequest === request) {
+                    pendingPermissionRequest = null
+                    pendingWebPermissionResources = null
                 }
             }
 
@@ -500,15 +502,54 @@ class MainActivity : Activity() {
 
     // ---------- สิทธิ์ Android (ไมค์/กล้อง/พื้นที่เก็บไฟล์สำหรับเครื่องเก่า) ----------
 
-    private fun ensureRuntimePermissions(): Boolean {
-        val needed = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        return if (needed.isEmpty()) {
-            true
-        } else {
-            requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
-            false
+    /**
+     * WebView permissions are granted per trusted origin and per requested capability.
+     * Never pass request.resources wholesale: future WebView resource types must default-deny.
+     */
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val origin = request.origin
+        if (!isTrustedWebPermissionOrigin(origin)) {
+            request.deny()
+            return
         }
+
+        val requested = request.resources.toSet()
+        val allowed = requested.filter { resource ->
+            resource == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                resource == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+        }
+        if (allowed.isEmpty() || allowed.size != requested.size) {
+            request.deny()
+            return
+        }
+
+        val needed = buildList {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in allowed) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in allowed) {
+                add(Manifest.permission.CAMERA)
+            }
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+        if (needed.isEmpty()) {
+            request.grant(allowed.toTypedArray())
+            return
+        }
+
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = request
+        pendingWebPermissionResources = allowed.toTypedArray()
+        requestPermissions(needed.toTypedArray(), REQ_WEB_PERMISSIONS)
+    }
+
+    /** Native SpeechRecognizer ต้องใช้ไมค์อย่างเดียว ไม่ควรขอกล้องพ่วงมาด้วย */
+    private fun ensureAudioPermission(): Boolean {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            return true
+        }
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_SPEECH_PERMISSION)
+        return false
     }
 
     override fun onRequestPermissionsResult(
@@ -521,14 +562,17 @@ class MainActivity : Activity() {
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }
 
         when (requestCode) {
-            REQ_PERMISSIONS -> {
-                // 1) คำขอจากหน้าเว็บ (getUserMedia / ไมค์ในโหมดมือเลอะ)
+            REQ_WEB_PERMISSIONS -> {
                 val request = pendingPermissionRequest
+                val resources = pendingWebPermissionResources
                 pendingPermissionRequest = null
-                if (request != null) {
-                    if (granted) request.grant(request.resources) else request.deny()
+                pendingWebPermissionResources = null
+                if (request != null && resources != null) {
+                    if (granted) request.grant(resources) else request.deny()
                 }
-                // 2) คำสั่งเสียงที่ค้างไว้ตอนรอสิทธิ์ไมค์
+            }
+
+            REQ_SPEECH_PERMISSION -> {
                 val pendingSpeech = pendingSpeechStart
                 pendingSpeechStart = null
                 if (pendingSpeech != null && granted) {
@@ -741,7 +785,7 @@ class MainActivity : Activity() {
     }
 
     private fun startSpeechInternal(options: JSONObject) {
-        if (!ensureRuntimePermissions()) {
+        if (!ensureAudioPermission()) {
             pendingSpeechStart = options
             return
         }
@@ -1012,6 +1056,21 @@ class MainActivity : Activity() {
     }
 
     /**
+     * Permission prompts are stricter than navigation: exact configured host only.
+     * HTTPS is required, except explicitly supported private LAN hostnames.
+     */
+    private fun isTrustedWebPermissionOrigin(origin: Uri): Boolean {
+        val host = origin.host?.lowercase() ?: return false
+        if (origin.userInfo != null || host !in allowedHosts()) return false
+        return when (origin.scheme?.lowercase()) {
+            "https" -> true
+            "http" -> listOf(".local", ".localhost", ".lan", ".home", ".internal")
+                .any { suffix -> host == suffix.removePrefix(".") || host.endsWith(suffix) }
+            else -> false
+        }
+    }
+
+    /**
      * เช็คว่า "หน้าที่กำลังเปิดอยู่ตอนนี้" คือเว็บของร้านจริงไหม
      * สำคัญมาก: สะพาน JS ถูก inject ให้ทุกหน้าที่ WebView โหลด — ถ้าไม่กรอง
      * หน้านอก (ลิงก์โฆษณา/เว็บปลายทางที่กดออกไป) จะสั่งบันทึกไฟล์ แชร์ คัดลอก
@@ -1168,6 +1227,9 @@ class MainActivity : Activity() {
     }
 
     private fun destroyWebView() {
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = null
+        pendingWebPermissionResources = null
         webView?.let {
             it.stopLoading()
             it.removeJavascriptInterface(BRIDGE_NAME)
