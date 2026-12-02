@@ -129,13 +129,21 @@ jobs:
           VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -1)
           VN=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | sed 's/.*"\(.*\)"/\1/')
           PERMS=$(grep -oE 'android.permission.[A-Z_]+' app/src/main/AndroidManifest.xml | sort -u | tr '\n' ' ')
+          APK_SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          cat > app/build/outputs/apk/debug/apk-metadata.txt <<EOF
+          version_name=$VN
+          version_code=$VC
+          commit_sha=$GITHUB_SHA
+          apk_sha256=$APK_SHA
+          build_type=debug
+          EOF
           {
             echo "## APK พร้อมติดตั้ง"
             echo "- ดาวน์โหลดจากแท็บ Artifacts ของ run นี้: **motorboy-shell-debug-apk**"
             echo "- รุ่น: **versionName $VN / versionCode $VC**"
             echo "- สิทธิ์ที่ประกาศไว้: $PERMS"
             echo "- ขนาด: $(du -h "$APK" | cut -f1)"
-            echo "- SHA-256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo "- SHA-256: $APK_SHA"
             echo "- ติดตั้ง: ก๊อปลงเครื่อง Android → เปิดไฟล์ → อนุญาตติดตั้งจากแหล่งนี้ (apk เป็น debug build เซ็นอัตโนมัติ)"
             echo "- ตัวแอปเป็น WebView เปิด https://motorboy-shop.pages.dev/ → แก้เว็บแล้วไม่ต้องออก APK ใหม่"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -143,6 +151,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: motorboy-shell-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/apk-metadata.txt
           retention-days: 7
           if-no-files-found: error
