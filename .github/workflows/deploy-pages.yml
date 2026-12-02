@@ -167,17 +167,19 @@ jobs:
             fi
             if [ -n "$APK" ]; then
               echo "แนบ APK ไปกับ deploy: dist/motorboy.apk ($SIZE, $APK_VERSION_NAME/$APK_VERSION_CODE, sha256 $APK_SHA256) จากรัน $RUN_ID (commit $APK_BUILD_SHA)"
+              {
+                echo "## 📱 APK ตัวล่าสุดโหลดตรงได้จากเว็บร้าน (ไม่ต้องล็อกอิน GitHub)"
+                echo ""
+                echo "**หน้าโหลด (ส่งลิงก์นี้ให้ช่าง): https://motorboy-shop.pages.dev/apk.html**"
+                echo ""
+                echo "ลิงก์ตรงตัวไฟล์: https://motorboy-shop.pages.dev/motorboy.apk"
+                echo ""
+                echo "- ขนาด $SIZE · version $APK_VERSION_NAME / versionCode $APK_VERSION_CODE · APK build commit $APK_BUILD_SHA · SHA-256 $APK_SHA256 · run $RUN_ID ($APK_FROM)"
+                echo "- เปิดลิงก์ในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (debug build เซ็นอัตโนมัติ ติดตั้งทับได้เลย)"
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "ตรวจ APK artifact ไม่ผ่าน — จะไม่เผยแพร่ไฟล์ APK ที่ checksum ผิด" >> "$GITHUB_STEP_SUMMARY"
             fi
-            {
-              echo "## 📱 APK ตัวล่าสุดโหลดตรงได้จากเว็บร้าน (ไม่ต้องล็อกอิน GitHub)"
-              echo ""
-              echo "**หน้าโหลด (ส่งลิงก์นี้ให้ช่าง): https://motorboy-shop.pages.dev/apk.html**"
-              echo ""
-              echo "ลิงก์ตรงตัวไฟล์: https://motorboy-shop.pages.dev/motorboy.apk"
-              echo ""
-              echo "- ขนาด $SIZE · version $APK_VERSION_NAME / versionCode $APK_VERSION_CODE · APK build commit $APK_BUILD_SHA · SHA-256 $APK_SHA256 · run $RUN_ID ($APK_FROM)"
-              echo "- เปิดลิงก์ในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (debug build เซ็นอัตโนมัติ ติดตั้งทับได้เลย)"
-            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ยังหา APK ที่บิลด์ผ่านไม่ได้ — deploy เว็บต่อตามปกติ (APK จะถูกแนบในรอบถัดไปที่บิลด์ผ่าน)"
           fi
