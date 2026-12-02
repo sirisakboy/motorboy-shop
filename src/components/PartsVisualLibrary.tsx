@@ -1188,6 +1188,11 @@ interface FicheDiagram {
   regions: Array<{ marker: string; partNo: string; x1: number; y1: number; x2: number; y2: number }>;
 }
 
+function fichePriceForPart(priceInfo: { partNo: string; price: number } | null, partNo: string): number {
+  if (!priceInfo || !partNo.trim()) return 0;
+  return priceInfo.partNo.trim().toUpperCase() === partNo.trim().toUpperCase() ? priceInfo.price : 0;
+}
+
 /** error จากเซิร์ฟเวอร์ผังแท้พกเหตุผล+วิธีแก้มาด้วย (reason/hint จาก functions/_fiche.ts) */
 class FicheError extends Error {
   reason?: string;
@@ -1196,12 +1201,33 @@ class FicheError extends Error {
 }
 
 async function ficheGet<T>(path: string): Promise<T> {
-  const res = await fetch(path);
-  const body: any = await res.json().catch(() => null);
+  let res: Response;
+  try {
+    res = await fetch(path, { headers: { Accept: 'application/json' } });
+  } catch {
+    const err = new FicheError('เชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่');
+    err.reason = 'client_network';
+    err.hint = 'เครื่องยังไม่ได้รับคำตอบจาก API ผังแท้ — ตรวจการเชื่อมต่อแล้วกดลองใหม่';
+    throw err;
+  }
+
+  let body: any = null;
+  try {
+    body = await res.json();
+  } catch {
+    // จัดการ HTML/ข้อความที่ได้แทน JSON ด้านล่าง โดยไม่ส่ง TypeError ภาษาอังกฤษขึ้นหน้าร้าน
+  }
   if (!res.ok) {
     const err = new FicheError(String(body?.error || `เซิร์ฟเวอร์ผังอะไหล่ตอบ HTTP ${res.status}`));
-    err.reason = body?.reason ? String(body.reason) : undefined;
-    err.hint = body?.hint ? String(body.hint) : undefined;
+    err.reason = body?.reason ? String(body.reason) : 'http_error';
+    err.hint = body?.hint ? String(body.hint) : !body ? 'เซิร์ฟเวอร์ส่งคำตอบที่ไม่ใช่ JSON — ตรวจเส้นทาง API/การ deploy แล้วลองใหม่' : undefined;
+    err.status = res.status;
+    throw err;
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    const err = new FicheError('เซิร์ฟเวอร์ผังอะไหล่ส่งข้อมูลกลับมาไม่อยู่ในรูปแบบที่ใช้ได้');
+    err.reason = 'invalid_response';
+    err.hint = 'ได้รับคำตอบจากเซิร์ฟเวอร์แล้ว แต่เนื้อหาไม่ใช่ JSON object ที่ Fiche ใช้งานได้ — ตรวจ endpoint ที่ตอบกลับ';
     err.status = res.status;
     throw err;
   }
@@ -1217,6 +1243,50 @@ function ficheErrorBox(err: any, fallback: string): { message: string; hint?: st
   const message = String(err?.message || '').trim() || fallback;
   const hint = String(err?.hint || '').trim();
   return hint ? { message, hint } : { message };
+}
+
+function isFicheRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function ficheArray<T>(value: unknown, label: string, isValid: (item: unknown) => boolean): T[] {
+  if (!Array.isArray(value) || !value.every(isValid)) {
+    const err = new FicheError(`ข้อมูล${label}จากเซิร์ฟเวอร์มีรูปแบบหรือฟิลด์ที่ใช้ไม่ได้`);
+    err.reason = 'invalid_response';
+    err.hint = 'API ตอบกลับมาแล้ว แต่โครงสร้างรายการไม่ตรงกับที่หน้า Fiche ใช้งาน — ตรวจ JSON ของ endpoint';
+    throw err;
+  }
+  return value as T[];
+}
+
+function ficheDiagram(value: unknown): FicheDiagram {
+  const candidate = value as Partial<FicheDiagram> | null;
+  const parts = candidate && Array.isArray(candidate.parts) ? candidate.parts : [];
+  const regions = candidate && Array.isArray(candidate.regions) ? candidate.regions : [];
+  const validParts = parts.length > 0 && parts.every((part) =>
+    isFicheRecord(part) && typeof part.marker === 'string' && Boolean(part.marker.trim())
+    && typeof part.partNo === 'string' && Boolean(part.partNo.trim()) && typeof part.name === 'string'
+    && typeof part.qty === 'number' && Number.isFinite(part.qty) && part.qty > 0
+  );
+  const validRegions = regions.length > 0 && regions.every((region) =>
+    isFicheRecord(region) && typeof region.marker === 'string' && Boolean(region.marker.trim())
+    && typeof region.partNo === 'string' && Boolean(region.partNo.trim())
+    && ['x1', 'y1', 'x2', 'y2'].every((key) => typeof region[key] === 'number' && Number.isFinite(region[key]))
+  );
+  const regionsLinkParts = validParts && validRegions && regions.every((region) =>
+    parts.some((part) => isFicheRecord(part) && part.marker === region.marker && part.partNo === region.partNo)
+  );
+  if (
+    !candidate || typeof candidate.title !== 'string'
+    || typeof candidate.imageDataUrl !== 'string' || !/^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i.test(candidate.imageDataUrl)
+    || !regionsLinkParts
+  ) {
+    const err = new FicheError('เซิร์ฟเวอร์ส่งภาพผังหรือรายการจุดเลือกกลับมาไม่ครบ');
+    err.reason = 'invalid_response';
+    err.hint = 'ต้องมี data:image URL, เบอร์พาร์ทพร้อมหมายเลขจุด และพิกัดที่เชื่อมกับรายการพาร์ทก่อนจะแสดงผังได้';
+    throw err;
+  }
+  return candidate as FicheDiagram;
 }
 
 // รุ่นรถยอดนิยมในไทยเพื่อคลิกเปิดได้เร็ว
@@ -1408,7 +1478,7 @@ export const FicheTab: React.FC<{
   const [diagram, setDiagram] = useState<FicheDiagram | null>(null);
   const [diagramLoading, setDiagramLoading] = useState(false);
   const [currentPageNo, setCurrentPageNo] = useState<number | null>(null);
-  const [diagramPrice, setDiagramPrice] = useState(0);
+  const [diagramPrice, setDiagramPrice] = useState<{ partNo: string; price: number } | null>(null);
   const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   // ตัวดูผัง (DiagramZoomViewer) จัดการซูม/ลาก/เต็มจอเองด้วยนิ้ว — ที่นี่เก็บเฉพาะค่าที่ต้องใช้คำนวณจุดหมายเลข
@@ -1440,7 +1510,17 @@ export const FicheTab: React.FC<{
     };
     try {
       const data = await ficheGet<{ models: FicheModel[] }>('/api/parts/fiche/models');
-      setModels(data.models || []);
+      const nextModels = ficheArray<FicheModel>(data.models, 'รายชื่อรุ่นรถ', (row) =>
+        isFicheRecord(row) && typeof row.id === 'string' && Boolean(row.id.trim())
+        && typeof row.name === 'string' && Boolean(row.name.trim())
+      );
+      if (nextModels.length === 0) {
+        const err = new FicheError('เซิร์ฟเวอร์ยังไม่มีรายการรุ่นรถให้เลือก');
+        err.reason = 'empty_result';
+        err.hint = 'ตรวจว่าแหล่งผังแท้ส่งรายการรุ่นรถมา แล้วกดลองใหม่';
+        throw err;
+      }
+      setModels(nextModels);
     } catch (err) {
       setError(ficheErrorBox(err, 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ได้'));
     } finally {
@@ -1477,28 +1557,33 @@ export const FicheTab: React.FC<{
 
   // When model is selected -> fetch variants
   const handleSelectModel = async (model: FicheModel) => {
+    if (modelsLoading || variantsLoading || pagesLoading || diagramLoading || loading) return;
     retryFicheRef.current = () => {
       void handleSelectModel(model);
     };
     setSelectedModel(model);
     setSelectedVariant(null);
+    setVariants([]);
     setPages([]);
     setDiagram(null);
+    setCurrentPageNo(null);
+    setImgSize(null);
+    setSelectedMarker(null);
+    setDiagramPrice(null);
     setError(null);
 
-    // ถ้ารุ่นรถเป็นรุ่นที่เพิ่มอัตโนมัติ ให้ค้นหาเทียบชื่อรุ่นใกล้เคียงในคลัง OEM หรือเปิดบันทึกอาการของรุ่นนี้
+    // รุ่นที่เพิ่มเองจะใช้เป็นบันทึกอาการได้ แต่ห้ามจับคู่กับรุ่น OEM ด้วยชื่อบางส่วนที่กำกวม
+    const normalizedName = (name: string) => name.trim().normalize('NFKC').toLowerCase();
     const matchedOem = models.find(
-      (m) =>
-        m.id === model.id ||
-        m.name.toLowerCase().includes(model.name.toLowerCase()) ||
-        model.name.toLowerCase().includes(m.name.toLowerCase())
+      (m) => m.id === model.id || normalizedName(m.name) === normalizedName(model.name)
     );
     const targetModelId = matchedOem ? matchedOem.id : model.id;
 
     if (String(targetModelId).startsWith('custom-')) {
       setVariants([]);
+      retryFicheRef.current = null;
       setError({
-        message: `รุ่น "${model.name}" ถูกบันทึกเข้าคลังรุ่นรถอัตโนมัติแล้ว สามารถกด "+ ถ่ายภาพบันทึกอาการหน้างาน" สำหรับรุ่นนี้ได้ทันที`,
+        message: `รุ่น "${model.name}" ถูกบันทึกเข้าคลังรุ่นรถแล้ว แต่ยังไม่มีผัง OEM ที่ยืนยันว่าตรงรุ่น สามารถบันทึกอาการหน้างานได้`,
       });
       return;
     }
@@ -1508,13 +1593,25 @@ export const FicheTab: React.FC<{
       const data = await ficheGet<{ variants: FicheVariant[] }>(
         `/api/parts/fiche/variants?modelId=${encodeURIComponent(targetModelId)}`
       );
-      setVariants(data.variants || []);
-      if ((data.variants || []).length === 1) {
-        // Auto select if only 1 variant
-        void handleSelectVariant(data.variants[0]);
+      const nextVariants = ficheArray<FicheVariant>(data.variants, 'รุ่นย่อย', (row) =>
+        isFicheRecord(row) && typeof row.productId === 'string' && Boolean(row.productId.trim())
+        && typeof row.brandId === 'string' && Boolean(row.brandId.trim())
+        && typeof row.modelId === 'string' && Boolean(row.modelId.trim())
+        && typeof row.lineNo === 'string' && typeof row.name === 'string' && typeof row.year === 'string'
+      );
+      if (nextVariants.length === 0) {
+        const err = new FicheError(`ไม่พบข้อมูลรุ่นย่อยของ ${model.name}`);
+        err.reason = 'empty_result';
+        err.hint = 'ต้นทางไม่ส่งรุ่นย่อยที่เลือกได้ — ตรวจรุ่นรถแล้วลองใหม่';
+        throw err;
       }
-    } catch {
-      setError({ message: `ไม่พบข้อมูลรุ่นย่อยของ ${model.name}` });
+      setVariants(nextVariants);
+      if (nextVariants.length === 1) {
+        // Auto select if only 1 variant
+        void handleSelectVariant(nextVariants[0]);
+      }
+    } catch (err) {
+      setError(ficheErrorBox(err, `ไม่พบข้อมูลรุ่นย่อยของ ${model.name}`));
     } finally {
       setVariantsLoading(false);
     }
@@ -1522,8 +1619,17 @@ export const FicheTab: React.FC<{
 
   // When variant is selected -> fetch pages/sections
   const handleSelectVariant = async (variant: FicheVariant) => {
+    if (pagesLoading || diagramLoading || loading) return;
+    retryFicheRef.current = () => {
+      void handleSelectVariant(variant);
+    };
     setSelectedVariant(variant);
+    setPages([]);
     setDiagram(null);
+    setCurrentPageNo(null);
+    setImgSize(null);
+    setSelectedMarker(null);
+    setDiagramPrice(null);
     setError(null);
     setPagesLoading(true);
     try {
@@ -1532,9 +1638,17 @@ export const FicheTab: React.FC<{
           variant.brandId
         )}&modelID=${encodeURIComponent(variant.modelId)}&lineNo=${encodeURIComponent(variant.lineNo)}`
       );
-      setPages(data.pages || []);
-      if ((data.pages || []).length === 0) {
-        setError({ message: 'ไม่มีภาพผังอะไหล่สำหรับรุ่นนี้' });
+      const nextPages = ficheArray<FichePage>(data.pages, 'หน้าผัง', (row) =>
+        isFicheRecord(row) && typeof row.pageNo === 'number' && Number.isFinite(row.pageNo) && row.pageNo > 0
+        && typeof row.pageId === 'string' && typeof row.name === 'string' && Boolean(row.name.trim())
+        && typeof row.thumb === 'string'
+      );
+      setPages(nextPages);
+      if (nextPages.length === 0) {
+        setError({
+          message: 'ไม่มีหน้าผังอะไหล่ที่อ่านได้สำหรับรุ่นย่อยนี้',
+          hint: 'เซิร์ฟเวอร์ตอบรายการว่าง — ตรวจว่ารุ่นย่อยถูกต้อง แล้วลองใหม่',
+        });
       }
     } catch (err) {
       setError(ficheErrorBox(err, 'ไม่สามารถดึงหน้าผังอะไหล่ได้'));
@@ -1545,16 +1659,18 @@ export const FicheTab: React.FC<{
 
   // Open specific diagram page
   const handleOpenPageDiagram = async (pageNo: number) => {
-    if (!selectedVariant) return;
+    if (!selectedVariant || diagramLoading || pagesLoading || loading) return;
     retryFicheRef.current = () => {
       void handleOpenPageDiagram(pageNo);
     };
     setDiagramLoading(true);
     setError(null);
+    setDiagram(null);
+    setDiagramPrice(null);
     setSelectedMarker(null);
     setShowAiTopicMenu(false);
     setImgSize(null);
-    setCurrentPageNo(pageNo);
+    setCurrentPageNo(null);
     try {
       const data = await ficheGet<FicheDiagram>(
         `/api/parts/fiche/diagram?productID=${encodeURIComponent(
@@ -1563,7 +1679,9 @@ export const FicheTab: React.FC<{
           selectedVariant.modelId
         )}&pageNo=${pageNo}`
       );
-      setDiagram(data);
+      const nextDiagram = ficheDiagram(data);
+      setDiagram(nextDiagram);
+      setCurrentPageNo(pageNo);
     } catch (err) {
       setError(ficheErrorBox(err, `เปิดผังหน้า ${pageNo} ไม่ได้`));
     } finally {
@@ -1574,24 +1692,38 @@ export const FicheTab: React.FC<{
   // Search by part number or name
   const doSearch = async (q?: string) => {
     const text = (q ?? query).trim();
-    if (!text) return;
+    if (!text || loading || diagramLoading) return;
+    retryFicheRef.current = () => {
+      void doSearch(text);
+    };
     setLoading(true);
     setError(null);
+    setResults([]);
     setMatches(null);
+    setMatchesFor(null);
     setDiagram(null);
+    setDiagramPrice(null);
+    setCurrentPageNo(null);
     try {
       const data = await ficheGet<{ items: FicheItem[] }>(`/api/parts/fiche/search?q=${encodeURIComponent(text)}`);
-      setResults(data.items || []);
-      // ลูกพี่ชี้ทางไว้: "แค่ดูผังอะไหล่แท้ก็รู้ว่าอะไรคือส่วนไหน" → บันทึกชื่อทางการ+รหัสจากผังแท้
-      // ลงคลังในเครื่องทันทีที่ค้นสำเร็จ (แหล่ง 'fiche' = เชื่อถือสูงสุด) ไว้ใช้ตอนออฟไลน์/สอนคำค้น
-      if ((data.items || []).length) {
+      const items = ficheArray<FicheItem>(data.items, 'รายการอะไหล่', (row) =>
+        isFicheRecord(row) && typeof row.productId === 'string' && typeof row.brandId === 'string'
+        && typeof row.partNo === 'string' && Boolean(row.partNo.trim()) && typeof row.name === 'string'
+        && typeof row.qty === 'number' && Number.isFinite(row.qty)
+        && typeof row.price === 'number' && Number.isFinite(row.price)
+        && typeof row.retailPrice === 'number' && Number.isFinite(row.retailPrice)
+        && typeof row.status === 'string'
+      );
+      setResults(items);
+      // จดจำชื่อทางการ/เบอร์ที่ได้จากผังแท้ไว้ใช้ในเครื่องร้านเท่านั้น
+      if (items.length) {
         rememberFicheItems(
           defaultKnowledgeStore(),
           text,
-          (data.items || []).slice(0, 8).map((i) => ({ name: i.name, partNo: i.partNo })),
+          items.slice(0, 8).map((i) => ({ name: i.name, partNo: i.partNo })),
         );
       }
-      if ((data.items || []).length === 0) {
+      if (items.length === 0) {
         setError({ message: 'ไม่เจอเบอร์พาร์ทนี้ในผังแท้ ลองค้นชื่อภาษาไทยหรือเบอร์อื่นจ้า' });
       }
     } catch (err) {
@@ -1602,17 +1734,33 @@ export const FicheTab: React.FC<{
   };
 
   const openMatches = async (item: FicheItem) => {
+    if (loading || diagramLoading) return;
+    retryFicheRef.current = () => {
+      void openMatches(item);
+    };
     setLoading(true);
     setError(null);
+    setMatches(null);
+    setMatchesFor(null);
+    setDiagram(null);
+    setDiagramPrice(null);
     try {
       const data = await ficheGet<{ matches: FicheMatch[] }>(
         `/api/parts/fiche/matches?productID=${encodeURIComponent(item.productId)}&brandID=${encodeURIComponent(
           item.brandId
         )}&partNo=${encodeURIComponent(item.partNo)}`
       );
+      const nextMatches = ficheArray<FicheMatch>(data.matches, 'ผังของเบอร์พาร์ท', (row) =>
+        isFicheRecord(row) && typeof row.productId === 'string' && Boolean(row.productId.trim())
+        && typeof row.brandId === 'string' && Boolean(row.brandId.trim())
+        && typeof row.modelId === 'string' && Boolean(row.modelId.trim())
+        && typeof row.lineNo === 'string' && typeof row.modelName === 'string' && typeof row.year === 'string'
+        && typeof row.pageId === 'string' && typeof row.pageNo === 'number'
+        && Number.isFinite(row.pageNo) && row.pageNo > 0 && typeof row.pageName === 'string'
+      );
       setMatchesFor(item);
-      setMatches(data.matches || []);
-      if ((data.matches || []).length === 0) setError({ message: 'พาร์ทนี้ไม่มีผังระบุรุ่น (อาจเป็นอะไหล่ทั่วไป)' });
+      setMatches(nextMatches);
+      if (nextMatches.length === 0) setError({ message: 'พาร์ทนี้ไม่มีผังระบุรุ่น (อาจเป็นอะไหล่ทั่วไป)' });
     } catch (err) {
       setError(ficheErrorBox(err, 'หาผังของพาร์ทนี้ไม่ได้'));
     } finally {
@@ -1620,19 +1768,29 @@ export const FicheTab: React.FC<{
     }
   };
 
-  const openDiagramFromMatch = async (m: FicheMatch, price: number) => {
+  const openDiagramFromMatch = async (m: FicheMatch, sourcePart: FicheItem | null) => {
+    if (diagramLoading || loading) return;
+    retryFicheRef.current = () => {
+      void openDiagramFromMatch(m, sourcePart);
+    };
     setDiagramLoading(true);
     setError(null);
+    setDiagram(null);
+    setDiagramPrice(null);
+    setSelectedMarker(null);
+    setImgSize(null);
+    setCurrentPageNo(null);
     try {
       const data = await ficheGet<FicheDiagram>(
         `/api/parts/fiche/diagram?productID=${encodeURIComponent(m.productId)}&brandID=${encodeURIComponent(
           m.brandId
         )}&modelID=${encodeURIComponent(m.modelId)}&pageNo=${m.pageNo}`
       );
-      setDiagram(data);
-      setDiagramPrice(price);
-      setSelectedMarker(null);
-      setImgSize(null);
+      const nextDiagram = ficheDiagram(data);
+      setDiagram(nextDiagram);
+      if (sourcePart && sourcePart.price > 0) {
+        setDiagramPrice({ partNo: sourcePart.partNo, price: sourcePart.price });
+      }
       setCurrentPageNo(m.pageNo);
     } catch (err) {
       setError(ficheErrorBox(err, 'เปิดผังหน้านี้ไม่ได้'));
@@ -2058,7 +2216,7 @@ ${partsList}${manualText}`;
                   <button
                     type="button"
                     onClick={() => {
-                      const priceToUse = diagramPrice > 0 ? diagramPrice : 0;
+                      const priceToUse = fichePriceForPart(diagramPrice, selectedPart.partNo);
                       onSelectPartForInvoice(`${selectedPart.name} (${selectedPart.partNo})`, priceToUse);
                     }}
                     className="px-3 h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-sm shrink-0 active:scale-95"
@@ -2573,7 +2731,7 @@ ${partsList}${manualText}`;
                         <button
                           type="button"
                           onClick={() => {
-                            const priceToUse = diagramPrice > 0 ? diagramPrice : 0;
+                            const priceToUse = fichePriceForPart(diagramPrice, p.partNo);
                             onSelectPartForInvoice(`${p.name} (${p.partNo})`, priceToUse);
                           }}
                           className="h-9 px-3 flex-1 sm:flex-none justify-center bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-sm active:scale-95"
@@ -2635,6 +2793,7 @@ ${partsList}${manualText}`;
                     <button
                       key={bikeName}
                       type="button"
+                      disabled={modelsLoading || variantsLoading || pagesLoading || diagramLoading || loading}
                       onClick={() => {
                         if (matched) void handleSelectModel(matched);
                         else setModelSearch(bikeName);
@@ -2699,6 +2858,7 @@ ${partsList}${manualText}`;
                     <button
                       key={m.id}
                       type="button"
+                      disabled={modelsLoading || variantsLoading || pagesLoading || diagramLoading || loading}
                       onClick={() => void handleSelectModel(m)}
                       className={`p-2 rounded-xl text-left text-xs font-bold transition cursor-pointer truncate border ${
                         active
@@ -2734,6 +2894,7 @@ ${partsList}${manualText}`;
                     <button
                       key={`${v.modelId}-${v.lineNo}`}
                       type="button"
+                      disabled={pagesLoading || diagramLoading || loading}
                       onClick={() => void handleSelectVariant(v)}
                       className={`p-2.5 rounded-xl border text-left text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
                         active
@@ -2829,6 +2990,7 @@ ${partsList}${manualText}`;
                     <button
                       key={`${page.pageNo}-${page.pageId}`}
                       type="button"
+                      disabled={diagramLoading || loading}
                       onClick={() => void handleOpenPageDiagram(page.pageNo)}
                       className="bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 rounded-xl p-2.5 text-left transition cursor-pointer group flex flex-col justify-between space-y-2 hover:shadow-lg hover:shadow-amber-500/10"
                     >
@@ -2876,6 +3038,7 @@ ${partsList}${manualText}`;
               <input
                 type="text"
                 value={query}
+                disabled={loading || diagramLoading}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void doSearch()}
                 placeholder="ค้นเบอร์พาร์ทแท้ เช่น 06455-KWB-601 หรือชื่อชิ้นส่วน..."
@@ -2885,7 +3048,7 @@ ${partsList}${manualText}`;
             <button
               type="button"
               onClick={() => void doSearch()}
-              disabled={loading}
+              disabled={loading || diagramLoading}
               className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'ค้นผังแท้'}
@@ -2918,7 +3081,8 @@ ${partsList}${manualText}`;
                   <button
                     key={`${m.modelId}-${m.pageNo}-${idx}`}
                     type="button"
-                    onClick={() => void openDiagramFromMatch(m, matchesFor?.price || 0)}
+                    disabled={diagramLoading || loading}
+                    onClick={() => void openDiagramFromMatch(m, matchesFor)}
                     className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-amber-500/50 text-left transition cursor-pointer"
                   >
                     <div className="text-xs font-bold text-white">
@@ -2972,6 +3136,7 @@ ${partsList}${manualText}`;
                     </button>
                     <button
                       type="button"
+                      disabled={loading || diagramLoading}
                       onClick={() => void openMatches(item)}
                       className="flex-1 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold rounded-lg flex items-center justify-center gap-1 transition cursor-pointer"
                     >

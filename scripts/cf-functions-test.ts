@@ -1710,17 +1710,55 @@ async function main() {
   {
     // @ts-ignore - ไฟล์ .mjs ไม่มี declaration (สคริปต์ตรวจต้องรันได้ด้วย node เปล่า)
     const ficheGate: any = await import('./fiche-live-check.mjs');
+    const ficheHelperApi: any = await import('../functions/_fiche');
     const ficheShared = fs.readFileSync(new URL('../functions/_fiche.ts', import.meta.url), 'utf-8');
     const serverSrc33 = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
     const partsLib33 = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
     const pkg33 = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts || {};
     const handlerFiles = ['models', 'search', 'matches', 'variants', 'pages', 'diagram'];
 
-    check('ตัวช่วยผังแท้มีชนิดความล้มเหลวแยกชัด (เน็ต/หมดเวลา/HTTP/ไม่ใช่ JSON/ไม่มีข้อมูล/markup เปลี่ยน/คำขอขาด)',
-      ['upstream_http', 'network', 'timeout', 'not_json', 'empty_result', 'bad_html', 'bad_input']
+    check('ตัวช่วยผังแท้แยก network/timeout/HTTP/ข้อมูลผิดรูป/ข้อผิดพลาดภายใน ไม่เหมารวมเป็นเน็ตล่ม',
+      ['upstream_http', 'network', 'timeout', 'response_read', 'not_json', 'empty_result', 'bad_html', 'bad_input', 'invalid_data', 'internal']
         .every((r) => ficheShared.includes(`'${r}'`))
       && ficheShared.includes('export class PssError') && ficheShared.includes('export function pssFailure')
-      && ficheShared.includes('export function pssParseJson') && ficheShared.includes('export const PSS_TIMEOUT_MS'));
+      && ficheShared.includes('export function pssParseJson') && ficheShared.includes('export function pssParseArray')
+      && ficheShared.includes("err instanceof PssError ? err.reason : 'internal'")
+      && ficheShared.includes('export const PSS_TIMEOUT_MS'));
+    const reasonFromParse = (raw: string) => {
+      try {
+        ficheHelperApi.pssParseArray(raw, 'รายการทดสอบ');
+        return '';
+      } catch (err: any) {
+        return err?.reason || '';
+      }
+    };
+    const internalFailure = ficheHelperApi.pssFailure(new Error('fetch failed'), 'เปิดผังไม่ได้');
+    const explicitNetworkFailure = ficheHelperApi.pssFailure(
+      new ficheHelperApi.PssError('network', 'ต่อ PSS ไม่ได้'),
+      'เปิดผังไม่ได้'
+    );
+    const originalPssFetch33 = globalThis.fetch;
+    let pssBodyReadError: any;
+    try {
+      globalThis.fetch = (async () => new Response(new ReadableStream({
+        start(controller) { controller.error(new Error('stream reset')); },
+      }), { status: 200 })) as typeof globalThis.fetch;
+      await ficheHelperApi.pssFetchText('Cart/GetWebModelList', { BrandId: '00001' });
+    } catch (err) {
+      pssBodyReadError = err;
+    } finally {
+      globalThis.fetch = originalPssFetch33;
+    }
+    const responseReadFailure = ficheHelperApi.pssFailure(pssBodyReadError, 'เปิดผังไม่ได้');
+    check('parser แยก JSON ผิดรูป/ไม่ใช่ JSON/ค่าว่าง และ exception ภายในไม่ถูกติดป้าย network',
+      reasonFromParse('{"rows":[]}') === 'invalid_data'
+      && reasonFromParse('<html>not json</html>') === 'not_json'
+      && reasonFromParse('  ') === 'empty_result'
+      && internalFailure.reason === 'internal' && explicitNetworkFailure.reason === 'network'
+      && responseReadFailure.reason === 'response_read' && responseReadFailure.upstreamStatus === 200
+      && responseReadFailure.hint.includes('อ่าน body ไม่ครบ')
+      && internalFailure.hint.includes('ยังไม่ใช่หลักฐานว่าเว็บต้นทางล่ม')
+      && !internalFailure.error.includes('fetch failed'));
     check('ทุก endpoint ผังแท้ฝั่ง Pages Functions ตอบ reason + hint (และยังคงคีย์ error เดิมไว้ให้ UI เก่าไม่พัง)',
       handlerFiles.every((name) => {
         const src = fs.readFileSync(new URL(`../functions/api/parts/fiche/${name}.ts`, import.meta.url), 'utf-8');
@@ -1730,12 +1768,14 @@ async function main() {
       serverSrc33.includes('from "./functions/_fiche.ts"')
       && (serverSrc33.match(/res\.status\(502\)\.json\(pssFailure\(err,/g) || []).length === handlerFiles.length
       && serverSrc33.includes("throw new PssError('timeout'") && serverSrc33.includes("throw new PssError('network'")
-      && serverSrc33.includes("throw new PssError('upstream_http'"));
-    check('JSON จากต้นทางถูกอ่านผ่าน pssParseJson ทุกจุด (รู้ว่าโดนหน้า HTML/หน้าล็อกอินแทน JSON ไม่ใช่พังเงียบ)',
+      && serverSrc33.includes("throw new PssError('upstream_http'") && serverSrc33.includes('pssParseArray('));
+    check('JSON array จากต้นทางต้องตรวจรูปทรงก่อนเข้าตัวกรอง (กันข้อมูลผิดรูปถูกนับเป็น network)',
       handlerFiles.every((name) => {
         const src = fs.readFileSync(new URL(`../functions/api/parts/fiche/${name}.ts`, import.meta.url), 'utf-8');
         return !/JSON\.parse\(raw\)|JSON\.parse\(listRaw\)/.test(src);
       })
+      && ['models', 'search', 'matches', 'diagram'].every((name) =>
+        fs.readFileSync(new URL(`../functions/api/parts/fiche/${name}.ts`, import.meta.url), 'utf-8').includes('pssParseArray('))
       // ฝั่ง Express ตัดมาเฉพาะช่วงโค้ดผังแท้ (ไฟล์เดียวกันมี JSON.parse ของ cloud-sync อยู่ด้วย อย่าเหมารวม)
       && (() => {
         const from = serverSrc33.indexOf('ผังอะไหล่แท้ OEM');
@@ -1743,27 +1783,64 @@ async function main() {
         const ficheOnly = from > 0 && to > from ? serverSrc33.slice(from, to) : '';
         return ficheOnly.length > 2000
           && !/JSON\.parse\(raw\)|JSON\.parse\(listRaw\)/.test(ficheOnly)
-          && (ficheOnly.match(/pssParseJson\(/g) || []).length === 4;
+          && (ficheOnly.match(/pssParseArray\(/g) || []).length === 4;
       })());
-    check('ต้นทางตอบ 200 แต่ข้อมูลว่าง = พัง ต้องฟ้อง (ไม่ใช่ขึ้น "ไม่มีข้อมูล" เฉย ๆ แล้วให้ช่างงง)',
-      fs.readFileSync(new URL('../functions/api/parts/fiche/pages.ts', import.meta.url), 'utf-8').includes("throw new PssError('bad_html', 'อ่านหน้าผังจากต้นทางไม่ได้")
-      && fs.readFileSync(new URL('../functions/api/parts/fiche/variants.ts', import.meta.url), 'utf-8').includes("throw new PssError('empty_result'")
+    check('ข้อมูลรุ่น/ผังที่ว่างหรือขาดฟิลด์ต้องแจ้งตามหลักฐาน ไม่แสร้งว่าโหลดสำเร็จหรือฟันธง markup พัง',
+      fs.readFileSync(new URL('../functions/api/parts/fiche/models.ts', import.meta.url), 'utf-8').includes("throw new PssError('empty_result'")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/pages.ts', import.meta.url), 'utf-8').includes("throw new PssError('invalid_data'")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/variants.ts', import.meta.url), 'utf-8').includes("throw new PssError('invalid_data'")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/variants.ts', import.meta.url), 'utf-8').includes('ก่อนสรุปว่าไม่มีรุ่นย่อยหรือ markup เปลี่ยน')
+      && (() => {
+        const from = serverSrc33.indexOf("app.get('/api/parts/fiche/variants'");
+        const to = serverSrc33.indexOf("app.get('/api/parts/fiche/pages'", from);
+        const expressVariants = from >= 0 && to > from ? serverSrc33.slice(from, to) : '';
+        return expressVariants.includes("throw new PssError('invalid_data'")
+          && expressVariants.includes('ก่อนสรุปว่าไม่มีรุ่นย่อยหรือ markup เปลี่ยน');
+      })()
       && fs.readFileSync(new URL('../functions/api/parts/fiche/search.ts', import.meta.url), 'utf-8').includes("throw new PssError('empty_result'")
-      && fs.readFileSync(new URL('../functions/api/parts/fiche/diagram.ts', import.meta.url), 'utf-8').includes("throw new PssError('bad_html', 'ไม่พบภาพผังในหน้านี้"));
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/diagram.ts', import.meta.url), 'utf-8').includes("throw new PssError('bad_html', 'ไม่พบภาพผังในหน้าที่ได้รับ')")
+      && fs.readFileSync(new URL('../functions/api/parts/fiche/diagram.ts', import.meta.url), 'utf-8').includes("throw new PssError('invalid_data', 'พบ src ภาพผัง")
+      && (() => {
+        const from = serverSrc33.indexOf("app.get('/api/parts/fiche/diagram'");
+        const to = serverSrc33.indexOf("app.get('/api/voice-note/status'", from);
+        const expressDiagram = from >= 0 && to > from ? serverSrc33.slice(from, to) : '';
+        return expressDiagram.includes("throw new PssError('bad_html', 'ไม่พบภาพผังในหน้าที่ได้รับ')")
+          && expressDiagram.includes("throw new PssError('invalid_data', 'พบ src ภาพผัง")
+          && expressDiagram.includes("if (regions.length === 0)");
+      })());
     check('หน้าเว็บแสดงเหตุผลจริงจากเซิร์ฟเวอร์ + วิธีแก้ + ปุ่มลองใหม่ (เดิมทิ้ง error ทิ้งแล้วขึ้นข้อความครอบจักรวาล)',
       partsLib33.includes('class FicheError extends Error') && partsLib33.includes('function ficheErrorBox(')
       && !partsLib33.includes("throw new Error('fiche failed')")
       && partsLib33.includes('{error.hint &&') && partsLib33.includes('ลองใหม่อีกครั้ง')
-      && partsLib33.includes('retryFicheRef'));
+      && partsLib33.includes('retryFicheRef') && partsLib33.includes('function ficheArray<T>')
+      && partsLib33.includes('function ficheDiagram(') && partsLib33.includes("reason = 'invalid_response'"));
 
     // ตรวจตรรกะของสคริปต์เดินสายตรวจ (pure — รันออฟไลน์ได้)
     check('สคริปต์ตรวจผังแท้เดินตามทางที่ช่างใช้จริงครบ 6 ขั้น เรียงลำดับถูก',
       JSON.stringify(ficheGate.FICHE_STEPS.map((x: any) => x.id)) === '["models","variants","pages","diagram","search","matches"]');
-    check('แปล reason เป็นคำวินิจฉัยถูก: ต้นทางบล็อก (401/403) กับ markup เปลี่ยน = ❌ พร้อมบอกทางแก้',
+    const badHtmlDiagnosis = ficheGate.explainFicheError({ reason: 'bad_html' }, 502);
+    const invalidDataDiagnosis = ficheGate.explainFicheError({ reason: 'invalid_data' }, 502);
+    const responseReadDiagnosis = ficheGate.explainFicheError({ reason: 'response_read', upstreamStatus: 200 }, 502);
+    const internalDiagnosis = ficheGate.explainFicheError({ reason: 'internal' }, 502);
+    check('ตัวตรวจแยก HTTP ปฏิเสธจากข้อมูล/markup ที่ยังไม่ทราบสาเหตุ และ exception ภายในไม่โทษ PSS ล่วงหน้า',
       ficheGate.explainFicheError({ reason: 'upstream_http', upstreamStatus: 403 }, 502).verdict === '❌'
       && ficheGate.explainFicheError({ reason: 'upstream_http', upstreamStatus: 403 }, 502).help.includes('session')
-      && ficheGate.explainFicheError({ reason: 'bad_html' }, 502).verdict === '❌'
-      && ficheGate.explainFicheError({ reason: 'not_json' }, 502).headline.includes('ไม่ใช่ JSON'));
+      && badHtmlDiagnosis.verdict === '❌' && badHtmlDiagnosis.headline.includes('ยังสรุปไม่ได้')
+      && !badHtmlDiagnosis.headline.includes('เปลี่ยน markup')
+      && ficheGate.explainFicheError({ reason: 'not_json' }, 502).headline.includes('ไม่ใช่ JSON')
+      && invalidDataDiagnosis.headline.includes('ยังยืนยันไม่ได้')
+      && responseReadDiagnosis.headline.includes('HTTP 200') && responseReadDiagnosis.headline.includes('อ่าน body ไม่ครบ')
+      && internalDiagnosis.headline.includes('ไม่ใช่หลักฐานว่า PSS ล่ม'));
+    const checkerNetwork = ficheGate.explainFicheError({ reason: 'checker_network', error: 'fetch failed' }, 0, 'รายชื่อรุ่นรถ', 'https://motorboy-shop.pages.dev');
+    const checkerTimeout = ficheGate.explainFicheError({ reason: 'checker_timeout', error: 'abort' }, 0, 'รายชื่อรุ่นรถ');
+    const serverNetwork = ficheGate.explainFicheError({ reason: 'network', error: 'fetch failed' }, 502, 'รายชื่อรุ่นรถ');
+    check('ตัวตรวจได้ HTTP 0 ต้องแยกจาก API HTTP 502: ห้ามกล่าวโทษ PSS ก่อนรับคำตอบจากเซิร์ฟเวอร์',
+      checkerNetwork.verdict === '⚠️' && checkerNetwork.headline.includes('ไม่มี HTTP response')
+      && checkerNetwork.headline.includes('ยังสรุปไม่ได้') && !checkerNetwork.headline.includes('เซิร์ฟเวอร์ต่อ suparat.net ไม่ได้')
+      && checkerNetwork.help.includes('motorboy-shop.pages.dev')
+      && checkerTimeout.verdict === '⚠️' && checkerTimeout.headline.includes('ตัวตรวจรอเซิร์ฟเวอร์')
+      && serverNetwork.verdict === '❌' && serverNetwork.headline.includes('ล้มเหลวก่อนมี HTTP response')
+      && serverNetwork.headline.includes('ยังไม่ทราบว่าเกิดที่ DNS'));
     check('ต้นทางช้า/ไม่มีข้อมูล = ⚠️ (ไม่ใช่บั๊กของเรา) และ route หาย (404) = ❌ บอกให้ deploy ใหม่',
       ficheGate.explainFicheError({ reason: 'timeout' }, 502).verdict === '⚠️'
       && ficheGate.explainFicheError({ reason: 'empty_result' }, 502).verdict === '⚠️'
@@ -1775,11 +1852,56 @@ async function main() {
     check('ขั้น "เปิดผัง 1 หน้า" ต้องมีทั้งภาพ+รายการพาร์ท+พิกัดจิ้ม (ขาดอย่างใดอย่างหนึ่งถือว่าใช้ไม่ได้)',
       ficheGate.summarizeDiagram({ imageDataUrl: `data:image/png;base64,${'A'.repeat(4000)}`, parts: [1], regions: [1] }).ok === true
       && ficheGate.summarizeDiagram({ imageDataUrl: '', parts: [], regions: [] }).ok === false
-      && ficheGate.summarizeDiagram({ imageDataUrl: `data:image/png;base64,${'A'.repeat(4000)}`, parts: [1], regions: [] }).problems.length === 1);
+      && ficheGate.summarizeDiagram({ imageDataUrl: `data:image/png;base64,${'A'.repeat(4000)}`, parts: [1], regions: [] }).problems.length === 1
+      && ficheGate.summarizeDiagram({ imageDataUrl: `data:text/plain,${'A'.repeat(4000)}`, parts: [1], regions: [1] }).ok === false);
     check('ขั้นค้นราคาต้องเจอรายการ "ที่มีราคาแท้" ด้วย (กฎร้าน: ห้ามเอาอะไหล่ราคา 0 ไปคิดบิล)',
       ficheGate.summarizeSearch([{ partNo: 'A1', name: 'โซ่', price: 320 }]).ok === true
       && ficheGate.summarizeSearch([{ partNo: 'A1', name: 'โซ่', price: 0 }]).ok === false
-      && ficheGate.summarizeSearch([]).ok === false);
+      && ficheGate.summarizeSearch([]).ok === false
+      && ficheHelperApi.pssMoney({ PRICE: 'Infinity' }, ['PRICE']) === 0
+      && ficheHelperApi.pssMoney({ PRICE: '320.50' }, ['PRICE']) === 320.5);
+    const emptyMatchesSummary = ficheGate.summarizeMatches([], 'A1');
+    const malformedMatchesSummary = ficheGate.summarizeMatches(undefined, 'A1');
+    const emptyMatchesRun = ficheGate.summarizeResults([{ warning: true }]);
+    const malformedMatchesRun = ficheGate.summarizeResults([{ ok: false }]);
+    check('matches ว่างเป็นข้อสังเกตและไม่เพิ่มตัวนับ failure/exit criteria; response ที่ผิด schema ยัง fail',
+      emptyMatchesSummary.warning === true && emptyMatchesSummary.ok === false
+      && emptyMatchesRun.failed === 0 && emptyMatchesRun.warnings === 1 && emptyMatchesRun.passed === 0
+      && malformedMatchesSummary.warning === false && malformedMatchesSummary.ok === false
+      && malformedMatchesRun.failed === 1);
+    const nonJson200 = ficheGate.parseCheckerBody('<html><title>Not JSON</title></html>');
+    const nonJson200Diagnosis = ficheGate.explainFicheError(nonJson200.body, 200, 'รายชื่อรุ่นรถ');
+    const validJsonEmpty = ficheGate.parseCheckerBody('{"models":[]}');
+    const originalFetchNonJson33 = globalThis.fetch;
+    let checkerNonJsonResponse: any;
+    try {
+      globalThis.fetch = (async () => new Response('<html><title>Not JSON</title></html>', { status: 200 })) as typeof globalThis.fetch;
+      checkerNonJsonResponse = await ficheGate.getJson('https://motorboy-shop.pages.dev/api/parts/fiche/models');
+    } finally {
+      globalThis.fetch = originalFetchNonJson33;
+    }
+    check('ตัวตรวจแยก HTTP 200 ที่ body ไม่ใช่ JSON ออกจาก JSON ว่าง พร้อมเก็บ snippet/คำแนะนำ',
+      nonJson200.isJson === false && nonJson200.body.reason === 'checker_not_json'
+      && nonJson200.body.error.includes('<html>') && nonJson200Diagnosis.verdict === '❌'
+      && nonJson200Diagnosis.headline.includes('ตอบ HTTP 200') && validJsonEmpty.isJson === true
+      && validJsonEmpty.body.models.length === 0 && checkerNonJsonResponse.status === 200
+      && checkerNonJsonResponse.body.reason === 'checker_not_json');
+    const originalFetch33 = globalThis.fetch;
+    let checkerBodyRead: any;
+    try {
+      globalThis.fetch = (async () => new Response(new ReadableStream({
+        start(controller) { controller.error(new Error('stream reset')); },
+      }), { status: 200 })) as typeof globalThis.fetch;
+      checkerBodyRead = await ficheGate.getJson('https://motorboy-shop.pages.dev/api/parts/fiche/models');
+    } finally {
+      globalThis.fetch = originalFetch33;
+    }
+    const checkerBodyTimeoutDiagnosis = ficheGate.explainFicheError({ reason: 'checker_timeout' }, 200, 'รายชื่อรุ่นรถ');
+    check('ตัวตรวจรักษา HTTP status ที่รับก่อน body stream ขาด และจัดผลเป็นตรวจไม่ได้ ไม่ใช่ HTTP 0 หรือข้อมูลว่าง',
+      checkerBodyRead.status === 200 && checkerBodyRead.body.reason === 'checker_response_read'
+      && ficheGate.explainFicheError(checkerBodyRead.body, 200).verdict === '⚠️'
+      && checkerBodyTimeoutDiagnosis.verdict === '⚠️'
+      && checkerBodyTimeoutDiagnosis.headline.includes('ได้รับ HTTP 200'));
     check('สคริปต์ตรวจผังแท้ต่อเข้า npm script และเป็น node ล้วน (รันได้ก่อน npm install ครบ)',
       pkg33['cf:fiche:check'] === 'node scripts/fiche-live-check.mjs'
       && ficheShared.includes('https://www.suparat.net/pssretail/'));

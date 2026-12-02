@@ -18,7 +18,7 @@ import { GoogleGenAI } from "@google/genai";
 import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { base64ToBytes, biggoConfigured, biggoSearchByImage, BigGoApiError } from "./src/lib/biggoOpenApi";
-import { PssError, pssFailure, pssParseJson, PSS_TIMEOUT_MS } from "./functions/_fiche.ts";
+import { PssError, pssFailure, pssParseArray, PSS_TIMEOUT_MS } from "./functions/_fiche.ts";
 import crypto from "crypto";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
@@ -1569,7 +1569,7 @@ async function pssFetchText(path: string, params: Record<string, string>, method
     } catch (err: any) {
       const msg = String(err?.message || err || '');
       if (ctrl.signal.aborted || /abort/i.test(msg) || err?.name === 'AbortError') {
-        throw new PssError('timeout', `ต้นทางผังแท้ไม่ตอบใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`);
+        throw new PssError('timeout', `คำขอไปเว็บผังแท้ยังไม่เสร็จภายใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`);
       }
       throw new PssError('network', `ต่อเว็บผังแท้ไม่ได้ (${msg || path})`);
     }
@@ -1580,7 +1580,15 @@ async function pssFetchText(path: string, params: Record<string, string>, method
         snippet: body.slice(0, 120).replace(/\s+/g, ' '),
       });
     }
-    return await res.text();
+    try {
+      return await res.text();
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (ctrl.signal.aborted || /abort/i.test(msg) || err?.name === 'AbortError') {
+        throw new PssError('timeout', `คำขอไปเว็บผังแท้ยังไม่เสร็จภายใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`, { upstreamStatus: res.status });
+      }
+      throw new PssError('response_read', `อ่าน body ของ HTTP response จากเว็บผังแท้ไม่สำเร็จ (${msg || path})`, { upstreamStatus: res.status });
+    }
   };
   try {
     return await run();
@@ -1592,7 +1600,7 @@ async function pssFetchText(path: string, params: Record<string, string>, method
 function pssMoney(obj: any, keys: string[]): number {
   for (const k of keys) {
     const n = typeof obj[k] === 'number' ? obj[k] : parseFloat(obj[k]);
-    if (typeof n === 'number' && !Number.isNaN(n) && n > 0) return n;
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) return n;
   }
   return 0;
 }
@@ -1616,9 +1624,15 @@ app.get('/api/parts/fiche/models', async (_req, res) => {
       return;
     }
     const raw = await pssFetchText('Cart/GetWebModelList', { BrandId: '00001' });
-    const list = pssParseJson(raw, 'รายการรุ่นรถ')
-      .filter((m: any) => m && m.Value !== '00000')
-      .map((m: any) => ({ id: String(m.Value), name: String(m.Text) }));
+    const upstreamModels = pssParseArray(raw, 'รายการรุ่นรถ');
+    const candidates = upstreamModels.filter((m: any) => m && String(m.Value ?? '') !== '00000');
+    const list = candidates
+      .filter((m: any) => m.Value != null && String(m.Value).trim() && typeof m.Text === 'string' && m.Text.trim())
+      .map((m: any) => ({ id: String(m.Value), name: String(m.Text).trim() }));
+    if (candidates.length > 0 && list.length === 0) {
+      throw new PssError('invalid_data', 'ต้นทางส่งรายการรุ่นรถมา แต่ไม่มีรหัส/ชื่อรุ่นที่อ่านได้');
+    }
+    if (list.length === 0) throw new PssError('empty_result', 'ต้นทางยังไม่มีรายการรุ่นรถให้เลือก');
     const out = { models: list };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
@@ -1646,15 +1660,18 @@ app.get('/api/parts/fiche/search', async (req, res) => {
       return;
     }
     const raw = await pssFetchText('Cart/GetPartList', { FilterPart: q });
-    const items = (pssParseJson(raw, 'ผลค้นอะไหล่แท้') as any[])
-      .filter((m) => m && m.PART_NO)
+    const parsed = pssParseArray(raw, 'ผลค้นอะไหล่แท้');
+    if (parsed.length === 0) throw new PssError('empty_result', 'ค้นคำนี้แล้วต้นทางไม่มีรายการให้');
+    const partRows = parsed.filter((m) => m && typeof m === 'object' && String(m.PART_NO ?? '').trim());
+    if (partRows.length === 0) throw new PssError('invalid_data', 'ต้นทางส่งผลค้นมาแต่ไม่มีเบอร์พาร์ทที่อ่านได้');
+    const items = partRows
       .slice(0, 30)
       .map((m: any) => ({
         productId: String(m.PRODUCT_ID || ''),
         brandId: String(m.BRAND_ID || ''),
-        partNo: String(m.PART_NO || ''),
+        partNo: String(m.PART_NO ?? '').trim(),
         name: String(m.PART_NAME || ''),
-        qty: Number(m.QTY_USE) || 1,
+        qty: Number.isFinite(Number(m.QTY_USE)) && Number(m.QTY_USE) > 0 ? Number(m.QTY_USE) : 1,
         price: pssMoney(m, ['PRO_PRICE', 'PRICE', 'PRICEX', 'PRICE5']),
         retailPrice: pssMoney(m, ['PRICE5', 'PRICE', 'PRO_PRICE']),
         status: String(m.PRO_STATUS || m.DISC_STATUS || ''),
@@ -1691,8 +1708,11 @@ app.get('/api/parts/fiche/matches', async (req, res) => {
       modelID: '',
       partNo: String(partNo),
     });
-    const matches = (pssParseJson(raw, 'ผังของเบอร์พาร์ท') as any[])
-      .filter((m: any) => m && m.ImageType === 0 && Number(m.PAGE_NO) > 0 && m.MODEL_ID)
+    const matches = pssParseArray(raw, 'ผังของเบอร์พาร์ท')
+      .filter((m: any) =>
+        m && String(m.ImageType ?? '').trim() !== '' && Number(m.ImageType) === 0
+        && Number.isFinite(Number(m.PAGE_NO)) && Number(m.PAGE_NO) > 0 && String(m.MODEL_ID ?? '').trim()
+      )
       .map((m: any) => ({
         productId: String(m.PRODUCT_ID || ''),
         brandId: String(m.BRAND_ID || ''),
@@ -1732,20 +1752,29 @@ app.get('/api/parts/fiche/variants', async (req, res) => {
     }
     const body = await pssFetchText('Cart/ChangeModel', { BrandId: '00001', ModelId: modelId });
     const $ = cheerioLoad(body);
+    const modelRows = $('.zoom-model');
+    if (modelRows.length === 0) {
+      throw new PssError('invalid_data', 'ไม่พบรายการ .zoom-model ในคำตอบ HTML; ต้องตรวจ response จริงก่อนสรุปว่าไม่มีรุ่นย่อยหรือ markup เปลี่ยน');
+    }
     const variants: any[] = [];
-    $('.zoom-model').each((_, el) => {
+    modelRows.each((_, el) => {
       const e = $(el);
+      const productId = e.attr('data-pssproduct') || '';
+      const brandId = e.attr('data-pssbrand') || '';
       const mid = e.attr('data-pssmodel') || '';
-      if (!mid) return;
+      if (!productId || !brandId || !mid) return;
       variants.push({
-        productId: e.attr('data-pssproduct') || '',
-        brandId: e.attr('data-pssbrand') || '',
+        productId,
+        brandId,
         modelId: mid,
         lineNo: e.attr('data-detaillineno') || '',
         name: e.attr('data-modelname') || '',
         year: (e.find('b').text() || '').replace(/[^0-9]/g, ''),
       });
     });
+    if (variants.length === 0) {
+      throw new PssError('invalid_data', 'พบรายการรุ่นย่อย แต่ไม่มี productID/brandID/modelID ที่อ่านได้');
+    }
     const out = { variants };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
@@ -1794,6 +1823,9 @@ app.get('/api/parts/fiche/pages', async (req, res) => {
         thumb: pssAbsUrl(e.find('img').attr('src')),
       });
     });
+    if (pages.length === 0) {
+      throw new PssError('invalid_data', 'ต้นทางไม่ส่งรายการหน้าผังที่อ่านได้ (ไม่พบ div.partpic; ต้องตรวจคำตอบจริงก่อนสรุปสาเหตุ)');
+    }
     const out = { pages };
     pssCache.set(key, { at: Date.now(), data: out });
     res.json(out);
@@ -1830,17 +1862,29 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
     ]);
     const $ = cheerioLoad(html);
     const imgSrc = $('#partImage').attr('src') || '';
-    // ภาพผังแท้มาเป็น data URL (มีจุลภาคคั่น base64) — ถ้าไม่ใช่แปลว่าต้นทางเปลี่ยนโครงสร้างหน้า
-    if (!imgSrc.includes(',')) throw new PssError('bad_html', 'ไม่พบภาพผังในหน้านี้ (ต้นทางอาจเปลี่ยนโครงสร้าง)');
-    const partsList = pssParseJson(listRaw, 'รายการพาร์ทในผัง') as any[];
-    const parts = partsList
-      .filter((m) => m && m.PART_NO)
-      .map((m: any) => ({
-        marker: String(m.PICTURE_ID ?? ''),
-        partNo: String(m.PART_NO || ''),
-        name: String(m.PART_NAME || ''),
-        qty: Number(m.QTY_USE) || 1,
-      }));
+    // ภาพผังต้องเป็น data:image URL ที่ browser แสดงได้; ตรวจแยกการไม่มี element จาก src ที่รูปแบบผิด
+    if (!imgSrc) throw new PssError('bad_html', 'ไม่พบภาพผังในหน้าที่ได้รับ');
+    if (!/^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i.test(imgSrc)) {
+      throw new PssError('invalid_data', 'พบ src ภาพผัง แต่ไม่ใช่ data:image URL ที่ระบบแสดงได้');
+    }
+    const partsList = pssParseArray(listRaw, 'รายการพาร์ทในผัง');
+    if (partsList.length === 0) throw new PssError('empty_result', 'ต้นทางไม่มีรายการชิ้นส่วนสำหรับหน้าผังนี้');
+    const partRows = partsList.filter((m) =>
+      m && typeof m === 'object' && String(m.PART_NO ?? '').trim() && String(m.PICTURE_ID ?? '').trim()
+    );
+    if (partRows.length === 0) {
+      throw new PssError('invalid_data', 'ต้นทางส่งรายการพาร์ทมาแต่ไม่มีเบอร์และหมายเลขจุดเลือกที่อ่านได้');
+    }
+    const parts = partRows
+      .map((m: any) => {
+        const qty = Number(m.QTY_USE);
+        return {
+          marker: String(m.PICTURE_ID ?? '').trim(),
+          partNo: String(m.PART_NO ?? '').trim(),
+          name: String(m.PART_NAME || ''),
+          qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+        };
+      });
     const byMarker = new Map(parts.map((p: any) => [p.marker, p]));
     const regions: any[] = [];
     $('area').each((_, el) => {
@@ -1848,11 +1892,9 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
       const marker = e.attr('data-region') || '';
       const part = byMarker.get(marker);
       if (!part) return;
-      const nums = String(e.attr('coords') || '')
-        .split(',')
-        .map((n) => parseInt(n.trim(), 10))
-        .filter((n) => !Number.isNaN(n));
-      if (nums.length < 4) return;
+      const coordTokens = String(e.attr('coords') || '').split(',').map((n) => n.trim());
+      if (coordTokens.length < 4 || !coordTokens.slice(0, 4).every((n) => /^-?\d+$/.test(n))) return;
+      const nums = coordTokens.slice(0, 4).map(Number);
       regions.push({
         marker,
         partNo: part.partNo,
@@ -1862,6 +1904,9 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
         y2: nums[3],
       });
     });
+    if (regions.length === 0) {
+      throw new PssError('invalid_data', 'มีภาพและรายการพาร์ท แต่ไม่พบพิกัดจิ้มที่เชื่อมกับเบอร์อะไหล่');
+    }
     const out = {
       title: $('#ImageName').attr('value') || 'ผังอะไหล่แท้',
       imageDataUrl: imgSrc,

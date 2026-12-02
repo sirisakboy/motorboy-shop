@@ -38,8 +38,10 @@ export const onRequestGet: Handler = async ({ request }) => {
         thumb: pssAbsUrl(firstImgSrc(el.inner)),
       });
     }
-    // ต้นทางตอบ 200 แต่ไม่มีหน้าผังเลย = โครงสร้างหน้า PSS เปลี่ยน (ต้องรู้ตรง ๆ ไม่ใช่ขึ้น "ไม่มีข้อมูล" เฉย ๆ)
-    if (pages.length === 0) throw new PssError('bad_html', 'อ่านหน้าผังจากต้นทางไม่ได้ (ไม่เจอ div.partpic)');
+    // มี HTTP 200 แต่ไม่พบรายการหน้า — ยังสรุปไม่ได้ว่าไม่มีผังรุ่นนี้หรือ HTML ต้นทางเปลี่ยนรูปแบบ
+    if (pages.length === 0) {
+      throw new PssError('invalid_data', 'ต้นทางไม่ส่งรายการหน้าผังที่อ่านได้ (ไม่พบ div.partpic; ต้องตรวจคำตอบจริงก่อนสรุปสาเหตุ)');
+    }
     const out = { pages };
     cacheSet(key, out);
     return json(out);

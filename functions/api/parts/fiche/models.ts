@@ -1,6 +1,6 @@
 // GET /api/parts/fiche/models — รุ่นรถทั้งหมดจากผังแท้ (แคช 1 ชม.)
 import { json, type Handler } from '../../../_shared';
-import { pssFetchText, pssParseJson, pssFailure, cacheGet, cacheSet } from '../../../_fiche';
+import { pssFetchText, pssParseArray, pssFailure, PssError, cacheGet, cacheSet } from '../../../_fiche';
 
 export const onRequestGet: Handler = async () => {
   try {
@@ -8,9 +8,15 @@ export const onRequestGet: Handler = async () => {
     const cached = cacheGet(key, 3_600_000);
     if (cached) return json(cached);
     const raw = await pssFetchText('Cart/GetWebModelList', { BrandId: '00001' });
-    const list = pssParseJson(raw, 'รายการรุ่นรถ')
-      .filter((m: any) => m && m.Value !== '00000')
-      .map((m: any) => ({ id: String(m.Value), name: String(m.Text) }));
+    const upstreamModels = pssParseArray(raw, 'รายการรุ่นรถ');
+    const candidates = upstreamModels.filter((m: any) => m && String(m.Value ?? '') !== '00000');
+    const list = candidates
+      .filter((m: any) => m.Value != null && String(m.Value).trim() && typeof m.Text === 'string' && m.Text.trim())
+      .map((m: any) => ({ id: String(m.Value), name: String(m.Text).trim() }));
+    if (candidates.length > 0 && list.length === 0) {
+      throw new PssError('invalid_data', 'ต้นทางส่งรายการรุ่นรถมา แต่ไม่มีรหัส/ชื่อรุ่นที่อ่านได้');
+    }
+    if (list.length === 0) throw new PssError('empty_result', 'ต้นทางยังไม่มีรายการรุ่นรถให้เลือก');
     const out = { models: list };
     cacheSet(key, out);
     return json(out);

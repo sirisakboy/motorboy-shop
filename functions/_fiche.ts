@@ -1,6 +1,6 @@
 // ตัวช่วยสำหรับผังอะไหล่แท้ (PSS / suparat.net) บน Pages Functions
-// พอร์ตจาก server.ts แต่ตัด cheerio ออก — ใช้ regex ดึง attribute ตามโครงสร้าง HTML ที่หน้าเว็บส่งมาจริง
-// (Workers bundle ต้องเล็กและไม่มี dependency หนัก; โครงสร้างหน้า PSS คงที่: data-* attribute + <area> + <img>)
+// ใช้ร่วมกับ server.ts แต่ตัด cheerio ออก — แกะ attribute แบบเบาโดยอิง markup ที่คาดไว้ของหน้า PSS
+// (Workers bundle ต้องเล็กและไม่มี dependency หนัก; ทุกจุดที่อ่านไม่ได้ต้องรายงานข้อมูลจริง ไม่ฟันธงว่า markup เปลี่ยน)
 
 export const PSS_BASE = 'https://www.suparat.net/pssretail/';
 
@@ -23,11 +23,11 @@ export function cacheSet(key: string, data: any): void {
  * เหตุผลที่ "อ่านออกว่าพังตรงไหน" ของผังอะไหล่แท้ — ใช้ร่วมกันทั้ง Pages Functions และ Express
  *
  * ทำไมต้องมี: เดิมทุกความล้มเหลวตอบกลับว่า "ดึงรุ่นรถจากผังแท้ไม่ได้ ลองใหม่จ้า" เหมือนกันหมด
- * ทั้งที่ต้นทาง suparat.net พังได้หลายแบบ (เน็ตออกไม่ได้ / เขาบล็อกบอต / เขาย้าย URL /
- * ตอบกลับมาเป็นหน้า HTML แทน JSON / ค้นแล้วไม่มีข้อมูล) → ทั้งช่างและคนแก้โค้ดเดาทางต่อไม่ได้
+ * ทั้งที่อาการที่สังเกตได้มีหลายชั้น (คำขอ, HTTP response, รูปแบบ/ข้อมูลที่อ่านได้ และ exception ใน runtime)
+ * ซึ่งยังไม่ยืนยัน root cause จนกว่าจะตรวจ response/log จริง → ทั้งช่างและคนแก้โค้ดจึงต้องเห็นหลักฐานที่มี
  * ตอนนี้ทุก error จึงพก reason + upstreamStatus + hint ไปด้วย และ UI/สคริปต์ตรวจแสดงตรง ๆ
  */
-export type PssReason = 'upstream_http' | 'network' | 'timeout' | 'not_json' | 'empty_result' | 'bad_html' | 'bad_input';
+export type PssReason = 'upstream_http' | 'network' | 'timeout' | 'response_read' | 'not_json' | 'empty_result' | 'bad_html' | 'bad_input' | 'invalid_data' | 'internal';
 
 export class PssError extends Error {
   reason: PssReason;
@@ -42,17 +42,20 @@ export class PssError extends Error {
   }
 }
 
-/** เวลาสูงสุดที่รอต้นทางผังแท้ (ms) — เกินนี้ถือว่าล่ม อย่าให้หน้าแอปค้าง */
+/** เวลาสูงสุดที่รอคำขอผังแท้ (ms) — เกินนี้ถือว่ายังไม่ได้คำตอบในเวลาที่กำหนด ไม่ได้ยืนยันว่าเหตุเกิดที่จุดใด */
 export const PSS_TIMEOUT_MS = 15_000;
 
 const PSS_HINTS: Record<PssReason, string> = {
-  upstream_http: 'เว็บผังแท้ (suparat.net) ตอบรหัสผิดพลาด — ถ้าเป็น 401/403 แปลว่าเขาบล็อกการเรียกจากเซิร์ฟเวอร์ หรือหน้าร้านต้องล็อกอินก่อน',
-  network: 'เซิร์ฟเวอร์ต่อ suparat.net ไม่ได้เลย — เช็คเน็ต/DNS ฝั่งที่รัน (โหมด local คือเน็ตเครื่องร้าน, production คือเน็ตของ Cloudflare)',
-  timeout: `เว็บผังแท้ตอบช้าเกิน ${PSS_TIMEOUT_MS / 1000} วินาที — ลองใหม่ทีหลัง หรือเปิดหน้าคลังภาพช่างค้างไว้แล้วค่อยกดรีเฟรช`,
-  not_json: 'เว็บผังแท้ตอบกลับมาไม่ใช่ JSON (มักเป็นหน้า HTML/หน้าล็อกอิน) — โครงสร้างฝั่งต้นทางอาจเปลี่ยน ต้องอัปเดตตัวแกะข้อมูล',
+  upstream_http: 'เว็บผังแท้ (suparat.net) ตอบ HTTP ผิดพลาด — ตรวจ status/body; 401/403 หมายถึงคำขอไม่ได้รับอนุญาต แต่ต้องดู response จริงก่อนสรุปว่าขาด login/session, ถูกบล็อก หรือเป็น policy อื่น',
+  network: 'คำขอจาก runtime ไป suparat.net ล้มเหลวก่อนมี HTTP response — ตรวจ DNS/egress/TLS/connection reset ฝั่งที่รันก่อนสรุปว่าปลายทางล่ม',
+  timeout: `คำขอไปเว็บผังแท้ยังไม่เสร็จใน ${PSS_TIMEOUT_MS / 1000} วินาที — ยังบอกไม่ได้ว่าช้าที่เครือข่ายหรือปลายทาง; ลองใหม่และเก็บเวลา/status`,
+  response_read: 'ได้รับ HTTP response จากเว็บผังแท้แล้ว แต่ runtime อ่าน body ไม่ครบ — ตรวจ error stream/เครือข่าย runtime และ response จริงก่อนสรุปสาเหตุ',
+  not_json: 'เว็บผังแท้ตอบกลับมาไม่ใช่ JSON (อาจเป็นหน้า HTML/ล็อกอินหรือ response คนละชนิด) — ตรวจคำตอบจริงก่อนเปลี่ยน parser',
   empty_result: 'ต้นทางตอบสำเร็จแต่ไม่มีข้อมูลรายการนี้ — ลองคำค้นอื่น หรือตรวจว่าเลือกรุ่นรถ/หน้าผังถูกไหม',
-  bad_html: 'อ่านหน้าผังจากต้นทางไม่ได้ (ไม่เจอภาพ/พิกัดจิ้ม) — โครงสร้างหน้า PSS ฝั่งเขาอาจเปลี่ยน',
+  bad_html: 'อ่านหน้าผังจากต้นทางไม่ได้ (ไม่เจอภาพ/พิกัดจิ้ม) — ต้องตรวจคำตอบจริงก่อนสรุปว่าโครงสร้าง PSS เปลี่ยน',
   bad_input: 'ข้อมูลที่ยังไม่ครบ (เช่น ยังไม่ได้เลือกรุ่นรถหรือหน้าผัง)',
+  invalid_data: 'เว็บผังแท้ตอบกลับมาแต่รูปแบบหรือฟิลด์ไม่ตรงกับที่ระบบอ่านได้ — ตรวจคำตอบจริงก่อนสรุปว่าต้นทางล่ม',
+  internal: 'ระบบของร้านเกิดข้อผิดพลาดขณะประมวลผลผังแท้ — ยังไม่ใช่หลักฐานว่าเว็บต้นทางล่ม',
 };
 
 /** แปลง error อะไรก็ตาม → คำตอบที่บอกเหตุผลตรง ๆ (คงคีย์ `error` เดิมไว้ให้ UI/เทสต์เก่าไม่พัง) */
@@ -62,9 +65,9 @@ export function pssFailure(err: any, fallbackMessage: string): {
   upstreamStatus?: number;
   hint: string;
 } {
-  const reason: PssReason = err instanceof PssError ? err.reason : 'network';
+  const reason: PssReason = err instanceof PssError ? err.reason : 'internal';
   const upstreamStatus = err instanceof PssError ? err.upstreamStatus : undefined;
-  const detail = err instanceof PssError ? err.message : String(err?.message || err || '');
+  const detail = err instanceof PssError ? err.message : 'ระบบประมวลผลข้อมูลผิดพลาด';
   const snippet = err instanceof PssError && err.snippet ? err.snippet : undefined;
   return {
     error: `${fallbackMessage} (${detail})`.trim(),
@@ -83,6 +86,16 @@ export function pssParseJson(raw: string, what: string): any {
   } catch {
     throw new PssError('not_json', `${what}: คำตอบไม่ใช่ JSON`, { snippet: text.slice(0, 120).replace(/\s+/g, ' ') });
   }
+}
+
+/** อ่าน JSON array เท่านั้น — JSON ที่ parse ได้แต่รูปทรงผิดต้องไม่ถูกตีความเป็น network error */
+export function pssParseArray(raw: string, what: string): any[] {
+  const parsed = pssParseJson(raw, what);
+  if (!Array.isArray(parsed)) {
+    const snippet = JSON.stringify(parsed).slice(0, 120).replace(/\s+/g, ' ');
+    throw new PssError('invalid_data', `${what}: ต้นทางตอบ JSON แต่ไม่ได้ส่งรายการ`, { snippet });
+  }
+  return parsed;
 }
 
 export async function pssFetchText(
@@ -117,7 +130,7 @@ export async function pssFetchText(
       const msg = String(err?.message || err || '');
       // fetch ที่ถูก abort จะฟ้องเป็น AbortError / The operation was aborted
       if (ctrl.signal.aborted || /abort/i.test(msg) || err?.name === 'AbortError') {
-        throw new PssError('timeout', `ต้นทางผังแท้ไม่ตอบใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`);
+        throw new PssError('timeout', `คำขอไปเว็บผังแท้ยังไม่เสร็จภายใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`);
       }
       throw new PssError('network', `ต่อเว็บผังแท้ไม่ได้ (${msg || path})`);
     }
@@ -128,7 +141,15 @@ export async function pssFetchText(
         snippet: body.slice(0, 120).replace(/\s+/g, ' '),
       });
     }
-    return await res.text();
+    try {
+      return await res.text();
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (ctrl.signal.aborted || /abort/i.test(msg) || err?.name === 'AbortError') {
+        throw new PssError('timeout', `คำขอไปเว็บผังแท้ยังไม่เสร็จภายใน ${PSS_TIMEOUT_MS / 1000} วินาที (${path})`, { upstreamStatus: res.status });
+      }
+      throw new PssError('response_read', `อ่าน body ของ HTTP response จากเว็บผังแท้ไม่สำเร็จ (${msg || path})`, { upstreamStatus: res.status });
+    }
   };
   try {
     return await doFetch();
@@ -140,7 +161,7 @@ export async function pssFetchText(
 export function pssMoney(obj: any, keys: string[]): number {
   for (const k of keys) {
     const n = typeof obj[k] === 'number' ? obj[k] : parseFloat(obj[k]);
-    if (typeof n === 'number' && !Number.isNaN(n) && n > 0) return n;
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) return n;
   }
   return 0;
 }

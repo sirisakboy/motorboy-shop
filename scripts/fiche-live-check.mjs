@@ -8,9 +8,9 @@
  *   npm run cf:fiche:check -- --json                       # ดูคำตอบดิบทุกขั้น
  *
  * ทำไมต้องมี: ฟีเจอร์ผังอะไหล่แท้พึ่งเว็บต้นทาง (suparat.net) ที่เราควบคุมไม่ได้
- * เวลาพังจึงมีได้หลายแบบมาก — เน็ตเซิร์ฟเวอร์ออกไม่ได้ / ต้นทางบล็อกบอต (401,403) /
- * เขาย้าย URL (404) / ตอบกลับมาเป็นหน้า HTML แทน JSON / โครงสร้างหน้าเปลี่ยน (อ่าน div.partpic ไม่เจอ)
- * เดิมแอปขึ้นข้อความเดียวว่า "ดึงรุ่นรถจากผังแท้ไม่ได้" จึงเดาทางแก้ไม่ได้เลยว่าพังที่ใคร
+ * เส้นทางอาจล้มเหลวหลายจุด — network/HTTP จาก upstream, response ไม่ใช่ JSON, HTML ที่ parser อ่านไม่ครบ,
+ * หรือ exception ใน runtime; สถานะที่สังเกตได้ไม่ยืนยัน root cause ของ PSS จนกว่าจะตรวจ response จริง
+ * เดิมแอปขึ้นข้อความเดียวว่า "ดึงรุ่นรถจากผังแท้ไม่ได้" จึงเดาทางแก้ต่อไม่ได้
  * สคริปต์นี้เดินตามทางที่ช่างใช้จริงทีละขั้น (รุ่นรถ → รุ่นย่อย → หน้าผัง → เปิดผัง 1 หน้า → ค้นราคา → หาผังจากเบอร์)
  * แล้วฟ้องว่าพังที่ขั้นไหน เพราะอะไร และต้องแก้อะไร — รวมทั้งพิสูจน์ว่าขั้นที่ผ่าน "มีข้อมูลจริง" ไม่ใช่ตอบ 200 ว่าง ๆ
  *
@@ -36,56 +36,116 @@ export function clip(text = '', max = 120) {
 }
 
 /**
- * แปลง error ของเซิร์ฟเวอร์ผังแท้ → คำวินิจฉัยภาษาไทย (อ่าน reason ที่ functions/_fiche.ts ส่งมา)
+ * แปลผลจาก HTTP response ของเซิร์ฟเวอร์ผังแท้เป็นคำวินิจฉัยภาษาไทย
+ * status === 0 หมายถึงสคริปต์ตรวจเองยังต่อเซิร์ฟเวอร์เป้าหมายไม่ได้ — ห้ามสรุปแทนว่า API ต่อ suparat.net ไม่ได้
  * @returns {{ verdict: '❌'|'⚠️', headline: string, help: string }}
  */
-export function explainFicheError(body, status, stepLabel = '') {
+export function explainFicheError(body, status, stepLabel = '', targetUrl = '') {
   const reason = String(body?.reason || '');
   const upstream = body?.upstreamStatus ? Number(body.upstreamStatus) : null;
   const message = clip(body?.error || body?.message || '', 160);
   const hint = clip(body?.hint || '', 220);
   const where = stepLabel ? `${stepLabel}: ` : '';
 
-  if (reason === 'timeout') {
+  if (Number(status) === 0) {
+    const target = clip(targetUrl, 140);
+    if (reason === 'checker_timeout') {
+      return {
+        verdict: '⚠️',
+        headline: `${where}ตัวตรวจรอเซิร์ฟเวอร์ที่กำลังตรวจไม่ทัน — ยังไม่มี HTTP response จึงยังระบุสาเหตุของผังไม่ได้`,
+        help: `ตรวจ URL เป้าหมาย${target ? ` (${target})` : ''} และการเชื่อมต่อจากเครื่องที่รันสคริปต์; ลองซ้ำจากเครื่อง/runner ที่เข้าถึงเซิร์ฟเวอร์ได้`,
+      };
+    }
     return {
       verdict: '⚠️',
-      headline: `${where}ต้นทางผังแท้ตอบช้าเกินกำหนด — โค้ดเรายังทำงาน แต่ suparat.net ค้าง`,
-      help: hint || 'ลองใหม่อีกครั้งช่วงอื่น ถ้าค้างบ่อยให้พิจารณาเพิ่มเวลา timeout ใน functions/_fiche.ts (PSS_TIMEOUT_MS)',
+      headline: `${where}ตัวตรวจต่อเซิร์ฟเวอร์ที่กำลังตรวจไม่ได้ — ยังไม่มี HTTP response จึงยังสรุปไม่ได้ว่า endpoint หรือ suparat.net เสีย`,
+      help: `ตรวจ URL เป้าหมาย${target ? ` (${target})` : ''} และ DNS/การออกเน็ตจากเครื่องที่รันสคริปต์; ลองจากเครื่อง/runner ที่เข้าถึงเซิร์ฟเวอร์ได้`,
+    };
+  }
+
+  if (reason === 'checker_timeout') {
+    return {
+      verdict: '⚠️',
+      headline: `${where}ตัวตรวจได้รับ HTTP ${Number(status) || '?'} แล้ว แต่รออ่าน body ไม่ทัน — response ไม่ครบจึงยังวินิจฉัยข้อมูลไม่ได้`,
+      help: hint || 'ลองซ้ำและตรวจเวลา/การอ่าน response จากเครื่องที่รันสคริปต์; อย่าเพิ่งสรุปว่า endpoint เสีย',
+    };
+  }
+  if (reason === 'checker_response_read') {
+    return {
+      verdict: '⚠️',
+      headline: `${where}ตัวตรวจได้รับ HTTP ${Number(status) || '?'} แล้ว แต่อ่าน body ไม่ครบ — ยังแยกไม่ได้ว่าเกิดจาก stream/เครือข่าย/runtime`,
+      help: hint || 'ตรวจ response body/เครือข่ายของเครื่องตรวจและลองซ้ำ; status เพียงอย่างเดียวไม่ยืนยัน root cause',
+    };
+  }
+  if (reason === 'checker_not_json') {
+    return {
+      verdict: '❌',
+      headline: `${where}เซิร์ฟเวอร์ที่กำลังตรวจตอบ HTTP ${Number(status) || '?'} แต่ body ไม่ใช่ JSON — ต้องตรวจ response จริงก่อนสรุปสาเหตุ`,
+      help: hint || 'ดู snippet ที่ตัวตรวจแสดง แล้วตรวจ URL, Content-Type และ response ของ route/proxy ก่อนแก้ parser',
+    };
+  }
+  if (reason === 'timeout') {
+    const statusDetail = upstream ? ` (ได้รับ HTTP ${upstream} ก่อน body เสร็จ)` : '';
+    return {
+      verdict: '⚠️',
+      headline: `${where}คำขอไปเว็บผังแท้ยังไม่เสร็จภายในเวลาที่กำหนด${statusDetail} — ยังแยกไม่ได้ว่า timeout ที่เครือข่ายหรือปลายทาง`,
+      help: hint || 'ลองใหม่และเก็บเวลา/status จาก runtime; อย่าเพิ่ม timeout หรือเปลี่ยน parser จนกว่าจะมีหลักฐานเพิ่ม',
+    };
+  }
+  if (reason === 'response_read') {
+    return {
+      verdict: '❌',
+      headline: `${where}runtime ได้ HTTP ${upstream || '?'} จากเว็บผังแท้แล้ว แต่อ่าน body ไม่ครบ — สาเหตุยังไม่ชัดจาก status เพียงอย่างเดียว`,
+      help: hint || 'ตรวจ error/เวลาอ่าน response ใน log ของ runtime และเก็บ body/headers จากคำขอที่ทำซ้ำได้ก่อนแก้ parser',
     };
   }
   if (reason === 'network') {
     return {
       verdict: '❌',
-      headline: `${where}เซิร์ฟเวอร์ต่อ suparat.net ไม่ได้เลย — ยังไม่ทันถึงโค้ดแกะข้อมูล`,
-      help: hint || 'โหมด local: เช็คเน็ต/DNS เครื่องร้าน · production: เช็ค outbound ของ Cloudflare (และลอง curl https://www.suparat.net/pssretail/ จากเครื่องอื่น)',
+      headline: `${where}คำขอจาก runtime ไปเว็บผังแท้ล้มเหลวก่อนมี HTTP response — ยังไม่ทราบว่าเกิดที่ DNS, egress, TLS หรือ connection`,
+      help: hint || 'ตรวจ log/runtime, DNS, outbound และ TLS จากสภาพแวดล้อมที่รัน; ผลนี้ยังไม่ยืนยันว่าปลายทางล่ม',
     };
   }
   if (reason === 'upstream_http') {
     if (upstream === 401 || upstream === 403) {
       return {
         verdict: '❌',
-        headline: `${where}ต้นทางปฏิเสธการเรียกจากเซิร์ฟเวอร์ (HTTP ${upstream}) — เขาบล็อกบอต หรือต้องล็อกอิน/มี session ก่อน`,
-        help: hint || 'ทางแก้ที่เป็นไปได้: ยิง warm-up หน้าแรกเพื่อเก็บ cookie session ก่อนเรียก API, เปลี่ยน User-Agent ให้เหมือนเบราว์เซอร์, หรือขอ Whitelist IP จากต้นทาง',
+        headline: `${where}เว็บต้นทางตอบ HTTP ${upstream} — คำขอนี้ไม่ได้รับอนุญาต; ยังต้องตรวจ response/session/policy ก่อนสรุปสาเหตุ`,
+        help: hint || 'ตรวจ body/headers และข้อกำหนด auth/session ของปลายทางจากเครื่องที่เข้าถึงได้ ก่อนเปลี่ยน User-Agent, cookie หรือ IP',
       };
     }
     if (upstream === 404) {
       return {
         verdict: '❌',
-        headline: `${where}ไม่พบปลายทางนี้บนเว็บผังแท้ (HTTP 404) — ต้นทางน่าจะย้าย/เปลี่ยนชื่อ URL`,
-        help: hint || 'เปิด https://www.suparat.net/pssretail/ ด้วยมือแล้วดู path ใหม่ จากนั้นแก้ PSS_BASE/ชื่อ path ใน functions/_fiche.ts และ server.ts',
+        headline: `${where}คำขอไปเว็บผังแท้ได้รับ HTTP 404 — path/ทรัพยากรนี้ไม่พบในคำตอบดังกล่าว แต่ยังยืนยันไม่ได้ว่าต้นทางย้าย URL`,
+        help: hint || 'ตรวจ URL/path ที่เรียกและ body จริงจากเครื่องที่เข้าถึงได้ก่อนแก้ PSS_BASE หรือชื่อ path ใน functions/_fiche.ts และ server.ts',
       };
     }
     return {
       verdict: '❌',
-      headline: `${where}เว็บผังแท้ตอบ HTTP ${upstream || status || '?'} — ต้นทางมีปัญหา`,
-      help: hint || 'รอต้นทางหายแล้วลองใหม่ (ถ้าเป็น 5xx ติดกันนาน แสดงว่าเขาเปลี่ยนระบบ ต้องพอร์ตตัวแกะข้อมูลใหม่)',
+      headline: `${where}เว็บผังแท้ตอบ HTTP ${upstream || status || '?'} — มี HTTP response แต่ต้องตรวจ body/headers ก่อนสรุปสาเหตุ`,
+      help: hint || 'บันทึก status/body/headers จาก runtime แล้วตรวจตาม response จริง; อย่าเพิ่งสรุปว่าต้นทางล่มหรือ markup เปลี่ยน',
     };
   }
   if (reason === 'not_json') {
     return {
       verdict: '❌',
-      headline: `${where}ต้นทางตอบกลับมาไม่ใช่ JSON (มักเป็นหน้า HTML/หน้าล็อกอิน) — โครงสร้างฝั่งเขาเปลี่ยน`,
-      help: hint || 'ดูตัวอย่างเนื้อหาที่ระบบแนบมาใน hint แล้วอัปเดตตัวแกะข้อมูลใน functions/_fiche.ts ให้ตรงหน้าใหม่',
+      headline: `${where}คำตอบจากต้นทางไม่ใช่ JSON — อาจเป็นหน้า HTML/ล็อกอินหรือ response คนละชนิด; ต้องตรวจเนื้อหาจริงก่อนสรุปสาเหตุ`,
+      help: hint || 'ดู snippet ในคำตอบ --json แล้วตรวจว่าเป็นหน้าเข้าสู่ระบบ, ข้อความแจ้งเตือน หรือการเปลี่ยนรูปแบบ response ก่อนแก้ parser',
+    };
+  }
+  if (reason === 'invalid_data') {
+    return {
+      verdict: '❌',
+      headline: `${where}ได้รับคำตอบแล้ว แต่รูปทรง/ฟิลด์ที่ระบบต้องใช้ไม่ครบ — ยังยืนยันไม่ได้ว่าเกิดจากข้อมูลต้นทางหรือ parser`,
+      help: hint || 'ใช้ --json เก็บคำตอบจริงของ endpoint แล้วเทียบกับฟิลด์ที่ handler อ่าน โดยยังไม่สรุปว่า PSS ล่มหรือเปลี่ยน markup',
+    };
+  }
+  if (reason === 'internal') {
+    return {
+      verdict: '❌',
+      headline: `${where}เซิร์ฟเวอร์เกิดข้อผิดพลาดภายในระหว่างประมวลผล — ไม่ใช่หลักฐานว่า PSS ล่ม`,
+      help: hint || 'ตรวจ log ของ runtime และ exception ที่เกิดใน handler ก่อนเปลี่ยนแปลง parser หรือฟันธงต้นทาง',
     };
   }
   if (reason === 'empty_result') {
@@ -98,8 +158,8 @@ export function explainFicheError(body, status, stepLabel = '') {
   if (reason === 'bad_html') {
     return {
       verdict: '❌',
-      headline: `${where}อ่านโครงสร้างหน้าผังไม่ได้ — ต้นทางเปลี่ยน markup (หา div.partpic / img#partImage / <area> ไม่เจอ)`,
-      help: hint || 'เปิดหน้าผังด้วยมือแล้ว inspect โครงสร้างใหม่ จากนั้นแก้ elementsByClass/elementById ใน functions/_fiche.ts',
+      headline: `${where}ไม่พบภาพผังหรือองค์ประกอบที่ต้องใช้ในคำตอบ — ยังสรุปไม่ได้ว่าเลือกหน้าไม่ตรง, ข้อมูลว่าง หรือ markup เปลี่ยน`,
+      help: hint || 'บันทึก HTML ที่ endpoint ได้จริงและตรวจ img#partImage / <area> ก่อนแก้ตัวอ่านหน้าใน functions/_fiche.ts',
     };
   }
   if (reason === 'bad_input') {
@@ -108,8 +168,8 @@ export function explainFicheError(body, status, stepLabel = '') {
   if (status === 404) {
     return {
       verdict: '❌',
-      headline: `${where}ไม่พบ endpoint นี้บนเซิร์ฟเวอร์ (HTTP 404) — deploy ยังไม่ขึ้น หรือ route ผิด`,
-      help: 'รัน npm run cf:check แล้ว deploy ใหม่ (npm run cf:deploy) — โหมด local ให้เช็คว่ารัน npm run dev อยู่',
+      headline: `${where}URL ที่ตัวตรวจเรียกตอบ HTTP 404 — route/พาธไม่พบในคำตอบนี้; ยังยืนยันไม่ได้ว่าเป็น deploy หรือชื่อ path`,
+      help: 'ตรวจ URL และ path ที่พิมพ์ เทียบ route ใน build/deployment ที่กำลังตรวจ แล้วค่อยตัดสินใจ deploy ใหม่',
     };
   }
   return {
@@ -135,7 +195,7 @@ export function summarizeDiagram(data) {
   const image = String(data?.imageDataUrl || '');
   const parts = Array.isArray(data?.parts) ? data.parts.length : 0;
   const regions = Array.isArray(data?.regions) ? data.regions.length : 0;
-  const hasImage = image.includes(',') && image.length > 1000;
+  const hasImage = /^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i.test(image) && image.length > 1000;
   const problems = [];
   if (!hasImage) problems.push('ไม่มีภาพผัง (imageDataUrl ว่าง/ไม่ใช่ data URL)');
   if (parts === 0) problems.push('ไม่มีรายการพาร์ทในหน้านี้');
@@ -163,6 +223,61 @@ export function summarizeSearch(items) {
   };
 }
 
+/** ผลค้น matches ว่างเป็นข้อสังเกต ไม่ใช่ failure; response ที่ผิด schema ยังคงเป็น failure */
+export function summarizeMatches(matches, partNo = '') {
+  if (!Array.isArray(matches)) {
+    return {
+      ok: false,
+      warning: false,
+      count: 0,
+      detail: 'ตอบ HTTP 200 แต่ฟิลด์ matches ไม่ใช่รายการ — ตรวจรูปแบบ response ก่อนสรุป',
+    };
+  }
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      warning: true,
+      count: 0,
+      detail: `เบอร์ ${partNo} ไม่มีรายการผังที่อ้างถึง (อาจเป็นอะไหล่ทั่วไป — ไม่ยืนยันว่าเป็นบั๊ก)`,
+    };
+  }
+  return {
+    ok: true,
+    warning: false,
+    count: matches.length,
+    detail: `เบอร์ ${partNo} อยู่ในผัง ${matches.length} รุ่น/หน้า`,
+  };
+}
+
+/** นับเฉพาะผลที่ระบุ ok เป็น false ว่า fail; warning/inconclusive/skipped แยกจากกัน */
+export function summarizeResults(results = []) {
+  const list = Array.isArray(results) ? results : [];
+  return {
+    passed: list.filter((r) => r?.ok === true).length,
+    failed: list.filter((r) => r?.ok === false).length,
+    warnings: list.filter((r) => r?.warning === true).length,
+    inconclusive: list.filter((r) => r?.inconclusive === true).length,
+    skipped: list.filter((r) => r?.skipped === true).length,
+  };
+}
+
+/** แปลง body ที่สคริปต์ตรวจได้รับ; แยก JSON ที่ผิดรูปออกจาก HTTP 200 แบบข้อมูลว่าง */
+export function parseCheckerBody(text) {
+  try {
+    return { isJson: true, body: JSON.parse(String(text ?? '')) };
+  } catch {
+    const preview = clip(String(text ?? ''), 90);
+    return {
+      isJson: false,
+      body: {
+        reason: 'checker_not_json',
+        error: `body ที่ตัวตรวจได้รับไม่ใช่ JSON${preview ? ` (ได้ "${preview}")` : ' (body ว่าง)'}`,
+        hint: 'ตรวจ response จริงของ URL เป้าหมาย รวม Content-Type, route และ proxy/CDN ก่อนสรุปสาเหตุ',
+      },
+    };
+  }
+}
+
 /** อ่าน args แบบง่าย ๆ (--url --q --json --model) */
 export function parseArgs(argv = []) {
   const out = { url: DEFAULT_URL, q: 'โซ่', json: false, model: '' };
@@ -182,24 +297,30 @@ export function parseArgs(argv = []) {
 
 // ---------- รันจริง ----------
 
-async function getJson(url, timeoutMs = 25000) {
+export async function getJson(url, timeoutMs = 25000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let responseStatus = 0;
   try {
     const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+    responseStatus = res.status;
     const text = await res.text();
-    let body = null;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = { error: `คำตอบไม่ใช่ JSON (ได้ "${clip(text, 90)}")` };
-    }
-    return { status: res.status, body };
+    const { body } = parseCheckerBody(text);
+    return { status: responseStatus, body };
   } catch (err) {
     const msg = String(err?.message || err || '');
+    const timedOut = ctrl.signal.aborted || /abort/i.test(msg) || err?.name === 'AbortError';
+    const reason = timedOut ? 'checker_timeout' : responseStatus > 0 ? 'checker_response_read' : 'checker_network';
+    const error = timedOut
+      ? responseStatus > 0
+        ? `ได้รับ HTTP ${responseStatus} แล้ว แต่ body อ่านไม่เสร็จภายใน ${timeoutMs / 1000} วินาที`
+        : `รอเซิร์ฟเวอร์ที่กำลังตรวจเกิน ${timeoutMs / 1000} วินาที`
+      : responseStatus > 0
+        ? `ได้รับ HTTP ${responseStatus} แล้วแต่อ่าน body ไม่ครบ: ${msg}`
+        : msg;
     return {
-      status: 0,
-      body: { error: /abort/i.test(msg) ? `รอคำตอบเกิน ${timeoutMs / 1000} วินาที` : msg, reason: /abort/i.test(msg) ? 'timeout' : 'network' },
+      status: responseStatus,
+      body: { error, reason },
     };
   } finally {
     clearTimeout(timer);
@@ -213,11 +334,18 @@ async function main() {
   const results = [];
   const help = [];
   let broken = false;
+  let checkerUnavailable = false;
+  let checkerIncomplete = false;
 
   process.stdout.write(`\n🧩 ตรวจผังอะไหล่แท้ OEM ทั้งสาย → ${base}\n\n`);
 
   for (const step of FICHE_STEPS) {
     const stepLabel = step.label;
+    if (checkerUnavailable) {
+      process.stdout.write(`  ⏭️  ${stepLabel} — ข้าม (เครื่องตรวจยังต่อเซิร์ฟเวอร์เป้าหมายไม่ได้)\n`);
+      results.push({ id: step.id, label: stepLabel, skipped: true, reason: 'checker_unavailable' });
+      continue;
+    }
     // ขั้นที่ต้องใช้ผลจากขั้นก่อน — ถ้าขั้นก่อนพังก็ข้าม (และบอกตรง ๆ ว่าตรวจต่อไม่ได้)
     const needs = {
       variants: () => Boolean(state.modelId),
@@ -236,8 +364,38 @@ async function main() {
     const ms = Date.now() - started;
     if (args.json) process.stdout.write(`\n--- ${step.id} → ${path} (HTTP ${status}, ${ms} ms) ---\n${JSON.stringify(body, null, 2).slice(0, 2500)}\n`);
 
+    if (status === 0) {
+      const info = explainFicheError(body, status, stepLabel, base);
+      process.stdout.write(`  ${info.verdict} ${info.headline}  (${ms} ms)\n`);
+      if (info.help) process.stdout.write(`        💡 ${info.help}\n`);
+      help.push(info.help);
+      results.push({ id: step.id, label: stepLabel, inconclusive: true, status, ms, reason: body?.reason || '', error: clip(body?.error || '') });
+      checkerUnavailable = true;
+      continue;
+    }
+
+    if (status === 200 && ['checker_timeout', 'checker_response_read'].includes(body?.reason)) {
+      const info = explainFicheError(body, status, stepLabel, base);
+      process.stdout.write(`  ${info.verdict} ${info.headline}  (${ms} ms)\n`);
+      if (info.help) process.stdout.write(`        💡 ${info.help}\n`);
+      help.push(info.help);
+      results.push({ id: step.id, label: stepLabel, inconclusive: true, status, ms, reason: body.reason, error: clip(body?.error || '') });
+      checkerIncomplete = true;
+      continue;
+    }
+
+    if (body?.reason === 'checker_not_json') {
+      const info = explainFicheError(body, status, stepLabel, base);
+      process.stdout.write(`  ${info.verdict} ${info.headline}  (${ms} ms)\n`);
+      if (info.help) process.stdout.write(`        💡 ${info.help}\n`);
+      help.push(info.help);
+      results.push({ id: step.id, label: stepLabel, ok: false, status, ms, reason: body.reason, error: clip(body?.error || '') });
+      broken = true;
+      continue;
+    }
+
     if (status !== 200) {
-      const info = explainFicheError(body, status, stepLabel);
+      const info = explainFicheError(body, status, stepLabel, base);
       process.stdout.write(`  ${info.verdict} ${info.headline}  (${ms} ms)\n`);
       if (info.help) process.stdout.write(`        💡 ${info.help}\n`);
       help.push(info.help);
@@ -248,6 +406,7 @@ async function main() {
 
     // ตอบ 200 แล้วต้อง "มีของจริง" ด้วย — ไม่งั้นถือว่าพังเงียบ
     let ok = true;
+    let warning = false;
     let detail = '';
     if (step.id === 'models') {
       const models = Array.isArray(body?.models) ? body.models : [];
@@ -264,7 +423,7 @@ async function main() {
     } else if (step.id === 'variants') {
       const variants = Array.isArray(body?.variants) ? body.variants : [];
       ok = variants.length > 0;
-      detail = ok ? `รุ่นย่อย ${variants.length} รายการ` : 'ตอบ 200 แต่ไม่มีรุ่นย่อย';
+      detail = ok ? `รุ่นย่อย ${variants.length} รายการ` : 'ตอบ 200 แต่ไม่พบรายการรุ่นย่อย — ต้องตรวจ HTML จริงก่อนสรุปสาเหตุ';
       const v = variants[0];
       if (v) {
         state.productId = String(v.productId || '');
@@ -276,7 +435,7 @@ async function main() {
     } else if (step.id === 'pages') {
       const pages = Array.isArray(body?.pages) ? body.pages : [];
       ok = pages.length > 0 && pages.some((p) => Number(p.pageNo) > 0);
-      detail = ok ? `หน้าผัง ${pages.length} หน้า` : 'ตอบ 200 แต่ไม่มีหน้าผัง (โครงสร้างต้นทางน่าจะเปลี่ยน)';
+      detail = ok ? `หน้าผัง ${pages.length} หน้า` : 'ตอบ 200 แต่ไม่พบรายการหน้าผังที่อ่านได้ — ตรวจ HTML จริงก่อนสรุปสาเหตุ';
       const first = pages.find((p) => Number(p.pageNo) > 0);
       if (first) state.pageNo = String(first.pageNo);
     } else if (step.id === 'diagram') {
@@ -296,30 +455,41 @@ async function main() {
         state.brandId = String(first.brandId || state.brandId);
       }
     } else if (step.id === 'matches') {
-      const matches = Array.isArray(body?.matches) ? body.matches : [];
-      ok = matches.length > 0;
-      detail = ok ? `เบอร์ ${state.partNo} อยู่ในผัง ${matches.length} รุ่น/หน้า` : 'เบอร์นี้ไม่มีผังระบุรุ่น (อาจเป็นอะไหล่ทั่วไป — ไม่ใช่บั๊กเสมอไป)';
-      if (!ok) broken = broken; // ยังไม่ถือเป็น ❌ ของทั้งสาย
+      const d = summarizeMatches(body?.matches, state.partNo);
+      ok = d.ok;
+      warning = d.warning;
+      detail = d.detail;
     }
 
-    process.stdout.write(`  ${ok ? '✅' : '❌'} ${stepLabel} — ${detail}  (${ms} ms)\n`);
-    if (!ok && step.id !== 'matches') {
+    const verdict = warning ? '⚠️' : ok ? '✅' : '❌';
+    process.stdout.write(`  ${verdict} ${stepLabel} — ${detail}  (${ms} ms)\n`);
+    if (!ok && !warning) {
       help.push('ตอบ HTTP 200 แต่ข้อมูลไม่ครบ — ดูคำตอบดิบด้วย: npm run cf:fiche:check -- --json');
       broken = true;
     }
-    results.push({ id: step.id, label: stepLabel, ok, status, ms, detail });
+    results.push({ id: step.id, label: stepLabel, ...(warning ? { warning: true } : { ok }), status, ms, detail });
   }
 
-  const passed = results.filter((r) => r.ok).length;
-  const failed = results.filter((r) => r.ok === false).length;
-  const skipped = results.filter((r) => r.skipped).length;
-  process.stdout.write(`\nสรุป: ผ่าน ${passed} · พัง ${failed} · ข้าม ${skipped} (จาก ${FICHE_STEPS.length} ขั้น)\n`);
+  const { passed, failed, warnings, inconclusive, skipped } = summarizeResults(results);
+  process.stdout.write(`\nสรุป: ผ่าน ${passed} · พัง ${failed}${warnings ? ` · ข้อสังเกต ${warnings}` : ''}${inconclusive ? ` · ตรวจไม่ได้ ${inconclusive}` : ''} · ข้าม ${skipped} (จาก ${FICHE_STEPS.length} ขั้น)\n`);
+  if (checkerUnavailable) {
+    process.stdout.write('⚠️ ยังวินิจฉัยไม่ได้: เครื่องตรวจเข้าไม่ถึงเซิร์ฟเวอร์เป้าหมาย จึงยังไม่มีหลักฐานว่า endpoint หรือเว็บต้นทางผังแท้เสีย\n\n');
+    process.exitCode = 2;
+    return;
+  }
+  if (checkerIncomplete && !broken && failed === 0) {
+    process.stdout.write('⚠️ ตัวตรวจได้รับ HTTP response แต่ body บางขั้นอ่านไม่ครบ — ผลจึงยังไม่พอวินิจฉัย endpoint\n\n');
+    process.exitCode = 2;
+    return;
+  }
   if (!broken && failed === 0) {
-    process.stdout.write('✅ ผังอะไหล่แท้ใช้งานได้ทั้งสายกับเซิร์ฟเวอร์นี้\n\n');
+    process.stdout.write(warnings
+      ? '✅ ขั้นตรวจหลักผ่าน — matches ไม่มีผลลัพธ์ แต่เป็นข้อสังเกตที่ไม่บล็อกการตรวจ\n\n'
+      : '✅ ผังอะไหล่แท้ใช้งานได้ทั้งสายกับเซิร์ฟเวอร์นี้\n\n');
     process.exit(0);
   }
   process.stdout.write('❌ ผังอะไหล่แท้ยังใช้ไม่ได้ — แก้ตามข้อแนะนำข้างบนแล้วรันซ้ำ\n');
-  process.stdout.write('   (ฟีเจอร์นี้พึ่งเว็บต้นทาง suparat.net: ถ้า reason เป็น upstream_http/not_json แปลว่าต้องแก้ฝั่งตัวแกะข้อมูลของเรา)\n\n');
+  process.stdout.write('   (reason บอกสิ่งที่เซิร์ฟเวอร์สังเกตได้เท่านั้น: upstream_http มี status จากต้นทาง, ส่วน not_json/invalid_data/bad_html ต้องตรวจ response จริงก่อนตัดสินใจแก้ parser)\n\n');
   process.exit(1);
 }
 

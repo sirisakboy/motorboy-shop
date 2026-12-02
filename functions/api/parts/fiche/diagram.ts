@@ -1,6 +1,6 @@
 // GET /api/parts/fiche/diagram — ผังระเบิด 1 หน้า: ภาพ base64 + รายการพาร์ท + พิกัดจิ้ม (เหมือนฝั่ง Express)
 import { json, type Handler } from '../../../_shared';
-import { pssFetchText, pssParseJson, pssFailure, PssError, cacheGet, cacheSet, findTags, attr, elementById } from '../../../_fiche';
+import { pssFetchText, pssParseArray, pssFailure, PssError, cacheGet, cacheSet, findTags, attr, elementById } from '../../../_fiche';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const q = new URL(request.url).searchParams;
@@ -31,18 +31,30 @@ export const onRequestGet: Handler = async ({ request }) => {
 
     const imgTag = elementById(html, 'partImage');
     const imgSrc = attr(imgTag, 'src');
-    // ภาพผังแท้มาเป็น data URL (มีจุลภาคคั่น base64) — ถ้าไม่ใช่แปลว่าต้นทางเปลี่ยนโครงสร้างหน้า
-    if (!imgSrc.includes(',')) throw new PssError('bad_html', 'ไม่พบภาพผังในหน้านี้ (ต้นทางอาจเปลี่ยนโครงสร้าง)');
+    // ภาพผังต้องเป็น data:image URL ที่ browser แสดงได้; ตรวจแยกการไม่มี element จาก src ที่รูปแบบผิด
+    if (!imgSrc) throw new PssError('bad_html', 'ไม่พบภาพผังในหน้าที่ได้รับ');
+    if (!/^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i.test(imgSrc)) {
+      throw new PssError('invalid_data', 'พบ src ภาพผัง แต่ไม่ใช่ data:image URL ที่ระบบแสดงได้');
+    }
 
-    const partsList = pssParseJson(listRaw, 'รายการพาร์ทในผัง') as any[];
-    const parts = partsList
-      .filter((m) => m && m.PART_NO)
-      .map((m: any) => ({
-        marker: String(m.PICTURE_ID ?? ''),
-        partNo: String(m.PART_NO || ''),
-        name: String(m.PART_NAME || ''),
-        qty: Number(m.QTY_USE) || 1,
-      }));
+    const partsList = pssParseArray(listRaw, 'รายการพาร์ทในผัง');
+    if (partsList.length === 0) throw new PssError('empty_result', 'ต้นทางไม่มีรายการชิ้นส่วนสำหรับหน้าผังนี้');
+    const partRows = partsList.filter((m) =>
+      m && typeof m === 'object' && String(m.PART_NO ?? '').trim() && String(m.PICTURE_ID ?? '').trim()
+    );
+    if (partRows.length === 0) {
+      throw new PssError('invalid_data', 'ต้นทางส่งรายการพาร์ทมาแต่ไม่มีเบอร์และหมายเลขจุดเลือกที่อ่านได้');
+    }
+    const parts = partRows
+      .map((m: any) => {
+        const qty = Number(m.QTY_USE);
+        return {
+          marker: String(m.PICTURE_ID ?? '').trim(),
+          partNo: String(m.PART_NO ?? '').trim(),
+          name: String(m.PART_NAME || ''),
+          qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+        };
+      });
     const byMarker = new Map(parts.map((p: any) => [p.marker, p]));
 
     const regions: any[] = [];
@@ -50,12 +62,13 @@ export const onRequestGet: Handler = async ({ request }) => {
       const marker = attr(areaTag, 'data-region');
       const part = byMarker.get(marker);
       if (!part) continue;
-      const nums = attr(areaTag, 'coords')
-        .split(',')
-        .map((n) => parseInt(n.trim(), 10))
-        .filter((n) => !Number.isNaN(n));
-      if (nums.length < 4) continue;
+      const coordTokens = attr(areaTag, 'coords').split(',').map((n) => n.trim());
+      if (coordTokens.length < 4 || !coordTokens.slice(0, 4).every((n) => /^-?\d+$/.test(n))) continue;
+      const nums = coordTokens.slice(0, 4).map(Number);
       regions.push({ marker, partNo: part.partNo, x1: nums[0], y1: nums[1], x2: nums[2], y2: nums[3] });
+    }
+    if (regions.length === 0) {
+      throw new PssError('invalid_data', 'มีภาพและรายการพาร์ท แต่ไม่พบพิกัดจิ้มที่เชื่อมกับเบอร์อะไหล่');
     }
 
     const out = {

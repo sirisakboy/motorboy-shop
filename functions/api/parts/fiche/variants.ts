@@ -19,20 +19,28 @@ export const onRequestGet: Handler = async ({ request }) => {
     const cached = cacheGet(key, 3_600_000);
     if (cached) return json(cached);
     const body = await pssFetchText('Cart/ChangeModel', { BrandId: '00001', ModelId: modelId });
+    const modelRows = elementsByClass(body, 'zoom-model');
+    if (modelRows.length === 0) {
+      throw new PssError('invalid_data', 'ไม่พบรายการ .zoom-model ในคำตอบ HTML; ต้องตรวจ response จริงก่อนสรุปว่าไม่มีรุ่นย่อยหรือ markup เปลี่ยน');
+    }
     const variants: any[] = [];
-    for (const el of elementsByClass(body, 'zoom-model')) {
+    for (const el of modelRows) {
+      const productId = attr(el.open, 'data-pssproduct');
+      const brandId = attr(el.open, 'data-pssbrand');
       const mid = attr(el.open, 'data-pssmodel');
-      if (!mid) continue;
+      if (!productId || !brandId || !mid) continue;
       variants.push({
-        productId: attr(el.open, 'data-pssproduct'),
-        brandId: attr(el.open, 'data-pssbrand'),
+        productId,
+        brandId,
         modelId: mid,
         lineNo: attr(el.open, 'data-detaillineno'),
         name: attr(el.open, 'data-modelname'),
         year: firstBoldText(el.inner).replace(/[^0-9]/g, ''),
       });
     }
-    if (variants.length === 0) throw new PssError('empty_result', 'รุ่นนี้ไม่มีรุ่นย่อยในผังแท้');
+    if (variants.length === 0) {
+      throw new PssError('invalid_data', 'พบรายการรุ่นย่อย แต่ไม่มี productID/brandID/modelID ที่อ่านได้');
+    }
     const out = { variants };
     cacheSet(key, out);
     return json(out);

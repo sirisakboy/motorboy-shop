@@ -1,6 +1,6 @@
 // GET /api/parts/fiche/matches — ผังของพาร์ทนี้อยู่รุ่น/หน้าไหนบ้าง
 import { json, type Handler } from '../../../_shared';
-import { pssFetchText, pssParseJson, pssFailure, cacheGet, cacheSet } from '../../../_fiche';
+import { pssFetchText, pssParseArray, pssFailure, cacheGet, cacheSet } from '../../../_fiche';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const q = new URL(request.url).searchParams;
@@ -27,8 +27,11 @@ export const onRequestGet: Handler = async ({ request }) => {
       modelID: '',
       partNo: String(partNo),
     });
-    const matches = (pssParseJson(raw, 'ผังของเบอร์พาร์ท') as any[])
-      .filter((m: any) => m && m.ImageType === 0 && Number(m.PAGE_NO) > 0 && m.MODEL_ID)
+    const matches = pssParseArray(raw, 'ผังของเบอร์พาร์ท')
+      .filter((m: any) =>
+        m && String(m.ImageType ?? '').trim() !== '' && Number(m.ImageType) === 0
+        && Number.isFinite(Number(m.PAGE_NO)) && Number(m.PAGE_NO) > 0 && String(m.MODEL_ID ?? '').trim()
+      )
       .map((m: any) => ({
         productId: String(m.PRODUCT_ID || ''),
         brandId: String(m.BRAND_ID || ''),
