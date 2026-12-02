@@ -1054,6 +1054,30 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('พจนานุกรมร้าน (ช่าง = AI)'));
 }
 
+// =====================================================================
+ // X. Voice call mobile dialog contract (static source guard; browser E2E still required)
+ // =====================================================================
+{
+  const voiceModal = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
+  check('X1 voice dialog: modal semantics + keyboard focus trap + focus restore + body scroll lock',
+    voiceModal.includes('role="dialog"')
+    && voiceModal.includes('aria-modal="true"')
+    && voiceModal.includes('dialogRef.current?.focus()')
+    && voiceModal.includes("event.key === 'Escape'")
+    && voiceModal.includes("event.key !== 'Tab'")
+    && voiceModal.includes('previousActiveElement?.focus()')
+    && voiceModal.includes("document.body.style.overflow = 'hidden'"));
+  check('X2 voice dialog mobile: full-height safe-area layout + accessible 48px controls',
+    voiceModal.includes('h-full sm:h-auto')
+    && voiceModal.includes('pt-[env(safe-area-inset-top)]')
+    && voiceModal.includes('pb-[env(safe-area-inset-bottom)]')
+    && voiceModal.includes('min-h-12')
+    && voiceModal.includes('aria-label={isMuted ?'));
+  check('X3 voice status must not advertise WebRTC/Realtime while using browser speech recognition',
+    voiceModal.includes('Browser Speech + AI Chat')
+    && !voiceModal.includes('Turbo Live Voice'));
+}
+
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  ✗ ${f}`));

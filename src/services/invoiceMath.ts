@@ -101,7 +101,10 @@ function stripTrailingParen(value: string): string {
 
 function extractParenToken(value: string): string {
   const m = value.match(/\(([^)]+)\)\s*$/);
-  return m ? normalizePartText(m[1]) : '';
+  if (!m) return '';
+  const token = normalizePartText(m[1]);
+  // Parenthetical descriptors such as "(แท้)" or "(4T)" are not part numbers.
+  return /^[a-z0-9][a-z0-9._/-]{2,}$/i.test(token) && /[0-9-]/.test(token) ? token : '';
 }
 
 export function findMatchingInventoryItem(
@@ -121,20 +124,25 @@ export function findMatchingInventoryItem(
     if (byPartNo) return byPartNo;
   }
 
+  // ถ้าระบุ ID/PartNo มาแล้วแต่หาไม่เจอ ห้ามเดาจากชื่อ เพราะอาจตัดสต็อกคนละรุ่น/คนละรหัส
+  if (target.id || candidatePartNos.length > 0) return undefined;
+
   const targetNorm = normalizePartText(target.name);
   if (!targetNorm) return undefined;
 
-  const byExactName = items.find((i) => normalizePartText(i.name) === targetNorm);
-  if (byExactName) return byExactName;
+  const exactMatches = items.filter((i) => normalizePartText(i.name) === targetNorm);
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return undefined;
 
   const targetBase = stripTrailingParen(targetNorm);
   if (!targetBase) return undefined;
 
-  return items.find((i) => {
+  const baseMatches = items.filter((i) => {
     const itemNorm = normalizePartText(i.name);
     const itemBase = stripTrailingParen(itemNorm);
     return itemNorm === targetBase || itemBase === targetBase;
   });
+  return baseMatches.length === 1 ? baseMatches[0] : undefined;
 }
 
 export interface StockDeltaRequest {

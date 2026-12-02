@@ -1925,7 +1925,7 @@ async function main() {
     check('CI แนบ APK เข้า dist/ ก่อน deploy โดยใช้รอบบิลด์ของ commit เดียวกัน (ไม่มีจึงถอยไปรอบล่าสุดที่ผ่านบน main)',
       deployCi34.includes('cp "$APK" dist/motorboy.apk')
       && deployCi34.includes('gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA"')
-      && deployCi34.includes('--branch=main --conclusion=success'));
+      && deployCi34.includes('--branch=main --status=success'));
     // ตัดเอาเฉพาะ "ขั้นแนบ APK" มาตรวจ (ไม่ใช้ระยะตัวอักษรตายตัว — ขั้นนี้ยาวขึ้นเรื่อย ๆ ตามทาง fallback ที่เพิ่ม)
     const apkStepStart = deployCi34.indexOf('แนบ APK ล่าสุดไปกับเว็บ');
     const apkStep = apkStepStart >= 0
@@ -1947,9 +1947,9 @@ async function main() {
     check('log ของรอบ deploy บอกทางโหลดแอปไว้ท้ายสุด (เปิดดูในมือถือได้ไม่ต้องไล่หา artifact)',
       deployCi34.includes('https://motorboy-shop.pages.dev/apk.html'));
     check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
-      /gh run list --workflow=build-apk\.yml --conclusion=success --limit 1/.test(deployCi34)
+      /gh run list --workflow=build-apk\.yml --status=success --limit 20/.test(deployCi34)
       && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
-      && deployCi34.indexOf('--branch=main --conclusion=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --conclusion=success --limit 1'));
+      && deployCi34.indexOf('--branch=main --status=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --status=success --limit 20'));
   }
 
   // ===== 34b) ทาง deploy ของ Cloudflare + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
