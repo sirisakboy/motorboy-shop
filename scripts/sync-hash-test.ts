@@ -1,49 +1,53 @@
 import { computeSyncHash } from '../src/lib/syncManager';
 
-const cases: Array<{ name: string; actual: string; expected: string }> = [
+const equalityCases: Array<{ name: string; left: unknown; right: unknown }> = [
   {
     name: 'nested object key order is irrelevant',
-    actual: computeSyncHash({ customer: { name: 'A', vehicle: { model: 'Wave', year: 2020 } } }),
-    expected: computeSyncHash({ customer: { vehicle: { year: 2020, model: 'Wave' }, name: 'A' } }),
-  },
-  {
-    name: 'array order remains significant',
-    actual: computeSyncHash({ rows: [{ id: 1 }, { id: 2 }] }),
-    expected: computeSyncHash({ rows: [{ id: 2 }, { id: 1 }] }),
-  },
-  {
-    name: 'nested value changes alter the hash',
-    actual: computeSyncHash({ customer: { vehicle: { model: 'Wave' } } }),
-    expected: computeSyncHash({ customer: { vehicle: { model: 'Dream' } } }),
+    left: { customer: { name: 'A', vehicle: { model: 'Wave', year: 2020 } } },
+    right: { customer: { vehicle: { year: 2020, model: 'Wave' }, name: 'A' } },
   },
   {
     name: 'undefined object fields follow JSON semantics',
-    actual: computeSyncHash({ a: 1, ignored: undefined }),
-    expected: computeSyncHash({ a: 1 }),
+    left: { a: 1, ignored: undefined },
+    right: { a: 1 },
   },
   {
     name: 'date values serialize consistently',
-    actual: computeSyncHash({ updatedAt: new Date('2026-01-02T03:04:05.000Z') }),
-    expected: computeSyncHash({ updatedAt: '2026-01-02T03:04:05.000Z' }),
+    left: { updatedAt: new Date('2026-01-02T03:04:05.000Z') },
+    right: { updatedAt: '2026-01-02T03:04:05.000Z' },
   },
 ];
 
+const differenceCases: Array<{ name: string; left: unknown; right: unknown }> = [
+  {
+    name: 'array order remains significant',
+    left: { rows: [{ id: 1 }, { id: 2 }] },
+    right: { rows: [{ id: 2 }, { id: 1 }] },
+  },
+  {
+    name: 'nested value changes alter the hash',
+    left: { customer: { vehicle: { model: 'Wave' } } },
+    right: { customer: { vehicle: { model: 'Dream' } } },
+  },
+];
+
+let passed = 0;
 let failed = 0;
-for (const test of cases) {
-  const passed = test.actual === test.expected;
-  if (!passed) {
+for (const test of equalityCases) {
+  if (computeSyncHash(test.left) === computeSyncHash(test.right)) passed++;
+  else {
     failed++;
-    console.error('FAIL:', test.name, test.actual, '!=', test.expected);
+    console.error('FAIL:', test.name);
   }
 }
-const distinctCases = [
-  computeSyncHash({ nested: { stock: 1 } }),
-  computeSyncHash({ nested: { stock: 2 } }),
-];
-if (distinctCases[0] === distinctCases[1]) {
-  failed++;
-  console.error('FAIL: nested stock mutation must change hash');
+for (const test of differenceCases) {
+  if (computeSyncHash(test.left) !== computeSyncHash(test.right)) passed++;
+  else {
+    failed++;
+    console.error('FAIL:', test.name);
+  }
 }
+
 const circular: Record<string, unknown> = {};
 circular.self = circular;
 let circularRejected = false;
@@ -52,10 +56,12 @@ try {
 } catch {
   circularRejected = true;
 }
-if (!circularRejected) {
+if (circularRejected) passed++;
+else {
   failed++;
   console.error('FAIL: circular payload must be rejected');
 }
 
-console.log('Cloud sync hash regression: ' + (cases.length + 2 - failed) + '/' + (cases.length + 2) + ' passed');
+const total = equalityCases.length + differenceCases.length + 1;
+console.log('Cloud sync hash regression: ' + passed + '/' + total + ' passed');
 if (failed) process.exit(1);
