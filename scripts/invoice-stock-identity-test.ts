@@ -30,6 +30,13 @@ check(
   'exact part number selects the correct stock row',
   findMatchingInventoryItem(inventory, { partNo: 'LOCAL-002', name: 'ผ้าเบรกหน้า' })?.id === 'local-b',
 );
+check(
+  'descriptive parentheses are not mistaken for a part number',
+  findMatchingInventoryItem(
+    [inventory[0]],
+    { name: 'ผ้าเบรกหน้า (แท้)' },
+  )?.id === 'local-a',
+);
 
 const adjustment = applyStockAdjustments(
   inventory,
@@ -40,5 +47,5 @@ check('unmatched OEM part is reported', adjustment.unmatched.length === 1);
 check('unmatched OEM part does not deduct any local stock', adjustment.nextItems.every((item, index) => item.stock === inventory[index].stock));
 check('unmatched OEM part creates no deduction record', adjustment.deducted.length === 0);
 
-console.log('Invoice stock identity regression: ' + (7 - failed) + '/7 passed');
+console.log('Invoice stock identity regression: ' + (8 - failed) + '/8 passed');
 if (failed) process.exit(1);
