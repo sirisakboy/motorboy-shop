@@ -51,6 +51,8 @@ jobs:
       - run: npm run test:voice-safety
       - run: npm run test:sync-hash
       - run: npm run test:invoice-stock
+
+      # Regression guards: canonical nested sync hashes and exact stock identity for invoice deductions.
       # เทสต์ "แผนก AI ของร้าน": แยกงานให้ AI ตัวที่เก่งจริงทำ (งานเงิน/ราคา/EV/รูป ห้ามใช้แชทสาธารณะเดา,
       # เรื่องคิวงาน/สต็อกตอบจากเครื่องก่อนเพื่อไม่เผาโควต้าและไม่ส่งข้อมูลร้านขึ้นคลาวด์)
       - run: npm run test:dept
