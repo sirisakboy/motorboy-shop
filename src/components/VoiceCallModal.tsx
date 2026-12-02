@@ -482,7 +482,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
     if (backendReachable) {
       setCallStatus('connected');
-      setConnectionNote('เชื่อมต่อสายแล้ว • พร้อมคุยกับ RCMB');
+      setConnectionNote('เซิร์ฟเวอร์ร้านตอบสนอง • ใช้ระบบรับเสียงของเบราว์เซอร์');
       announceConnectedGreeting('online');
     } else if (allowOfflineFallback) {
       setCallStatus('connected');
@@ -669,10 +669,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             </div>
             <p className="text-[11px] text-amber-400 font-mono">
               {callStatus === 'connecting'
-                ? 'กำลังต่อสาย... • Turbo Live Voice'
+                ? 'กำลังเตรียมเสียง • Browser Speech + AI Chat'
                 : callStatus === 'disconnected'
-                ? 'รอการเชื่อมต่อสาย • Turbo Live Voice'
-                : 'เชื่อมต่อสายแล้ว • Turbo Live Voice'}
+                ? 'รอเซิร์ฟเวอร์ • Browser Speech'
+                : 'พร้อมคุย • Browser Speech + AI Chat'}
             </p>
             {activeJob && activeJob.bikeModel && (
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-amber-500/30 text-[10px] text-amber-300 font-medium">
@@ -688,7 +688,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           {/* Dialect Toggle */}
           <button
             onClick={handleToggleDialect}
-            className={`px-3 py-1 rounded-full text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer shadow-md mx-auto ${
+            className={`min-h-12 px-4 py-2 rounded-full text-xs font-bold border transition flex items-center gap-1.5 cursor-pointer shadow-md mx-auto ${
               dialect === 'isan'
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 ring-1 ring-amber-500/30'
                 : 'bg-sky-500/20 text-sky-300 border-sky-500/40'
@@ -745,7 +745,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               <button
                 type="button"
                 onClick={() => establishConnection(false)}
-                className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+                className="min-h-12 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>เชื่อมต่อใหม่</span>
@@ -753,7 +753,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               <button
                 type="button"
                 onClick={() => establishConnection(true)}
-                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-medium cursor-pointer transition"
+                className="min-h-12 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-medium cursor-pointer transition"
               >
                 คุยโหมดออฟไลน์
               </button>
@@ -833,7 +833,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                     {item.action.status !== 'executed' && onExecuteAction && (
                       <button
                         onClick={() => handleExecuteAction(item.action!)}
-                        className="w-full py-1.5 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition shadow-sm"
+                        className="w-full min-h-12 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition shadow-sm"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>ยืนยันทำทันที (หรือพูด "ตกลง")</span>
@@ -850,7 +850,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                         speechService.primeSpeech();
                         speechService.speak(item.text, `replay-${item.id}-${Date.now()}`);
                       }}
-                      className="inline-flex items-center gap-1 text-[10px] text-amber-400/90 hover:text-amber-300 cursor-pointer transition"
+                      className="min-h-10 px-2 inline-flex items-center gap-1 text-[10px] text-amber-400/90 hover:text-amber-300 cursor-pointer transition"
                       title="ฟังเสียงตอบรับซ้ำ"
                     >
                       <Volume2 className="w-3 h-3" />
@@ -888,7 +888,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
               <button
                 key={idx}
                 onClick={() => handleProcessUserQuery(q)}
-                className="px-2.5 py-1 text-[11px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 transition whitespace-nowrap cursor-pointer shrink-0"
+                className="min-h-12 px-3 py-2 text-[11px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 transition whitespace-nowrap cursor-pointer shrink-0"
               >
                 💬 {q.slice(0, 34)}...
               </button>
@@ -903,12 +903,12 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
             placeholder="หรือพิมพ์คำถามในสายที่นี่..."
-            className="flex-1 px-3 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-slate-200 placeholder:text-slate-500 focus:outline-hidden focus:border-amber-500/60"
+            className="flex-1 min-w-0 min-h-12 px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-slate-200 placeholder:text-slate-500 focus:outline-hidden focus:border-amber-500/60"
           />
           <button
             type="submit"
             disabled={!manualInput.trim() || isAiProcessing}
-            className="p-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold cursor-pointer transition"
+            className="size-12 shrink-0 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold cursor-pointer transition flex items-center justify-center"
           >
             <Send className="w-4 h-4" />
           </button>
