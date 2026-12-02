@@ -101,7 +101,10 @@ function stripTrailingParen(value: string): string {
 
 function extractParenToken(value: string): string {
   const m = value.match(/\(([^)]+)\)\s*$/);
-  return m ? normalizePartText(m[1]) : '';
+  if (!m) return '';
+  const token = normalizePartText(m[1]);
+  // Parenthetical descriptors such as "(แท้)" or "(4T)" are not part numbers.
+  return /^[a-z0-9][a-z0-9._/-]{2,}$/i.test(token) && /[0-9-]/.test(token) ? token : '';
 }
 
 export function findMatchingInventoryItem(
