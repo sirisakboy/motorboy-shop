@@ -33,6 +33,7 @@ import {
   type PaymentSettings,
 } from '../lib/paymentLink';
 import { resolvePaymentQr } from '../lib/promptPayQr';
+import { indexedLaborPrice } from '../lib/laborIndex';
 import { generateRepairSummary, coerceInvoiceLineItems, type RepairSummary } from '../services/repairSummaryService';
 import { checkStockAndSuggestOrder, createPurchaseOrdersForBill, createAutoBill } from '../services/autoBillService';
 import {
@@ -565,7 +566,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
   const handleAddQuickLabor = (laborId: string) => {
     const entry = LABOR_CATALOG.find((l) => l.id === laborId);
     if (!entry) return;
-    const price = billMode === 'own-parts' ? toOwnPartsPrice(entry.name, entry.shopPrice) : entry.shopPrice;
+    const idxPrice = indexedLaborPrice(entry.shopPrice);
+    const price = billMode === 'own-parts' ? toOwnPartsPrice(entry.name, idxPrice) : idxPrice;
     setItems((prev) => [
       ...prev,
       {
@@ -1402,7 +1404,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                     {laborCategories().map((cat) => (
                       <optgroup key={cat} label={cat}>
                         {LABOR_CATALOG.filter((l) => l.category === cat).map((l) => {
-                          const price = billMode === 'own-parts' ? toOwnPartsPrice(l.name, l.shopPrice) : l.shopPrice;
+                          const idxPrice = indexedLaborPrice(l.shopPrice);
+                          const price = billMode === 'own-parts' ? toOwnPartsPrice(l.name, idxPrice) : idxPrice;
                           return (
                             <option key={l.id} value={l.id}>
                               {l.name.replace(/^ค่าแรง|^ค่าถอด-ใส่|^ค่าล้าง|^ค่าปะ/, '')} ฿{price}

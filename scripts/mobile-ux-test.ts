@@ -47,6 +47,16 @@ import {
   paymentQrSvg,
 } from '../src/lib/paymentLink';
 import {
+  GOV_SALARY_TABLE,
+  GOV_SALARY_BASE,
+  loadLaborIndexSettings,
+  saveLaborIndexSettings,
+  currentGovSalaryRow,
+  laborIndexFactor,
+  indexedLaborPrice,
+  validateOverrideSalary,
+} from '../src/lib/laborIndex';
+import {
   thaiIdCheckDigit,
   normalizePromptPayInput,
   buildThaiQrPayload,
@@ -754,6 +764,60 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('T9 ค่าเริ่มต้นไม่มีเลขพร้อมเพย์ (ไม่ฝังเลขใครในโค้ด) + เซฟเลขเพี้ยนถูกปฏิเสธพร้อมเหตุผลไทย',
     loadPaymentSettings().promptPay === null
     && badSave.ok === false && badSave.reason.includes('พร้อมเพย์'));
+}
+
+// ─── หมวด U: ดัชนีค่าแรงอิงรายได้ (มติร้าน: ไม่อิงรายจ่าย/ราคาน้ำมัน) ───
+{
+  const OFF = { auto: false, overrideWage: null, overrideEffective: null };
+  const ON_UP = { auto: true, overrideWage: 19965, overrideEffective: '2027-01-01' };
+  check('U1 ตารางเงินเดือนราชการในเครื่อง: ฐาน = ป.ตรีแรกบรรจุ 18,150 บาท/เดือน มีผล 2025-05-01 อ้าง ก.พ. ว 9',
+    GOV_SALARY_BASE.monthly === 18150 && GOV_SALARY_BASE.effective === '2025-05-01'
+    && GOV_SALARY_BASE.source.includes('ว 9') && GOV_SALARY_TABLE.length >= 1);
+
+  const today = new Date().toISOString().slice(0, 10);
+  check('U2 เงินเดือนราชการวันนี้ (ไม่ override) = 18,150 และดัชนี = 1.00 พอดี',
+    currentGovSalaryRow(OFF, today).monthly === 18150
+    && laborIndexFactor(OFF, today) === 1);
+
+  check('U3 override 19,965 → ดัชนี 1.1 → ค่าแรง 300→330 / 250→275 (ปัดหน่วย 5 บาท)',
+    laborIndexFactor(ON_UP, today) === 1.1
+    && indexedLaborPrice(300, ON_UP, today) === 330
+    && indexedLaborPrice(250, ON_UP, today) === 275);
+
+  check('U4 ปิด auto → ราคาฐานคงเดิมแม้ดัชนีขึ้น (ร้านคุมเองได้เสมอ)',
+    indexedLaborPrice(300, OFF, today) === 300
+    && indexedLaborPrice(300, { ...ON_UP, auto: false }, today) === 300);
+
+  check('U5 ดัชนี < 1 (เงินเดือนลด) → คงราคาเดิม ห้ามหั่นราคาอัตโนมัติ',
+    indexedLaborPrice(300, { auto: true, overrideWage: 17000, overrideEffective: null }, today) === 300);
+
+  check('U6 ตัดเศษทศนิยมเป็นบาทถ้วนห้ามปัดขึ้น: 111 × 1.1 = 122.1 → 122 (และต้องเป็นจำนวนเต็มเสมอ)',
+    indexedLaborPrice(111, ON_UP, today) === 122
+    && Number.isInteger(indexedLaborPrice(123, ON_UP, today)));
+
+  const vBad1 = validateOverrideSalary(0);
+  const vBad2 = validateOverrideSalary(60000);
+  const vOk = validateOverrideSalary(19965);
+  check('U7 ตรวจเงินเดือน override: ต่ำ/เกินขอบเขตปฏิเสธพร้อมเหตุผลไทย · ค่าสมเหตุสมผลผ่าน',
+    vBad1.ok === false && vBad1.reason.length > 0
+    && vBad2.ok === false && vBad2.reason.includes('50,000')
+    && vOk.ok === true && vOk.value === 19965);
+
+  const abs = fs.readFileSync('src/services/autoBillService.ts', 'utf8');
+  const qim2 = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
+  const set2 = fs.readFileSync('src/components/SettingsModal.tsx', 'utf8');
+  check('U8 wiring: ดัชนีแตะเฉพาะจุดแนะนำราคาใหม่ (autoBill 3 จุด + โมดัลบิล 2 จุด) + การ์ดตั้งค่าครบ',
+    (abs.match(/indexedLaborPrice\(entry\.shopPrice\)/g) || []).length === 3
+    && (qim2.match(/indexedLaborPrice\((entry|l)\.shopPrice\)/g) || []).length === 2
+    && set2.includes('ดัชนีค่าแรง (อิงเงินเดือนราชการ)')
+    && set2.includes('บันทึกค่าแรง')
+    && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ดัชนีค่าแรงอิงรายได้'));
+
+  const savedLi = saveLaborIndexSettings({ auto: true, overrideWage: 19965, overrideEffective: '2027-01-01' });
+  check('U9 เซฟ/โหลดดัชนีวนกลับได้ + บิลเก่าไม่ถูกแตะ (ดัชนีใช้ตอนแนะนำเท่านั้น — ล็อกด้วยคอมเมนต์กติกา)',
+    savedLi.ok === true
+    && loadLaborIndexSettings().overrideWage === 19965
+    && fs.readFileSync('src/lib/laborIndex.ts', 'utf8').includes('บิลเก่าที่บันทึกแล้วห้ามย้อนแก้'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

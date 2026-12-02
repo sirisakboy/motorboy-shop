@@ -47,6 +47,15 @@ import {
   type PaymentSettings,
 } from '../lib/paymentLink';
 import { normalizePromptPayInput, resolvePaymentQr } from '../lib/promptPayQr';
+import {
+  GOV_SALARY_BASE,
+  loadLaborIndexSettings,
+  saveLaborIndexSettings,
+  currentGovSalaryRow,
+  laborIndexFactor,
+  validateOverrideSalary,
+  type LaborIndexSettings,
+} from '../lib/laborIndex';
 import { autoModelsLine, autoModelsSummary, AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
 // ตารางแบ่งแผนก AI — งานไหนให้ AI ตัวไหนตอบ (แหล่งเดียวกับเซิร์ฟเวอร์ทั้งสองรันไทม์)
 import { AI_DEPARTMENTS, DEPARTMENT_SHORT_NAME } from '../lib/aiDepartments';
@@ -162,6 +171,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [payNotice, setPayNotice] = useState('');
   const [payPpDraft, setPayPpDraft] = useState('');
 
+  // ---- ดัชนีค่าแรงอิงรายได้ (ค่าแรงขั้นต่ำตามกฎหมาย) ----
+  const [liSettings, setLiSettings] = useState<LaborIndexSettings>(() => loadLaborIndexSettings());
+  const [liDraft, setLiDraft] = useState('');
+  const [liError, setLiError] = useState('');
+  const [liNotice, setLiNotice] = useState('');
+
   const handleSavePaymentUrl = () => {
     const norm = normalizePaymentUrl(payDraft);
     if (norm.ok === false) {
@@ -221,6 +236,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPaySettings({ ...paySettings, promptPay: null });
     setPayPpDraft('');
     setPayNotice('ลบเลขพร้อมเพย์แล้ว — สลิปกลับใช้ QR ทรูมันนี่ตามเดิมครับ');
+  };
+
+  const handleToggleLaborIndex = (next: boolean) => {
+    const res = saveLaborIndexSettings({ ...liSettings, auto: next });
+    if (res.ok === false) {
+      setLiError(res.reason);
+      return;
+    }
+    setLiError('');
+    setLiSettings({ ...liSettings, auto: next });
+    setLiNotice(next ? 'เปิดปรับค่าแรงตามดัชนีรายได้แล้ว — ราคาแนะนำใหม่จะขยับเอง' : 'ปิดชั่วคราว — ราคาแนะนำใหม่ใช้ตารางเดิม');
+  };
+
+  const handleSaveLaborWage = () => {
+    if (!liDraft.trim()) {
+      setLiError('ยังว่างอยู่ — พิมพ์เงินเดือนราชการบาท/เดือนล่วงหน้าครับ');
+      setLiNotice('');
+      return;
+    }
+    const v = validateOverrideSalary(Number(liDraft));
+    if (v.ok === false) {
+      setLiError(v.reason);
+      setLiNotice('');
+      return;
+    }
+    const res = saveLaborIndexSettings({ ...liSettings, overrideWage: v.value, overrideEffective: new Date().toISOString().slice(0, 10) });
+    if (res.ok === false) {
+      setLiError(res.reason);
+      setLiNotice('');
+      return;
+    }
+    setLiError('');
+    setLiSettings({ ...liSettings, overrideWage: v.value, overrideEffective: new Date().toISOString().slice(0, 10) });
+    setLiDraft('');
+    setLiNotice(`บันทึกค่าแรง ${v.value} บาท/วันแล้ว — ดัชนีใหม่ใช้กับราคาแนะนำทันทีครับ`);
+  };
+
+  const handleClearLaborWage = () => {
+    const res = saveLaborIndexSettings({ ...liSettings, overrideWage: null, overrideEffective: null });
+    if (res.ok === false) {
+      setLiError(res.reason);
+      return;
+    }
+    setLiError('');
+    setLiSettings({ ...liSettings, overrideWage: null, overrideEffective: null });
+    setLiNotice('ลบค่าที่ระบุเองแล้ว — กลับใช้ตารางกฎหมายในเครื่องครับ');
   };
 
   // ---- สถานะการเชื่อมต่อ (ถามจากเซิร์ฟเวอร์จริง) ----
@@ -1082,6 +1143,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <p className="text-[11px] text-[var(--color-text-primary)] font-bold flex items-center gap-1.5 font-mono">
                 <Phone className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" /> <a href="tel:0822134904" className="hover:text-[var(--color-accent)] transition-colors underline decoration-dotted decoration-[var(--color-accent)]/50">082-213-4904</a>
               </p>
+            </div>
+          </div>
+
+          {/* Labor Index: ดัชนีค่าแรงอิงรายได้ — ไม่อิงรายจ่าย/ราคาน้ำมัน */}
+          <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
+                <Activity className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold">ดัชนีค่าแรง (อิงเงินเดือนราชการ)</div>
+                <div className="text-[10px] text-[var(--color-text-secondary)] opacity-70">
+                  ราคาแนะนำใหม่ปรับตามเงินเดือนราชการ ป.ตรีแรกบรรจุ — รัฐบาลคุมฐาน · บิลเก่าไม่ย้อนแก้
+                </div>
+              </div>
+            </div>
+            {(() => {
+              const row = currentGovSalaryRow(liSettings);
+              const factor = laborIndexFactor(liSettings);
+              return (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
+                    <div className="text-[10px] opacity-60">เงินเดือนราชการ</div>
+                    <div className="text-sm font-extrabold font-mono tabular-nums">{row.monthly.toLocaleString()} ฿/ด.</div>
+                  </div>
+                  <div className="rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
+                    <div className="text-[10px] opacity-60">ดัชนี (ฐาน {GOV_SALARY_BASE.monthly.toLocaleString()}฿)</div>
+                    <div className="text-sm font-extrabold font-mono tabular-nums">×{factor.toFixed(2)}</div>
+                  </div>
+                  <div className="rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
+                    <div className="text-[10px] opacity-60">มีผลตั้งแต่</div>
+                    <div className="text-[11px] font-bold font-mono">{row.effective}</div>
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="text-[10px] text-[var(--color-text-secondary)] opacity-70 leading-relaxed">
+              {currentGovSalaryRow(liSettings).source}
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[10px] font-bold text-[var(--color-text-secondary)] opacity-70">
+                ปรับราคาแนะนำใหม่ตามดัชนีอัตโนมัติ (บาทถ้วน ไม่มีเศษสตางค์)
+              </span>
+              <button
+                type="button"
+                onClick={() => handleToggleLaborIndex(!liSettings.auto)}
+                className={`min-h-[48px] px-4 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  liSettings.auto
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                    : 'bg-[var(--color-surface-1)] text-[var(--color-text-secondary)] border-[var(--color-border)]'
+                }`}
+              >
+                {liSettings.auto ? 'เปิดอยู่' : 'ปิดอยู่'}
+              </button>
+            </div>
+            <div className="space-y-2 pt-2 border-t border-[var(--color-border)]">
+              <div className="text-[10px] font-bold text-[var(--color-text-secondary)] opacity-70">
+                เงินเดือนราชการล่วงหน้าตอนรัฐบาลประกาศขึ้น (ไม่พิมพ์ = ใช้ตารางในเครื่อง)
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={liDraft}
+                  onChange={(e) => { setLiDraft(e.target.value); setLiError(''); setLiNotice(''); }}
+                  placeholder="เช่น 19965"
+                  inputMode="numeric"
+                  className="flex-1 min-w-0 bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-xs font-mono text-[var(--color-text-primary)] focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveLaborWage}
+                  className="min-h-[48px] px-4 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/40 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+                >
+                  <span>บันทึกค่าแรง</span>
+                </button>
+                {liSettings.overrideWage !== null && (
+                  <button
+                    type="button"
+                    onClick={handleClearLaborWage}
+                    className="min-h-[48px] px-4 rounded-lg bg-[var(--color-surface-1)] text-[var(--color-text-secondary)] border border-[var(--color-border)] text-xs font-bold transition cursor-pointer shrink-0"
+                  >
+                    ลบค่าที่ระบุ
+                  </button>
+                )}
+              </div>
+              {liError && <p className="text-[11px] text-rose-400 font-bold">{liError}</p>}
+              {liNotice && !liError && <p className="text-[11px] text-emerald-400 font-bold">{liNotice}</p>}
             </div>
           </div>
 

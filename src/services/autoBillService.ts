@@ -22,6 +22,7 @@ import {
   type LaborSystem,
 } from './laborCatalog';
 import { matchShopEntries, detectShopVehicle, type ShopVehicle } from './shopPriceList';
+import { indexedLaborPrice } from '../lib/laborIndex';
 import { db } from '../lib/db';
 import type { InvoiceLineItem } from './garageActionEngine';
 
@@ -635,7 +636,7 @@ interface SymptomRule {
 function ruleLabor(rule: SymptomRule): { name: string; price: number } {
   const entry = LABOR_CATALOG.find((l) => l.id === rule.laborId);
   if (!entry) throw new Error(`SYMPTOM_RULES อ้าง laborId ไม่มีในตาราง: ${rule.laborId}`);
-  return { name: entry.name, price: entry.shopPrice };
+  return { name: entry.name, price: indexedLaborPrice(entry.shopPrice) };
 }
 
 /** ตรวจว่า SYMPTOM_RULES ทุกข้ออ้าง laborId ที่มีในตาราง (กันราคา 2 ที่ไม่ตรงกัน) — คืน id ที่หลุด */
@@ -900,7 +901,7 @@ export function searchServiceCatalog(symptoms: string, _vehicleType = 'motorcycl
     for (const entry of findLaborMatches(lower, seenLabor, shopBlocked, vehicle)) {
       if (entry.standalone) continue;
       if (isBicycle && entry.system !== 'bicycle') continue;
-      pushLabor(entry.name, entry.shopPrice, 'ตารางค่าแรงร้าน');
+      pushLabor(entry.name, indexedLaborPrice(entry.shopPrice), 'ตารางค่าแรงร้าน');
       round1Systems.add(entry.system);
     }
     const hasChangeVerb = /เปลี่ยน/.test(symptoms);
@@ -909,7 +910,7 @@ export function searchServiceCatalog(symptoms: string, _vehicleType = 'motorcycl
       if (!entry.standalone) continue;
       if (isBicycle && entry.system !== 'bicycle') continue;
       if (hasChangeVerb && entry.id.startsWith('labor-rm-')) continue;
-      pushLabor(entry.name, entry.shopPrice, 'ตารางค่าแรงร้าน');
+      pushLabor(entry.name, indexedLaborPrice(entry.shopPrice), 'ตารางค่าแรงร้าน');
     }
   }
 
