@@ -47,6 +47,11 @@ import {
   paymentQrSvg,
 } from '../src/lib/paymentLink';
 import {
+  loadChatOrderSettings,
+  saveChatOrderSettings,
+  orderMessages,
+} from '../src/lib/chatOrder';
+import {
   GOV_SALARY_TABLE,
   GOV_SALARY_BASE,
   loadLaborIndexSettings,
@@ -818,6 +823,46 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     savedLi.ok === true
     && loadLaborIndexSettings().overrideWage === 19965
     && fs.readFileSync('src/lib/laborIndex.ts', 'utf8').includes('บิลเก่าที่บันทึกแล้วห้ามย้อนแก้'));
+}
+
+// ─── หมวด V: ลำดับแชทกลับด้าน (ท้ายขึ้นบน · อ่านซ้าย→ขวา ล่าง→บน ตามวิธีอ่านลูกพี่) ───
+{
+  const msgs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const rev = orderMessages(msgs, true);
+  const norm = orderMessages(msgs, false);
+  check('V1 orderMessages: กลับด้านจริง + โหมดปกติคงเดิม + ห้าม mutate อาร์เรย์เดิม (state แชทต้องนิ่ง)',
+    rev.map((m) => m.id).join('') === 'cba'
+    && norm.map((m) => m.id).join('') === 'abc'
+    && msgs.map((m) => m.id).join('') === 'abc');
+
+  check('V2 ค่าเริ่มต้น = ท้ายขึ้นบน (reversed true) ตามวิธีอ่านที่ลูกพี่บอก',
+    loadChatOrderSettings().reversed === true);
+
+  const store2 = new Map<string, string>();
+  let boom2 = false;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => (store2.has(k) ? store2.get(k)! : null),
+    setItem: (k: string, v: string) => { if (boom2) throw new Error('QuotaExceeded'); store2.set(k, v); },
+    removeItem: (k: string) => { store2.delete(k); },
+  };
+  const sv1 = saveChatOrderSettings({ reversed: false });
+  const ld1 = loadChatOrderSettings();
+  boom2 = true;
+  const sv2 = saveChatOrderSettings({ reversed: true });
+  boom2 = false;
+  check('V3 เซฟ/โหลดลำดับวนกลับได้ + พื้นที่เต็มต้องบอกเหตุผลภาษาไทย (ห้ามล้มเหลวเงียบ)',
+    sv1.ok === true && ld1.reversed === false
+    && sv2.ok === false && sv2.reason.includes('พื้นที่เก็บข้อมูล'));
+
+  const aca = fs.readFileSync('src/components/chat/AIChatAnalyzer.tsx', 'utf8');
+  check('V4 แผงแชท: เรียงด้วย orderMessages + ปุ่มกลับลำดับ ≥48px + auto-scroll ไปปลายล่าสุดของลำดับที่เลือก (กลับด้าน=บนสุด)',
+    aca.includes('orderMessages(messages, chatOrder.reversed)')
+    && aca.includes('{ordered.map((msg, idx) => (')
+    && aca.includes('กลับลำดับ') && aca.includes('min-h-[48px]')
+    && aca.includes('scrollTo({ top: 0') && aca.includes('ท้ายขึ้นบน (อ่านล่าง→บน)'));
+
+  check('V5 เอกสารล็อกกติกาลำดับแชท (กันเซชันหน้าเผลอกลับไปเรียงปกติเงียบ ๆ)',
+    fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ลำดับแชทอ่านล่างขึ้นบน'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
