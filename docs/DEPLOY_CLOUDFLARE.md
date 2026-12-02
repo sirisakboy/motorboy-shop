@@ -215,7 +215,7 @@ npm run cf:secret:list            # ดูว่าตั้ง secret อะไ
 1. **ห้าม** เอาคีย์ไปเขียนใน `wrangler.toml`, `.cf.local.json`, `.dev.vars` หรือไฟล์ใดๆ ใน repo —
    สคริปต์ `npm run cf:check` สแกนคีย์รั่ว (Gemini/OpenAI/Anthropic) ก่อน deploy ทุกครั้ง และ `cf:secret:gemini` จะเตือนถ้าเจอ
 2. **ห้ามวางคีย์ในแชท** (ไลน์/เฟซ/แชทบอท/อีเมล) และห้ามส่งให้ใครดู — คีย์ที่หลุดออกจากเครื่องถือว่ารั่วแล้ว
-3. ถ้า lỡรั่ว (commit ขึ้น git, วางในแชท, ถ่ายรูปจอ) → **ไป revoke ที่ https://aistudio.google.com/app/apikey ทันที** แล้วสร้างคีย์ใหม่
+3. ถ้าเผลอรั่ว (commit ขึ้น git, วางในแชท, ถ่ายรูปจอ) → **ไป revoke ที่ https://aistudio.google.com/app/apikey ทันที** แล้วสร้างคีย์ใหม่
    การลบ commit ออกไม่ได้ช่วยให้ปลอดภัย เพราะคีย์ยังอยู่ในประวัติของ GitHub และแคชต่างๆ
 4. ตั้งคีย์แล้ว **ต้อง deploy ใหม่หนึ่งรอบ** คีย์ถึงจะมีผล: `npm run cf:deploy`
 5. ตรวจผลหลัง deploy: `curl https://motorboy-shop.pages.dev/api/public-ai/status` (Gemini ต้องเขียว)
