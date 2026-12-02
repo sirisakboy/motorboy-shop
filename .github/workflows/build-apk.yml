@@ -38,6 +38,11 @@ on:
       - 'gradle/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'gradle/wrapper/**'
+      - 'scripts/check-android-shell.mjs'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch: {}
 
