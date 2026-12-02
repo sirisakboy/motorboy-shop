@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PhoneOff, PhoneCall, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench, WifiOff } from 'lucide-react';
 import { speechService } from '../services/speechService';
-import { matchVoiceCommand } from '../lib/voiceEngine';
+import { isVoiceConfirmation, matchVoiceCommand } from '../lib/voiceEngine';
 import { aiService } from '../services/aiService';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { parseActionFromText } from '../services/garageActionEngine';
@@ -121,17 +121,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     const cleanQuery = queryText.trim();
     if (!cleanQuery || processingLockRef.current) return;
 
-    // Check voice confirmation if there's a pending action
-    const lowerQ = cleanQuery.toLowerCase();
-    const isAffirmative =
-      lowerQ.includes('ตกลง') ||
-      lowerQ.includes('โอเค') ||
-      lowerQ.includes('ยืนยัน') ||
-      lowerQ.includes('เอาเลย') ||
-      lowerQ.includes('เปิดเลย') ||
-      lowerQ.includes('จัดไป') ||
-      lowerQ.includes('แม่นแล้ว') ||
-      lowerQ.includes('ตามนั้น');
+    // คำยืนยันแบบ fail-closed: คำปฏิเสธ/ลังเลต้องไม่สามารถอนุมัติ action ได้
+    const isAffirmative = isVoiceConfirmation(cleanQuery);
 
     if (pendingAction && isAffirmative && pendingAction.status !== 'executed') {
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
