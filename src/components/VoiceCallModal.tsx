@@ -88,6 +88,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [pendingAction, setPendingAction] = useState<GarageAction | null>(null);
 
   const historyEndRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const processingLockRef = useRef(false);
   const greetingSpokenRef = useRef(false);
   const connectAttemptRef = useRef(0);
@@ -336,6 +339,58 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     };
   }, [isOpen, isCalling, callStatus, isMuted]);
 
+  // Accessible modal lifecycle: lock background scroll, trap keyboard focus, restore focus on close.
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const previousActiveElement = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialogRef.current?.focus();
+
+    const handleDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => !element.hasAttribute('hidden') && element.getAttribute('aria-hidden') !== 'true');
+
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      document.body.style.overflow = previousBodyOverflow;
+      previousActiveElement?.focus();
+    };
+  }, [isOpen]);
+
   // Scroll to bottom of call history
   useEffect(() => {
     historyEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -570,8 +625,15 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const questions = dialect === 'isan' ? quickQuestionsIsan : quickQuestionsCentral;
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="โทรคุยกับ Racing MotorBoy" className="fixed inset-0 z-[100] flex items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-md">
-      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-3xl w-full max-w-md p-5 sm:p-6 flex flex-col items-center text-center shadow-2xl space-y-4 max-h-[92dvh] overflow-hidden">
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="โทรคุยกับ Racing MotorBoy"
+      tabIndex={-1}
+      className="fixed inset-0 z-[100] flex items-stretch sm:items-center justify-center p-0 sm:p-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-black/85 backdrop-blur-md"
+    >
+      <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-none sm:rounded-3xl w-full max-w-md h-full sm:h-auto min-h-0 p-4 sm:p-6 flex flex-col items-center text-center shadow-2xl space-y-3 sm:space-y-4 max-h-[100dvh] sm:max-h-[92dvh] overflow-y-auto sm:overflow-hidden">
         {/* Header Avatar & Call Info */}
         <div className="flex flex-col items-center space-y-2 shrink-0">
           <div className="relative">
@@ -862,6 +924,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
                 : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
             title={isMuted ? 'เปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
+            aria-label={isMuted ? 'เปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
           >
             {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
@@ -870,6 +933,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             onClick={handleEndCall}
             className="p-4 rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow-xl shadow-rose-600/30 transition cursor-pointer hover:scale-105"
             title="วางสาย"
+            aria-label="วางสาย"
           >
             <PhoneOff className="w-6 h-6" />
           </button>
