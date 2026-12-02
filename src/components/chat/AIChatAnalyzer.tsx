@@ -7,7 +7,8 @@ import {
   Plus,
   FileText,
   Trash2,
-  ExternalLink
+  ExternalLink,
+  ArrowUpDown
 } from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
@@ -16,6 +17,12 @@ import { AiSourceBadge } from './AiSourceBadge';
 import { GarageActionCard } from './GarageActionCard';
 import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
+import {
+  loadChatOrderSettings,
+  saveChatOrderSettings,
+  orderMessages,
+  type ChatOrderSettings,
+} from '../../lib/chatOrder';
 import type { MemoryCategory } from '../../services/aiMemoryService';
 const motorboyLogo = RCMB_MASCOT_AVATAR;
 
@@ -84,6 +91,9 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [activeSpeakingMsgId, setActiveSpeakingMsgId] = useState<string | null>(null);
+  // ลำดับแชทแบบกลับด้าน (มติร้าน: ท้ายขึ้นบน อ่านล่าง→บน) — ค่าเริ่มต้นตามวิธีอ่านของลูกพี่
+  const [chatOrder, setChatOrder] = useState<ChatOrderSettings>(() => loadChatOrderSettings());
+  const [orderNote, setOrderNote] = useState('');
 
   // Sync with global speechService
   useEffect(() => {
@@ -93,8 +103,12 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
     return () => unsubscribe();
   }, []);
 
-  // Auto-scroll to bottom whenever messages change or during streaming
-  const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
+  // Auto-scroll ไป "ปลายล่าสุด" ของลำดับที่เลือก: โหมดกลับด้าน = บนสุด · โหมดปกติ = ล่างสุด
+  const scrollFor = (reversed: boolean, behavior: ScrollBehavior = 'smooth') => {
+    if (reversed) {
+      if (containerRef.current) containerRef.current.scrollTo({ top: 0, behavior });
+      return;
+    }
     if (messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior, block: 'end' });
     }
@@ -104,10 +118,22 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   };
 
   useEffect(() => {
-    scrollToBottom('smooth');
-    const timer = setTimeout(() => scrollToBottom('auto'), 100);
+    scrollFor(chatOrder.reversed, 'smooth');
+    const timer = setTimeout(() => scrollFor(chatOrder.reversed, 'auto'), 100);
     return () => clearTimeout(timer);
-  }, [messages, loading]);
+  }, [messages, loading, chatOrder.reversed]);
+
+  const handleToggleChatOrder = () => {
+    const next = { reversed: !chatOrder.reversed };
+    const res = saveChatOrderSettings(next);
+    if (res.ok === false) {
+      setOrderNote(res.reason);
+      return;
+    }
+    setOrderNote('');
+    setChatOrder(next);
+    setTimeout(() => scrollFor(next.reversed, 'smooth'), 0);
+  };
 
   // Simple markdown renderer for AI responses
   const renderMarkdown = (text: string): React.ReactNode[] => {
@@ -223,12 +249,31 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
     return renderMarkdown(content);
   };
 
+  const ordered = orderMessages(messages, chatOrder.reversed);
+
   return (
-    <div
-      ref={containerRef}
-      className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 custom-scrollbar"
-    >
-      {messages.map((msg, idx) => (
+    <>
+      {/* แถบสลับลำดับแชท — กติการ้าน: วิธีอ่านของลูกพี่คือซ้าย→ขวา ล่าง→บน (ท้ายขึ้นบน) */}
+      <div className="shrink-0 flex items-center justify-between gap-2 px-3 pt-2 pb-1">
+        <span className="text-[10px] text-slate-500 font-mono min-w-0 truncate">
+          {orderNote || `ลำดับแชท: ${chatOrder.reversed ? 'ท้ายขึ้นบน (อ่านล่าง→บน)' : 'ปกติ (หัวขึ้นบน)'}`}
+        </span>
+        <button
+          type="button"
+          onClick={handleToggleChatOrder}
+          title="สลับลำดับแชท: ท้ายขึ้นบน (วิธีอ่านของลูกพี่) / ปกติ — ข้อความใหม่เด้งมาที่ปลายล่าสุดเอง ไม่ต้องเลื่อนกลับจุดเดิม"
+          aria-label="สลับลำดับแชท"
+          className="min-h-[48px] px-3 rounded-xl bg-white/[0.05] hover:bg-amber-500/15 border border-white/10 text-[11px] font-bold text-slate-200 flex items-center gap-1.5 transition cursor-pointer shrink-0"
+        >
+          <ArrowUpDown className="w-3.5 h-3.5" />
+          <span>กลับลำดับ</span>
+        </button>
+      </div>
+      <div
+        ref={containerRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 custom-scrollbar"
+      >
+      {ordered.map((msg, idx) => (
         <div
           key={msg.id}
           className={`w-fit max-w-[94%] p-3.5 rounded-2xl text-sm leading-relaxed shadow-lg animate-fadeIn ${
@@ -523,6 +568,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
         </div>
       )}
       <div ref={messagesEndRef} className="h-1" />
-    </div>
+      </div>
+    </>
   );
 };
