@@ -1064,7 +1064,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && voiceModal.includes('aria-modal="true"')
     && voiceModal.includes('dialogRef.current?.focus()')
     && voiceModal.includes("event.key === 'Escape'")
-    && voiceModal.includes("event.key === 'Tab'")
+    && voiceModal.includes("event.key !== 'Tab'")
     && voiceModal.includes('previousActiveElement?.focus()')
     && voiceModal.includes("document.body.style.overflow = 'hidden'"));
   check('X2 voice dialog mobile: full-height safe-area layout + accessible 48px controls',
