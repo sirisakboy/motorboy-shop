@@ -76,6 +76,7 @@ jobs:
         run: |
           npm run test:bill
           npm run test:cf
+          npm run test:catalog
           npm run test:cal
           npm run test:ev
           npm run test:key
