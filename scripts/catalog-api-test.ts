@@ -11,6 +11,19 @@ function assert(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
 }
 
+function filtered(sql: string, args: any[]) {
+  let selected = [...rows];
+  let i = 0;
+  if (sql.includes('item_type = ?')) selected = selected.filter((r) => r.item_type === args[i++]);
+  if (sql.includes('category = ?')) selected = selected.filter((r) => r.category === args[i++]);
+  if (sql.includes('LIKE')) {
+    const patterns = args.slice(i, i + 3).map((v) => String(v));
+    selected = selected.filter((r) => [r.item_name, r.variant, r.category]
+      .some((v) => patterns.some((pattern) => String(v).includes(pattern.slice(1, -1)))));
+  }
+  return selected;
+}
+
 function makeEnv() {
   return {
     DB: {
@@ -19,17 +32,11 @@ function makeEnv() {
         return {
           bind(...values: any[]) { args = values; return this; },
           async first() {
-            if (sql.includes('COUNT(*)')) return { total: rows.length };
+            if (sql.includes('COUNT(*)')) return { total: filtered(sql, args).length };
             return null;
           },
           async all() {
-            let selected = [...rows];
-            if (sql.includes('item_type = ?')) selected = selected.filter((r) => r.item_type === args[0]);
-            if (sql.includes('category = ?')) selected = selected.filter((r) => r.category === args[args.length - (sql.includes('LIKE') ? 5 : 3)]);
-            if (sql.includes('LIKE')) {
-              const q = String(args.find((a) => typeof a === 'string' && a.startsWith('%')) || '').slice(1, -1);
-              selected = selected.filter((r) => [r.item_name, r.variant, r.category].some((v) => String(v).includes(q)));
-            }
+            const selected = filtered(sql, args);
             const limit = Number(args[args.length - 2] ?? 50);
             const offset = Number(args[args.length - 1] ?? 0);
             return { results: selected.slice(offset, offset + limit).map((r) => ({
@@ -60,11 +67,15 @@ async function main() {
 
   const byType = await onRequestGet(ctx('https://shop.test/api/catalog/prices?type=labor'));
   const typeBody = await byType.json() as any;
-  assert(byType.status === 200 && typeBody.items.every((x: any) => x.type === 'labor'), 'type filter works');
+  assert(byType.status === 200 && typeBody.items.length === 1 && typeBody.items[0].type === 'labor', 'type filter works');
 
-  const byQuery = await onRequestGet(ctx('https://shop.test/api/catalog/prices?q=คาร์บู'));
+  const byCategory = await onRequestGet(ctx('https://shop.test/api/catalog/prices?category=%E0%B8%A2%E0%B8%B2%E0%B8%87%E0%B8%99%E0%B8%AD%E0%B8%81'));
+  const categoryBody = await byCategory.json() as any;
+  assert(byCategory.status === 200 && categoryBody.items.length === 1, 'exact category filter works');
+
+  const byQuery = await onRequestGet(ctx('https://shop.test/api/catalog/prices?q=%E0%B8%84%E0%B8%B2%E0%B8%A3%E0%B9%8C%E0%B8%9A%E0%B8%B9'));
   const queryBody = await byQuery.json() as any;
-  assert(byQuery.status === 200 && queryBody.items.length === 1, 'Thai substring search works');
+  assert(byQuery.status === 200 && queryBody.items.length === 1 && queryBody.pagination.total === 1, 'Thai substring search and filtered count work');
 
   const badType = await onRequestGet(ctx('https://shop.test/api/catalog/prices?type=customer'));
   assert(badType.status === 400, 'unsupported type is rejected');
@@ -78,6 +89,6 @@ async function main() {
   const limited = await onRequestGet(ctx('https://shop.test/api/catalog/prices', rateEnv));
   assert(limited.status === 429, 'rate limit rejects excess requests');
 
-  console.log('catalog API: 6 passed, 0 failed');
+  console.log('catalog API: 7 passed, 0 failed');
 }
 main().catch((error) => { console.error(error); process.exit(1); });
