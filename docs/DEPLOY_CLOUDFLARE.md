@@ -440,10 +440,10 @@ npm run test:dept    # 81 ข้อ: "แผนก AI ของร้าน" —
 npm run test:biggo   # 133 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
                      # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
                      # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, CI บิลด์ APK เปิดอัตโนมัติเฉพาะโค้ด Android
-npm run lint         # ตรวจ type รวม functions/ และ scripts/
+npm run test:build-meta # ตรวจเวอร์ชัน/เวลา build และการสร้างไฟล์ metadata แบบไม่พึ่งบริการภายนอก\nnpm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
-CI (`.github/workflows/web-ci.yml`) รันทั้ง 8 ชุดนี้ให้ทุกครั้งที่ push/PR
+CI (`.github/workflows/web-ci.yml`) รันทั้ง 10 ชุดนี้ให้ทุกครั้งที่ push/PR
 พร้อม compile Functions bundle ตรวจว่า deploy ขึ้น Cloudflare ได้จริง
 
 ### 5.2 เทสต์บน production จริง (ทำครั้งแรกและทุกครั้งที่ deploy ใหม่)
@@ -508,7 +508,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 8 ชุด → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 9 ชุด → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -584,7 +584,7 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 8 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 9 ชุด → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -721,7 +721,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 8 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 9 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
