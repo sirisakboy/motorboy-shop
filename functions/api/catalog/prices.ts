@@ -43,7 +43,7 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   }
   if (q) {
     const pattern = `%${escapeLike(q)}%`;
-    where.push("(item_name LIKE ? ESCAPE '\\\\' OR variant LIKE ? ESCAPE '\\\\' OR category LIKE ? ESCAPE '\\\\')");
+    where.push("(item_name LIKE ? ESCAPE '\\' OR variant LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')");
     args.push(pattern, pattern, pattern);
   }
 
