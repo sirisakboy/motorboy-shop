@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-const VERSION_PATTERN = /^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/;
+const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i;
 
 export function createBuildMetadata({ version, builtAt, commitSha = null } = {}) {
@@ -43,7 +43,7 @@ export function writeBuildMetadata({ root = process.cwd(), env = process.env, no
   });
 
   mkdirSync(outputDir, { recursive: true });
-  writeFileSync(join(outputDir, 'build-meta.json'), `${JSON.stringify(metadata, null, 2)}\\n`, 'utf8');
+  writeFileSync(join(outputDir, 'build-meta.json'), JSON.stringify(metadata, null, 2) + '\n', 'utf8');
   return metadata;
 }
 
@@ -51,9 +51,9 @@ const invokedPath = process.argv[1] ? pathToFileURL(process.argv[1]).href : '';
 if (invokedPath === import.meta.url) {
   try {
     const metadata = writeBuildMetadata();
-    process.stdout.write(`Build metadata written: v${metadata.version} · ${metadata.builtAt}\\n`);
+    process.stdout.write('Build metadata written: v' + metadata.version + ' · ' + metadata.builtAt + '\n');
   } catch (error) {
-    process.stderr.write(`Build metadata failed: ${error?.message || error}\\n`);
+    process.stderr.write('Build metadata failed: ' + (error?.message || error) + '\n');
     process.exitCode = 1;
   }
 }
