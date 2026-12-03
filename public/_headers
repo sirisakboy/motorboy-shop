@@ -37,6 +37,9 @@
 /sw.js
   Cache-Control: public, max-age=0, must-revalidate
 
+/build-meta.json
+  Cache-Control: no-store, max-age=0, must-revalidate
+
 # manifest เปลี่ยนนานๆ ครั้ง แต่ต้องไม่เก่าค้างจนไอคอน/ชื่อไม่อัปเดท
 /manifest.webmanifest
   Cache-Control: public, max-age=3600, must-revalidate
