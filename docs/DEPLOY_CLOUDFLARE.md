@@ -440,7 +440,8 @@ npm run test:dept    # 81 ข้อ: "แผนก AI ของร้าน" —
 npm run test:biggo   # 133 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
                      # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
                      # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, CI บิลด์ APK เปิดอัตโนมัติเฉพาะโค้ด Android
-npm run test:build-meta # ตรวจเวอร์ชัน/เวลา build และการสร้างไฟล์ metadata แบบไม่พึ่งบริการภายนอก\nnpm run lint         # ตรวจ type รวม functions/ และ scripts/
+npm run test:build-meta # ตรวจเวอร์ชัน/เวลา build และการสร้างไฟล์ metadata แบบไม่พึ่งบริการภายนอก
+npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
 CI (`.github/workflows/web-ci.yml`) รันทั้ง 10 ชุดนี้ให้ทุกครั้งที่ push/PR
