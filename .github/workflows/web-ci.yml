@@ -56,6 +56,7 @@ jobs:
       #  ชื่อเมธอด RecognitionListener พิมพ์ผิด, authority/สิทธิ์/แท็ก manifest ไม่ตรงกัน)
       # ใช้เวลาไม่ถึงวินาที จึงคุ้มที่จะรันทุก PR แม้ PR นั้นจะไม่แตะโค้ด Android
       - run: npm run android:check
+      - run: npm run test:build-meta
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle
