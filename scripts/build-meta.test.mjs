@@ -58,7 +58,7 @@ test('does not create metadata when the build output is missing', () => {
   const root = mkdtempSync(join(tmpdir(), 'motorboy-build-meta-empty-'));
   try {
     writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '1.0.0' }));
-    assert.throws(() => writeBuildMetadata({ root }), /dist\\/index.html/);
+    assert.throws(() => writeBuildMetadata({ root }), (error) => error.message.includes('dist/index.html'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
