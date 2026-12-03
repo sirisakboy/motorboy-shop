@@ -89,6 +89,6 @@ async function main() {
   const limited = await onRequestGet(ctx('https://shop.test/api/catalog/prices', rateEnv));
   assert(limited.status === 429, 'rate limit rejects excess requests');
 
-  console.log('catalog API: 7 passed, 0 failed');
+  console.log('catalog API: 8 passed, 0 failed');
 }
 main().catch((error) => { console.error(error); process.exit(1); });
