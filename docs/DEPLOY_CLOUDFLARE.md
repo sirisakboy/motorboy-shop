@@ -683,7 +683,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 8 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 9 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) — รวมถึงด่าน `dist/` เก่า, ฟอนต์ไทย, และ **โค้ดใช้ `env.AI` แต่ไม่ประกาศ binding `AI` = error** |
 | `scripts/live-ai-check.mjs` | ตัวรัน `npm run cf:ai:check` — ถาม `/api/health` + `/api/public-ai/status` ของเว็บจริงแล้วแปลสถานะสาย AI เป็นภาษาไทย (แทนการเปิดแดชบอร์ดที่ล็อกอยู่) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
@@ -919,10 +919,10 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
 | ทาง | ทำอย่างไร |
 | --- | --- |
 | **ผ่าน GitHub (ไม่ต้องมีเครื่อง)** | แท็บ **Actions** → เวิร์กโฟลว์ *"Deploy to Cloudflare Pages (push เข้า main)"* → **Run workflow** → branch `main` → Run (เปิด `workflow_dispatch` ไว้แล้ว) |
-| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ 9 ชุด + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
+| **ผ่านเครื่องร้าน** | แนะนำ `npm run cf:release` (pull ปลอดภัย → เทสต์ 9 ชุด → build → deploy); `npm run cf:deploy` ใช้ deploy ไฟล์ `dist/` ที่ผ่านการตรวจแล้วเท่านั้น |
 | **อัตโนมัติ** | push เข้า `main` → เวิร์กโฟลว์เดียวกันรันเองทุกครั้ง |
 
-ทุกทางใช้ด่านชุดเดียวกัน: **ตกเทสต์ข้อเดียว = ไม่ deploy** และจบด้วย health check `/api/health` บน production
+GitHub Actions และ `cf:release` จะรันชุดเทสต์ก่อน deploy; `cf:deploy` ทำ preflight และ deploy เท่านั้น ไม่ได้รันชุดเทสต์ทั้งหมด — หลัง deploy ให้ตรวจ `/api/health` บน production
 
 > ยังไม่มี `CLOUDFLARE_API_TOKEN` ใน GitHub secrets = เวิร์กโฟลว์จะ **ข้ามอย่างสุภาพ** (job เขียว แต่ไม่ deploy)
 > และพิมพ์บอกไว้ใน log ว่าต้องทำอะไร — ไม่แดงมั่วให้ตกใจ
