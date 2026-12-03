@@ -14,8 +14,14 @@ function assert(ok: boolean, message: string) {
 function filtered(sql: string, args: any[]) {
   let selected = [...rows];
   let i = 0;
-  if (sql.includes('item_type = ?')) selected = selected.filter((r) => r.item_type === args[i++]);
-  if (sql.includes('category = ?')) selected = selected.filter((r) => r.category === args[i++]);
+  if (sql.includes('item_type = ?')) {
+    const itemType = args[i++];
+    selected = selected.filter((r) => r.item_type === itemType);
+  }
+  if (sql.includes('category = ?')) {
+    const category = args[i++];
+    selected = selected.filter((r) => r.category === category);
+  }
   if (sql.includes('LIKE')) {
     const patterns = args.slice(i, i + 3).map((v) => String(v));
     selected = selected.filter((r) => [r.item_name, r.variant, r.category]
