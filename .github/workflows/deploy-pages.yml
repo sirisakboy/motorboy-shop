@@ -82,6 +82,7 @@ jobs:
           npm run test:biggo
           npm run test:ux
           npm run test:dept
+          npm run test:build-meta
 
       - name: build เว็บ (dist/)
         if: env.CLOUDFLARE_API_TOKEN != ''
