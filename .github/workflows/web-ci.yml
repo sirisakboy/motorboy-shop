@@ -37,6 +37,8 @@ jobs:
       - run: npm run test:inventory-schema
       # Shared pricing engine: integer-satang arithmetic, VAT modes, overhead, labor and fuel allocations.
       - run: npm run test:pricing
+      # Internal pricing APIs: bearer auth fail-closed, draft-only writes, validation and audit batching.
+      - run: npm run test:pricing-api
       # เทสต์เชิงพฤติกรรมสาย AI ฝั่ง Express: ยิง HTTP จริงเข้า app จริง (Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL)
       # ตรวจว่าทุกชั้นส่ง meta บอกที่มา / สตรีมขาดกลางทางไม่ทำให้คำตอบซ้ำ / provider ที่ร้านเลือกถูกเคารพ
       # (เดิมฝั่งนี้ถูกตรวจด้วย src.includes(...) ล้วนๆ จึงจับบั๊กเชิงพฤติกรรมไม่ได้ — ดู docs/AI_SYSTEM_REVIEW.md §5)
