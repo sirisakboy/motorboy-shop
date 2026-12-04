@@ -10,6 +10,8 @@ export interface InventoryItem {
   stock: number;
   minThreshold: number;
   costPrice: number;
+  /** True only after the purchase cost has been confirmed from a real source. */
+  costPriceKnown?: boolean;
   sellPrice: number;
   location?: string;
   supplier?: string;
