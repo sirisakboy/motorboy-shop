@@ -13,7 +13,7 @@ A shared, versioned pricing engine for parts, labor, repair services, packages, 
 ## Price model
 1. Direct part cost = verified supplier invoice cost + inbound shipping + non-creditable fees.
 2. Loaded labor cost = actual compensation plus applicable employer costs/benefits, allocated by productive billable minutes (not all clock hours).
-3. Operating overhead = actual electricity, water, fuel, rent, communications, consumables, tool depreciation/maintenance, and other verified shop expenses, allocated by a declared basis.
+3. Operating overhead = actual electricity, water, transport, rent, communications, consumables, tool depreciation/maintenance, and other verified shop expenses, allocated by a declared basis.
 4. Job cost = direct cost + allocated overhead + consumables + tool depreciation + travel.
 5. Minimum net price = ceil(job cost / (1 - target gross margin)).
 6. VAT is calculated as a separate tax component only when the shop's tax profile says it is registered. The output VAT is not profit. VAT-inclusive and VAT-exclusive prices are distinct modes.
@@ -24,7 +24,7 @@ A shared, versioned pricing engine for parts, labor, repair services, packages, 
 - Shop bills and meter readings: use the shop's actual invoices and measured usage.
 - Owner-entered assumptions: mark provisional and require review.
 - Estimates: visibly provisional and never presented as verified costs.
-- A national reference (minimum wage, tariff, fuel price, tax rule) is not silently substituted for the shop's actual bill or legal profile.
+- A national reference (minimum wage, tariff, transport price, tax rule) is not silently substituted for the shop's actual bill or legal profile.
 
 ## Safety gates
 - Missing purchase cost is NULL/unknown, never 70% of selling price.
@@ -40,7 +40,6 @@ These are dated reference values, not shop-specific expense records:
 - Minimum wage table: effective 1 July 2025 under Wage Committee Notification No. 14. Rates are province/district-specific: 400 THB/day in Bangkok, Chachoengsao, Chonburi, Phuket and Rayong (plus Koh Samui); 380 in Mueang Chiang Mai and Hat Yai; 372 in Nakhon Pathom, Nonthaburi, Pathum Thani, Samut Prakan and Samut Sakhon; other provincial groups range from 337 to 359 THB/day. Special hotel and service-venue rules must not be applied to an ordinary repair shop without checking the legal category.
 - VAT: 7% including local tax through 30 September 2027 under Royal Decree No. 807 B.E. 2569. VAT registration remains shop-specific; annual turnover not exceeding 1.8 million THB is generally exempt from mandatory registration. Verify exemptions and activity-specific rules before enabling VAT invoices.
 - PEA Ft for September–December 2026: 16.23 satang/kWh for electricity user categories 1, 2 and 7; the tariff is only one component of the bill. Use the exact tariff category and actual bill, including base energy charge, service charge and VAT.
-- EPPO retail fuel snapshot for 4 December 2026: Gasohol 95 38.19 THB/L, E20 29.60 THB/L, Diesel B7 39.34 THB/L. This is the published standard price for Bangkok and vicinity, excluding local tax; it is not a national average and must not replace receipts in another province.
 - PWA water rates depend on service area and customer type (including residential versus small business); no single nationwide rate is seeded. Store the shop's actual bill and meter use.
 - Employer social-security contributions and wage ceilings require a current Gazette/SSO rule and the shop's actual employment status. Do not hardcode an unverified payroll assumption.
 
@@ -49,7 +48,7 @@ These are dated reference values, not shop-specific expense records:
 - VAT: registration status is shop-specific; 7% including local tax is effective through 30 September 2027. Do not automatically add VAT to every business or every old invoice.
 - Electricity: retain tariff category, meter type, billing period, base charge, Ft, VAT and bill total; actual shop bill is the cost source.
 - Water: tariff and service charges by provider/area and billing period; actual bill is preferred.
-- Fuel: fuel type, provider/area, price date, and actual consumption or measured distance/efficiency.
+- Transport: transport type, provider/area, price date, and actual consumption or measured distance/efficiency.
 - Social security/employer contributions and other payroll costs: effective-dated official rates plus actual payroll profile.
 - Income tax, withholding tax and VAT are separate accounting concepts.
 
@@ -65,7 +64,6 @@ These are dated reference values, not shop-specific expense records:
 - Royal Thai Government VAT extension notice (7% through 30 September 2027): https://www.thaigov.go.th/th/news/166993
 - Revenue Department VAT registration threshold and general VAT guidance: https://www.rd.go.th/english/6043.html
 - PEA Ft statistics: https://www.pea.co.th/our-services/tariff/ft-statistics
-- EPPO daily retail fuel prices: https://www.eppo.go.th/data-energy-statistic/energy-price-th/
 - PWA water tariff tables and customer classifications: https://www.pwa.co.th/contents/service/table-price and https://www.pwa.co.th/contents/service/customer-type
 
 The typed reference snapshot is maintained in src/data/thailandPricingReference.ts. It is not automatically applied to a shop until the owner confirms the correct jurisdiction, meter/customer class, tax registration and actual operating records.
