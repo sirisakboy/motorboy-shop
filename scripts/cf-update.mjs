@@ -30,7 +30,7 @@ const root = process.cwd();
 /** ไฟล์ที่ repo เป็นเจ้าของ — เครื่องแก้ได้ชั่วคราว แต่ต้องคืนก่อน pull */
 export const OWNED_FILES = ['wrangler.toml', 'package-lock.json'];
 /** เทสต์ที่ต้องผ่านก่อนปล่อยขึ้น production (รันออฟไลน์ ไม่ต้องมีเน็ต/คีย์/ฐานข้อมูลจริง) */
-export const RELEASE_TESTS = ['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept'];
+export const RELEASE_TESTS = ['test:bill', 'test:cf', 'test:catalog', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept'];
 
 /** อ่าน flag จาก argv — npm ส่ง "--" มาคั่นตอนใช้ `npm run cf:release -- --test` จึงต้องกรองทิ้ง */
 export function parseFlags(argv = []) {

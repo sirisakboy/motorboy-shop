@@ -9,6 +9,7 @@
     "lint": "tsc --noEmit",
     "test:bill": "tsx scripts/bill-logic-test.ts",
     "test:cf": "tsx scripts/cf-functions-test.ts",
+    "test:catalog": "tsx scripts/catalog-api-test.ts",
     "test:express": "tsx scripts/express-ai-test.ts",
     "test:cal": "tsx scripts/calendar-logic-test.ts",
     "test:ev": "tsx scripts/ev-support-test.ts",
