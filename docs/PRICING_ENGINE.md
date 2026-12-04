@@ -67,3 +67,19 @@ These are dated reference values, not shop-specific expense records:
 - PWA water tariff tables and customer classifications: https://www.pwa.co.th/contents/service/table-price and https://www.pwa.co.th/contents/service/customer-type
 
 The typed reference snapshot is maintained in src/data/thailandPricingReference.ts. It is not automatically applied to a shop until the owner confirms the correct jurisdiction, meter/customer class, tax registration and actual operating records.
+
+
+## Protected server APIs (draft integration)
+
+The pricing service endpoints are server-to-server only:
+- `GET/POST /api/internal/pricing/policies`: list policies and create a new **draft** policy.
+- `GET/POST /api/internal/pricing/costs?policyVersionId=<id>`: read costs for a policy and append a cost record to a **draft** policy.
+- Both require `Authorization: Bearer <SHOP_PRICING_API_TOKEN>`.
+- The token is a Cloudflare Pages secret, never a browser/APK setting. The handler fails closed with HTTP 503 when the secret is absent and HTTP 401 when the bearer token is invalid.
+- Cost entries from bills or meter readings require a source reference. All new cost entries remain unverified; a source reference alone is not proof of review.
+- AI-service writes are attributed to `ai_service` and appended to `pricing_audit_log` in the same D1 batch as the data write.
+- The APIs cannot activate policies, edit active policies, or mark costs verified. Those actions require a separate owner approval flow.
+- Configure the secret only after a trusted server-side AI integration is ready: `npx wrangler pages secret put SHOP_PRICING_API_TOKEN --project-name motorboy-shop`.
+- Never call these routes from the public browser or APK. Do not store the token in localStorage, Dexie, or a mobile build.
+
+Migration `0005_pricing_audit_log.sql` adds the append-only pricing audit table. It is applied only to the isolated Preview D1 during this stage.
