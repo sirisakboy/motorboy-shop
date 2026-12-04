@@ -34,6 +34,8 @@ export interface Env {
   BIGGO_API_DOMAIN?: string;
   BIGGO_AUTH_DOMAIN?: string;
   BIGGO_SEARCH_TYPE?: string;
+  /** Server-to-server pricing API token. Never expose to browser or APK. */
+  SHOP_PRICING_API_TOKEN?: string;
 }
 
 export interface CfContext {
