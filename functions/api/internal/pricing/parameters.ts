@@ -91,9 +91,11 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     effectiveFrom, effectiveTo, confidence, notes, createdAt: now,
   };
   try {
-    const policy = await env.DB.prepare('SELECT status FROM pricing_policy_versions WHERE id = ?').bind(policyId).first();
+    const policy = await env.DB.prepare('SELECT status, province_code AS provinceCode, district_code AS districtCode FROM pricing_policy_versions WHERE id = ?').bind(policyId).first();
     if (!policy) return json({ ok: false, error: 'ไม่พบนโยบายราคาที่ระบุ' }, 404);
     if (policy.status !== 'draft') return json({ ok: false, error: 'แก้ไขได้เฉพาะนโยบายฉบับร่าง' }, 409);
+    if (scope === 'province' && policy.provinceCode !== provinceCode) return json({ ok: false, error: 'จังหวัดของพารามิเตอร์ไม่ตรงกับนโยบาย' }, 400);
+    if (scope === 'district' && (policy.provinceCode !== provinceCode || policy.districtCode !== districtCode)) return json({ ok: false, error: 'อำเภอ/จังหวัดของพารามิเตอร์ไม่ตรงกับนโยบาย' }, 400);
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO pricing_parameters
