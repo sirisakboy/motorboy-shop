@@ -40,7 +40,8 @@
     "cf:ci:setup": "node scripts/cf-ci-setup.mjs",
     "test:inventory-schema": "tsx scripts/inventory-schema-test.ts",
     "test:pricing": "tsx scripts/pricing-engine-test.ts",
-    "test:pricing-api": "tsx scripts/pricing-api-test.ts"
+    "test:pricing-api": "tsx scripts/pricing-api-test.ts",
+    "test:inventory-api": "tsx scripts/inventory-api-test.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
