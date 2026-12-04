@@ -72,7 +72,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     statements.push(env.DB.prepare(
       `INSERT INTO inventory_audit_log
        (id,item_id,action,actor_id,actor_type,source,request_id,before_json,after_json,created_at)
-       VALUES (?,?,?,'shop_owner','owner','shop_web',?,?,?,?,?)`
+       VALUES (?,?,?,'shop_owner','owner','shop_web',?,?,?,?)`
     ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,before ? JSON.stringify(before) : null,
       JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,sellPrice,location,supplier,version }),now));
     await env.DB.batch(statements);
