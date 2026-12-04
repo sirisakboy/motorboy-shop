@@ -58,3 +58,14 @@ These are dated reference values, not shop-specific expense records:
 2. Reconcile local inventory without inventing costs; migrate known costs only with source evidence.
 3. Connect invoice/repair calculators to this engine behind regression tests.
 4. Add settings UI only after the backend schema and calculation contract are reviewed.
+
+
+## Primary source links
+- Ministry of Labour minimum-wage table and Notification No. 14: https://www.mol.go.th/อัตราค่าจ้างขั้นต่ำ
+- Royal Thai Government VAT extension notice (7% through 30 September 2027): https://www.thaigov.go.th/th/news/166993
+- Revenue Department VAT registration threshold and general VAT guidance: https://www.rd.go.th/english/6043.html
+- PEA Ft statistics: https://www.pea.co.th/our-services/tariff/ft-statistics
+- EPPO daily retail fuel prices: https://www.eppo.go.th/data-energy-statistic/energy-price-th/
+- PWA water tariff tables and customer classifications: https://www.pwa.co.th/contents/service/table-price and https://www.pwa.co.th/contents/service/customer-type
+
+The typed reference snapshot is maintained in src/data/thailandPricingReference.ts. It is not automatically applied to a shop until the owner confirms the correct jurisdiction, meter/customer class, tax registration and actual operating records.
