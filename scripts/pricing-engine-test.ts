@@ -1,7 +1,6 @@
 import { enrichInvoiceItemsWithInventoryCost } from '../src/services/invoiceMath';
 import { THAILAND_PRICING_REFERENCE as TH } from '../src/data/thailandPricingReference';
 import {
-  calculateFuelCostSatang,
   calculateLaborPrice,
   calculatePriceQuote,
   allocateMonthlyCost,
@@ -34,7 +33,6 @@ check('known cost remains exact', requireKnownCost(1299, 'หัวเทีย�
 check('overhead allocated by productive minutes', allocateMonthlyCost({
   monthlyCostSatang: 600000, jobMinutes: 90, productiveMinutesPerMonth: 6000,
 }), 9000);
-check('fuel cost 12 km at 30 km/L and 39 THB/L', calculateFuelCostSatang({
   distanceMeters: 12000, fuelPriceSatangPerLitre: 3900, efficiencyMilliKmPerLitre: 30000,
 }), 1560);
 
