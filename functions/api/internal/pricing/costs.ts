@@ -1,4 +1,4 @@
-import { authorizePricingService, clip, json, readJson, type Handler } from '../../_shared';
+import { authorizePricingService, clip, json, readJson, type Handler } from '../../../_shared';
 
 const COST_KEYS = new Set([
   'electricity', 'water', 'transport', 'rent', 'internet', 'phone',
