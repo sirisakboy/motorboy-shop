@@ -1,4 +1,5 @@
 import { enrichInvoiceItemsWithInventoryCost } from '../src/services/invoiceMath';
+import { THAILAND_PRICING_REFERENCE as TH } from '../src/data/thailandPricingReference';
 import {
   calculateFuelCostSatang,
   calculateLaborPrice,
@@ -103,6 +104,13 @@ const verifiedCostItem = enrichInvoiceItemsWithInventoryCost(
   [{ id: 'p2', name: 'หัวเทียน', partNo: 'P2', category: 'ไฟ', stock: 1, minThreshold: 0, costPrice: 100, costPriceKnown: true, sellPrice: 150 }],
 );
 check('verified inventory cost is injected into invoice', verifiedCostItem[0]?.cost, 100);
+
+check('Thailand wage reference has all published rate bands', TH.minimumWage.groups.length, 17);
+check('Thailand VAT reference is 7 percent', TH.vat.rateBps, 700);
+check('Thailand VAT reference ends 2027-09-30', TH.vat.effectiveTo, '2027-09-30');
+check('PEA Ft reference is 0.1623 THB/kWh scaled', TH.electricity.ft.rateBahtPerKwhTenThousandths, 1623);
+check('EPPO Gasohol 95 snapshot', TH.fuel.pricesSatangPerLitre.gasohol95, 3819);
+check('PWA tariff requires regional lookup', TH.water.note.includes('no national average'), true);
 
 console.log(`Pricing engine: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
