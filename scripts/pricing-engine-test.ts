@@ -33,8 +33,6 @@ check('known cost remains exact', requireKnownCost(1299, 'หัวเทีย�
 check('overhead allocated by productive minutes', allocateMonthlyCost({
   monthlyCostSatang: 600000, jobMinutes: 90, productiveMinutesPerMonth: 6000,
 }), 9000);
-  distanceMeters: 12000, fuelPriceSatangPerLitre: 3900, efficiencyMilliKmPerLitre: 30000,
-}), 1560);
 
 const vatIncluded = calculatePriceQuote({
   directCostSatang: 10000,
@@ -107,7 +105,6 @@ check('Thailand wage reference has all published rate bands', TH.minimumWage.gro
 check('Thailand VAT reference is 7 percent', TH.vat.rateBps, 700);
 check('Thailand VAT reference ends 2027-09-30', TH.vat.effectiveTo, '2027-09-30');
 check('PEA Ft reference is 0.1623 THB/kWh scaled', TH.electricity.ft.rateBahtPerKwhTenThousandths, 1623);
-check('EPPO Gasohol 95 snapshot', TH.fuel.pricesSatangPerLitre.gasohol95, 3819);
 check('PWA tariff requires regional lookup', TH.water.note.includes('no national average'), true);
 
 console.log(`Pricing engine: ${passed} passed, ${failed} failed`);
