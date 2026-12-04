@@ -34,9 +34,19 @@ A shared, versioned pricing engine for parts, labor, repair services, packages, 
 - Keep effective-dated policy versions; historical invoices retain the version and snapshot used at the time.
 - No production migration, no UI changes, no inventory import, and no changes to existing offline data in this foundation PR.
 
+## Verified Thailand reference snapshot (checked 4 December 2026)
+These are dated reference values, not shop-specific expense records:
+
+- Minimum wage table: effective 1 July 2025 under Wage Committee Notification No. 14. Rates are province/district-specific: 400 THB/day in Bangkok, Chachoengsao, Chonburi, Phuket and Rayong (plus Koh Samui); 380 in Mueang Chiang Mai and Hat Yai; 372 in Nakhon Pathom, Nonthaburi, Pathum Thani, Samut Prakan and Samut Sakhon; other provincial groups range from 337 to 359 THB/day. Special hotel and service-venue rules must not be applied to an ordinary repair shop without checking the legal category.
+- VAT: 7% including local tax through 30 September 2027 under Royal Decree No. 807 B.E. 2569. VAT registration remains shop-specific; annual turnover not exceeding 1.8 million THB is generally exempt from mandatory registration. Verify exemptions and activity-specific rules before enabling VAT invoices.
+- PEA Ft for September–December 2026: 16.23 satang/kWh for electricity user categories 1, 2 and 7; the tariff is only one component of the bill. Use the exact tariff category and actual bill, including base energy charge, service charge and VAT.
+- EPPO retail fuel snapshot for 4 December 2026: Gasohol 95 38.19 THB/L, E20 29.60 THB/L, Diesel B7 39.34 THB/L. This is the published standard price for Bangkok and vicinity, excluding local tax; it is not a national average and must not replace receipts in another province.
+- PWA water rates depend on service area and customer type (including residential versus small business); no single nationwide rate is seeded. Store the shop's actual bill and meter use.
+- Employer social-security contributions and wage ceilings require a current Gazette/SSO rule and the shop's actual employment status. Do not hardcode an unverified payroll assumption.
+
 ## Thailand reference parameters to maintain
 - Minimum wage: by province/district and effective date; national legal table is a reference, not an assumed wage paid by the shop.
-- VAT: registration status is shop-specific; do not automatically add 7% to every business or every old invoice.
+- VAT: registration status is shop-specific; 7% including local tax is effective through 30 September 2027. Do not automatically add VAT to every business or every old invoice.
 - Electricity: retain tariff category, meter type, billing period, base charge, Ft, VAT and bill total; actual shop bill is the cost source.
 - Water: tariff and service charges by provider/area and billing period; actual bill is preferred.
 - Fuel: fuel type, provider/area, price date, and actual consumption or measured distance/efficiency.
