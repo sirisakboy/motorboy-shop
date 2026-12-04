@@ -8,7 +8,7 @@ const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร�
 
 /**
  * สต็อกตั้งต้นจากตารางราคาร้าน — อะไหล่ทุกชิ้น stock 0 (ยังไม่รับของเข้าร้าน)
- * ราคาขาย = defaultPrice, ทุน = minPrice (ถ้ามี) ไม่งั้น 70% ของราคาขาย
+ * ราคาขาย = defaultPrice; ต้นทุนไม่ทราบจนกว่าจะยืนยันจากใบซื้อจริง
  */
 function buildInitialInventory(): InventoryItem[] {
   const counters: Record<string, number> = {};
@@ -23,7 +23,8 @@ function buildInitialInventory(): InventoryItem[] {
       category: `${VEHICLE_LABEL[p.vehicleType] || p.vehicleType} · ${p.category}`,
       stock: 0,
       minThreshold: 2,
-      costPrice: p.minPrice ?? Math.round(p.defaultPrice * 0.7),
+      costPrice: 0,
+      costPriceKnown: false,
       sellPrice: p.defaultPrice,
       location: 'รอรับเข้า',
     };
