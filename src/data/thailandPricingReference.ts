@@ -56,18 +56,6 @@ export const THAILAND_PRICING_REFERENCE = {
       note: 'Ft only; add base tariff, service charges and VAT from the actual bill.',
     },
   },
-  fuel: {
-    snapshotDate: '2026-12-04',
-    source: 'EPPO retail fuel price table',
-    sourceUrl: 'https://www.eppo.go.th/data-energy-statistic/energy-price-th/',
-    geography: 'Bangkok and vicinity standard retail reference; local tax excluded',
-    pricesSatangPerLitre: {
-      gasohol95: 3819,
-      e20: 2960,
-      dieselB7: 3934,
-    },
-    note: 'Daily reference only. Use shop receipts and actual vehicle/machine consumption for job costing.',
-  },
   water: {
     provider: 'PWA',
     sourceUrl: 'https://www.pwa.co.th/contents/service/table-price',
