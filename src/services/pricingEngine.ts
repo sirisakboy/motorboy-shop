@@ -31,7 +31,8 @@ export class PricingError extends Error {
 
 function integer(value: number, field: string, min = 0): number {
   if (!Number.isSafeInteger(value) || value < min) {
-    throw new PricingError('INVALID_' + field.toUpperCase(), field + ' ต้องเป็นจำนวนเต็มที่ไม่ติดลบ');
+    const codeField = field.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    throw new PricingError('INVALID_' + codeField, field + ' ต้องเป็นจำนวนเต็มที่ไม่ติดลบ');
   }
   return value;
 }
