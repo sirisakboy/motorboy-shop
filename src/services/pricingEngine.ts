@@ -64,17 +64,6 @@ export function formatSatang(satang: number): string {
   return (satang / 100).toFixed(2);
 }
 
-export function calculateFuelCostSatang(input: {
-  distanceMeters: number;
-  fuelPriceSatangPerLitre: number;
-  efficiencyMilliKmPerLitre: number;
-}): number {
-  const distance = integer(input.distanceMeters, 'distance');
-  const price = integer(input.fuelPriceSatangPerLitre, 'fuel price');
-  const efficiency = integer(input.efficiencyMilliKmPerLitre, 'fuel efficiency', 1);
-  return safeNumber(ceilDiv(BigInt(distance) * BigInt(price), BigInt(efficiency)), 'fuel cost');
-}
-
 export function allocateMonthlyCost(input: {
   monthlyCostSatang: number;
   jobMinutes: number;
