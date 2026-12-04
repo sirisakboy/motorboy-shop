@@ -1,5 +1,6 @@
 import { onRequestGet as getPolicies, onRequestPost as createPolicy } from '../functions/api/internal/pricing/policies';
 import { onRequestGet as getCosts, onRequestPost as createCost } from '../functions/api/internal/pricing/costs';
+import { onRequestPost as createParameter } from '../functions/api/internal/pricing/parameters';
 
 type AnyRow = Record<string, any>;
 class FakeStatement {
@@ -7,6 +8,7 @@ class FakeStatement {
   bind(...args: any[]) { return new FakeStatement(this.sql, args, this.db); }
   async first(): Promise<AnyRow | null> {
     if (this.sql.includes('COALESCE(MAX(version)')) return { version: 0 };
+    if (this.sql.includes('SELECT status, province_code')) return { status: this.db.policyStatus, provinceCode: 'TH-XX', districtCode: null };
     if (this.sql.includes('SELECT status FROM pricing_policy_versions')) {
       return this.db.policyStatus ? { status: this.db.policyStatus } : null;
     }
@@ -78,6 +80,25 @@ const missingEvidence = await createCost(context(env, 'POST', '/api/internal/pri
 }, token));
 check('bill expense requires source reference', missingEvidence.status === 400);
 
+const badParameter = await createParameter(context(env, 'POST', '/api/internal/pricing/parameters', {
+  policyVersionId: policyBody.policy.id, parameterKey: 'vat_rate_bps',
+  valueScaled: 700, valueScale: 10000, unit: 'bps', scope: 'national',
+  sourceKind: 'estimate', sourceName: 'unverified estimate', confidence: 'verified',
+  effectiveFrom: '2026-12-04',
+}, token));
+check('estimate cannot be marked verified', badParameter.status === 400);
+
+const parameterResponse = await createParameter(context(env, 'POST', '/api/internal/pricing/parameters', {
+  policyVersionId: policyBody.policy.id, parameterKey: 'vat_rate_bps',
+  valueScaled: 700, valueScale: 10000, unit: 'bps', scope: 'national',
+  sourceKind: 'official', sourceName: 'Revenue Department',
+  sourceUrl: 'https://www.rd.go.th/english/6043.html', confidence: 'verified',
+  effectiveFrom: '2026-12-04',
+}, token));
+const parameterBody = await parameterResponse.json() as any;
+check('official parameter with source is recorded', parameterResponse.status === 201 && parameterBody.parameter.confidence === 'verified');
+check('parameter and audit are written in one D1 batch', db.batches.at(-1)?.length === 2);
+
 const costResponse = await createCost(context(env, 'POST', '/api/internal/pricing/costs', {
   policyVersionId: policyBody.policy.id, costKey: 'electricity',
   periodStart: '2026-11-01', periodEnd: '2026-11-30', amountSatang: 12000,
@@ -95,4 +116,4 @@ const activeCost = await createCost(context(env, 'POST', '/api/internal/pricing/
 }, token));
 check('active policy is immutable through cost API', activeCost.status === 409);
 
-console.log('Pricing API: 11 checks passed');
+console.log('Pricing API: 14 checks passed');
