@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS shop_operating_costs (
   id TEXT PRIMARY KEY,
   policy_version_id TEXT NOT NULL,
   cost_key TEXT NOT NULL CHECK (cost_key IN (
-    'electricity', 'water', 'fuel', 'rent', 'internet', 'phone',
+    'electricity', 'water', 'transport', 'rent', 'internet', 'phone',
     'tools_depreciation', 'tools_maintenance', 'consumables',
     'insurance', 'accounting', 'bank_fees', 'other'
   )),
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS pricing_calculation_snapshots (
   policy_version_id TEXT,
   engine_version TEXT NOT NULL,
   calculation_type TEXT NOT NULL CHECK (calculation_type IN (
-    'part_price', 'labor_price', 'service_price', 'fuel_cost', 'overhead_allocation', 'invoice'
+    'part_price', 'labor_price', 'service_price', 'travel_cost', 'overhead_allocation', 'invoice'
   )),
   inputs_json TEXT NOT NULL,
   outputs_json TEXT NOT NULL,
