@@ -66,16 +66,24 @@ export const onRequestPost: Handler = async ({ request, env }) => {
         `INSERT INTO inventory_stock_movements
          (id,item_id,movement_type,quantity_delta,balance_before,balance_after,idempotency_key,
           actor_id,actor_type,source,note,created_at)
-         VALUES (?,?,?,?,?,?,?,'shop_owner','owner','shop_web',?,?)`
-      ).bind(movementId,id,stockDelta > 0 ? 'receipt' : 'adjustment',stockDelta,stock,afterStock,idempotencyKey,clip(body.stockNote,300),now));
+         SELECT ?,?,?,?,?,?,?,'shop_owner','owner','shop_web',?,?
+         WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id = ? AND version = ?)`
+      ).bind(movementId,id,stockDelta > 0 ? 'receipt' : 'adjustment',stockDelta,stock,afterStock,idempotencyKey,clip(body.stockNote,300),now,id,version));
     }
     statements.push(env.DB.prepare(
       `INSERT INTO inventory_audit_log
        (id,item_id,action,actor_id,actor_type,source,request_id,before_json,after_json,created_at)
-       VALUES (?,?,?,'shop_owner','owner','shop_web',?,?,?,?)`
+       SELECT ?,?,?, 'shop_owner','owner','shop_web',?,?,?,?
+       WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id = ? AND version = ?)`
     ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,before ? JSON.stringify(before) : null,
-      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,sellPrice,location,supplier,version }),now));
-    await env.DB.batch(statements);
+      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,sellPrice,location,supplier,version }),now,id,version));
+    const results = await env.DB.batch(statements);
+    if (existing && Number(results?.[0]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขพร้อมกันจากอุปกรณ์อื่น กรุณาโหลดใหม่', conflict: true }, 409);
+    }
+    if (stockDelta !== 0 && Number(results?.[1]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: 'ไม่สามารถบันทึกประวัติรับ/จ่ายสตอกได้', conflict: true }, 409);
+    }
     return json({ ok: true, id, version, stock: afterStock, updatedAt: now }, existing ? 200 : 201);
   } catch (error: any) {
     const message = String(error?.message || '');
