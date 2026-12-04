@@ -1,3 +1,4 @@
+import { enrichInvoiceItemsWithInventoryCost } from '../src/services/invoiceMath';
 import {
   calculateFuelCostSatang,
   calculateLaborPrice,
@@ -91,6 +92,17 @@ throwsCode('reject VAT inclusive when not registered', () => calculatePriceQuote
   targetMarginBps: 1000,
   tax: { vatRegistered: false, vatRateBps: 700, priceIncludesVat: true },
 }), 'INVALID_TAX_MODE');
+
+const unknownCostItem = enrichInvoiceItemsWithInventoryCost(
+  [{ name: 'หัวเทียน', cost: 0, type: 'part' as const }],
+  [{ id: 'p1', name: 'หัวเทียน', partNo: 'P1', category: 'ไฟ', stock: 1, minThreshold: 0, costPrice: 100, costPriceKnown: false, sellPrice: 150 }],
+);
+check('unverified inventory cost is not injected into invoice', unknownCostItem[0]?.cost, 0);
+const verifiedCostItem = enrichInvoiceItemsWithInventoryCost(
+  [{ name: 'หัวเทียน', cost: 0, type: 'part' as const }],
+  [{ id: 'p2', name: 'หัวเทียน', partNo: 'P2', category: 'ไฟ', stock: 1, minThreshold: 0, costPrice: 100, costPriceKnown: true, sellPrice: 150 }],
+);
+check('verified inventory cost is injected into invoice', verifiedCostItem[0]?.cost, 100);
 
 console.log(`Pricing engine: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
