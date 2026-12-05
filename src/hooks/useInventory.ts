@@ -157,6 +157,8 @@ export function useInventory() {
         local.stock !== remote.stock ||
         local.minThreshold !== remote.minThreshold ||
         (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+        (local.costSource || null) !== remote.costSource ||
+        (local.costReference || null) !== remote.costReference ||
         local.sellPrice !== remote.sellPrice ||
         (local.location || '') !== (remote.location || '') ||
         (local.supplier || null) !== remote.supplier
