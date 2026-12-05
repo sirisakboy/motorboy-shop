@@ -1,4 +1,4 @@
-import { json, rateLimit, clientIp, type Env } from './_shared';
+import { json, clientIp, type Env } from './_shared';
 
 export interface InventoryEnv extends Env {
   SHOP_INVENTORY_PIN?: string;
@@ -31,9 +31,13 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 function cookieValue(request: Request): string {
-  const cookie = request.headers.get('Cookie') || '';
-  const match = cookie.split(';').map((v) => v.trim()).find((v) => v.startsWith(COOKIE + '='));
-  return match ? decodeURIComponent(match.slice(COOKIE.length + 1)) : '';
+  try {
+    const cookie = request.headers.get('Cookie') || '';
+    const match = cookie.split(';').map((v) => v.trim()).find((v) => v.startsWith(COOKIE + '='));
+    return match ? decodeURIComponent(match.slice(COOKIE.length + 1)) : '';
+  } catch {
+    return '';
+  }
 }
 export function inventoryCookie(token: string, maxAge = SESSION_SECONDS): string {
   return `${COOKIE}=${encodeURIComponent(token)}; Path=/api/inventory; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
@@ -45,10 +49,10 @@ export async function createInventorySession(secret: string): Promise<string> {
 export async function verifyInventorySession(request: Request, env: InventoryEnv): Promise<boolean> {
   const secret = env.SHOP_INVENTORY_SESSION_SECRET || '';
   if (secret.length < 32) return false;
-  const token = cookieValue(request);
-  const [payload, signature, extra] = token.split('.');
-  if (!payload || !signature || extra) return false;
   try {
+    const token = cookieValue(request);
+    const [payload, signature, extra] = token.split('.');
+    if (!payload || !signature || extra) return false;
     if (!constantTimeEqual(signature, await sign(payload, secret))) return false;
     const claims = JSON.parse(new TextDecoder().decode(fromB64url(payload)));
     return claims?.role === 'owner' && Number(claims.exp) > Math.floor(Date.now() / 1000);
@@ -64,10 +68,26 @@ export async function requireInventoryOwner(request: Request, env: InventoryEnv)
     ? null
     : json({ ok: false, error: 'ต้องเข้าสู่ระบบจัดการสตอกก่อน' }, 401);
 }
+
+/** Atomic per-IP login throttling; deny authentication if D1 cannot enforce the limit. */
 export async function inventoryLoginAllowed(request: Request, env: InventoryEnv): Promise<boolean> {
-  return rateLimit(env, `inventory-login:${clientIp(request)}`, 5, 15 * 60_000);
+  const now = Date.now();
+  const bucket = `inventory-login:${clientIp(request)}`;
+  try {
+    const row = await env.DB.prepare(
+      `INSERT INTO rate_hits (bucket, count, reset_at)
+       VALUES (?, 1, ?)
+       ON CONFLICT(bucket) DO UPDATE SET
+         count = CASE WHEN rate_hits.reset_at <= ? THEN 1 ELSE rate_hits.count + 1 END,
+         reset_at = CASE WHEN rate_hits.reset_at <= ? THEN excluded.reset_at ELSE rate_hits.reset_at END
+       RETURNING count`
+    ).bind(bucket, now + 15 * 60_000, now, now).first();
+    return Number(row?.count) > 0 && Number(row.count) <= 5;
+  } catch {
+    return false;
+  }
 }
-export function validInventoryPin(request: Request, env: InventoryEnv, pin: unknown): boolean {
+export function validInventoryPin(_request: Request, env: InventoryEnv, pin: unknown): boolean {
   const expected = env.SHOP_INVENTORY_PIN || '';
   return expected.length >= 8 && typeof pin === 'string' && constantTimeEqual(pin, expected);
 }
