@@ -3,7 +3,7 @@ import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
-import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, toInventoryItem } from '../services/inventoryCloud';
+import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, type CloudInventoryRow } from '../services/inventoryCloud';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -36,30 +36,26 @@ function buildInitialInventory(): InventoryItem[] {
 export const INITIAL_INVENTORY: InventoryItem[] = buildInitialInventory();
 
 export function useInventory() {
-  // v3: รีเซ็ตสต็อกร้านใหม่หมด — อะไหล่ 0 ชิ้นทุกชิ้น ช่างเติมเองทีหลัง
-  // (เปลี่ยน key เพื่อทิ้งค่าตัวอย่าง/ค่าค้างเก่าในเครื่องที่เคยเปิดแล้ว)
+  // v3: คงข้อมูลในเครื่องไว้จนกว่าจะมีขั้นตอนเทียบและอนุมัติการนำเข้าข้อมูล
   const [items, setItems] = useLocalStorage<InventoryItem[]>('motorboy:inventory:v3', INITIAL_INVENTORY);
 
   const [cloudStatus, setCloudStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'error'>('disconnected');
   const [cloudError, setCloudError] = useState('');
-  const [cloudItemCount, setCloudItemCount] = useState(0);
+  const [cloudItems, setCloudItems] = useState<CloudInventoryRow[]>([]);
   const cloudIds = useRef<Set<string>>(new Set());
+
+  const acceptCloudSnapshot = (rows: CloudInventoryRow[]) => {
+    cloudIds.current = new Set(rows.map((row) => row.id));
+    // เก็บ snapshot แยกจาก LocalStorage: ห้ามเขียนทับข้อมูลเครื่องก่อนมีหน้าจอ reconciliation
+    setCloudItems(rows);
+  };
 
   const refreshCloud = async () => {
     setCloudStatus('connecting');
     setCloudError('');
     try {
       const rows = await fetchInventoryCloud();
-      const ids = new Set(rows.map((row) => row.id));
-      cloudIds.current = ids;
-      setItems((previous) => {
-        const localById = new Map(previous.map((item) => [item.id, item]));
-        const remote = rows.map((row) => toInventoryItem(row, localById.get(row.id)));
-        // เก็บรายการเฉพาะเครื่องไว้ทั้งหมด — ยังไม่ import/ลบ/เขียนทับจนกว่าจะมีขั้นตอนเทียบข้อมูล
-        const localOnly = previous.filter((item) => !ids.has(item.id));
-        return [...remote, ...localOnly];
-      });
-      setCloudItemCount(rows.length);
+      acceptCloudSnapshot(rows);
       setCloudStatus('connected');
     } catch (error) {
       setCloudStatus('error');
@@ -86,7 +82,7 @@ export function useInventory() {
       await logoutInventoryCloud();
     } finally {
       cloudIds.current = new Set();
-      setCloudItemCount(0);
+      setCloudItems([]);
       setCloudStatus('disconnected');
       setCloudError('');
     }
@@ -98,14 +94,7 @@ export function useInventory() {
     fetchInventoryCloud()
       .then((rows) => {
         if (!active) return;
-        const ids = new Set(rows.map((row) => row.id));
-        cloudIds.current = ids;
-        setItems((previous) => {
-          const localById = new Map(previous.map((item) => [item.id, item]));
-          const remote = rows.map((row) => toInventoryItem(row, localById.get(row.id)));
-          return [...remote, ...previous.filter((item) => !ids.has(item.id))];
-        });
-        setCloudItemCount(rows.length);
+        acceptCloudSnapshot(rows);
         setCloudStatus('connected');
       })
       .catch(() => {
@@ -113,8 +102,7 @@ export function useInventory() {
         if (active) setCloudStatus('disconnected');
       });
     return () => { active = false; };
-  }, [setItems]);
-
+  }, []);
 
   const updateStock = (id: string, newStock: number) => {
     setItems((prev) =>
@@ -155,8 +143,23 @@ export function useInventory() {
     items,
     cloudStatus,
     cloudError,
-    cloudItemCount,
+    cloudItemCount: cloudItems.length,
+    cloudItems,
     localOnlyCount: items.filter((item) => !cloudIds.current.has(item.id)).length,
+    cloudConflictCount: items.filter((local) => {
+      const remote = cloudItems.find((row) => row.id === local.id);
+      return remote !== undefined && (
+        local.name !== remote.name ||
+        local.partNo !== remote.partNo ||
+        local.category !== remote.category ||
+        local.stock !== remote.stock ||
+        local.minThreshold !== remote.minThreshold ||
+        (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+        local.sellPrice !== remote.sellPrice ||
+        (local.location || '') !== (remote.location || '') ||
+        (local.supplier || null) !== remote.supplier
+      );
+    }).length,
     connectCloud,
     disconnectCloud,
     refreshCloud,
