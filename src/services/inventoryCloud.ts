@@ -72,6 +72,8 @@ export function toInventoryItem(row: CloudInventoryRow, local?: InventoryItem): 
     minThreshold: row.minThreshold,
     costPrice: row.costPrice ?? 0,
     costPriceKnown: row.costPrice !== null,
+    costSource: row.costSource || undefined,
+    costReference: row.costReference || undefined,
     sellPrice: row.sellPrice,
     location: row.location || '',
     supplier: row.supplier || undefined,
