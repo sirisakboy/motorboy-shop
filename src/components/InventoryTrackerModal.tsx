@@ -15,6 +15,13 @@ interface InventoryTrackerModalProps {
   onUpdateItem: (id: string, updates: Partial<InventoryItem>) => void;
   onDeleteItem?: (id: string) => void;
   onAddItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
+  cloudStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
+  cloudError?: string;
+  cloudItemCount?: number;
+  localOnlyCount?: number;
+  onCloudLogin?: (pin: string) => Promise<void>;
+  onCloudLogout?: () => Promise<void>;
+  onCloudRefresh?: () => Promise<void>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -26,9 +33,18 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onUpdateItem,
   onDeleteItem,
   onAddItem,
+  cloudStatus = 'disconnected',
+  cloudError = '',
+  cloudItemCount = 0,
+  localOnlyCount = 0,
+  onCloudLogin,
+  onCloudLogout,
+  onCloudRefresh,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [cloudPin, setCloudPin] = useState('');
+  const [cloudActionBusy, setCloudActionBusy] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [partNo, setPartNo] = useState('');
@@ -164,6 +180,60 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Cloud inventory session — local data remains untouched until explicit reconciliation */}
+        <div className="px-4 py-2.5 border-b border-slate-800 bg-slate-950/50 flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[150px]">
+            <div className="flex items-center gap-2 text-[11px] font-bold">
+              <span className={cloudStatus === 'connected' ? 'text-emerald-400' : cloudStatus === 'connecting' ? 'text-amber-300' : 'text-slate-400'}>
+                {cloudStatus === 'connected' ? '● คลังกลางเชื่อมต่อแล้ว' : cloudStatus === 'connecting' ? '● กำลังเชื่อมต่อ...' : cloudStatus === 'error' ? '● เชื่อมต่อไม่สำเร็จ' : '● โหมดข้อมูลในเครื่อง'}
+              </span>
+              {cloudStatus === 'connected' && <span className="text-slate-500 font-normal">คลาวด์ {cloudItemCount} รายการ</span>}
+            </div>
+            {cloudStatus === 'connected' && localOnlyCount > 0 && (
+              <p className="text-[10px] text-amber-300/90 mt-1">มีข้อมูลเฉพาะเครื่อง {localOnlyCount} รายการ — ยังไม่ได้นำเข้าคลังกลาง</p>
+            )}
+            {cloudError && <p className="text-[10px] text-rose-300 mt-1">{cloudError}</p>}
+          </div>
+          {cloudStatus === 'connected' ? (
+            <>
+              <button type="button" disabled={cloudActionBusy} onClick={async () => {
+                setCloudActionBusy(true);
+                try { await onCloudRefresh?.(); } finally { setCloudActionBusy(false); }
+              }} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 text-[11px] font-semibold disabled:opacity-50">
+                รีเฟรชข้อมูล
+              </button>
+              <button type="button" disabled={cloudActionBusy} onClick={async () => {
+                setCloudActionBusy(true);
+                try { await onCloudLogout?.(); } finally { setCloudActionBusy(false); }
+              }} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-400 text-[11px] disabled:opacity-50">
+                ออกจากระบบ
+              </button>
+            </>
+          ) : (
+            <form className="flex items-center gap-2 w-full sm:w-auto" onSubmit={async (event) => {
+              event.preventDefault();
+              if (!cloudPin || !onCloudLogin) return;
+              setCloudActionBusy(true);
+              try { await onCloudLogin(cloudPin); setCloudPin(''); } catch { /* status is shown by the hook */ }
+              finally { setCloudActionBusy(false); }
+            }}>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-label="รหัส PIN เจ้าของร้าน"
+                placeholder="PIN เจ้าของร้าน"
+                value={cloudPin}
+                onChange={(event) => setCloudPin(event.target.value)}
+                className="w-36 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+              />
+              <button type="submit" disabled={cloudActionBusy || cloudStatus === 'connecting' || !cloudPin} className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold disabled:opacity-50">
+                เชื่อมคลังกลาง
+              </button>
+            </form>
+          )}
         </div>
 
         {/* Search & Action bar */}
