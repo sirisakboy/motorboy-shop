@@ -60,7 +60,7 @@ export function json(data: unknown, status = 200): Response {
 export function authorizePricingService(request: Request, env: Env): Response | null {
   const expected = env.SHOP_PRICING_API_TOKEN || '';
   if (expected.length < 32) return json({ ok: false, error: 'Pricing service is not configured' }, 503);
-  const supplied = (request.headers.get('Authorization') || '').replace(/^Bearer\\s+/i, '');
+  const supplied = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const a = new TextEncoder().encode(expected);
   const b = new TextEncoder().encode(supplied);
   let diff = a.length ^ b.length;
