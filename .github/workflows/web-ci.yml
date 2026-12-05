@@ -37,6 +37,8 @@ jobs:
       - run: npm run test:inventory-schema
       # Protected stock API authentication contract (offline, no production secrets/D1).
       - run: npm run test:inventory-api
+      # Inventory write API: cost evidence, optimistic versions, idempotency and ledger/audit guards.
+      - run: npm run test:inventory-write-api
       # Shared pricing engine: integer-satang arithmetic, VAT modes, overhead, labor and fuel allocations.
       - run: npm run test:pricing
       # Internal pricing APIs: bearer auth fail-closed, draft-only writes, validation and audit batching.
