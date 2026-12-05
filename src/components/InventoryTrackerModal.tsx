@@ -59,6 +59,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [stock, setStock] = useState(5);
   const [minThreshold, setMinThreshold] = useState(2);
   const [costPrice, setCostPrice] = useState(0);
+  const [costSource, setCostSource] = useState<'' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed'>('');
+  const [costReference, setCostReference] = useState('');
   const [sellPrice, setSellPrice] = useState(150);
   const [location, setLocation] = useState('');
 
@@ -71,6 +73,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     minThreshold: 2,
     costPrice: 0,
     costPriceKnown: false,
+    costSource: '' as '' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed',
+    costReference: '',
     sellPrice: 0,
     location: '',
     imageDataUrl: '',
@@ -101,6 +105,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold: item.minThreshold,
       costPrice: item.costPrice,
       costPriceKnown: item.costPriceKnown === true,
+      costSource: item.costSource || '',
+      costReference: item.costReference || '',
       sellPrice: item.sellPrice,
       location: item.location || '',
       imageDataUrl: item.imageDataUrl || '',
@@ -118,6 +124,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold: Math.max(0, Math.floor(Number(editForm.minThreshold) || 0)),
       costPrice: Math.max(0, Number(editForm.costPrice) || 0),
       costPriceKnown: editForm.costPriceKnown,
+      costSource: editForm.costPriceKnown && editForm.costSource ? editForm.costSource : undefined,
+      costReference: editForm.costPriceKnown ? editForm.costReference.trim() : undefined,
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
       location: editForm.location.trim(),
       // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
@@ -156,6 +164,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold,
       costPrice,
       costPriceKnown: costPrice > 0,
+      costSource: costPrice > 0 && costSource ? costSource : undefined,
+      costReference: costPrice > 0 ? costReference.trim() : undefined,
       sellPrice,
       location,
       imageDataUrl: newImage || undefined,
@@ -271,6 +281,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                       local.stock !== remote.stock ||
                       local.minThreshold !== remote.minThreshold ||
                       (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+                      (local.costSource || null) !== remote.costSource ||
+                      (local.costReference || null) !== remote.costReference ||
                       local.sellPrice !== remote.sellPrice ||
                       (local.location || '') !== (remote.location || '') ||
                       (local.supplier || null) !== remote.supplier
@@ -384,6 +396,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   onChange={(e) => setCostPrice(parseFloat(e.target.value) || 0)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">แหล่งที่มาต้นทุน</label>
+                <select value={costSource} onChange={(e) => setCostSource(e.target.value as typeof costSource)} className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  <option value="">ยังไม่ระบุ</option>
+                  <option value="purchase_invoice">ใบกำกับ/ใบเสร็จซื้อ</option>
+                  <option value="supplier_receipt">ใบส่งของจากผู้จำหน่าย</option>
+                  <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
+                </select>
+                <input type="text" value={costReference} onChange={(e) => setCostReference(e.target.value)} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="mt-1.5 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                {costPrice > 0 && (!costSource || !costReference.trim()) && <p className="mt-1 text-[10px] text-amber-300">ยังขาดหลักฐานอ้างอิง — ใช้ข้อมูลในเครื่องได้ แต่ยังส่งเข้าคลังกลางไม่ได้</p>}
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">ราคาขายหน้าร้าน (บาท)</label>
@@ -566,6 +589,18 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           <input type="checkbox" checked={editForm.costPriceKnown} onChange={(e) => setEditForm((f) => ({ ...f, costPriceKnown: e.target.checked }))} />
                           ยืนยันว่าต้นทุนมาจากราคาซื้อจริง
                         </label>
+                        {editForm.costPriceKnown && (
+                          <div className="mt-2 space-y-1.5">
+                            <select value={editForm.costSource} onChange={(e) => setEditForm((f) => ({ ...f, costSource: e.target.value as typeof f.costSource }))} className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white">
+                              <option value="">ยังไม่ระบุแหล่งที่มา</option>
+                              <option value="purchase_invoice">ใบกำกับ/ใบเสร็จซื้อ</option>
+                              <option value="supplier_receipt">ใบส่งของจากผู้จำหน่าย</option>
+                              <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
+                            </select>
+                            <input type="text" value={editForm.costReference} onChange={(e) => setEditForm((f) => ({ ...f, costReference: e.target.value }))} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white" />
+                            {(!editForm.costSource || !editForm.costReference.trim()) && <p className="text-[10px] text-amber-300">ข้อมูลต้นทุนยังไม่ครบสำหรับคลังกลาง</p>}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-0.5">ราคาขาย (฿)</label>
