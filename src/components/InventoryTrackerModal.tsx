@@ -6,6 +6,7 @@ import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/aut
 import { PartImageField } from './parts/PartImageField';
 import { PartImageViewer } from './parts/PartImageViewer';
 import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
+import type { CloudInventoryRow } from '../services/inventoryCloud';
 
 interface InventoryTrackerModalProps {
   isOpen: boolean;
@@ -18,6 +19,9 @@ interface InventoryTrackerModalProps {
   cloudStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
   cloudError?: string;
   cloudItemCount?: number;
+  cloudItems?: CloudInventoryRow[];
+  cloudConflictCount?: number;
+  cloudOnlyCount?: number;
   localOnlyCount?: number;
   onCloudLogin?: (pin: string) => Promise<void>;
   onCloudLogout?: () => Promise<void>;
@@ -36,6 +40,9 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   cloudStatus = 'disconnected',
   cloudError = '',
   cloudItemCount = 0,
+  cloudItems = [],
+  cloudConflictCount = 0,
+  cloudOnlyCount = 0,
   localOnlyCount = 0,
   onCloudLogin,
   onCloudLogout,
@@ -235,6 +242,51 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             </form>
           )}
         </div>
+
+        {cloudStatus === 'connected' && (
+          <div className="px-4 py-2 border-b border-slate-800 bg-slate-950/30 space-y-2">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px]">
+              <span className="text-amber-300">เฉพาะเครื่อง {localOnlyCount}</span>
+              <span className="text-sky-300">เฉพาะคลาวด์ {cloudOnlyCount}</span>
+              <span className={cloudConflictCount > 0 ? 'text-rose-300' : 'text-emerald-300'}>
+                ข้อมูลไม่ตรงกัน {cloudConflictCount}
+              </span>
+            </div>
+            {(cloudOnlyCount > 0 || cloudConflictCount > 0) && (
+              <details className="text-[11px]">
+                <summary className="cursor-pointer text-slate-300 select-none">ตรวจรายการที่ต้องเทียบก่อนซิงค์</summary>
+                <div className="mt-2 max-h-32 overflow-y-auto space-y-1.5">
+                  {cloudItems.filter((remote) => !items.some((local) => local.id === remote.id)).slice(0, 20).map((remote) => (
+                    <div key={remote.id} className="flex items-start justify-between gap-2 rounded-lg bg-slate-900/80 px-2 py-1.5">
+                      <span className="min-w-0 text-slate-200 truncate">{remote.name} <span className="text-slate-500">({remote.partNo || remote.id})</span></span>
+                      <span className="shrink-0 text-sky-300">คลาวด์เท่านั้น</span>
+                    </div>
+                  ))}
+                  {items.filter((local) => {
+                    const remote = cloudItems.find((row) => row.id === local.id);
+                    return remote && (
+                      local.name !== remote.name ||
+                      local.partNo !== remote.partNo ||
+                      local.category !== remote.category ||
+                      local.stock !== remote.stock ||
+                      local.minThreshold !== remote.minThreshold ||
+                      (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+                      local.sellPrice !== remote.sellPrice ||
+                      (local.location || '') !== (remote.location || '') ||
+                      (local.supplier || null) !== remote.supplier
+                    );
+                  }).slice(0, 20).map((local) => (
+                    <div key={local.id} className="flex items-start justify-between gap-2 rounded-lg bg-rose-950/20 px-2 py-1.5">
+                      <span className="min-w-0 text-slate-200 truncate">{local.name} <span className="text-slate-500">({local.partNo || local.id})</span></span>
+                      <span className="shrink-0 text-rose-300">ข้อมูลต่างกัน</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2 text-[10px] text-slate-500">รายการนี้เป็นการตรวจสอบเท่านั้น ยังไม่มีการเขียนทับ นำเข้า หรือลบข้อมูลจากทั้งสองฝั่ง</p>
+              </details>
+            )}
+          </div>
+        )}
 
         {/* Search & Action bar */}
         <div className="p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">
