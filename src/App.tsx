@@ -285,6 +285,9 @@ export default function App() {
     cloudStatus,
     cloudError,
     cloudItemCount,
+    cloudItems,
+    cloudConflictCount,
+    cloudOnlyCount,
     localOnlyCount,
     connectCloud,
     disconnectCloud,
@@ -2210,6 +2213,9 @@ export default function App() {
         cloudStatus={cloudStatus}
         cloudError={cloudError}
         cloudItemCount={cloudItemCount}
+        cloudItems={cloudItems}
+        cloudConflictCount={cloudConflictCount}
+        cloudOnlyCount={cloudOnlyCount}
         localOnlyCount={localOnlyCount}
         onCloudLogin={connectCloud}
         onCloudLogout={disconnectCloud}
