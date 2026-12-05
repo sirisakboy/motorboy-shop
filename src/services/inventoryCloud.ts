@@ -8,6 +8,8 @@ export interface CloudInventoryRow {
   stock: number;
   minThreshold: number;
   costPrice: number | null;
+  costSource: 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed' | null;
+  costReference: string | null;
   sellPrice: number;
   currency: 'THB';
   location: string | null;
@@ -74,7 +76,6 @@ export function toInventoryItem(row: CloudInventoryRow, local?: InventoryItem): 
     location: row.location || '',
     supplier: row.supplier || undefined,
     updatedAt: row.updatedAt,
-    // รูปอะไหล่เก็บในเครื่องเท่านั้น ไม่ส่งขึ้น D1
     imageDataUrl: local?.imageDataUrl,
   };
 }
