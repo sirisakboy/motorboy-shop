@@ -14,7 +14,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const name = clip(body.name, 200).trim();
   const partNo = clip(body.partNo, 80).trim();
   const category = clip(body.category, 120).trim();
-  const costPrice = body.costPrice === null || body.costPrice === undefined ? null : body.costPrice;
+  const requestedCostPrice = body.costPrice;
   const sellPrice = body.sellPrice;
   const minThreshold = body.minThreshold ?? 0;
   const location = clip(body.location, 120) || null;
@@ -24,13 +24,9 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const now = new Date().toISOString();
 
   if (!name || !money(sellPrice) || !safeInt(minThreshold) ||
-      (costPrice !== null && !money(costPrice)) ||
-      typeof stockDelta !== 'number' || !Number.isSafeInteger(stockDelta) ||
-      (costPrice === null && stockDelta > 0) ||
-      (costPrice !== null && sellPrice < costPrice)) {
-    return json({ ok: false, error: costPrice === null
-      ? 'ต้องระบุต้นทุนจริงก่อนรับสินค้าเข้าสตอก'
-      : 'ราคาขายต้องไม่น้อยกว่าต้นทุน และข้อมูลจำนวน/ราคาต้องถูกต้อง' }, 400);
+      (requestedCostPrice !== null && requestedCostPrice !== undefined && !money(requestedCostPrice)) ||
+      typeof stockDelta !== 'number' || !Number.isSafeInteger(stockDelta)) {
+    return json({ ok: false, error: 'ข้อมูลชื่อสินค้า จำนวน หรือราคาต้องถูกต้อง' }, 400);
   }
   if (stockDelta !== 0 && !idempotencyKey) {
     return json({ ok: false, error: 'รายการรับ/จ่ายสตอกต้องมี idempotencyKey ที่คงเดิมเมื่อส่งซ้ำ' }, 400);
@@ -39,12 +35,25 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const requestId = clip(request.headers.get('x-request-id'), 100) || crypto.randomUUID();
   const operationId = crypto.randomUUID();
   try {
-    const existing = await env.DB.prepare('SELECT id, version FROM inventory_items WHERE id = ?').bind(id).first();
+    const existing = await env.DB.prepare(
+      'SELECT id, version, cost_price AS costPrice FROM inventory_items WHERE id = ?'
+    ).bind(id).first();
     if (existing && Number(body.expectedVersion) !== Number(existing.version)) {
       return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขจากอุปกรณ์อื่นแล้ว กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
     }
     if (!existing && body.expectedVersion !== undefined) {
       return json({ ok: false, error: 'ไม่พบสินค้าเดิมสำหรับการแก้ไข', conflict: true }, 409);
+    }
+    if (existing && existing.costPrice !== null && requestedCostPrice === null) {
+      return json({ ok: false, error: 'ไม่อนุญาตให้ลบต้นทุนซื้อจริงที่ยืนยันแล้วผ่านการแก้ไขทั่วไป' }, 400);
+    }
+    const costPrice = requestedCostPrice === undefined
+      ? (existing?.costPrice === null || existing?.costPrice === undefined ? null : Number(existing.costPrice))
+      : requestedCostPrice;
+    if ((costPrice === null && stockDelta > 0) || (costPrice !== null && sellPrice < costPrice)) {
+      return json({ ok: false, error: costPrice === null
+        ? 'ต้องระบุต้นทุนจริงก่อนรับสินค้าเข้าสตอก'
+        : 'ราคาขายต้องไม่น้อยกว่าต้นทุนจริง' }, 400);
     }
 
     const version = existing ? Number(existing.version) + 1 : 1;
