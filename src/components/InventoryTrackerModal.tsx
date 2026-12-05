@@ -189,7 +189,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
               <span className={cloudStatus === 'connected' ? 'text-emerald-400' : cloudStatus === 'connecting' ? 'text-amber-300' : 'text-slate-400'}>
                 {cloudStatus === 'connected' ? '● คลังกลางเชื่อมต่อแล้ว' : cloudStatus === 'connecting' ? '● กำลังเชื่อมต่อ...' : cloudStatus === 'error' ? '● เชื่อมต่อไม่สำเร็จ' : '● โหมดข้อมูลในเครื่อง'}
               </span>
-              {cloudStatus === 'connected' && <span className="text-slate-500 font-normal">คลาวด์ {cloudItemCount} รายการ</span>}
+              {cloudStatus === 'connected' && <span className="text-slate-500 font-normal">คลาวด์ {cloudItemCount} รายการ · อ่านข้อมูลกลาง (การแก้ไขยังไม่ซิงค์)</span>}
             </div>
             {cloudStatus === 'connected' && localOnlyCount > 0 && (
               <p className="text-[10px] text-amber-300/90 mt-1">มีข้อมูลเฉพาะเครื่อง {localOnlyCount} รายการ — ยังไม่ได้นำเข้าคลังกลาง</p>
