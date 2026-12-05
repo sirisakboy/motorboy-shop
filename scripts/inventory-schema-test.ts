@@ -25,4 +25,8 @@ assert(!/^\s*INSERT\s+INTO\s+inventory_items/im.test(sql), 'migration does not i
 assert(/ADD COLUMN last_operation_id TEXT/i.test(operationGuardSql), 'item row records the operation that last changed its version');
 assert(/version = \? AND last_operation_id = \?/i.test(inventoryApi), 'ledger and audit writes are guarded by the exact successful operation');
 
-console.log('inventory schema contract: 12 passed, 0 failed');
+assert(/ADD COLUMN cost_source TEXT/i.test(operationGuardSql) && /ADD COLUMN cost_reference TEXT/i.test(operationGuardSql), 'purchase cost provenance is persisted');
+assert(/costSource/.test(inventoryApi) && /costReference/.test(inventoryApi), 'API requires purchase cost source and reference');
+assert(/costChanged/.test(inventoryApi) && /requestedCostReference === undefined/.test(inventoryApi), 'changed purchase cost requires new evidence');
+
+console.log('inventory schema contract: 15 passed, 0 failed');
