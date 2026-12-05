@@ -8,7 +8,8 @@ const money = (value: unknown): value is number => safeInt(value, 0) && value <=
 export const onRequestPost: Handler = async ({ request, env }) => {
   const denied = await requireInventoryOwner(request, env as InventoryEnv);
   if (denied) return denied;
-  const body = await readJson(request);
+  const parsed = await readJson(request);
+  const body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   const id = clip(body.id, 80) || crypto.randomUUID();
   const name = clip(body.name, 200).trim();
   const partNo = clip(body.partNo, 80).trim();
@@ -18,16 +19,25 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const minThreshold = body.minThreshold ?? 0;
   const location = clip(body.location, 120) || null;
   const supplier = clip(body.supplier, 160) || null;
+  const stockDelta = body.stockDelta === undefined ? 0 : body.stockDelta;
+  const idempotencyKey = clip(body.idempotencyKey, 120);
   const now = new Date().toISOString();
+
   if (!name || !money(sellPrice) || !safeInt(minThreshold) ||
       (costPrice !== null && !money(costPrice)) ||
-      (costPrice === null && Number(body.stockDelta || 0) > 0) ||
+      typeof stockDelta !== 'number' || !Number.isSafeInteger(stockDelta) ||
+      (costPrice === null && stockDelta > 0) ||
       (costPrice !== null && sellPrice < costPrice)) {
     return json({ ok: false, error: costPrice === null
       ? 'ต้องระบุต้นทุนจริงก่อนรับสินค้าเข้าสตอก'
       : 'ราคาขายต้องไม่น้อยกว่าต้นทุน และข้อมูลจำนวน/ราคาต้องถูกต้อง' }, 400);
   }
+  if (stockDelta !== 0 && !idempotencyKey) {
+    return json({ ok: false, error: 'รายการรับ/จ่ายสตอกต้องมี idempotencyKey ที่คงเดิมเมื่อส่งซ้ำ' }, 400);
+  }
+
   const requestId = clip(request.headers.get('x-request-id'), 100) || crypto.randomUUID();
+  const operationId = crypto.randomUUID();
   try {
     const existing = await env.DB.prepare('SELECT id, version FROM inventory_items WHERE id = ?').bind(id).first();
     if (existing && Number(body.expectedVersion) !== Number(existing.version)) {
@@ -36,57 +46,78 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     if (!existing && body.expectedVersion !== undefined) {
       return json({ ok: false, error: 'ไม่พบสินค้าเดิมสำหรับการแก้ไข', conflict: true }, 409);
     }
+
     const version = existing ? Number(existing.version) + 1 : 1;
     const before = existing ? await env.DB.prepare('SELECT * FROM inventory_items WHERE id = ?').bind(id).first() : null;
-    const stock = existing ? Number(before.stock_quantity) : 0;
-    const stockDelta = body.stockDelta === undefined ? 0 : body.stockDelta;
-    if (!Number.isSafeInteger(stockDelta) || stock + stockDelta < 0) {
+    const stock = existing ? Number(before?.stock_quantity) : 0;
+    if (!Number.isSafeInteger(stock) || stock < 0 || stock + stockDelta < 0) {
       return json({ ok: false, error: 'จำนวนสตอกไม่ถูกต้องหรือไม่เพียงพอ' }, 400);
     }
     const afterStock = stock + stockDelta;
     if (afterStock > 2_000_000_000) return json({ ok: false, error: 'จำนวนสตอกเกินขอบเขต' }, 400);
+
     const movementId = crypto.randomUUID();
-    const idempotencyKey = clip(body.idempotencyKey, 120) || requestId;
     const statements = [
       existing
         ? env.DB.prepare(
             `UPDATE inventory_items SET name=?, part_no=?, category=?, min_threshold=?,
              cost_price=?, sell_price=?, location=?, supplier=?, stock_quantity=?,
-             version=?, updated_at=? WHERE id=? AND version=?`
-          ).bind(name, partNo, category, minThreshold, costPrice, sellPrice, location, supplier, afterStock, version, now, id, Number(existing.version))
+             version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=?`
+          ).bind(name, partNo, category, minThreshold, costPrice, sellPrice, location, supplier,
+            afterStock, version, now, operationId, id, Number(existing.version))
         : env.DB.prepare(
             `INSERT INTO inventory_items
              (id,name,part_no,category,stock_quantity,min_threshold,cost_price,sell_price,currency,
-              location,supplier,version,is_active,created_at,updated_at)
-             VALUES (?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?)`
-          ).bind(id,name,partNo,category,afterStock,minThreshold,costPrice,sellPrice,location,supplier,now,now),
+              location,supplier,version,is_active,created_at,updated_at,last_operation_id)
+             VALUES (?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?, ?)`
+          ).bind(id,name,partNo,category,afterStock,minThreshold,costPrice,sellPrice,location,supplier,now,now,operationId),
     ];
+
     if (stockDelta !== 0) {
       statements.push(env.DB.prepare(
         `INSERT INTO inventory_stock_movements
          (id,item_id,movement_type,quantity_delta,balance_before,balance_after,idempotency_key,
           actor_id,actor_type,source,note,created_at)
          SELECT ?,?,?,?,?,?,?,'shop_owner','owner','shop_web',?,?
-         WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id = ? AND version = ?)`
-      ).bind(movementId,id,stockDelta > 0 ? 'receipt' : 'adjustment',stockDelta,stock,afterStock,idempotencyKey,clip(body.stockNote,300),now,id,version));
+         WHERE EXISTS (
+           SELECT 1 FROM inventory_items
+           WHERE id = ? AND version = ? AND last_operation_id = ?
+         )`
+      ).bind(movementId,id,stockDelta > 0 ? 'receipt' : 'adjustment',stockDelta,stock,afterStock,
+        idempotencyKey,clip(body.stockNote,300),now,id,version,operationId));
     }
+
     statements.push(env.DB.prepare(
       `INSERT INTO inventory_audit_log
        (id,item_id,action,actor_id,actor_type,source,request_id,before_json,after_json,created_at)
        SELECT ?,?,?, 'shop_owner','owner','shop_web',?,?,?,?
-       WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id = ? AND version = ?)`
-    ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,before ? JSON.stringify(before) : null,
-      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,sellPrice,location,supplier,version }),now,id,version));
+       WHERE EXISTS (
+         SELECT 1 FROM inventory_items
+         WHERE id = ? AND version = ? AND last_operation_id = ?
+       )`
+    ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,
+      before ? JSON.stringify(before) : null,
+      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,sellPrice,location,supplier,version }),
+      now,id,version,operationId));
+
     const results = await env.DB.batch(statements);
     if (existing && Number(results?.[0]?.meta?.changes || 0) !== 1) {
       return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขพร้อมกันจากอุปกรณ์อื่น กรุณาโหลดใหม่', conflict: true }, 409);
     }
-    if (stockDelta !== 0 && Number(results?.[1]?.meta?.changes || 0) !== 1) {
-      return json({ ok: false, error: 'ไม่สามารถบันทึกประวัติรับ/จ่ายสตอกได้', conflict: true }, 409);
+    const movementIndex = stockDelta !== 0 ? 1 : -1;
+    if (movementIndex >= 0 && Number(results?.[movementIndex]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: 'รายการสตอกไม่ผ่านการยืนยัน Operation กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
+    }
+    const auditIndex = results.length - 1;
+    if (Number(results?.[auditIndex]?.meta?.changes || 0) !== 1) {
+      return json({ ok: false, error: 'ไม่สามารถยืนยันประวัติ Audit ของรายการนี้ได้', conflict: true }, 409);
     }
     return json({ ok: true, id, version, stock: afterStock, updatedAt: now }, existing ? 200 : 201);
   } catch (error: any) {
     const message = String(error?.message || '');
+    if (message.includes('inventory_stock_movements.idempotency_key')) {
+      return json({ ok: false, error: 'รายการนี้ถูกส่งและบันทึกแล้ว กรุณาโหลดสตอกล่าสุด', conflict: true, duplicate: true }, 409);
+    }
     if (message.includes('UNIQUE')) return json({ ok: false, error: 'รหัสอะไหล่ซ้ำกับสินค้าอื่น' }, 409);
     return json({ ok: false, error: 'บันทึกสินค้าไม่สำเร็จ' }, 503);
   }
