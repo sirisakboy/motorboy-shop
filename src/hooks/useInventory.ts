@@ -146,6 +146,7 @@ export function useInventory() {
     cloudError,
     cloudItemCount: cloudItems.length,
     cloudItems,
+    cloudOnlyCount: cloudItems.filter((remote) => !items.some((local) => local.id === remote.id)).length,
     localOnlyCount: items.filter((item) => !cloudIds.current.has(item.id)).length,
     cloudConflictCount: items.filter((local) => {
       const remote = cloudItems.find((row) => row.id === local.id);
