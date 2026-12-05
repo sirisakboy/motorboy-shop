@@ -94,7 +94,8 @@ export function useInventory() {
     fetchInventoryCloud()
       .then((rows) => {
         if (!active) return;
-        acceptCloudSnapshot(rows);
+        cloudIds.current = new Set(rows.map((row) => row.id));
+        setCloudItems(rows);
         setCloudStatus('connected');
       })
       .catch(() => {
