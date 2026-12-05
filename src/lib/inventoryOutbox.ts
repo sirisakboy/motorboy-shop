@@ -1,0 +1,113 @@
+import { getDb, type InventoryOutboxRecord } from './db';
+
+export type InventoryOutboxOperation = 'upsert' | 'deactivate';
+export type InventoryOutboxStatus = InventoryOutboxRecord['status'];
+
+export interface EnqueueInventoryOperation {
+  entityId: string;
+  operation: InventoryOutboxOperation;
+  payload: Record<string, unknown>;
+  expectedVersion: number | null;
+}
+
+function createOperationId(): string {
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    throw new Error('Secure random generator is unavailable; operation was not queued.');
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0'));
+  return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10).join('')}`;
+}
+
+function serializeSafePayload(payload: Record<string, unknown>): string {
+  const json = JSON.stringify(payload);
+  if (!json || /"imageDataUrl"\s*:|data:image\//i.test(json)) {
+    throw new Error('Local image data cannot be placed in the inventory cloud outbox.');
+  }
+  return json;
+}
+
+export async function enqueueInventoryOperation(input: EnqueueInventoryOperation): Promise<InventoryOutboxRecord> {
+  if (!input.entityId.trim()) throw new Error('Inventory entity ID is required.');
+  if (input.expectedVersion !== null && (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1)) {
+    throw new Error('Expected version must be a positive integer or null for a new item.');
+  }
+  if (input.operation === 'deactivate' && input.expectedVersion === null) {
+    throw new Error('Deactivation requires the version observed during reconciliation.');
+  }
+
+  const now = new Date().toISOString();
+  const id = createOperationId();
+  const record: InventoryOutboxRecord = {
+    id,
+    idempotencyKey: id,
+    entityId: input.entityId,
+    operation: input.operation,
+    payloadJson: serializeSafePayload(input.payload),
+    expectedVersion: input.expectedVersion,
+    status: 'queued',
+    attempts: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await getDb().transaction('rw', getDb().inventoryOutbox, async () => {
+    await getDb().inventoryOutbox.add(record);
+  });
+  return record;
+}
+
+export async function listInventoryOutbox(status?: InventoryOutboxStatus): Promise<InventoryOutboxRecord[]> {
+  const table = getDb().inventoryOutbox;
+  return status
+    ? table.where('status').equals(status).sortBy('createdAt')
+    : table.orderBy('createdAt').toArray();
+}
+
+async function transition(
+  id: string,
+  allowed: InventoryOutboxStatus[],
+  next: InventoryOutboxStatus,
+  error?: string
+): Promise<InventoryOutboxRecord> {
+  const database = getDb();
+  return database.transaction('rw', database.inventoryOutbox, async () => {
+    const current = await database.inventoryOutbox.get(id);
+    if (!current) throw new Error('Inventory outbox operation was not found.');
+    if (!allowed.includes(current.status)) {
+      throw new Error(`Invalid outbox transition: ${current.status} -> ${next}`);
+    }
+    const updated: InventoryOutboxRecord = {
+      ...current,
+      status: next,
+      attempts: next === 'sending' ? current.attempts + 1 : current.attempts,
+      updatedAt: new Date().toISOString(),
+      lastError: error,
+    };
+    await database.inventoryOutbox.put(updated);
+    return updated;
+  });
+}
+
+export function markInventoryOperationSending(id: string): Promise<InventoryOutboxRecord> {
+  return transition(id, ['queued', 'failed'], 'sending');
+}
+
+export function markInventoryOperationFailed(id: string, reason: string): Promise<InventoryOutboxRecord> {
+  return transition(id, ['sending'], 'failed', reason.slice(0, 500));
+}
+
+export function markInventoryOperationConflict(id: string, reason: string): Promise<InventoryOutboxRecord> {
+  return transition(id, ['sending'], 'conflict', reason.slice(0, 500));
+}
+
+export function markInventoryOperationCompleted(id: string): Promise<InventoryOutboxRecord> {
+  return transition(id, ['sending'], 'completed');
+}
+
+export function retryInventoryOperation(id: string): Promise<InventoryOutboxRecord> {
+  return transition(id, ['failed'], 'queued');
+}
