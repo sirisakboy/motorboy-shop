@@ -4,6 +4,7 @@ import { requireInventoryOwner, type InventoryEnv } from '../../_inventory-auth'
 const safeInt = (value: unknown, min = 0): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 const money = (value: unknown): value is number => safeInt(value, 0) && value <= 2_000_000_000;
+const COST_SOURCES = ['purchase_invoice', 'supplier_receipt', 'owner_confirmed'] as const;
 
 export const onRequestPost: Handler = async ({ request, env }) => {
   const denied = await requireInventoryOwner(request, env as InventoryEnv);
@@ -15,6 +16,8 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const partNo = clip(body.partNo, 80).trim();
   const category = clip(body.category, 120).trim();
   const requestedCostPrice = body.costPrice;
+  const requestedCostSource = body.costSource;
+  const requestedCostReference = body.costReference;
   const sellPrice = body.sellPrice;
   const minThreshold = body.minThreshold ?? 0;
   const location = clip(body.location, 120) || null;
@@ -36,7 +39,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const operationId = crypto.randomUUID();
   try {
     const existing = await env.DB.prepare(
-      'SELECT id, version, cost_price AS costPrice FROM inventory_items WHERE id = ?'
+      'SELECT id, version, cost_price AS costPrice, cost_source AS costSource, cost_reference AS costReference FROM inventory_items WHERE id = ?'
     ).bind(id).first();
     if (existing && Number(body.expectedVersion) !== Number(existing.version)) {
       return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขจากอุปกรณ์อื่นแล้ว กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
@@ -47,13 +50,36 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     if (existing && existing.costPrice !== null && requestedCostPrice === null) {
       return json({ ok: false, error: 'ไม่อนุญาตให้ลบต้นทุนซื้อจริงที่ยืนยันแล้วผ่านการแก้ไขทั่วไป' }, 400);
     }
-    const costPrice = requestedCostPrice === undefined
-      ? (existing?.costPrice === null || existing?.costPrice === undefined ? null : Number(existing.costPrice))
-      : requestedCostPrice;
-    if ((costPrice === null && stockDelta > 0) || (costPrice !== null && sellPrice < costPrice)) {
-      return json({ ok: false, error: costPrice === null
-        ? 'ต้องระบุต้นทุนจริงก่อนรับสินค้าเข้าสตอก'
-        : 'ราคาขายต้องไม่น้อยกว่าต้นทุนจริง' }, 400);
+
+    const currentCost = existing?.costPrice === null || existing?.costPrice === undefined
+      ? null
+      : Number(existing.costPrice);
+    const costPrice = requestedCostPrice === undefined ? currentCost : requestedCostPrice;
+    const costSource = requestedCostSource === undefined
+      ? (existing?.costSource ?? null)
+      : requestedCostSource;
+    const costReference = requestedCostReference === undefined
+      ? (existing?.costReference ?? null)
+      : clip(requestedCostReference, 160).trim() || null;
+    const costChanged = costPrice !== null && (currentCost === null || costPrice !== currentCost);
+
+    if (costPrice === null) {
+      if (costSource !== null || costReference !== null) {
+        return json({ ok: false, error: 'ข้อมูลแหล่งที่มาต้นทุนต้องสอดคล้องกับสถานะต้นทุน' }, 400);
+      }
+    } else {
+      if (typeof costSource !== 'string' || !COST_SOURCES.includes(costSource as typeof COST_SOURCES[number]) || !costReference) {
+        return json({ ok: false, error: 'ต้นทุนต้องมีแหล่งที่มาและเลขอ้างอิงเอกสารหรือบันทึกยืนยัน' }, 400);
+      }
+      if (costChanged && (requestedCostSource === undefined || requestedCostReference === undefined)) {
+        return json({ ok: false, error: 'เมื่อตั้งหรือเปลี่ยนต้นทุน ต้องระบุแหล่งที่มาและเลขอ้างอิงใหม่' }, 400);
+      }
+      if (sellPrice < costPrice) {
+        return json({ ok: false, error: 'ราคาขายต้องไม่น้อยกว่าต้นทุนจริง' }, 400);
+      }
+    }
+    if (costPrice === null && stockDelta > 0) {
+      return json({ ok: false, error: 'ต้องระบุต้นทุนจริงพร้อมหลักฐานก่อนรับสินค้าเข้าสตอก' }, 400);
     }
 
     const version = existing ? Number(existing.version) + 1 : 1;
@@ -70,16 +96,17 @@ export const onRequestPost: Handler = async ({ request, env }) => {
       existing
         ? env.DB.prepare(
             `UPDATE inventory_items SET name=?, part_no=?, category=?, min_threshold=?,
-             cost_price=?, sell_price=?, location=?, supplier=?, stock_quantity=?,
+             cost_price=?, cost_source=?, cost_reference=?, sell_price=?, location=?, supplier=?, stock_quantity=?,
              version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=?`
-          ).bind(name, partNo, category, minThreshold, costPrice, sellPrice, location, supplier,
-            afterStock, version, now, operationId, id, Number(existing.version))
+          ).bind(name, partNo, category, minThreshold, costPrice, costSource, costReference, sellPrice,
+            location, supplier, afterStock, version, now, operationId, id, Number(existing.version))
         : env.DB.prepare(
             `INSERT INTO inventory_items
-             (id,name,part_no,category,stock_quantity,min_threshold,cost_price,sell_price,currency,
-              location,supplier,version,is_active,created_at,updated_at,last_operation_id)
-             VALUES (?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?, ?)`
-          ).bind(id,name,partNo,category,afterStock,minThreshold,costPrice,sellPrice,location,supplier,now,now,operationId),
+             (id,name,part_no,category,stock_quantity,min_threshold,cost_price,cost_source,cost_reference,
+              sell_price,currency,location,supplier,version,is_active,created_at,updated_at,last_operation_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?, ?)`
+          ).bind(id,name,partNo,category,afterStock,minThreshold,costPrice,costSource,costReference,
+            sellPrice,location,supplier,now,now,operationId),
     ];
 
     if (stockDelta !== 0) {
@@ -106,7 +133,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
        )`
     ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,
       before ? JSON.stringify(before) : null,
-      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,sellPrice,location,supplier,version }),
+      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,costSource,costReference,sellPrice,location,supplier,version }),
       now,id,version,operationId));
 
     const results = await env.DB.batch(statements);
