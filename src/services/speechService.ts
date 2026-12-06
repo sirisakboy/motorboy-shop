@@ -288,10 +288,11 @@ export class SpeechService {
     if (this.isListening || this.isStarting) return true;
 
     try {
+      // ตั้ง guard ก่อน stopSpeaking เพราะ listener อาจเรียก resumeListening ซ้ำแบบ synchronous
+      this.isStarting = true;
       this.stopSpeaking();
       this.latestTranscript = '';
       this.recognition.continuous = options?.continuous ?? true;
-      this.isStarting = true;
       this.recognition.start();
       return true;
     } catch (e) {
@@ -302,7 +303,7 @@ export class SpeechService {
   }
 
   public stopListening() {
-    if (this.recognition && this.isListening) {
+    if (this.recognition && (this.isListening || this.isStarting)) {
       try {
         this.recognition.stop();
       } catch (e) {
