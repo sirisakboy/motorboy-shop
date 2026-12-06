@@ -3,8 +3,8 @@ import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
-import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, type CloudInventoryRow } from '../services/inventoryCloud';
-import { recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
+import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, InventoryCloudWriteError, type CloudInventoryRow } from '../services/inventoryCloud';
+import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -78,6 +78,45 @@ export function useInventory() {
     }
   };
 
+  const deactivateCloudItem = async (id: string, expectedVersion: number) => {
+    if (cloudStatus !== 'connected') throw new Error('ต้องเชื่อมต่อคลังกลางก่อนปิดใช้งานสินค้า');
+    const existing = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed');
+    if (existing && existing.operation !== 'deactivate') {
+      throw new Error('สินค้านี้มีรายการซิงค์อื่นค้างอยู่ กรุณาตรวจสอบรายการเดิมก่อน');
+    }
+    if (existing?.status === 'conflict' || existing?.status === 'sending') {
+      throw new Error('รายการปิดใช้งานเดิมยังต้องตรวจสอบก่อนส่งซ้ำ');
+    }
+    const operation = existing || await enqueueInventoryOperation({
+      entityId: id, operation: 'deactivate', payload: {}, expectedVersion,
+    });
+    if (operation.expectedVersion !== expectedVersion) {
+      throw new Error('เวอร์ชันที่ยืนยันไม่ตรงกับรายการค้างเดิม กรุณารีเฟรชและตรวจสอบก่อน');
+    }
+    const sending = await markInventoryOperationSending(operation.id);
+    try {
+      const result = await pushInventoryDeactivation(sending);
+      await markInventoryOperationCompleted(operation.id);
+      try {
+        const rows = await fetchInventoryCloud();
+        acceptCloudSnapshot(rows);
+        setCloudStatus('connected');
+        setCloudError('');
+      } catch {
+        setCloudError('ปิดใช้งานบนคลาวด์สำเร็จแล้ว แต่รีเฟรชรายการไม่สำเร็จ กรุณากดรีเฟรชข้อมูล');
+      }
+      return result;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'ปิดใช้งานบนคลาวด์ไม่สำเร็จ';
+      if (error instanceof InventoryCloudWriteError && error.conflict) {
+        await markInventoryOperationConflict(operation.id, reason);
+      } else {
+        await markInventoryOperationFailed(operation.id, reason);
+      }
+      setCloudError(reason);
+      throw error;
+    }
+  };
   const disconnectCloud = async () => {
     try {
       await logoutInventoryCloud();
@@ -175,6 +214,7 @@ export function useInventory() {
     connectCloud,
     disconnectCloud,
     refreshCloud,
+    deactivateCloudItem,
     setItems,
     updateStock,
     updateItem,
