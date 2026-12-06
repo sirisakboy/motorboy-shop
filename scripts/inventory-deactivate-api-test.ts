@@ -104,4 +104,4 @@ const raceDb = new FakeD1(); raceDb.current.version = 3;
 const race = await onRequestDelete(context(raceDb, { expectedVersion: 2 }));
 check('concurrent version change returns conflict and releases claim', race.status === 409 && raceDb.keys.size === 0);
 
-console.log('inventory deactivation API: 13 passed, 0 failed');
+console.log('inventory deactivation API: 14 passed, 0 failed');
