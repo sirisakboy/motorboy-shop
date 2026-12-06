@@ -19,6 +19,7 @@ Without both secrets, login and inventory routes fail closed. No production secr
 - `DELETE /api/inventory/login` — clear the session cookie.
 - `GET /api/inventory?limit=100&cursor=<updatedAt>` — authenticated inventory read.
 - `POST /api/inventory/items` — authenticated create/update with optimistic `expectedVersion`.
+- `DELETE /api/inventory/items/:id` — authenticated soft-deactivation with `expectedVersion` and a durable idempotency key.
 
 POST body uses THB values in the same whole-baht unit currently used by the inventory UI. A known purchase cost is required before positive stock receipt. A non-null cost must include `costSource` (`purchase_invoice`, `supplier_receipt`, or `owner_confirmed`) and a non-empty `costReference`. Changing a verified cost requires new source and reference evidence. An existing verified cost cannot be cleared by a normal edit. Selling price must be greater than or equal to known cost. Unknown costs remain NULL; no derived 70% cost is accepted.
 
@@ -32,7 +33,11 @@ The upsert payload must contain the item fields expected by `POST /api/inventory
 
 HTTP 409, including a duplicate movement key, is a manual-review outcome. The client must refresh and reconcile; it must not silently mark the operation complete or generate a new idempotency key.
 
-**Deactivation transport is intentionally not implemented yet.** The current DELETE route checks `expectedVersion` and audits the change, but does not persist or accept an idempotency key. A network timeout after a successful delete would therefore be ambiguous on retry. Add server-side deactivation idempotency before enabling that transport.
+## Retry-safe soft deactivation
+
+The DELETE route requires `expectedVersion` and a stable `idempotencyKey` (or the same value in `X-Request-ID`) on every retry. Migration `0008_inventory_idempotency.sql` adds a durable key table containing the request hash, item identity, operation type and original response. A unique key claim token guards the item update; the audit row and stored response are committed in the same D1 batch. Repeating the same key with the same item and expected version returns the original success with `replayed: true`. Reusing the key for a different item or payload returns HTTP 409. Version races return 409 and release the unused key claim. Physical deletion remains forbidden.
+
+The client deactivation transport is still not wired to the UI. It can be added after the Preview migration and authenticated retry tests pass.
 
 ## Rollout gates
 
