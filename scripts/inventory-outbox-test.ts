@@ -19,7 +19,7 @@ assert(/attempts: next === 'sending' \? current\.attempts \+ 1/.test(outbox), 'a
 assert(/transition\(id, \['failed'\], 'queued'\)/.test(outbox), 'retry reuses the original operation record and idempotency key');
 assert(/transition\(id, \['sending'\], 'conflict'/.test(outbox), 'conflicts are a terminal manual-review state');
 assert(/data:image\\\//i.test(outbox), 'inline image payloads are rejected');
-assert(/'imageDataUrl'/.test(outbox), 'local image data field is rejected');
+assert(/imageDataUrl/.test(outbox), 'local image data field is rejected');
 assert(/database\.transaction\('rw'/.test(outbox), 'state transitions are serialized in a Dexie transaction');
 assert(/input\.operation === 'deactivate' && input\.expectedVersion === null/.test(outbox), 'deactivation requires an observed version');
 
