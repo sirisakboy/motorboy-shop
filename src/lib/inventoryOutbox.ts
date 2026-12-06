@@ -25,7 +25,7 @@ function createOperationId(): string {
 
 function serializeSafePayload(payload: Record<string, unknown>): string {
   const json = JSON.stringify(payload);
-  if (!json || /"imageDataUrl"\s*:|data:image\//i.test(json)) {
+  if (!json || /"imageDataUrl"\\s*:|data:image\\//i.test(json)) {
     throw new Error('Local image data cannot be placed in the inventory cloud outbox.');
   }
   return json;
@@ -54,8 +54,18 @@ export async function enqueueInventoryOperation(input: EnqueueInventoryOperation
     createdAt: now,
     updatedAt: now,
   };
-  await getDb().transaction('rw', getDb().inventoryOutbox, async () => {
-    await getDb().inventoryOutbox.add(record);
+  const database = getDb();
+  await database.transaction('rw', database.inventoryOutbox, async () => {
+    const pending = await database.inventoryOutbox
+      .where('entityId')
+      .equals(input.entityId)
+      .filter((entry) => entry.status === 'queued' || entry.status === 'sending' ||
+        entry.status === 'failed' || entry.status === 'conflict')
+      .first();
+    if (pending) {
+      throw new Error('This inventory item already has an unresolved cloud operation. Review or retry it before creating another.');
+    }
+    await database.inventoryOutbox.add(record);
   });
   return record;
 }
@@ -89,6 +99,27 @@ async function transition(
     };
     await database.inventoryOutbox.put(updated);
     return updated;
+  });
+}
+
+/**
+ * A tab/app can close after marking an operation as sending.
+ * On the next startup, move these ambiguous operations to failed for explicit review.
+ * Keep the same idempotency key; never replay them automatically.
+ */
+export async function recoverInterruptedInventoryOperations(): Promise<number> {
+  const database = getDb();
+  return database.transaction('rw', database.inventoryOutbox, async () => {
+    const interrupted = await database.inventoryOutbox.where('status').equals('sending').toArray();
+    if (interrupted.length === 0) return 0;
+    const recoveredAt = new Date().toISOString();
+    await database.inventoryOutbox.bulkPut(interrupted.map((entry) => ({
+      ...entry,
+      status: 'failed' as const,
+      updatedAt: recoveredAt,
+      lastError: 'การส่งหยุดกลางคันจากการปิดแอปหรือรีเฟรช กรุณาตรวจสอบสถานะบนคลาวด์ก่อนกดส่งซ้ำ',
+    })));
+    return interrupted.length;
   });
 }
 
