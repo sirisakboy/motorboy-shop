@@ -535,7 +535,6 @@ class MainActivity : Activity() {
 
         when (requestCode) {
             REQ_PERMISSIONS -> {
-                val requested = pendingPermissionNames
                 pendingPermissionNames = emptySet()
 
                 // ประเมินสิทธิ์แยกตาม resource — การปฏิเสธกล้องต้องไม่ขวางไมโครโฟน
