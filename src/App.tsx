@@ -292,6 +292,7 @@ export default function App() {
     connectCloud,
     disconnectCloud,
     refreshCloud,
+    publishCloudItem,
     deactivateCloudItem,
   } = useInventory();
 
@@ -2222,6 +2223,7 @@ export default function App() {
         onCloudLogout={disconnectCloud}
         onCloudRefresh={refreshCloud}
         onCloudDeactivate={deactivateCloudItem}
+        onCloudPublish={publishCloudItem}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);
