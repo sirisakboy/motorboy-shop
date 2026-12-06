@@ -43,7 +43,7 @@ jobs:
       - run: npm run test:inventory-api
       # Inventory write API: cost evidence, optimistic versions, idempotency and ledger/audit guards.
       - run: npm run test:inventory-write-api
-      # Soft-deactivation retry idempotency: duplicate replay, key reuse rejection, version conflict and audit guard.
+      # Soft-deactivation retry idempotency: duplicate replay, mismatched key rejection, optimistic version guard and durable audit result.
       - run: npm run test:inventory-deactivate-api
       # Shared pricing engine: integer-satang arithmetic, VAT modes, overhead, labor and fuel allocations.
       - run: npm run test:pricing
