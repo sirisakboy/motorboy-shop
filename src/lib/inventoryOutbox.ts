@@ -25,7 +25,7 @@ function createOperationId(): string {
 
 function serializeSafePayload(payload: Record<string, unknown>): string {
   const json = JSON.stringify(payload);
-  if (!json || /"imageDataUrl"\\s*:|data:image\\//i.test(json)) {
+  if (!json || /"imageDataUrl"\s*:|data:image\//i.test(json)) {
     throw new Error('Local image data cannot be placed in the inventory cloud outbox.');
   }
   return json;
