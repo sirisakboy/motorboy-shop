@@ -80,8 +80,9 @@ export async function queryPermissionState(
 export function speechErrorThai(error: string): string | null {
   switch (error) {
     case 'not-allowed':
-    case 'service-not-allowed':
       return `สิทธิ์ไมโครโฟนสำหรับฟังเสียงพูดถูกบล็อก — ${permissionHelpThai('microphone')}`;
+    case 'service-not-allowed':
+      return 'ระบบรู้จำเสียงไม่พร้อมใช้งาน — ตรวจว่าเครื่องมีบริการ Speech Recognition และลองใหม่';
     case 'audio-capture':
       return 'ไม่พบไมโครโฟนในเครื่องนี้ — ตรวจการเชื่อมต่อไมค์แล้วลองใหม่';
     case 'no-speech':
