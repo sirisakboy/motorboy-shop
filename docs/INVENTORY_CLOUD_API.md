@@ -24,6 +24,16 @@ POST body uses THB values in the same whole-baht unit currently used by the inve
 
 A stock delta requires a stable `idempotencyKey` reused across retries. The item update records a unique `last_operation_id`; movement and audit inserts are conditional on that exact operation having updated the item row. This closes the stale-version race where another request could otherwise satisfy a version-only guard. Item, movement, and audit statements are sent in one D1 batch. Clients must handle HTTP 409 by reloading the latest item.
 
+## Explicit Outbox transport (not wired to UI)
+
+The client now has a single-operation transport helper, `pushInventoryUpsert`, for a durable outbox record that has already been explicitly moved to `sending`. It is not called by startup recovery, polling, or normal local inventory edits.
+
+The upsert payload must contain the item fields expected by `POST /api/inventory/items`: `name`, `sellPrice`, optional `partNo`, `category`, `minThreshold`, `location`, `supplier`, `costPrice`, `costSource`, `costReference`, and integer `stockDelta` (omitted means zero). For a stock receipt, include positive `stockDelta` plus verified cost provenance. The transport supplies the outbox `entityId`, stable `idempotencyKey`, and `expectedVersion`; local image data is rejected. The API response is validated before it is returned to the caller.
+
+HTTP 409, including a duplicate movement key, is a manual-review outcome. The client must refresh and reconcile; it must not silently mark the operation complete or generate a new idempotency key.
+
+**Deactivation transport is intentionally not implemented yet.** The current DELETE route checks `expectedVersion` and audits the change, but does not persist or accept an idempotency key. A network timeout after a successful delete would therefore be ambiguous on retry. Add server-side deactivation idempotency before enabling that transport.
+
 ## Rollout gates
 
 - This PR adds protected APIs only. It does not yet switch `useInventory` from localStorage to D1.
