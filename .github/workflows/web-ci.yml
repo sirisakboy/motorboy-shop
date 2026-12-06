@@ -39,6 +39,8 @@ jobs:
       - run: npm run test:inventory-outbox
       # Explicit inventory upsert transport contract; no background sender or deactivation transport.
       - run: npm run test:inventory-cloud-write
+      # Explicit retry-safe soft-deactivation transport contract; requires durable outbox state before DELETE.
+      - run: npm run test:inventory-cloud-deactivate
       # Protected stock API authentication contract (offline, no production secrets/D1).
       - run: npm run test:inventory-api
       # Inventory write API: cost evidence, optimistic versions, idempotency and ledger/audit guards.
