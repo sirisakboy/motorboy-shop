@@ -520,9 +520,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       speechService.stopListening();
       setMicActive(false);
     }
-    return () => {
-      speechService.stopListening();
-    };
+    // ไม่ stop ใน effect cleanup: เมื่อผู้ใช้แตะเปิดไมค์ React จะ cleanup effect เก่าหลัง click
+    // ซึ่งอาจหยุด recognition session ที่เพิ่งเริ่มจาก user gesture ไปแล้ว
   }, [isOpen, isCalling, callStatus, isMuted, isAiSpeaking, isAiProcessing]);
 
   if (!isOpen) return null;
