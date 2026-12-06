@@ -17,6 +17,7 @@ type DialectCallback = (dialect: DialectMode) => void;
 export class SpeechService {
   private recognition: any = null;
   private isListening: boolean = false;
+  private isStarting: boolean = false;
   private latestTranscript: string = '';
   private onResultCallback: SpeechResultCallback | null = null;
   private onStateChangeCallback: SpeechStateCallback | null = null;
@@ -82,17 +83,20 @@ export class SpeechService {
           this.recognition.lang = 'th-TH'; // Standard Thai and Isan accent recognized
 
           this.recognition.onstart = () => {
+            this.isStarting = false;
             this.isListening = true;
             this.onStateChangeCallback?.(true);
           };
 
           this.recognition.onend = () => {
+            this.isStarting = false;
             this.isListening = false;
             this.onStateChangeCallback?.(false);
           };
 
           this.recognition.onerror = (event: any) => {
             console.warn('Speech recognition error:', event.error);
+            this.isStarting = false;
             this.isListening = false;
             this.onStateChangeCallback?.(false);
             const thai = speechErrorThai(String(event?.error ?? ''));
@@ -280,15 +284,18 @@ export class SpeechService {
       console.warn('Web Speech API is not supported in this browser.');
       return false;
     }
+    // Effect + click handler อาจเรียก start ซ้อนกันในเฟรมเดียว — อย่า start SpeechRecognition ซ้ำ
+    if (this.isListening || this.isStarting) return true;
 
     try {
-      // Cancel any ongoing speaking so it doesn't hear itself
       this.stopSpeaking();
       this.latestTranscript = '';
       this.recognition.continuous = options?.continuous ?? true;
+      this.isStarting = true;
       this.recognition.start();
       return true;
     } catch (e) {
+      this.isStarting = false;
       console.warn('SpeechRecognition start error:', e);
       return false;
     }
