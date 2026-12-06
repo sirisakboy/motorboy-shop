@@ -175,6 +175,49 @@ export async function pushInventoryUpsert(
   };
 }
 
+export interface InventoryCloudDeactivateResult {
+  id: string;
+  isActive: false;
+  version: number;
+  updatedAt: string;
+  replayed: boolean;
+}
+
+/** Sends one explicitly approved, durable soft-deactivation operation. */
+export async function pushInventoryDeactivation(
+  operation: import('../lib/db').InventoryOutboxRecord
+): Promise<InventoryCloudDeactivateResult> {
+  if (operation.operation !== 'deactivate') throw new Error('Only deactivation operations are supported by this transport.');
+  if (operation.status !== 'sending') throw new Error('Inventory operation must be explicitly marked sending before transport.');
+  if (!operation.id || !operation.idempotencyKey || !operation.entityId) throw new Error('Inventory operation identity is incomplete.');
+  if (!Number.isSafeInteger(operation.expectedVersion) || (operation.expectedVersion as number) < 1) {
+    throw new Error('Deactivation requires a positive expectedVersion.');
+  }
+  let payload: unknown;
+  try { payload = JSON.parse(operation.payloadJson); }
+  catch { throw new Error('Inventory deactivation payload is not valid JSON.'); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Inventory deactivation payload must be a JSON object.');
+  }
+  const response = await fetch(`/api/inventory/items/${encodeURIComponent(operation.entityId)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Request-ID': operation.idempotencyKey },
+    body: JSON.stringify({ expectedVersion: operation.expectedVersion, idempotencyKey: operation.idempotencyKey }),
+  });
+  const result = await response.json().catch(() => ({})) as {
+    ok?: boolean; id?: string; isActive?: boolean; version?: number; updatedAt?: string;
+    replayed?: boolean; error?: string; conflict?: boolean; duplicate?: boolean;
+  };
+  if (!response.ok || result.ok !== true || result.id !== operation.entityId || result.isActive !== false ||
+      !Number.isSafeInteger(result.version) || result.version !== (operation.expectedVersion as number) + 1 ||
+      typeof result.updatedAt !== 'string') {
+    throw new InventoryCloudWriteError(result.error || `Inventory API ${response.status}`, response.status,
+      result.conflict === true || response.status === 409, result.duplicate === true);
+  }
+  return { id: result.id, isActive: false, version: result.version as number, updatedAt: result.updatedAt, replayed: result.replayed === true };
+}
 export function toInventoryItem(row: CloudInventoryRow, local?: InventoryItem): InventoryItem {
   return {
     id: row.id,
