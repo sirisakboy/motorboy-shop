@@ -99,7 +99,8 @@ export class SpeechService {
             this.isStarting = false;
             this.isListening = false;
             this.onStateChangeCallback?.(false);
-            const thai = speechErrorThai(String(event?.error ?? ''));
+            const nativeMessage = typeof event?.message === 'string' ? event.message.trim() : '';
+            const thai = nativeMessage || speechErrorThai(String(event?.error ?? ''));
             if (thai) this.onSpeechErrorCallback?.(thai);
           };
 
