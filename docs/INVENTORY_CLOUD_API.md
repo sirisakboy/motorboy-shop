@@ -27,17 +27,19 @@ A stock delta requires a stable `idempotencyKey` reused across retries. The item
 
 ## Explicit Outbox transport (not wired to UI)
 
-The client now has a single-operation transport helper, `pushInventoryUpsert`, for a durable outbox record that has already been explicitly moved to `sending`. It is not called by startup recovery, polling, or normal local inventory edits.
+The client now has single-operation transport helpers, `pushInventoryUpsert` and `pushInventoryDeactivation`, for durable outbox records that have already been explicitly moved to `sending`. They are invoked only by explicit confirmed UI actions, never by startup recovery or polling.
 
 The upsert payload must contain the item fields expected by `POST /api/inventory/items`: `name`, `sellPrice`, optional `partNo`, `category`, `minThreshold`, `location`, `supplier`, `costPrice`, `costSource`, `costReference`, and integer `stockDelta` (omitted means zero). For a stock receipt, include positive `stockDelta` plus verified cost provenance. The transport supplies the outbox `entityId`, stable `idempotencyKey`, and `expectedVersion`; local image data is rejected. The API response is validated before it is returned to the caller.
 
 HTTP 409, including a duplicate movement key, is a manual-review outcome. The client must refresh and reconcile; it must not silently mark the operation complete or generate a new idempotency key.
 
+Local-only items with exactly zero stock can be explicitly published as metadata-only records. The action sends `stockDelta: 0`; it never imports a positive local stock balance or assumes a purchase cost. Items with nonzero stock require a separate reconciliation and verified-cost workflow.
+
 ## Retry-safe soft deactivation
 
 The DELETE route requires `expectedVersion` and a stable `idempotencyKey` (or the same value in `X-Request-ID`) on every retry. Migration `0008_inventory_idempotency.sql` adds a durable key table containing the request hash, item identity, operation type and original response. A unique key claim token guards the item update; the audit row and stored response are committed in the same D1 batch. Repeating the same key with the same item and expected version returns the original success with `replayed: true`. Reusing the key for a different item or payload returns HTTP 409. Version races return 409 and release the unused key claim. Physical deletion remains forbidden.
 
-The client transport helper `pushInventoryDeactivation` now sends one already-approved `sending` outbox record using DELETE, forwards the stable key in both body and `X-Request-ID`, and validates the exact resulting version. It does not send queued records, retry automatically, or run from startup recovery. The helper is covered by a separate transport contract test. UI-triggered cloud deactivation remains gated on owner authentication and an explicit reconciliation/confirmation action.
+The client transport helper `pushInventoryDeactivation` sends one confirmed `sending` outbox record using DELETE, forwards the stable key in both body and `X-Request-ID`, and validates the exact resulting version. A failed ambiguous request remains in the outbox with the same key so a user-confirmed retry can replay the original result. The UI action is separate from local deletion and never removes the LocalStorage item.
 
 ## Rollout gates
 
