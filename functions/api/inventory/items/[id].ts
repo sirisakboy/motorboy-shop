@@ -42,45 +42,45 @@ export const onRequestDelete: Handler = async ({ request, env, params }) => {
 
     const statements = [
       env.DB.prepare(
-        \`INSERT OR IGNORE INTO inventory_operation_keys
+        `INSERT OR IGNORE INTO inventory_operation_keys
          (idempotency_key,claim_token,request_hash,item_id,operation,result_json,created_at)
-         VALUES (?,?,?,?,'deactivate',NULL,?)\`
+         VALUES (?,?,?,?,'deactivate',NULL,?)`
       ).bind(idempotencyKey, operationId, hash, id, now),
       env.DB.prepare(
-        \`UPDATE inventory_items
+        `UPDATE inventory_items
          SET is_active=0, deleted_at=?, version=?, updated_at=?, last_operation_id=?
          WHERE id=? AND version=? AND is_active=1
            AND EXISTS (
              SELECT 1 FROM inventory_operation_keys
              WHERE idempotency_key=? AND claim_token=? AND request_hash=?
                AND item_id=? AND operation='deactivate'
-           )\`
+           )`
       ).bind(now, version, now, operationId, id, expectedVersion, idempotencyKey, operationId, hash, id),
       env.DB.prepare(
-        \`INSERT INTO inventory_audit_log
+        `INSERT INTO inventory_audit_log
          (id,item_id,action,actor_id,actor_type,source,request_id,before_json,after_json,created_at)
          SELECT ?,?,'deactivate','shop_owner','owner','shop_web',?,?,?,?
          WHERE EXISTS (
            SELECT 1 FROM inventory_items
            WHERE id=? AND version=? AND last_operation_id=? AND is_active=0
-         )\`
+         )`
       ).bind(auditId, id, idempotencyKey, before ? JSON.stringify(before) : null, JSON.stringify(resultBody), now, id, version, operationId),
       env.DB.prepare(
-        \`UPDATE inventory_operation_keys SET result_json=?
+        `UPDATE inventory_operation_keys SET result_json=?
          WHERE idempotency_key=? AND claim_token=? AND request_hash=?
-           AND EXISTS (SELECT 1 FROM inventory_audit_log WHERE id=?)\`
+           AND EXISTS (SELECT 1 FROM inventory_audit_log WHERE id=?)`
       ).bind(resultJson, idempotencyKey, operationId, hash, auditId),
       env.DB.prepare(
-        \`DELETE FROM inventory_operation_keys
-         WHERE idempotency_key=? AND claim_token=? AND result_json IS NULL\`
+        `DELETE FROM inventory_operation_keys
+         WHERE idempotency_key=? AND claim_token=? AND result_json IS NULL`
       ).bind(idempotencyKey, operationId),
     ];
 
     const results = await env.DB.batch(statements);
     if (Number(results?.[0]?.meta?.changes || 0) === 0) {
       const prior = await env.DB.prepare(
-        \`SELECT request_hash AS requestHash,item_id AS itemId,operation,result_json AS resultJson
-         FROM inventory_operation_keys WHERE idempotency_key=?\`
+        `SELECT request_hash AS requestHash,item_id AS itemId,operation,result_json AS resultJson
+         FROM inventory_operation_keys WHERE idempotency_key=?`
       ).bind(idempotencyKey).first();
       if (!prior || prior.requestHash !== hash || prior.itemId !== id || prior.operation !== 'deactivate') {
         return json({ ok: false, error: 'idempotencyKey นี้ถูกใช้กับคำขออื่นแล้ว', conflict: true, duplicate: true }, 409);
