@@ -113,4 +113,4 @@ try {
   globalThis.fetch = originalFetch;
 }
 
-console.log('inventory cloud write transport: 10 passed, 0 failed');
+console.log('inventory cloud write transport: 12 passed, 0 failed');
