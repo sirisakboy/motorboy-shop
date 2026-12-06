@@ -126,7 +126,7 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
     && voice.includes('resumeListening(true)'));
   check('VOICE2 การเริ่มฟังอยู่ใน click handler และปุ่มรอ AI พูดจบก่อนเปิดไมค์',
     voice.includes('const handleToggleMic = () =>')
-    && voice.includes('รอให้ AI พูดจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
+    && voice.includes('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
     && voice.includes('disabled={isMuted && isAiSpeaking}'));
   const listenEffect = voice.slice(voice.indexOf('// Start listening when call is connected'), voice.indexOf('  if (!isOpen) return null;'));
   check('VOICE3 effect ไม่มี cleanup ที่หยุด session ซึ่งเพิ่งเริ่มจาก click handler',
