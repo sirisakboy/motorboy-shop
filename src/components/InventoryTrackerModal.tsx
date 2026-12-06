@@ -6,6 +6,7 @@ import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/aut
 import { PartImageField } from './parts/PartImageField';
 import { PartImageViewer } from './parts/PartImageViewer';
 import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
+import type { CloudInventoryRow } from '../services/inventoryCloud';
 
 interface InventoryTrackerModalProps {
   isOpen: boolean;
@@ -15,6 +16,16 @@ interface InventoryTrackerModalProps {
   onUpdateItem: (id: string, updates: Partial<InventoryItem>) => void;
   onDeleteItem?: (id: string) => void;
   onAddItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
+  cloudStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
+  cloudError?: string;
+  cloudItemCount?: number;
+  cloudItems?: CloudInventoryRow[];
+  cloudConflictCount?: number;
+  cloudOnlyCount?: number;
+  localOnlyCount?: number;
+  onCloudLogin?: (pin: string) => Promise<void>;
+  onCloudLogout?: () => Promise<void>;
+  onCloudRefresh?: () => Promise<void>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -26,9 +37,21 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onUpdateItem,
   onDeleteItem,
   onAddItem,
+  cloudStatus = 'disconnected',
+  cloudError = '',
+  cloudItemCount = 0,
+  cloudItems = [],
+  cloudConflictCount = 0,
+  cloudOnlyCount = 0,
+  localOnlyCount = 0,
+  onCloudLogin,
+  onCloudLogout,
+  onCloudRefresh,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [cloudPin, setCloudPin] = useState('');
+  const [cloudActionBusy, setCloudActionBusy] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [partNo, setPartNo] = useState('');
@@ -36,6 +59,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [stock, setStock] = useState(5);
   const [minThreshold, setMinThreshold] = useState(2);
   const [costPrice, setCostPrice] = useState(0);
+  const [costSource, setCostSource] = useState<'' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed'>('');
+  const [costReference, setCostReference] = useState('');
   const [sellPrice, setSellPrice] = useState(150);
   const [location, setLocation] = useState('');
 
@@ -48,6 +73,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     minThreshold: 2,
     costPrice: 0,
     costPriceKnown: false,
+    costSource: '' as '' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed',
+    costReference: '',
     sellPrice: 0,
     location: '',
     imageDataUrl: '',
@@ -78,6 +105,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold: item.minThreshold,
       costPrice: item.costPrice,
       costPriceKnown: item.costPriceKnown === true,
+      costSource: item.costSource || '',
+      costReference: item.costReference || '',
       sellPrice: item.sellPrice,
       location: item.location || '',
       imageDataUrl: item.imageDataUrl || '',
@@ -95,6 +124,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold: Math.max(0, Math.floor(Number(editForm.minThreshold) || 0)),
       costPrice: Math.max(0, Number(editForm.costPrice) || 0),
       costPriceKnown: editForm.costPriceKnown,
+      costSource: editForm.costPriceKnown && editForm.costSource ? editForm.costSource : undefined,
+      costReference: editForm.costPriceKnown ? editForm.costReference.trim() : undefined,
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
       location: editForm.location.trim(),
       // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
@@ -133,6 +164,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold,
       costPrice,
       costPriceKnown: costPrice > 0,
+      costSource: costPrice > 0 && costSource ? costSource : undefined,
+      costReference: costPrice > 0 ? costReference.trim() : undefined,
       sellPrice,
       location,
       imageDataUrl: newImage || undefined,
@@ -165,6 +198,107 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Cloud inventory session — local data remains untouched until explicit reconciliation */}
+        <div className="px-4 py-2.5 border-b border-slate-800 bg-slate-950/50 flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[150px]">
+            <div className="flex items-center gap-2 text-[11px] font-bold">
+              <span className={cloudStatus === 'connected' ? 'text-emerald-400' : cloudStatus === 'connecting' ? 'text-amber-300' : 'text-slate-400'}>
+                {cloudStatus === 'connected' ? '● คลังกลางเชื่อมต่อแล้ว' : cloudStatus === 'connecting' ? '● กำลังเชื่อมต่อ...' : cloudStatus === 'error' ? '● เชื่อมต่อไม่สำเร็จ' : '● โหมดข้อมูลในเครื่อง'}
+              </span>
+              {cloudStatus === 'connected' && <span className="text-slate-500 font-normal">คลาวด์ {cloudItemCount} รายการ · อ่านข้อมูลกลาง (การแก้ไขยังไม่ซิงค์)</span>}
+            </div>
+            {cloudStatus === 'connected' && localOnlyCount > 0 && (
+              <p className="text-[10px] text-amber-300/90 mt-1">มีข้อมูลเฉพาะเครื่อง {localOnlyCount} รายการ — ยังไม่ได้นำเข้าคลังกลาง</p>
+            )}
+            {cloudError && <p className="text-[10px] text-rose-300 mt-1">{cloudError}</p>}
+          </div>
+          {cloudStatus === 'connected' ? (
+            <>
+              <button type="button" disabled={cloudActionBusy} onClick={async () => {
+                setCloudActionBusy(true);
+                try { await onCloudRefresh?.(); } finally { setCloudActionBusy(false); }
+              }} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 text-[11px] font-semibold disabled:opacity-50">
+                รีเฟรชข้อมูล
+              </button>
+              <button type="button" disabled={cloudActionBusy} onClick={async () => {
+                setCloudActionBusy(true);
+                try { await onCloudLogout?.(); } finally { setCloudActionBusy(false); }
+              }} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-400 text-[11px] disabled:opacity-50">
+                ออกจากระบบ
+              </button>
+            </>
+          ) : (
+            <form className="flex items-center gap-2 w-full sm:w-auto" onSubmit={async (event) => {
+              event.preventDefault();
+              if (!cloudPin || !onCloudLogin) return;
+              setCloudActionBusy(true);
+              try { await onCloudLogin(cloudPin); setCloudPin(''); } catch { /* status is shown by the hook */ }
+              finally { setCloudActionBusy(false); }
+            }}>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-label="รหัส PIN เจ้าของร้าน"
+                placeholder="PIN เจ้าของร้าน"
+                value={cloudPin}
+                onChange={(event) => setCloudPin(event.target.value)}
+                className="w-36 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+              />
+              <button type="submit" disabled={cloudActionBusy || cloudStatus === 'connecting' || !cloudPin} className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold disabled:opacity-50">
+                เชื่อมคลังกลาง
+              </button>
+            </form>
+          )}
+        </div>
+
+        {cloudStatus === 'connected' && (
+          <div className="px-4 py-2 border-b border-slate-800 bg-slate-950/30 space-y-2">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px]">
+              <span className="text-amber-300">เฉพาะเครื่อง {localOnlyCount}</span>
+              <span className="text-sky-300">เฉพาะคลาวด์ {cloudOnlyCount}</span>
+              <span className={cloudConflictCount > 0 ? 'text-rose-300' : 'text-emerald-300'}>
+                ข้อมูลไม่ตรงกัน {cloudConflictCount}
+              </span>
+            </div>
+            {(cloudOnlyCount > 0 || cloudConflictCount > 0) && (
+              <details className="text-[11px]">
+                <summary className="cursor-pointer text-slate-300 select-none">ตรวจรายการที่ต้องเทียบก่อนซิงค์</summary>
+                <div className="mt-2 max-h-32 overflow-y-auto space-y-1.5">
+                  {cloudItems.filter((remote) => !items.some((local) => local.id === remote.id)).slice(0, 20).map((remote) => (
+                    <div key={remote.id} className="flex items-start justify-between gap-2 rounded-lg bg-slate-900/80 px-2 py-1.5">
+                      <span className="min-w-0 text-slate-200 truncate">{remote.name} <span className="text-slate-500">({remote.partNo || remote.id})</span></span>
+                      <span className="shrink-0 text-sky-300">คลาวด์เท่านั้น</span>
+                    </div>
+                  ))}
+                  {items.filter((local) => {
+                    const remote = cloudItems.find((row) => row.id === local.id);
+                    return remote && (
+                      local.name !== remote.name ||
+                      local.partNo !== remote.partNo ||
+                      local.category !== remote.category ||
+                      local.stock !== remote.stock ||
+                      local.minThreshold !== remote.minThreshold ||
+                      (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+                      (local.costSource || null) !== remote.costSource ||
+                      (local.costReference || null) !== remote.costReference ||
+                      local.sellPrice !== remote.sellPrice ||
+                      (local.location || '') !== (remote.location || '') ||
+                      (local.supplier || null) !== remote.supplier
+                    );
+                  }).slice(0, 20).map((local) => (
+                    <div key={local.id} className="flex items-start justify-between gap-2 rounded-lg bg-rose-950/20 px-2 py-1.5">
+                      <span className="min-w-0 text-slate-200 truncate">{local.name} <span className="text-slate-500">({local.partNo || local.id})</span></span>
+                      <span className="shrink-0 text-rose-300">ข้อมูลต่างกัน</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2 text-[10px] text-slate-500">รายการนี้เป็นการตรวจสอบเท่านั้น ยังไม่มีการเขียนทับ นำเข้า หรือลบข้อมูลจากทั้งสองฝั่ง</p>
+              </details>
+            )}
+          </div>
+        )}
 
         {/* Search & Action bar */}
         <div className="p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">
@@ -262,6 +396,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   onChange={(e) => setCostPrice(parseFloat(e.target.value) || 0)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">แหล่งที่มาต้นทุน</label>
+                <select value={costSource} onChange={(e) => setCostSource(e.target.value as typeof costSource)} className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  <option value="">ยังไม่ระบุ</option>
+                  <option value="purchase_invoice">ใบกำกับ/ใบเสร็จซื้อ</option>
+                  <option value="supplier_receipt">ใบส่งของจากผู้จำหน่าย</option>
+                  <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
+                </select>
+                <input type="text" value={costReference} onChange={(e) => setCostReference(e.target.value)} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="mt-1.5 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                {costPrice > 0 && (!costSource || !costReference.trim()) && <p className="mt-1 text-[10px] text-amber-300">ยังขาดหลักฐานอ้างอิง — ใช้ข้อมูลในเครื่องได้ แต่ยังส่งเข้าคลังกลางไม่ได้</p>}
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">ราคาขายหน้าร้าน (บาท)</label>
@@ -444,6 +589,18 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           <input type="checkbox" checked={editForm.costPriceKnown} onChange={(e) => setEditForm((f) => ({ ...f, costPriceKnown: e.target.checked }))} />
                           ยืนยันว่าต้นทุนมาจากราคาซื้อจริง
                         </label>
+                        {editForm.costPriceKnown && (
+                          <div className="mt-2 space-y-1.5">
+                            <select value={editForm.costSource} onChange={(e) => setEditForm((f) => ({ ...f, costSource: e.target.value as typeof f.costSource }))} className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white">
+                              <option value="">ยังไม่ระบุแหล่งที่มา</option>
+                              <option value="purchase_invoice">ใบกำกับ/ใบเสร็จซื้อ</option>
+                              <option value="supplier_receipt">ใบส่งของจากผู้จำหน่าย</option>
+                              <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
+                            </select>
+                            <input type="text" value={editForm.costReference} onChange={(e) => setEditForm((f) => ({ ...f, costReference: e.target.value }))} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white" />
+                            {(!editForm.costSource || !editForm.costReference.trim()) && <p className="text-[10px] text-amber-300">ข้อมูลต้นทุนยังไม่ครบสำหรับคลังกลาง</p>}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-0.5">ราคาขาย (฿)</label>

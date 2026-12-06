@@ -2,6 +2,9 @@ import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResu
 import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
+import { useEffect, useRef, useState } from 'react';
+import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, type CloudInventoryRow } from '../services/inventoryCloud';
+import { recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -34,9 +37,81 @@ function buildInitialInventory(): InventoryItem[] {
 export const INITIAL_INVENTORY: InventoryItem[] = buildInitialInventory();
 
 export function useInventory() {
-  // v3: รีเซ็ตสต็อกร้านใหม่หมด — อะไหล่ 0 ชิ้นทุกชิ้น ช่างเติมเองทีหลัง
-  // (เปลี่ยน key เพื่อทิ้งค่าตัวอย่าง/ค่าค้างเก่าในเครื่องที่เคยเปิดแล้ว)
+  // v3: คงข้อมูลในเครื่องไว้จนกว่าจะมีขั้นตอนเทียบและอนุมัติการนำเข้าข้อมูล
   const [items, setItems] = useLocalStorage<InventoryItem[]>('motorboy:inventory:v3', INITIAL_INVENTORY);
+
+  const [cloudStatus, setCloudStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'error'>('disconnected');
+  const [cloudError, setCloudError] = useState('');
+  const [cloudItems, setCloudItems] = useState<CloudInventoryRow[]>([]);
+  const cloudIds = useRef<Set<string>>(new Set());
+
+  const acceptCloudSnapshot = (rows: CloudInventoryRow[]) => {
+    cloudIds.current = new Set(rows.map((row) => row.id));
+    // เก็บ snapshot แยกจาก LocalStorage: ห้ามเขียนทับข้อมูลเครื่องก่อนมีหน้าจอ reconciliation
+    setCloudItems(rows);
+  };
+
+  const refreshCloud = async () => {
+    setCloudStatus('connecting');
+    setCloudError('');
+    try {
+      const rows = await fetchInventoryCloud();
+      acceptCloudSnapshot(rows);
+      setCloudStatus('connected');
+    } catch (error) {
+      setCloudStatus('error');
+      setCloudError(error instanceof Error ? error.message : 'เชื่อมต่อคลังกลางไม่สำเร็จ');
+      throw error;
+    }
+  };
+
+  const connectCloud = async (pin: string) => {
+    setCloudStatus('connecting');
+    setCloudError('');
+    try {
+      await loginInventoryCloud(pin);
+      await refreshCloud();
+    } catch (error) {
+      setCloudStatus('error');
+      setCloudError(error instanceof Error ? error.message : 'เข้าสู่ระบบคลังกลางไม่สำเร็จ');
+      throw error;
+    }
+  };
+
+  const disconnectCloud = async () => {
+    try {
+      await logoutInventoryCloud();
+    } finally {
+      cloudIds.current = new Set();
+      setCloudItems([]);
+      setCloudStatus('disconnected');
+      setCloudError('');
+    }
+  };
+
+  // Recover interrupted sends locally only; never retries or calls the cloud.
+  useEffect(() => {
+    void recoverInterruptedInventoryOperations().catch((error) => {
+      console.warn('[Inventory Outbox] recovery skipped:', error);
+    });
+  }, []);
+
+  // Cookie เป็น HttpOnly จึงตรวจ session ด้วย API แทนการเก็บ token ใน localStorage
+  useEffect(() => {
+    let active = true;
+    fetchInventoryCloud()
+      .then((rows) => {
+        if (!active) return;
+        cloudIds.current = new Set(rows.map((row) => row.id));
+        setCloudItems(rows);
+        setCloudStatus('connected');
+      })
+      .catch(() => {
+        // 401 คือยังไม่ได้เข้าสู่ระบบ — ไม่รบกวนโหมด local เดิม
+        if (active) setCloudStatus('disconnected');
+      });
+    return () => { active = false; };
+  }, []);
 
   const updateStock = (id: string, newStock: number) => {
     setItems((prev) =>
@@ -75,6 +150,31 @@ export function useInventory() {
 
   return {
     items,
+    cloudStatus,
+    cloudError,
+    cloudItemCount: cloudItems.length,
+    cloudItems,
+    cloudOnlyCount: cloudItems.filter((remote) => !items.some((local) => local.id === remote.id)).length,
+    localOnlyCount: items.filter((item) => !cloudIds.current.has(item.id)).length,
+    cloudConflictCount: items.filter((local) => {
+      const remote = cloudItems.find((row) => row.id === local.id);
+      return remote !== undefined && (
+        local.name !== remote.name ||
+        local.partNo !== remote.partNo ||
+        local.category !== remote.category ||
+        local.stock !== remote.stock ||
+        local.minThreshold !== remote.minThreshold ||
+        (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+        (local.costSource || null) !== remote.costSource ||
+        (local.costReference || null) !== remote.costReference ||
+        local.sellPrice !== remote.sellPrice ||
+        (local.location || '') !== (remote.location || '') ||
+        (local.supplier || null) !== remote.supplier
+      );
+    }).length,
+    connectCloud,
+    disconnectCloud,
+    refreshCloud,
     setItems,
     updateStock,
     updateItem,

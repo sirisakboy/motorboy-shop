@@ -52,6 +52,8 @@ const noAuth = await getPolicies(context(env, 'GET', '/api/internal/pricing/poli
 check('missing bearer token rejected', noAuth.status === 401);
 const wrongAuth = await getPolicies(context(env, 'GET', '/api/internal/pricing/policies', undefined, 'wrong-token-value-which-is-long-enough'));
 check('wrong bearer token rejected', wrongAuth.status === 401);
+const validAuth = await getPolicies(context(env, 'GET', '/api/internal/pricing/policies', undefined, token));
+check('valid bearer token accepted', validAuth.status === 200);
 
 const badScope = await createPolicy(context(env, 'POST', '/api/internal/pricing/policies', {
   profileName: 'Invalid scope', effectiveFrom: '2026-12-04', districtCode: 'D01',
@@ -116,4 +118,4 @@ const activeCost = await createCost(context(env, 'POST', '/api/internal/pricing/
 }, token));
 check('active policy is immutable through cost API', activeCost.status === 409);
 
-console.log('Pricing API: 14 checks passed');
+console.log('Pricing API: 15 checks passed');
