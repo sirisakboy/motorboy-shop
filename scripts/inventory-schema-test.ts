@@ -35,7 +35,7 @@ assert(/CREATE TABLE IF NOT EXISTS inventory_operation_keys/i.test(idempotencySq
 assert(/idempotency_key TEXT PRIMARY KEY/i.test(idempotencySql), 'idempotency key is unique and durable');
 assert(/request_hash TEXT NOT NULL/i.test(idempotencySql) && /result_json TEXT/i.test(idempotencySql), 'request identity and original result are persisted');
 assert(/INSERT OR IGNORE INTO inventory_operation_keys/i.test(deactivateApi), 'duplicate requests must claim the key before writing');
-assert(/claim_token\\s*=\\s*\\?/i.test(deactivateApi), 'only the request that claimed the key may mutate the item');
+assert(/claim_token\s*=\s*\?/i.test(deactivateApi), 'only the request that claimed the key may mutate the item');
 assert(/replayed: true/i.test(deactivateApi), 'same request retry returns the original successful result');
 assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
 
