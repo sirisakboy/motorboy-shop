@@ -117,6 +117,7 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
   const voice = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
   const speech = fs.readFileSync('src/services/speechService.ts', 'utf8');
   const shellBridge = fs.readFileSync('src/lib/androidShell.ts', 'utf8');
+  const permissionText = fs.readFileSync('src/lib/devicePermissions.ts', 'utf8');
   const native = fs.readFileSync('app/src/main/java/com/example/motorboy/MainActivity.kt', 'utf8');
   const onCreate = native.match(/override fun onCreate\([\s\S]*?private fun applySystemBarInsets/);
 
@@ -149,6 +150,12 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
     && native.includes('else -> false'));
   check('VOICE9 VoiceCall ไม่แสดงคำว่า Turbo Live Voice ที่ทำให้เข้าใจว่าเป็น Realtime duplex',
     !voice.includes('Turbo Live Voice') && voice.includes('Voice Chat (STT/TTS)'));
+  check('VOICE10 ข้อความแก้สิทธิ์ตรงกับการขอแบบ on-demand และไม่บอกว่า WebView ขออัตโนมัติตอนติดตั้ง',
+    permissionText.includes('ตั้งค่า Android → แอป → MotorBoy → สิทธิ์')
+    && !permissionText.includes('สิทธิ์ถูกขออัตโนมัติครั้งเดียวตอนติดตั้ง'));
+  check('VOICE11 แสดงรายละเอียด native SpeechRecognizer (เช่นไม่มี Google speech service) แทนการแจ้งผิดว่าไมค์ถูกบล็อก',
+    speech.includes('const nativeMessage = typeof event?.message')
+    && permissionText.includes("case 'service-not-allowed':"));
 }
 
 function makeAction(over: Partial<GarageAction> = {}): GarageAction {
