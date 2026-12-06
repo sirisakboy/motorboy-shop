@@ -112,8 +112,17 @@ export async function pushInventoryUpsert(
   if (typeof item.id === 'string' && item.id !== operation.entityId) {
     throw new Error('Inventory payload ID does not match the queued entity ID.');
   }
-  if ('imageDataUrl' in item || JSON.stringify(item).includes('data:image/')) {
+  if (/\\\"imageDataUrl\\\"\\s*:|data:image\\//i.test(JSON.stringify(item))) {
     throw new Error('Local image data cannot be sent to central inventory.');
+  }
+
+  if (operation.expectedVersion !== null &&
+      (!Number.isSafeInteger(operation.expectedVersion) || operation.expectedVersion < 1)) {
+    throw new Error('Inventory expectedVersion must be a positive integer or null for a new item.');
+  }
+  if (item.stockDelta !== undefined &&
+      (typeof item.stockDelta !== 'number' || !Number.isSafeInteger(item.stockDelta))) {
+    throw new Error('Inventory stockDelta must be a safe integer.');
   }
 
   const body: Record<string, unknown> = {
@@ -148,7 +157,8 @@ export async function pushInventoryUpsert(
     duplicate?: boolean;
   };
   if (!response.ok || result.ok !== true || result.id !== operation.entityId ||
-      !Number.isSafeInteger(result.version) || !Number.isSafeInteger(result.stock) ||
+      !Number.isSafeInteger(result.version) || (result.version as number) < 1 ||
+      !Number.isSafeInteger(result.stock) || (result.stock as number) < 0 ||
       typeof result.updatedAt !== 'string') {
     throw new InventoryCloudWriteError(
       result.error || `Inventory API ${response.status}`,
