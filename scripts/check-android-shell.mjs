@@ -273,6 +273,29 @@ export function checkAll(root = process.cwd()) {
     }
   }
 
+  const mainActivity = read('app/src/main/java/com/example/motorboy/MainActivity.kt');
+  if (!mainActivity) {
+    errors.push('ไม่พบ MainActivity.kt — ตรวจ permission flow ของ WebView ไม่ได้');
+  } else {
+    const onCreate = mainActivity.match(/override fun onCreate\\([\\s\\S]*?private fun applySystemBarInsets/);
+    if (onCreate?.[0].includes('ensureRuntimePermissions')) {
+      errors.push('MainActivity: ห้ามขอไมค์/กล้องตอนเปิดแอป — ต้องขอเมื่อผู้ใช้เริ่มใช้ฟีเจอร์');
+    } else {
+      oks.push('ไม่ขอไมค์/กล้องตอนเปิดแอป — permission เป็นแบบ on-demand');
+    }
+    if (!/ensureRuntimePermissions\\(arrayOf\\(Manifest\\.permission\\.RECORD_AUDIO\\)\\)/.test(mainActivity)) {
+      errors.push('MainActivity: SpeechRecognizer ต้องขอ RECORD_AUDIO อย่างเดียว ไม่ผูกกับ CAMERA');
+    } else {
+      oks.push('SpeechRecognizer ขอเฉพาะ RECORD_AUDIO');
+    }
+    if (!/RESOURCE_AUDIO_CAPTURE[\\s\\S]*?RECORD_AUDIO/.test(mainActivity) ||
+        !/RESOURCE_VIDEO_CAPTURE[\\s\\S]*?CAMERA/.test(mainActivity)) {
+      errors.push('MainActivity: WebView microphone/camera resources ต้องแมปไป Android permission แยกกัน');
+    } else {
+      oks.push('WebView audio/video permission แยกตาม resource');
+    }
+  }
+
   const gradle = read(GRADLE_APP);
   if (!gradle) {
     errors.push(`ไม่พบ ${GRADLE_APP}`);
