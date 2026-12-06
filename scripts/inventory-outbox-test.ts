@@ -11,25 +11,25 @@ function assert(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
 }
 
-assert(/this\\.version\\(7\\)\\.stores\\(\\{\\s*inventoryOutbox:/s.test(db), 'outbox is added in a new Dexie version');
-assert(/inventoryOutbox!: Table<InventoryOutboxRecord, string>/.test(db), 'outbox has a typed Dexie table');
-assert(/idempotencyKey: id/.test(outbox), 'idempotency key is generated once and persisted with operation');
-assert(/expectedVersion: input\\.expectedVersion/.test(outbox), 'expected version is persisted for optimistic concurrency');
-assert(/status: 'queued'/.test(outbox), 'new operations start queued and are not sent automatically');
-assert(/attempts: next === 'sending' \\? current\\.attempts \\+ 1/.test(outbox), 'attempt count increments only when sending begins');
-assert(/transition\\(id, \\['failed'\\], 'queued'\\)/.test(outbox), 'retry reuses the original operation record and idempotency key');
-assert(/transition\\(id, \\['sending'\\], 'conflict'/.test(outbox), 'conflicts are a terminal manual-review state');
-assert(/data:image\\\\\\//i.test(outbox), 'inline image payloads are rejected');
-assert(/imageDataUrl/.test(outbox), 'local image data field is rejected');
-assert(/database\\.transaction\\('rw'/.test(outbox), 'state transitions are serialized in a Dexie transaction');
-assert(/input\\.operation === 'deactivate' && input\\.expectedVersion === null/.test(outbox), 'deactivation requires an observed version');
-assert(/recoverInterruptedInventoryOperations/.test(outbox), 'interrupted sends have a recovery path');
-assert(/where\\('status'\\)\\.equals\\('sending'\\)/.test(outbox), 'recovery only selects interrupted sending records');
-assert(/status: 'failed' as const/.test(outbox), 'recovery marks interrupted sends failed for manual review');
-assert(/idempotencyKey/.test(outbox.slice(outbox.indexOf('recoverInterruptedInventoryOperations'))), 'recovery preserves the original idempotency key');
-assert(/where\\('entityId'\\)/.test(outbox), 'enqueue checks for unresolved operations by item');
-assert(/entry\\.status === 'queued'.*entry\\.status === 'conflict'/s.test(outbox), 'queued, sending, failed and conflict states block duplicate enqueue');
-assert(/database\\.transaction\\('rw'/.test(outbox), 'enqueue and transitions use serialized read-write transactions');
-assert(/recoverInterruptedInventoryOperations\\(\\)/.test(inventoryHook), 'startup hook invokes crash recovery');
-assert(!/retryInventoryOperation\\(/.test(inventoryHook), 'startup recovery never automatically retries');
-console.log('inventory outbox contract: 20 passed, 0 failed');
+assert(db.includes('this.version(7).stores({') && db.includes('inventoryOutbox:'), 'outbox is added in a new Dexie version');
+assert(db.includes('inventoryOutbox!: Table<InventoryOutboxRecord, string>'), 'outbox has a typed Dexie table');
+assert(outbox.includes('idempotencyKey: id'), 'idempotency key is generated once and persisted with operation');
+assert(outbox.includes('expectedVersion: input.expectedVersion'), 'expected version is persisted for optimistic concurrency');
+assert(outbox.includes("status: 'queued'"), 'new operations start queued and are not sent automatically');
+assert(outbox.includes("attempts: next === 'sending' ? current.attempts + 1 : current.attempts"), 'attempt count increments only when sending begins');
+assert(outbox.includes("transition(id, ['failed'], 'queued')"), 'retry reuses the original operation record and idempotency key');
+assert(outbox.includes("transition(id, ['sending'], 'conflict'"), 'conflicts are a terminal manual-review state');
+assert(outbox.includes('data:image\\/'), 'inline image payloads are rejected');
+assert(outbox.includes('imageDataUrl'), 'local image data field is rejected');
+assert(outbox.includes("database.transaction('rw'"), 'state transitions are serialized in a Dexie transaction');
+assert(outbox.includes("input.operation === 'deactivate' && input.expectedVersion === null"), 'deactivation requires an observed version');
+assert(outbox.includes('recoverInterruptedInventoryOperations'), 'interrupted sends have a recovery path');
+assert(outbox.includes(".where('status').equals('sending')"), 'recovery only selects interrupted sending records');
+assert(outbox.includes("status: 'failed' as const"), 'recovery marks interrupted sends failed for manual review');
+assert(outbox.slice(outbox.indexOf('recoverInterruptedInventoryOperations')).includes('idempotencyKey'), 'recovery preserves the original idempotency key');
+assert(outbox.includes(".where('entityId')"), 'enqueue checks for unresolved operations by item');
+assert(outbox.includes("entry.status === 'queued'") && outbox.includes("entry.status === 'sending'") &&
+  outbox.includes("entry.status === 'failed'") && outbox.includes("entry.status === 'conflict'"), 'unresolved states block duplicate enqueue');
+assert(inventoryHook.includes('recoverInterruptedInventoryOperations()'), 'startup hook invokes crash recovery');
+assert(!inventoryHook.includes('retryInventoryOperation('), 'startup recovery never automatically retries');
+console.log('inventory outbox contract: 19 passed, 0 failed');
