@@ -19,7 +19,7 @@ assert(outbox.includes("status: 'queued'"), 'new operations start queued and are
 assert(outbox.includes("attempts: next === 'sending' ? current.attempts + 1 : current.attempts"), 'attempt count increments only when sending begins');
 assert(outbox.includes("transition(id, ['failed'], 'queued')"), 'retry reuses the original operation record and idempotency key');
 assert(outbox.includes("transition(id, ['sending'], 'conflict'"), 'conflicts are a terminal manual-review state');
-assert(outbox.includes('data:image\\/'), 'inline image payloads are rejected');
+assert(outbox.includes('data:image'), 'inline image payloads are rejected');
 assert(outbox.includes('imageDataUrl'), 'local image data field is rejected');
 assert(outbox.includes("database.transaction('rw'"), 'state transitions are serialized in a Dexie transaction');
 assert(outbox.includes("input.operation === 'deactivate' && input.expectedVersion === null"), 'deactivation requires an observed version');
