@@ -95,6 +95,7 @@ class MainActivity : Activity() {
     private var webView: WebView? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
+    private var pendingPermissionNames: Set<String> = emptySet()
     private val captureUris = mutableListOf<Uri>()
 
     // เมนูของ shell (กดปุ่มย้อนกลับค้าง / ปุ่มเมนูของเครื่อง) + ตัวกันกดค้างซ้ำ
@@ -122,7 +123,7 @@ class MainActivity : Activity() {
         setContentView(root)
         applySystemBarInsets()
 
-        ensureRuntimePermissions()
+        // ไม่ขอไมค์/กล้องตอนเปิดแอป — ขอแยกตามฟีเจอร์เมื่อผู้ใช้เริ่มใช้งานจริง
 
         val saved = prefs.getString(KEY_URL, null)
         val startUrl = if (!saved.isNullOrBlank()) saved else BuildConfig.SHOP_WEB_URL
@@ -352,9 +353,22 @@ class MainActivity : Activity() {
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
-                // หน้าเว็บขอใช้ไมค์/กล้อง (โหมดเสียง, ถ่ายรูปวินิจฉัย AI, วิเคราะห์เสียงเครื่อง)
-                if (ensureRuntimePermissions()) {
-                    request.grant(request.resources)
+                val resources = request.resources.toSet()
+                val required = buildList {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources) add(Manifest.permission.RECORD_AUDIO)
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in resources) add(Manifest.permission.CAMERA)
+                }.toTypedArray()
+
+                // ไม่ grant resource ที่ไม่รู้จัก และไม่ให้สิทธิ์เกินสิ่งที่หน้าเว็บร้องขอ
+                if (required.isEmpty()) {
+                    request.deny()
+                    return
+                }
+                if (ensureRuntimePermissions(required)) {
+                    request.grant(resources.filter {
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                    }.toTypedArray())
                 } else {
                     pendingPermissionRequest = request
                 }
@@ -500,15 +514,16 @@ class MainActivity : Activity() {
 
     // ---------- สิทธิ์ Android (ไมค์/กล้อง/พื้นที่เก็บไฟล์สำหรับเครื่องเก่า) ----------
 
-    private fun ensureRuntimePermissions(): Boolean {
-        val needed = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+    private fun ensureRuntimePermissions(requiredPermissions: Array<String>): Boolean {
+        val needed = requiredPermissions.distinct()
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        return if (needed.isEmpty()) {
-            true
-        } else {
-            requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
-            false
-        }
+        if (needed.isEmpty()) return true
+
+        // หนึ่งคำขอที่รออยู่ต่อครั้ง ป้องกัน callback ของกล้อง/ไมค์ทับกัน
+        if (pendingPermissionNames.isNotEmpty()) return false
+        pendingPermissionNames = needed.toSet()
+        requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
+        return false
     }
 
     override fun onRequestPermissionsResult(
@@ -517,29 +532,44 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        val granted = grantResults.isNotEmpty() &&
-            grantResults.all { it == PackageManager.PERMISSION_GRANTED }
 
         when (requestCode) {
             REQ_PERMISSIONS -> {
-                // 1) คำขอจากหน้าเว็บ (getUserMedia / ไมค์ในโหมดมือเลอะ)
+                val requested = pendingPermissionNames
+                pendingPermissionNames = emptySet()
+
+                // ประเมินสิทธิ์แยกตาม resource — การปฏิเสธกล้องต้องไม่ขวางไมโครโฟน
                 val request = pendingPermissionRequest
                 pendingPermissionRequest = null
                 if (request != null) {
-                    if (granted) request.grant(request.resources) else request.deny()
+                    val allowedResources = request.resources.filter { resource ->
+                        when (resource) {
+                            PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                            else -> false
+                        }
+                    }.toTypedArray()
+                    if (allowedResources.isNotEmpty()) request.grant(allowedResources) else request.deny()
                 }
-                // 2) คำสั่งเสียงที่ค้างไว้ตอนรอสิทธิ์ไมค์
+
+                // คำสั่งรู้จำเสียงใช้ RECORD_AUDIO เท่านั้น ไม่ผูกกับสิทธิ์กล้อง
                 val pendingSpeech = pendingSpeechStart
                 pendingSpeechStart = null
-                if (pendingSpeech != null && granted) {
-                    startSpeechInternal(pendingSpeech)
-                } else if (pendingSpeech != null) {
-                    emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", "ยังไม่ได้ให้สิทธิ์ไมโครโฟน"))
-                    emitSpeech("end")
+                if (pendingSpeech != null) {
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startSpeechInternal(pendingSpeech)
+                    } else {
+                        emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", "ยังไม่ได้ให้สิทธิ์ไมโครโฟน"))
+                        emitSpeech("end")
+                    }
                 }
             }
 
             REQ_STORAGE -> {
+                val granted = grantResults.isNotEmpty() &&
+                    grantResults.all { it == PackageManager.PERMISSION_GRANTED }
                 val save = pendingSave
                 pendingSave = null
                 if (save != null && granted) {
@@ -741,7 +771,7 @@ class MainActivity : Activity() {
     }
 
     private fun startSpeechInternal(options: JSONObject) {
-        if (!ensureRuntimePermissions()) {
+        if (!ensureRuntimePermissions(arrayOf(Manifest.permission.RECORD_AUDIO))) {
             pendingSpeechStart = options
             return
         }
