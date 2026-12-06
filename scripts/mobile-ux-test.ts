@@ -118,18 +118,19 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
   const speech = fs.readFileSync('src/services/speechService.ts', 'utf8');
   const shellBridge = fs.readFileSync('src/lib/androidShell.ts', 'utf8');
   const native = fs.readFileSync('app/src/main/java/com/example/motorboy/MainActivity.kt', 'utf8');
-  const onCreate = native.match(/override fun onCreate\\([\\s\\S]*?private fun applySystemBarInsets/);
+  const onCreate = native.match(/override fun onCreate\([\s\S]*?private fun applySystemBarInsets/);
 
   check('VOICE1 เปิดสายมาเริ่มแบบปิดไมค์ — ผู้ใช้ต้องแตะเปิดเอง',
-    /const \\[isMuted, setIsMuted\\] = useState\\(true\\)/.test(voice)
+    /const \[isMuted, setIsMuted\] = useState\(true\)/.test(voice)
     && voice.includes('onClick={handleToggleMic}')
     && voice.includes('resumeListening(true)'));
   check('VOICE2 การเริ่มฟังอยู่ใน click handler และปุ่มรอ AI พูดจบก่อนเปิดไมค์',
     voice.includes('const handleToggleMic = () =>')
     && voice.includes('รอให้ AI พูดจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
     && voice.includes('disabled={isMuted && isAiSpeaking}'));
+  const listenEffect = voice.slice(voice.indexOf('// Start listening when call is connected'), voice.indexOf('  if (!isOpen) return null;'));
   check('VOICE3 effect ไม่มี cleanup ที่หยุด session ซึ่งเพิ่งเริ่มจาก click handler',
-    !/return \\(?\\) => \\{\\s*speechService\\.stopListening\\(\\);\\s*\\};[\\s\\S]{0,80}?\\[isOpen, isCalling, callStatus, isMuted/.test(voice));
+    listenEffect.length > 0 && !listenEffect.includes('return () =>') && !listenEffect.includes('return () => {'));
   check('VOICE4 SpeechRecognition กัน start ซ้อน/กัน re-entrant จาก speaking listener',
     speech.includes('private isStarting: boolean = false;')
     && speech.includes('if (this.isListening || this.isStarting) return true;')
