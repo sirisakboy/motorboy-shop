@@ -292,6 +292,7 @@ export default function App() {
     connectCloud,
     disconnectCloud,
     refreshCloud,
+    deactivateCloudItem,
   } = useInventory();
 
   const lowStockCount = useMemo(() => {
@@ -2220,6 +2221,7 @@ export default function App() {
         onCloudLogin={connectCloud}
         onCloudLogout={disconnectCloud}
         onCloudRefresh={refreshCloud}
+        onCloudDeactivate={deactivateCloudItem}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);
