@@ -35,8 +35,8 @@ android {
         // 5 = รุ่นตรวจซ้ำเชิงลึก: ล็อกสะพาน JS ให้เฉพาะเว็บร้าน, ลิงก์นอก/target=_blank เปิดเบราว์เซอร์จริง,
         //     WebView ตายแล้วไม่พังทั้งแอป, คืนสถานะหลังระบบฆ่า Activity, เมนูรีเฟรช/ล้างแคช (กด back ค้าง),
         //     ปิด auto-backup ข้อมูลลูกค้า, เพิ่มสิทธิ์ MODIFY_AUDIO_SETTINGS + VIBRATE
-        versionCode = 5
-        versionName = "5.0-shell-hardening"
+        versionCode = 6
+        versionName = "6.0-mic-permission-fix"
 
         buildConfigField("String", "SHOP_WEB_URL", "\"$shopWebUrl\"")
     }
