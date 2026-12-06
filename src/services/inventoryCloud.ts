@@ -62,6 +62,109 @@ export async function fetchInventoryCloud(): Promise<CloudInventoryRow[]> {
   return all;
 }
 
+export interface InventoryCloudWriteResult {
+  id: string;
+  version: number;
+  stock: number;
+  updatedAt: string;
+}
+
+export class InventoryCloudWriteError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly conflict: boolean,
+    readonly duplicate: boolean
+  ) {
+    super(message);
+    this.name = 'InventoryCloudWriteError';
+  }
+}
+
+/**
+ * Sends one already-approved upsert operation.
+ * The caller must mark the durable outbox record as sending first.
+ * This function is never called by startup recovery or background polling.
+ */
+export async function pushInventoryUpsert(
+  operation: import('../lib/db').InventoryOutboxRecord
+): Promise<InventoryCloudWriteResult> {
+  if (operation.operation !== 'upsert') {
+    throw new Error('Only inventory upsert operations are supported by this transport.');
+  }
+  if (operation.status !== 'sending') {
+    throw new Error('Inventory operation must be explicitly marked sending before transport.');
+  }
+  if (!operation.id || !operation.idempotencyKey || !operation.entityId) {
+    throw new Error('Inventory operation identity is incomplete.');
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(operation.payloadJson);
+  } catch {
+    throw new Error('Inventory operation payload is not valid JSON.');
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Inventory operation payload must be a JSON object.');
+  }
+  const item = payload as Record<string, unknown>;
+  if (typeof item.id === 'string' && item.id !== operation.entityId) {
+    throw new Error('Inventory payload ID does not match the queued entity ID.');
+  }
+  if ('imageDataUrl' in item || JSON.stringify(item).includes('data:image/')) {
+    throw new Error('Local image data cannot be sent to central inventory.');
+  }
+
+  const body: Record<string, unknown> = {
+    ...item,
+    id: operation.entityId,
+    idempotencyKey: operation.idempotencyKey,
+  };
+  if (operation.expectedVersion === null) {
+    delete body.expectedVersion;
+  } else {
+    body.expectedVersion = operation.expectedVersion;
+  }
+
+  const response = await fetch('/api/inventory/items', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Request-ID': operation.idempotencyKey,
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({})) as {
+    ok?: boolean;
+    id?: string;
+    version?: number;
+    stock?: number;
+    updatedAt?: string;
+    error?: string;
+    conflict?: boolean;
+    duplicate?: boolean;
+  };
+  if (!response.ok || result.ok !== true || result.id !== operation.entityId ||
+      !Number.isSafeInteger(result.version) || !Number.isSafeInteger(result.stock) ||
+      typeof result.updatedAt !== 'string') {
+    throw new InventoryCloudWriteError(
+      result.error || `Inventory API ${response.status}`,
+      response.status,
+      result.conflict === true || response.status === 409,
+      result.duplicate === true
+    );
+  }
+  return {
+    id: result.id,
+    version: result.version as number,
+    stock: result.stock as number,
+    updatedAt: result.updatedAt,
+  };
+}
+
 export function toInventoryItem(row: CloudInventoryRow, local?: InventoryItem): InventoryItem {
   return {
     id: row.id,
