@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sql = fs.readFileSync(join(root, 'migrations/0003_inventory_d1.sql'), 'utf8');
 const operationGuardSql = fs.readFileSync(join(root, 'migrations/0007_inventory_operation_guard.sql'), 'utf8');
+const idempotencySql = fs.readFileSync(join(root, 'migrations/0008_inventory_idempotency.sql'), 'utf8');
+const deactivateApi = fs.readFileSync(join(root, 'functions/api/inventory/items/[id].ts'), 'utf8');
 const inventoryApi = fs.readFileSync(join(root, 'functions/api/inventory/items.ts'), 'utf8');
 
 function assert(ok: boolean, message: string) {
@@ -29,4 +31,12 @@ assert(/ADD COLUMN cost_source TEXT/i.test(operationGuardSql) && /ADD COLUMN cos
 assert(/costSource/.test(inventoryApi) && /costReference/.test(inventoryApi), 'API requires purchase cost source and reference');
 assert(/costChanged/.test(inventoryApi) && /requestedCostReference === undefined/.test(inventoryApi), 'changed purchase cost requires new evidence');
 
-console.log('inventory schema contract: 15 passed, 0 failed');
+assert(/CREATE TABLE IF NOT EXISTS inventory_operation_keys/i.test(idempotencySql), 'durable operation idempotency table exists');
+assert(/idempotency_key TEXT PRIMARY KEY/i.test(idempotencySql), 'idempotency key is unique and durable');
+assert(/request_hash TEXT NOT NULL/i.test(idempotencySql) && /result_json TEXT/i.test(idempotencySql), 'request identity and original result are persisted');
+assert(/INSERT OR IGNORE INTO inventory_operation_keys/i.test(deactivateApi), 'duplicate requests must claim the key before writing');
+assert(/claim_token = \?/i.test(deactivateApi), 'only the request that claimed the key may mutate the item');
+assert(/replayed: true/i.test(deactivateApi), 'same request retry returns the original successful result');
+assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
+
+console.log('inventory schema contract: 22 passed, 0 failed');
