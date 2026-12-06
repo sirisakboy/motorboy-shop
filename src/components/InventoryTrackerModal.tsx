@@ -26,6 +26,7 @@ interface InventoryTrackerModalProps {
   onCloudLogin?: (pin: string) => Promise<void>;
   onCloudLogout?: () => Promise<void>;
   onCloudRefresh?: () => Promise<void>;
+  onCloudDeactivate?: (id: string, expectedVersion: number) => Promise<unknown>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -47,6 +48,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onCloudLogin,
   onCloudLogout,
   onCloudRefresh,
+  onCloudDeactivate,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
@@ -80,6 +82,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     imageDataUrl: '',
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmCloudDeactivateId, setConfirmCloudDeactivateId] = useState<string | null>(null);
+  const [cloudDeactivateBusyId, setCloudDeactivateBusyId] = useState<string | null>(null);
   // ภาพอะไหล่ของฟอร์มเพิ่มใหม่ + กล่องดูภาพขยาย (null = ไม่ได้ดูอยู่)
   const [newImage, setNewImage] = useState('');
   const [viewer, setViewer] = useState<{ image: string; title: string; subtitle?: string } | null>(null);
@@ -506,6 +510,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             const isLow = item.stock <= item.minThreshold;
             const isEditing = editingId === item.id;
             const isConfirmingDelete = confirmDeleteId === item.id;
+            const remoteCloudItem = cloudItems.find((row) => row.id === item.id && row.isActive);
+            const isConfirmingCloudDeactivate = confirmCloudDeactivateId === item.id;
 
             return (
               <div
@@ -757,6 +763,33 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         )
                       )}
 
+                      {onCloudDeactivate && cloudStatus === 'connected' && remoteCloudItem && (
+                        isConfirmingCloudDeactivate ? (
+                          <div className="flex items-center gap-1 bg-amber-950/40 border border-amber-500/40 rounded-xl px-2 py-1">
+                            <button
+                              type="button"
+                              disabled={cloudDeactivateBusyId === item.id}
+                              onClick={async () => {
+                                setCloudDeactivateBusyId(item.id);
+                                try { await onCloudDeactivate(item.id, remoteCloudItem.version); setConfirmCloudDeactivateId(null); }
+                                catch { /* cloud status/error is reported by the inventory hook */ }
+                                finally { setCloudDeactivateBusyId(null); }
+                              }}
+                              className="px-2 py-0.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[11px] font-bold disabled:opacity-50"
+                            >
+                              {cloudDeactivateBusyId === item.id ? 'กำลังปิด...' : 'ยืนยันปิดคลาวด์'}
+                            </button>
+                            <button type="button" onClick={() => setConfirmCloudDeactivateId(null)}
+                              className="px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded text-[11px]">ยกเลิก</button>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setConfirmCloudDeactivateId(item.id)}
+                            className="px-2 py-1.5 rounded-lg bg-amber-950/30 hover:bg-amber-900/50 text-amber-300 border border-amber-700/50 text-[10px] font-semibold"
+                            title="ปิดใช้งานเฉพาะรายการในคลังกลาง ไม่ลบข้อมูลในเครื่อง">
+                            ปิดคลาวด์
+                          </button>
+                        )
+                      )}
                       <button
                         type="button"
                         onClick={() => {
