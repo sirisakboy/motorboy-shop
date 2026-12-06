@@ -37,7 +37,7 @@ HTTP 409, including a duplicate movement key, is a manual-review outcome. The cl
 
 The DELETE route requires `expectedVersion` and a stable `idempotencyKey` (or the same value in `X-Request-ID`) on every retry. Migration `0008_inventory_idempotency.sql` adds a durable key table containing the request hash, item identity, operation type and original response. A unique key claim token guards the item update; the audit row and stored response are committed in the same D1 batch. Repeating the same key with the same item and expected version returns the original success with `replayed: true`. Reusing the key for a different item or payload returns HTTP 409. Version races return 409 and release the unused key claim. Physical deletion remains forbidden.
 
-The client deactivation transport is still not wired to the UI. It can be added after the Preview migration and authenticated retry tests pass.
+The client transport helper `pushInventoryDeactivation` now sends one already-approved `sending` outbox record using DELETE, forwards the stable key in both body and `X-Request-ID`, and validates the exact resulting version. It does not send queued records, retry automatically, or run from startup recovery. The helper is covered by a separate transport contract test. UI-triggered cloud deactivation remains gated on owner authentication and an explicit reconciliation/confirmation action.
 
 ## Rollout gates
 
