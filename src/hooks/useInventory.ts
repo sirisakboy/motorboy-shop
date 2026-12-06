@@ -4,6 +4,7 @@ import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
 import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, type CloudInventoryRow } from '../services/inventoryCloud';
+import { recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -87,6 +88,13 @@ export function useInventory() {
       setCloudError('');
     }
   };
+
+  // Recover interrupted sends locally only; never retries or calls the cloud.
+  useEffect(() => {
+    void recoverInterruptedInventoryOperations().catch((error) => {
+      console.warn('[Inventory Outbox] recovery skipped:', error);
+    });
+  }, []);
 
   // Cookie เป็น HttpOnly จึงตรวจ session ด้วย API แทนการเก็บ token ใน localStorage
   useEffect(() => {
