@@ -27,6 +27,7 @@ interface InventoryTrackerModalProps {
   onCloudLogout?: () => Promise<void>;
   onCloudRefresh?: () => Promise<void>;
   onCloudDeactivate?: (id: string, expectedVersion: number) => Promise<unknown>;
+  onCloudPublish?: (id: string) => Promise<unknown>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -49,6 +50,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onCloudLogout,
   onCloudRefresh,
   onCloudDeactivate,
+  onCloudPublish,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
@@ -84,6 +86,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmCloudDeactivateId, setConfirmCloudDeactivateId] = useState<string | null>(null);
   const [cloudDeactivateBusyId, setCloudDeactivateBusyId] = useState<string | null>(null);
+  const [confirmCloudPublishId, setConfirmCloudPublishId] = useState<string | null>(null);
+  const [cloudPublishBusyId, setCloudPublishBusyId] = useState<string | null>(null);
   // ภาพอะไหล่ของฟอร์มเพิ่มใหม่ + กล่องดูภาพขยาย (null = ไม่ได้ดูอยู่)
   const [newImage, setNewImage] = useState('');
   const [viewer, setViewer] = useState<{ image: string; title: string; subtitle?: string } | null>(null);
@@ -511,6 +515,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             const isEditing = editingId === item.id;
             const isConfirmingDelete = confirmDeleteId === item.id;
             const remoteCloudItem = cloudItems.find((row) => row.id === item.id && row.isActive);
+            const hasCloudItem = cloudItems.some((row) => row.id === item.id);
+            const isConfirmingCloudPublish = confirmCloudPublishId === item.id;
             const isConfirmingCloudDeactivate = confirmCloudDeactivateId === item.id;
 
             return (
@@ -763,6 +769,30 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         )
                       )}
 
+                      {onCloudPublish && cloudStatus === 'connected' && !hasCloudItem && item.stock === 0 && (
+                        isConfirmingCloudPublish ? (
+                          <div className="flex items-center gap-1 bg-sky-950/40 border border-sky-500/40 rounded-xl px-2 py-1">
+                            <button type="button" disabled={cloudPublishBusyId === item.id}
+                              onClick={async () => {
+                                setCloudPublishBusyId(item.id);
+                                try { await onCloudPublish(item.id); setConfirmCloudPublishId(null); }
+                                catch { /* cloud status/error is reported by the inventory hook */ }
+                                finally { setCloudPublishBusyId(null); }
+                              }}
+                              className="px-2 py-0.5 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-bold disabled:opacity-50">
+                              {cloudPublishBusyId === item.id ? 'กำลังส่ง...' : 'ยืนยันส่งข้อมูล'}
+                            </button>
+                            <button type="button" onClick={() => setConfirmCloudPublishId(null)}
+                              className="px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded text-[11px]">ยกเลิก</button>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setConfirmCloudPublishId(item.id)}
+                            className="px-2 py-1.5 rounded-lg bg-sky-950/30 hover:bg-sky-900/50 text-sky-300 border border-sky-700/50 text-[10px] font-semibold"
+                            title="ส่งเฉพาะข้อมูลสินค้าและสต็อกศูนย์ ไม่ส่งยอดสต็อกเดิม">
+                            ส่งคลาวด์
+                          </button>
+                        )
+                      )}
                       {onCloudDeactivate && cloudStatus === 'connected' && remoteCloudItem && (
                         isConfirmingCloudDeactivate ? (
                           <div className="flex items-center gap-1 bg-amber-950/40 border border-amber-500/40 rounded-xl px-2 py-1">
