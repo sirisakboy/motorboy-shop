@@ -3,7 +3,7 @@ import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
-import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, InventoryCloudWriteError, type CloudInventoryRow } from '../services/inventoryCloud';
+import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, type CloudInventoryRow } from '../services/inventoryCloud';
 import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
@@ -78,6 +78,41 @@ export function useInventory() {
     }
   };
 
+  const publishCloudItem = async (id: string) => {
+    if (cloudStatus !== 'connected') throw new Error('ต้องเชื่อมต่อคลังกลางก่อนส่งข้อมูล');
+    const item = items.find((entry) => entry.id === id);
+    if (!item) throw new Error('ไม่พบสินค้าในข้อมูลเครื่อง');
+    if (item.stock !== 0) throw new Error('รอบนี้ส่งขึ้นคลาวด์ได้เฉพาะข้อมูลที่สต็อกเป็นศูนย์ เพื่อไม่ให้นำเข้าสต็อกเก่าโดยไม่มีหลักฐาน');
+    if (cloudItems.some((row) => row.id === id)) throw new Error('สินค้านี้มีอยู่ในคลังกลางแล้ว กรุณาใช้ขั้นตอนเทียบข้อมูล');
+    const pending = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed');
+    if (pending && pending.operation !== 'upsert') throw new Error('สินค้านี้มีรายการคลาวด์ชนิดอื่นค้างอยู่ กรุณาตรวจสอบก่อน');
+    if (pending?.status === 'conflict' || pending?.status === 'sending') throw new Error('รายการเดิมยังต้องตรวจสอบก่อนส่งซ้ำ');
+    const payload = {
+      name: item.name, partNo: item.partNo || '', category: item.category || 'อะไหล่ทั่วไป',
+      minThreshold: item.minThreshold, costPrice: item.costPriceKnown === true ? item.costPrice : null,
+      costSource: item.costPriceKnown === true ? item.costSource || null : null,
+      costReference: item.costPriceKnown === true ? item.costReference || null : null,
+      sellPrice: item.sellPrice, location: item.location || null, supplier: item.supplier || null, stockDelta: 0,
+    };
+    const operation = pending || await enqueueInventoryOperation({ entityId: id, operation: 'upsert', payload, expectedVersion: null });
+    if (operation.expectedVersion !== null || operation.payloadJson !== JSON.stringify(payload)) {
+      throw new Error('รายการส่งขึ้นคลาวด์เดิมมีข้อมูลไม่ตรงกับปัจจุบัน กรุณาตรวจสอบก่อน');
+    }
+    const sending = await markInventoryOperationSending(operation.id);
+    try {
+      const result = await pushInventoryUpsert(sending);
+      await markInventoryOperationCompleted(operation.id);
+      try {
+        const rows = await fetchInventoryCloud(); acceptCloudSnapshot(rows); setCloudStatus('connected'); setCloudError('');
+      } catch { setCloudError('ส่งข้อมูลขึ้นคลาวด์สำเร็จแล้ว แต่รีเฟรชรายการไม่สำเร็จ กรุณากดรีเฟรชข้อมูล'); }
+      return result;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'ส่งข้อมูลขึ้นคลาวด์ไม่สำเร็จ';
+      if (error instanceof InventoryCloudWriteError && error.conflict) await markInventoryOperationConflict(operation.id, reason);
+      else await markInventoryOperationFailed(operation.id, reason);
+      setCloudError(reason); throw error;
+    }
+  };
   const deactivateCloudItem = async (id: string, expectedVersion: number) => {
     if (cloudStatus !== 'connected') throw new Error('ต้องเชื่อมต่อคลังกลางก่อนปิดใช้งานสินค้า');
     const existing = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed');
@@ -214,6 +249,7 @@ export function useInventory() {
     connectCloud,
     disconnectCloud,
     refreshCloud,
+    publishCloudItem,
     deactivateCloudItem,
     setItems,
     updateStock,
