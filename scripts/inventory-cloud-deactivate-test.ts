@@ -39,7 +39,7 @@ try {
   check('deactivation requires a positive expectedVersion',
     await rejects(() => pushInventoryDeactivation(operation({ expectedVersion: null })),
       (error) => error instanceof Error && error.message.includes('positive expectedVersion')));
-  globalThis.fetch = (async () => new Response(JSON.stringify({ ok: false, error: 'version conflict', conflict: true }), { status: 409 }) as typeof fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ ok: false, error: 'version conflict', conflict: true }), { status: 409 })) as typeof fetch;
   check('409 remains a typed conflict and is never treated as success',
     await rejects(() => pushInventoryDeactivation(operation()),
       (error) => error instanceof InventoryCloudWriteError && error.status === 409 && error.conflict));
@@ -49,4 +49,4 @@ try {
     await rejects(() => pushInventoryDeactivation(operation()),
       (error) => error instanceof InventoryCloudWriteError));
 } finally { globalThis.fetch = originalFetch; }
-console.log('inventory cloud deactivation transport: 7 passed, 0 failed');
+console.log('inventory cloud deactivation transport: 8 passed, 0 failed');
