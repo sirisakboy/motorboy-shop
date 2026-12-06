@@ -43,7 +43,7 @@ function operation(overrides: Partial<InventoryOutboxRecord> = {}): InventoryOut
 }
 
 const originalFetch = globalThis.fetch;
-let captured: { url: string; init?: RequestInit } | null = null;
+let captured: { url: string; init?: RequestInit } = { url: '' };
 try {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     captured = { url: String(input), init };
@@ -54,10 +54,10 @@ try {
   }) as typeof fetch;
 
   const result = await pushInventoryUpsert(operation());
-  const sent = JSON.parse(String(captured?.init?.body));
-  const headers = new Headers(captured?.init?.headers);
-  check('upsert calls the authenticated same-origin inventory API', captured?.url === '/api/inventory/items'
-    && captured?.init?.method === 'POST' && captured?.init?.credentials === 'same-origin');
+  const sent = JSON.parse(String(captured.init?.body));
+  const headers = new Headers(captured.init?.headers);
+  check('upsert calls the authenticated same-origin inventory API', captured.url === '/api/inventory/items'
+    && captured.init?.method === 'POST' && captured.init?.credentials === 'same-origin');
   check('optimistic expectedVersion is forwarded unchanged', sent.expectedVersion === 4);
   check('stable idempotency key is forwarded in body and request ID', sent.idempotencyKey === 'idem-0001'
     && headers.get('X-Request-ID') === 'idem-0001');
@@ -93,6 +93,16 @@ try {
       payloadJson: JSON.stringify({ id: 'item-001', imageDataUrl: 'data:image/png;base64,AAAA' }),
     })), (error) => error instanceof Error && error.message.includes('Local image data')));
 
+  check('nested local image data is rejected before network request',
+    await rejects(() => pushInventoryUpsert(operation({
+      payloadJson: JSON.stringify({ id: 'item-001', metadata: { imageDataUrl: 'private-local-image' } }),
+    })), (error) => error instanceof Error && error.message.includes('Local image data')));
+
+  check('non-integer stock delta is rejected before network request',
+    await rejects(() => pushInventoryUpsert(operation({
+      payloadJson: JSON.stringify({ id: 'item-001', stockDelta: 1.5 }),
+    })), (error) => error instanceof Error && error.message.includes('stockDelta')));
+
   globalThis.fetch = (async () => new Response(JSON.stringify({
     ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขจากอุปกรณ์อื่นแล้ว', conflict: true,
   }), { status: 409 })) as typeof fetch;
@@ -103,4 +113,4 @@ try {
   globalThis.fetch = originalFetch;
 }
 
-console.log('inventory cloud write transport: 8 passed, 0 failed');
+console.log('inventory cloud write transport: 10 passed, 0 failed');
