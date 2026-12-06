@@ -549,8 +549,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setMicError(null);
       return;
     }
-    if (isAiSpeaking || speechService.isSpeakingOrQueued()) {
-      setMicError('รอให้ AI พูดจบก่อน แล้วแตะเปิดไมค์อีกครั้ง');
+    if (isAiSpeaking || isAiProcessing || processingLockRef.current || speechService.isSpeakingOrQueued()) {
+      setMicError('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง');
       return;
     }
     setMicError(null);
@@ -889,13 +889,13 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         <div className="flex items-center justify-center gap-6 pt-1 shrink-0">
           <button
             onClick={handleToggleMic}
-            disabled={isMuted && isAiSpeaking}
+            disabled={isMuted && (isAiSpeaking || isAiProcessing)}
             className={`p-3.5 rounded-full border transition cursor-pointer ${
               isMuted
                 ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
                 : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
-            title={isMuted ? (isAiSpeaking ? 'รอ AI พูดจบก่อนเปิดไมค์' : 'แตะเพื่อเปิดไมโครโฟน') : 'ปิดไมโครโฟน'}
+            title={isMuted ? ((isAiSpeaking || isAiProcessing) ? 'รอ AI ตอบจบก่อนเปิดไมค์' : 'แตะเพื่อเปิดไมโครโฟน') : 'ปิดไมโครโฟน'}
           >
             {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
