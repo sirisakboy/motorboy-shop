@@ -112,7 +112,7 @@ export async function pushInventoryUpsert(
   if (typeof item.id === 'string' && item.id !== operation.entityId) {
     throw new Error('Inventory payload ID does not match the queued entity ID.');
   }
-  if (/\\\"imageDataUrl\\\"\\s*:|data:image\\//i.test(JSON.stringify(item))) {
+  if (/"imageDataUrl"\s*:|data:image\//i.test(JSON.stringify(item))) {
     throw new Error('Local image data cannot be sent to central inventory.');
   }
 
