@@ -181,7 +181,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       await onCloudResolveConflict(id, resolution);
       setOutboxMessage(resolution === 'keep_cloud'
         ? 'ยืนยันใช้ข้อมูลคลังกลางแล้ว'
-        : 'สร้างรายการใหม่จากค่าที่ตรวจสอบแล้ว');
+        : 'ส่งรายการใหม่จากค่าที่ตรวจสอบแล้ว');
     } catch (error) {
       setOutboxMessage(error instanceof Error ? error.message : 'แก้ไข Conflict ไม่สำเร็จ');
     } finally {
