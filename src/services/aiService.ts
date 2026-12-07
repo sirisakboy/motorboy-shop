@@ -10,7 +10,7 @@ import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
-import { relevantFicheKnowledge } from '../lib/shopKnowledgeBridge';
+import { relevantFicheKnowledge, shopPartSearchAliases } from '../lib/shopKnowledgeBridge';
 
 export interface AIResponseMeta {
   source: AISourceType;
@@ -287,9 +287,13 @@ export const aiService = {
             const cleanItemName = typeof item === 'string' ? item.trim() : '';
             if (cleanItemName) {
               // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
-              const matches = await biggoService.searchParts(primarySearchTerm(cleanItemName) || cleanItemName);
+              const searchQuery =
+                primarySearchTerm(cleanItemName) ||
+                shopPartSearchAliases(cleanItemName)[0] ||
+                cleanItemName;
+              const matches = await biggoService.searchParts(searchQuery);
               recommendedParts.push(...matches);
-              partsByQuery.push({ label: cleanItemName, query: primarySearchTerm(cleanItemName) || cleanItemName, parts: matches });
+              partsByQuery.push({ label: cleanItemName, query: searchQuery, parts: matches });
             }
           }
         }
@@ -304,7 +308,10 @@ export const aiService = {
       if (isAskingForParts) {
         const cleanUserPart = biggoService.cleanPartSearchQuery(message);
         if (cleanUserPart) {
-          const enrichedQuery = primarySearchTerm(cleanUserPart) || cleanUserPart;
+          const enrichedQuery =
+            primarySearchTerm(cleanUserPart) ||
+            shopPartSearchAliases(cleanUserPart)[0] ||
+            cleanUserPart;
           const matches = await biggoService.searchParts(enrichedQuery);
           recommendedParts.push(...matches);
           partsByQuery.push({ label: cleanUserPart, query: enrichedQuery, parts: matches });
