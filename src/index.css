@@ -284,3 +284,81 @@ code,
   padding-bottom: env(safe-area-inset-bottom, 0px);
   padding-left: env(safe-area-inset-left, 0px);
 }
+
+
+/* OEM fiche responsive workspace — structural layout only.
+   Interaction/state and the existing DiagramZoomViewer engine remain untouched. */
+.fiche-diagram-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "header"
+    "symptom"
+    "viewer"
+    "selection"
+    "ai"
+    "response"
+    "parts";
+  align-items: start;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fiche-diagram-workspace > * { min-width: 0; }
+.fiche-diagram-header { grid-area: header; }
+.fiche-symptom-panel { grid-area: symptom; min-width: 0; }
+.fiche-viewer-panel { grid-area: viewer; min-width: 0; }
+.fiche-selection-status { grid-area: selection; min-width: 0; }
+.fiche-ai-panel { grid-area: ai; min-width: 0; }
+.fiche-ai-response { grid-area: response; min-width: 0; }
+.fiche-parts-panel { grid-area: parts; min-width: 0; }
+.fiche-viewer-panel > * { min-width: 0; }
+
+@media (min-width: 768px) {
+  .fiche-diagram-workspace {
+    grid-template-columns: minmax(0, 1.08fr) minmax(18rem, 0.92fr);
+    grid-template-areas:
+      "header header"
+      "symptom symptom"
+      "viewer parts"
+      "selection parts"
+      "ai ai"
+      "response response";
+    column-gap: 0.875rem;
+    row-gap: 0.75rem;
+  }
+
+  .fiche-parts-panel {
+    align-self: stretch;
+    max-height: min(78dvh, 900px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .fiche-parts-panel > :last-child {
+    min-height: 0;
+    max-height: none;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (min-width: 1280px) {
+  .fiche-diagram-workspace {
+    grid-template-columns: minmax(0, 1.2fr) minmax(20rem, 0.8fr);
+    column-gap: 1rem;
+  }
+}
+
+@media (max-width: 767px) {
+  .fiche-parts-panel {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fiche-parts-panel > :last-child { scroll-behavior: smooth; }
+}
