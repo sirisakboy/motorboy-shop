@@ -58,6 +58,17 @@ const ficheSearch = fichePartSearchAliases('โซ่ดัง');
 assert.ok(ficheSearch.includes('โซ่ขับ'), 'OEM official part name should be available to BigGo search');
 assert.ok(ficheSearch.includes('40540-KYZ-900'), 'OEM Part Number should be available to BigGo search');
 assert.ok(ficheSearch[0].includes('40540-KYZ-900'), 'BigGo primary query should combine OEM name and Part Number');
+
+const ambiguousStore = new MemoryStore();
+rememberFicheDiagramItems(
+  ambiguousStore,
+  { modelName: 'Wave 125i', year: '2018', pageName: 'Drive Chain', pageNo: 4 },
+  [
+    { name: 'โซ่ขับ', partNo: '40540-KYZ-900', marker: '1' },
+    { name: 'ชุดโซ่สเตอร์', partNo: '06401-KYZ-900', marker: '2' },
+  ],
+);
+assert.deepEqual(fichePartSearchAliases('โซ่ดัง', ambiguousStore), [], 'multiple OEM Part Numbers must not be auto-selected for catalog search');
 const offlineAnswer = groundedShopPartsAnswer('โซ่ดัง', ficheHits);
 assert.ok(offlineAnswer?.includes('40540-KYZ-900'), 'offline AI answer should include the matching OEM Part Number');
 assert.ok(offlineAnswer?.includes('Wave 125i'), 'offline AI answer should preserve OEM model context');
