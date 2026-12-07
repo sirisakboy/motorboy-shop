@@ -115,8 +115,9 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
   const voice = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
   const speech = fs.readFileSync('src/services/speechService.ts', 'utf8');
   const native = fs.readFileSync('app/src/main/java/com/example/motorboy/MainActivity.kt', 'utf8');
+  const onCreate = native.slice(native.indexOf('override fun onCreate('), native.indexOf('private fun applySystemBarInsets'));
   check('VOICE1 เปิดสายมาเริ่มแบบปิดไมค์ และต้องแตะปุ่มเพื่อเปิดเอง',
-    /const \\[isMuted, setIsMuted\\] = useState\\(true\\)/.test(voice)
+    voice.includes('const [isMuted, setIsMuted] = useState(true)')
     && voice.includes('onClick={handleToggleMic}') && voice.includes('resumeListening(true)'));
   check('VOICE2 ปุ่มเปิดไมค์ถูกปิดระหว่าง AI กำลังตอบ และแสดงคำแนะนำให้รอ',
     voice.includes('const handleToggleMic = () =>')
@@ -126,7 +127,7 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
     speech.includes('private isStarting: boolean = false;')
     && speech.includes('if (this.isListening || this.isStarting) return true;'));
   check('VOICE4 Android ไม่ขอสิทธิ์ไมค์/กล้องตั้งแต่ onCreate',
-    !/override fun onCreate\\([\\s\\S]*?requestPermissions\\(/.test(native));
+    onCreate.length > 0 && !onCreate.includes('requestPermissions('));
   check('VOICE5 SpeechRecognizer ขอเฉพาะ RECORD_AUDIO',
     native.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_SPEECH_PERMISSION)'));
   check('VOICE6 WebView ตรวจ trusted origin และ grant เฉพาะ AUDIO/VIDEO ที่ร้องขอ',
