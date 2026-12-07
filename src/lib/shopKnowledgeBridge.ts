@@ -177,6 +177,19 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
   ].join(String.fromCharCode(10)).slice(0, 1800);
 }
 
+/** Official names and validated Part Numbers from matching OEM fiche records for catalog search. */
+export function fichePartSearchAliases(query: string): string[] {
+  return relevantFicheKnowledge(query)
+    .flatMap((entry) => entry.names)
+    .flatMap((raw) => {
+      const officialName = raw.split(' (')[0].split(' [')[0].trim();
+      const partNo = raw.match(/\\(([A-Za-z0-9._/-]{4,})\\)/)?.[1] || '';
+      return [officialName, partNo].filter(Boolean);
+    })
+    .filter((value, index, all) => all.indexOf(value) === index)
+    .slice(0, 8);
+}
+
 /** True only when a shop slang inference violates an engine-specific golden rule. */
 export function shopPartSearchBlocked(query: string): boolean {
   return isPartsQuestion(query) && hasHardShopBlock(resolveShopSpeak(query));
