@@ -10,7 +10,7 @@ class FakeStatement {
       const row = this.db.operationKeys.get(this.args[0]);
       return row ? { requestHash: row.requestHash, itemId: row.itemId, operation: row.operation, resultJson: row.resultJson } : null;
     }
-    if (this.sql.includes('SELECT id, version, cost_price')) return this.db.existing;
+    if (this.sql.includes('SELECT id, version, is_active')) return this.db.existing;
     if (this.sql.includes('SELECT * FROM inventory_items')) return this.db.existing;
     return null;
   }
@@ -115,6 +115,14 @@ const existing = {
   costSource: 'purchase_invoice', costReference: 'INV-2026-OLD',
   stock_quantity: 5, name: 'หัวเทียนเดิม',
 };
+const inactiveDb = new FakeD1();
+inactiveDb.existing = { ...existing, isActive: 0 };
+const inactiveWrite = await onRequestPost(context(inactiveDb, {
+  ...base, id: 'item-existing', expectedVersion: 4, costPrice: 80,
+  costSource: 'purchase_invoice', costReference: 'INV-2026-OLD', idempotencyKey: 'inactive-item-write-001',
+}));
+check('deactivated inventory rows cannot be edited through the upsert endpoint', inactiveWrite.status === 409 && inactiveDb.batches.length === 0);
+
 const staleDb = new FakeD1();
 staleDb.existing = existing;
 const stale = await onRequestPost(context(staleDb, {
@@ -199,4 +207,4 @@ const mismatchedReplayBody = await mismatchedReplay.json() as any;
 check('same key with a changed payload is rejected as conflict', mismatchedReplay.status === 409
   && mismatchedReplayBody.duplicate === true);
 
-console.log('inventory write API: 18 passed, 0 failed');
+console.log('inventory write API: 19 passed, 0 failed');
