@@ -108,7 +108,7 @@ const created = await onRequestPost(context(createDb, {
 const createdBody = await created.json() as any;
 check('valid item and receipt are created', created.status === 201 && createdBody.ok && createdBody.stock === 3);
 check('idempotency claim, create, movement, audit and result are batched together', createDb.batches[0]?.length === 5);
-check('movement carries stable idempotency key', createDb.batches[0]?.[1]?.args.includes('motorboy-test-receipt-001'));
+check('movement carries stable idempotency key', createDb.batches[0]?.[2]?.args.includes('motorboy-test-receipt-001'));
 
 const existing = {
   id: 'item-existing', version: 4, costPrice: 80,
@@ -154,8 +154,8 @@ const preserved = await onRequestPost(context(preserveCostDb, {
   ...base, id: 'item-existing', expectedVersion: 4, idempotencyKey: 'preserve-cost-write-001',
 }));
 check('ordinary edit preserves existing verified cost', preserved.status === 200);
-check('preserved cost and provenance are written unchanged', preserveCostDb.batches[0]?.[0]?.args.includes(80)
-  && preserveCostDb.batches[0]?.[0]?.args.includes('INV-2026-OLD'));
+check('preserved cost and provenance are written unchanged', preserveCostDb.batches[0]?.[1]?.args.includes(80)
+  && preserveCostDb.batches[0]?.[1]?.args.includes('INV-2026-OLD'));
 
 const insufficientDb = new FakeD1();
 insufficientDb.existing = existing;
