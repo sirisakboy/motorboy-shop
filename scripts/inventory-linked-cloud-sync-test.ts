@@ -39,4 +39,13 @@ check('batch stock changes are rejected before local mutation when a linked item
   hook.includes('const busyLinkedItem = preview.nextItems.find') &&
   hook.includes('nextItems: items') &&
   hook.includes('ชุดปรับสต็อกถูกยกเลิก'));
-console.log('inventory linked-cloud write-through contract: 13 passed, 0 failed');
+check('offline linked-row edits restore the last observed cloud snapshot',
+  hook.includes('if (cloudStatus !== \'connected\')') &&
+  hook.includes('toInventoryItem(remote, item)'));
+check('failed cloud writes roll back optimistic local linked-row changes',
+  hook.includes('if (!writeCommitted)') &&
+  hook.includes('ตรวจสอบ Outbox ก่อนส่งซ้ำ'));
+check('a committed cloud write is not rolled back when only the follow-up snapshot refresh fails',
+  hook.includes('writeCommitted = true') &&
+  hook.includes('writeCommitted ?'));
+console.log('inventory linked-cloud write-through contract: 16 passed, 0 failed');
