@@ -10,7 +10,7 @@ import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
-import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases } from '../lib/shopKnowledgeBridge';
+import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases, shopPartSearchBlocked } from '../lib/shopKnowledgeBridge';
 
 export interface AIResponseMeta {
   source: AISourceType;
@@ -289,6 +289,7 @@ export const aiService = {
           for (const item of rawList) {
             const cleanItemName = typeof item === 'string' ? item.trim() : '';
             if (cleanItemName) {
+              if (shopPartSearchBlocked(cleanItemName)) continue;
               // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
               const searchQuery =
                 primarySearchTerm(cleanItemName) ||
@@ -310,7 +311,7 @@ export const aiService = {
       const isAskingForParts = /(?:ราคา|อะไหล่|หาของ|สั่งซื้อ|เบิกอะไหล่|เช็คราคา|ขอราคา|มีของไหม|มีอะไหล่)/i.test(message);
       if (isAskingForParts) {
         const cleanUserPart = biggoService.cleanPartSearchQuery(message);
-        if (cleanUserPart) {
+        if (cleanUserPart && !shopPartSearchBlocked(cleanUserPart)) {
           const enrichedQuery =
             primarySearchTerm(cleanUserPart) ||
             shopPartSearchAliases(cleanUserPart)[0] ||
