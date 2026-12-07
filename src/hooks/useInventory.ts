@@ -4,7 +4,7 @@ import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
 import { fetchInventoryCloud, fetchInventoryChangeCheckpoint, fetchInventoryChanges, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, toInventoryItem, type CloudInventoryRow } from '../services/inventoryCloud';
-import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
+import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations, retryInventoryOperation } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -158,6 +158,56 @@ export function useInventory() {
       throw error;
     }
   };
+  /** Explicitly retry one failed Outbox entry after checking its cloud preconditions. */
+  const retryFailedInventoryOperation = async (id: string) => {
+    if (cloudStatus !== 'connected') throw new Error('ต้องเชื่อมต่อคลังกลางก่อนตรวจสอบและส่งรายการซ้ำ');
+    const operation = (await listInventoryOutbox()).find((entry) => entry.id === id);
+    if (!operation || operation.status !== 'failed') {
+      throw new Error('อนุญาตให้ส่งซ้ำเฉพาะรายการที่ล้มเหลวและผ่านการตรวจสอบแล้ว');
+    }
+
+    const latestRows = await fetchInventoryCloud();
+    const latest = latestRows.find((row) => row.id === operation.entityId);
+    if (operation.operation === 'upsert') {
+      const expectedMatches = operation.expectedVersion === null
+        ? !latest
+        : Boolean(latest?.isActive && latest.version === operation.expectedVersion);
+      if (!expectedMatches) {
+        await markInventoryOperationConflict(
+          operation.id,
+          'เวอร์ชันคลาวด์เปลี่ยนไปหรือพบรายการที่สร้างไว้แล้ว ต้องตรวจสอบและเทียบข้อมูลก่อนส่งซ้ำ'
+        );
+        acceptCloudSnapshot(latestRows);
+        throw new Error('พบข้อมูลคลาวด์เปลี่ยนแปลง: ย้ายรายการไปสถานะ Conflict แล้ว ไม่ส่งซ้ำ');
+      }
+    }
+
+    await retryInventoryOperation(operation.id);
+    const sending = await markInventoryOperationSending(operation.id);
+    let committed = false;
+    try {
+      if (sending.operation === 'upsert') await pushInventoryUpsert(sending);
+      else await pushInventoryDeactivation(sending);
+      await markInventoryOperationCompleted(operation.id);
+      committed = true;
+      const rows = await fetchInventoryCloud();
+      acceptCloudSnapshot(rows);
+      setCloudStatus('connected');
+      setCloudError('');
+      return { id: operation.id, replayed: true };
+    } catch (error) {
+      if (!committed) {
+        const reason = error instanceof Error ? error.message : 'ส่งรายการซ้ำไม่สำเร็จ';
+        if (error instanceof InventoryCloudWriteError && error.conflict) {
+          await markInventoryOperationConflict(operation.id, reason);
+        } else {
+          await markInventoryOperationFailed(operation.id, reason);
+        }
+      }
+      throw error;
+    }
+  };
+
   const disconnectCloud = async () => {
     try {
       await logoutInventoryCloud();
