@@ -14,8 +14,12 @@ check('cloud writes are restricted to items already present and active in the cl
   hook.includes("cloudItems.find((row) => row.id === id && row.isActive)"));
 check('write path uses the observed cloud version for optimistic concurrency',
   hook.includes('expectedVersion: remote.version'));
-check('stock changes are sent as a delta from the observed cloud balance',
-  hook.includes('const stockDelta = target.stock - remote.stock'));
+check('stock clicks are sent as intended movement deltas instead of stale absolute balances',
+  hook.includes('updated.stock - current.stock') && hook.includes('updated.stock - previous.stock'));
+check('metadata edits start from the latest cloud row to avoid stale-field overwrites',
+  hook.includes('const cloudTarget = toInventoryItem(remote, current)'));
+check('successful writes reconcile the local row from the confirmed cloud snapshot',
+  hook.includes('toInventoryItem(confirmed, item)'));
 check('local image data is not part of the cloud write payload',
   !hook.slice(hook.indexOf('const payload = {', hook.indexOf('const syncLinkedCloudItem')),
     hook.indexOf('const operation = await enqueueInventoryOperation')).includes('imageDataUrl'));
