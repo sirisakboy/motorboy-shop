@@ -1,0 +1,104 @@
+/**
+ * Hidden terminology bridge for MotorBoy AI.
+ * Combines the shop's fixed dictionary, mechanic slang, curated part terms,
+ * and locally learned OEM fiche records without adding any dictionary UI.
+ */
+import { SHOP_TERMS } from '../data/shopDictionary';
+import { resolveShopSpeak } from './shopSpeak';
+import {
+  defaultKnowledgeStore,
+  isPartsQuestion,
+  loadLearnedParts,
+  searchTermsForPart,
+  type KnowledgeStore,
+  type LearnedPart,
+} from './partsKnowledge';
+
+const normalize = (value: string): string =>
+  String(value || '').toLowerCase().replace(/[\\s\\-_./,()[\\]]+/g, '').trim();
+
+function queryAliases(query: string): string[] {
+  const resolved = resolveShopSpeak(query);
+  const aliases = new Set<string>([query, ...searchTermsForPart(query)]);
+  for (const item of resolved.terms) {
+    aliases.add(item.term.th);
+    aliases.add(item.term.en);
+    for (const alias of item.term.alias || []) aliases.add(alias);
+  }
+  return [...aliases].map(normalize).filter((value) => value.length >= 2);
+}
+
+/** Compact, relevant dictionary facts for online AI prompts. */
+export function shopDictionaryFactsForPrompt(query: string): string {
+  if (!isPartsQuestion(query)) return '';
+  const resolved = resolveShopSpeak(query);
+  if (!resolved.terms.length && !resolved.slang.length) return '';
+
+  const lines: string[] = [];
+  for (const item of resolved.terms.slice(0, 5)) {
+    const term = item.term;
+    lines.push(`- คำมาตรฐานร้าน: ${term.th} (${term.en}) · หมวด ${term.group}`);
+    lines.push(`  ขอบเขต: ${term.scope === 'in' ? 'ในเครื่อง' : 'ข้างนอกเครื่อง'} · รูปแบบ: ${item.mode === 'set' ? 'ชุด' : 'ชิ้นเดียว'}`);
+    if (term.alias?.length) lines.push(`  คำเรียกที่เชื่อมกัน: ${term.alias.slice(0, 6).join(' / ')}`);
+    if (term.only?.length) lines.push(`  ใช้เฉพาะเครื่อง: ${term.only.join(', ')}`);
+    if (term.forbidden?.length) lines.push(`  ห้ามเสนอในเครื่อง: ${term.forbidden.join(', ')}`);
+    if (term.rule) lines.push(`  กฎร้าน: ${term.rule}`);
+  }
+  for (const slang of resolved.slang.slice(0, 3)) {
+    lines.push(`- คำสแลง/อาการที่จับคู่ได้: ${slang.says}${slang.customerSays ? ` / ${slang.customerSays}` : ''} → ${slang.means}`);
+    if (slang.neverSay) lines.push(`  ห้ามสรุปผิดเป็น: ${slang.neverSay}`);
+  }
+  if (resolved.askMore) lines.push(`- ต้องถามเพิ่มก่อนฟันธง: ${resolved.askMore}`);
+  for (const warning of resolved.warnings.slice(0, 3)) lines.push(`- คำเตือนจากกฎร้าน: ${warning}`);
+  for (const blocked of resolved.blocked.slice(0, 2)) lines.push(`- ข้อห้าม: ${blocked}`);
+  if (!lines.length) return '';
+  return [
+    '[พจนานุกรมช่าง MotorBoy — ข้อมูลเบื้องหลัง ไม่ต้องแสดงชื่อโมดูลให้ผู้ใช้]',
+    'ใช้คำมาตรฐานและข้อห้ามเหล่านี้เป็นตัวช่วยตีความเท่านั้น หากคำกำกวมให้ถามเพิ่ม ห้ามเดา Part Number หรือความเข้ากันได้',
+    ...lines,
+  ].join('\\n').slice(0, 1400);
+}
+
+/** Select a small, relevant set of locally learned OEM fiche entries for the chat request. */
+export function relevantFicheKnowledge(
+  query: string,
+  store: KnowledgeStore = defaultKnowledgeStore(),
+  limit = 8,
+): LearnedPart[] {
+  if (!isPartsQuestion(query)) return [];
+  const aliases = queryAliases(query);
+  if (!aliases.length) return [];
+  return loadLearnedParts(store)
+    .filter((entry) => entry.source === 'fiche')
+    .map((entry) => {
+      const candidates = [entry.q, ...entry.names].map(normalize);
+      const score = candidates.reduce((best, candidate) => {
+        if (!candidate) return best;
+        return Math.max(best, ...aliases.map((alias) =>
+          candidate === alias ? 5 : candidate.includes(alias) || alias.includes(candidate) ? 2 : 0
+        ));
+      }, 0);
+      return { entry, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || b.entry.ts - a.entry.ts)
+    .slice(0, Math.max(1, Math.min(12, limit)))
+    .map(({ entry }) => ({
+      q: entry.q,
+      names: entry.names.slice(0, 6),
+      source: 'fiche',
+      ts: entry.ts,
+    }));
+}
+
+/** Convert known shop terms to normalized OEM/catalog search candidates. */
+export function shopPartSearchAliases(query: string): string[] {
+  const resolved = resolveShopSpeak(query);
+  const aliases = new Set<string>(searchTermsForPart(query));
+  for (const item of resolved.terms) {
+    aliases.add(item.term.th);
+    aliases.add(item.term.en);
+    for (const alias of item.term.alias || []) aliases.add(alias);
+  }
+  return [...aliases].filter(Boolean).slice(0, 12);
+}
