@@ -1,0 +1,72 @@
+import { json, type Handler } from '../../_shared';
+import { requireInventoryOwner, type InventoryEnv } from '../../_inventory-auth';
+
+const MAX_LIMIT = 200;
+const DEFAULT_LIMIT = 100;
+
+/**
+ * Authenticated incremental inventory change feed.
+ * The cursor is an opaque timestamp|audit-id pair; clients should persist it
+ * only after successfully applying every event in the returned page.
+ */
+export const onRequestGet: Handler = async ({ request, env }) => {
+  const denied = await requireInventoryOwner(request, env as InventoryEnv);
+  if (denied) return denied;
+
+  const url = new URL(request.url);
+  const rawCursor = url.searchParams.get('cursor') || '';
+  const separator = rawCursor.indexOf('|');
+  const cursorTime = separator >= 0 ? rawCursor.slice(0, separator) : '';
+  const cursorId = separator >= 0 ? rawCursor.slice(separator + 1) : '';
+  if (rawCursor && (separator < 1 || !Number.isFinite(Date.parse(cursorTime)) || !cursorId || cursorId.length > 80)) {
+    return json({ ok: false, error: 'Change feed cursor ไม่ถูกต้อง' }, 400);
+  }
+
+  const requestedLimit = Number(url.searchParams.get('limit'));
+  const limit = Number.isInteger(requestedLimit)
+    ? Math.min(MAX_LIMIT, Math.max(1, requestedLimit))
+    : DEFAULT_LIMIT;
+
+  try {
+    const result = await env.DB.prepare(
+      `SELECT id, item_id AS itemId, action, request_id AS requestId,
+              before_json AS before, after_json AS after, created_at AS createdAt
+       FROM inventory_audit_log
+       WHERE (? = '' OR created_at > ? OR (created_at = ? AND id > ?))
+       ORDER BY created_at ASC, id ASC
+       LIMIT ?`
+    ).bind(cursorTime, cursorTime, cursorTime, cursorId, limit + 1).all();
+
+    const rows = result.results || [];
+    const hasMore = rows.length > limit;
+    if (hasMore) rows.pop();
+    const last = rows[rows.length - 1] as { createdAt?: string; id?: string } | undefined;
+
+    return new Response(JSON.stringify({
+      ok: true,
+      events: rows.map((row: any) => ({
+        ...row,
+        before: typeof row.before === 'string' ? safeJson(row.before) : null,
+        after: typeof row.after === 'string' ? safeJson(row.after) : null,
+      })),
+      nextCursor: last?.createdAt && last?.id ? `${last.createdAt}|${last.id}` : rawCursor || null,
+      hasMore,
+    }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, private',
+      },
+    });
+  } catch {
+    return json({ ok: false, error: 'อ่านรายการเปลี่ยนแปลงจากคลาวด์ไม่สำเร็จ' }, 503);
+  }
+};
+
+function safeJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
