@@ -1,5 +1,11 @@
 import { onRequestGet } from '../functions/api/inventory/changes';
 import { createInventorySession, inventoryCookie, type InventoryEnv } from '../functions/_inventory-auth';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const feedSource = fs.readFileSync(join(root, 'functions/api/inventory/changes.ts'), 'utf8');
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -44,6 +50,13 @@ const invalidCursor = await onRequestGet({
   waitUntil: () => undefined,
 });
 assert(invalidCursor.status === 400, 'malformed cursor rejected');
+const invalidSequence = await onRequestGet({
+  request: new Request('https://example.test/api/inventory/changes?cursor=2026-12-01T10%3A00%3A00.000Z%7Enot-a-sequence', { headers: { Cookie: cookie } }),
+  env: makeEnv(), params: {}, next: async () => new Response(), waitUntil: () => undefined,
+});
+assert(invalidSequence.status === 400, 'non-numeric rowid cursor rejected');
+assert(feedSource.includes('rowid > ?') && feedSource.includes('ORDER BY created_at ASC, rowid ASC') &&
+  feedSource.includes('ORDER BY created_at DESC, rowid DESC'), 'feed pages and checkpoints use SQLite insertion order for same-timestamp events');
 
 const response = await onRequestGet({
   request: new Request('https://example.test/api/inventory/changes?limit=10', { headers: { Cookie: cookie } }),
@@ -75,4 +88,4 @@ assert(checkpointBody.events.length === 0, 'checkpoint does not replay historica
 assert(checkpointBody.nextCursor === '2026-12-01T10:01:00.000Z|13', 'checkpoint captures latest SQLite rowid even when UUID order differs');
 assert(checkpointBody.hasMore === false, 'checkpoint is a stable high-water mark');
 
-console.log('inventory change feed contract: 14 passed, 0 failed');
+console.log('inventory change feed contract: 16 passed, 0 failed');
