@@ -6,6 +6,37 @@ const safeInt = (value: unknown, min = 0): value is number =>
 const money = (value: unknown): value is number => safeInt(value, 0) && value <= 2_000_000_000;
 const COST_SOURCES = ['purchase_invoice', 'supplier_receipt', 'owner_confirmed'] as const;
 
+type WriteResult = { ok: true; id: string; version: number; stock: number; updatedAt: string; replayed?: boolean };
+
+async function hashRequest(value: Record<string, unknown>): Promise<string> {
+  const canonical = JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function validKey(value: string): boolean {
+  return /^[A-Za-z0-9._:-]{8,120}$/.test(value);
+}
+
+async function replayExisting(env: InventoryEnv, key: string, hash: string, id: string): Promise<Response | null> {
+  const prior = await env.DB.prepare(
+    `SELECT request_hash AS requestHash,item_id AS itemId,operation,result_json AS resultJson
+     FROM inventory_operation_keys WHERE idempotency_key=?`
+  ).bind(key).first() as { requestHash?: string; itemId?: string; operation?: string; resultJson?: string | null } | null;
+  if (!prior) return null;
+  if (prior.requestHash !== hash || prior.itemId !== id || prior.operation !== 'upsert') {
+    return json({ ok: false, error: 'idempotencyKey นี้ถูกใช้กับข้อมูลหรือรายการอื่นแล้ว', conflict: true, duplicate: true }, 409);
+  }
+  if (typeof prior.resultJson !== 'string') {
+    return json({ ok: false, error: 'คำขอเดิมยังไม่สามารถยืนยันผลได้ กรุณาตรวจสอบข้อมูลล่าสุด', conflict: true }, 409);
+  }
+  try {
+    return json({ ...(JSON.parse(prior.resultJson) as WriteResult), replayed: true });
+  } catch {
+    return json({ ok: false, error: 'ข้อมูลผลลัพธ์คำขอเดิมไม่ถูกต้อง', conflict: true }, 409);
+  }
+}
+
 export const onRequestPost: Handler = async ({ request, env }) => {
   const denied = await requireInventoryOwner(request, env as InventoryEnv);
   if (denied) return denied;
@@ -23,28 +54,44 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const location = clip(body.location, 120) || null;
   const supplier = clip(body.supplier, 160) || null;
   const stockDelta = body.stockDelta === undefined ? 0 : body.stockDelta;
-  const idempotencyKey = clip(body.idempotencyKey, 120);
-  const now = new Date().toISOString();
+  const idempotencyKey = clip(body.idempotencyKey, 120).trim();
+  const stockNote = clip(body.stockNote, 300);
+  const expectedVersion = body.expectedVersion === undefined ? null : body.expectedVersion;
 
   if (!name || !money(sellPrice) || !safeInt(minThreshold) ||
       (requestedCostPrice !== null && requestedCostPrice !== undefined && !money(requestedCostPrice)) ||
       typeof stockDelta !== 'number' || !Number.isSafeInteger(stockDelta)) {
     return json({ ok: false, error: 'ข้อมูลชื่อสินค้า จำนวน หรือราคาต้องถูกต้อง' }, 400);
   }
-  if (stockDelta !== 0 && !idempotencyKey) {
-    return json({ ok: false, error: 'รายการรับ/จ่ายสตอกต้องมี idempotencyKey ที่คงเดิมเมื่อส่งซ้ำ' }, 400);
+  if (!validKey(idempotencyKey)) {
+    return json({ ok: false, error: 'ทุกการแก้ไขต้องมี idempotencyKey ที่คงเดิมเมื่อส่งคำขอซ้ำ' }, 400);
+  }
+  if (expectedVersion !== null && (!safeInt(expectedVersion, 1))) {
+    return json({ ok: false, error: 'expectedVersion ไม่ถูกต้อง' }, 400);
   }
 
-  const requestId = clip(request.headers.get('x-request-id'), 100) || crypto.randomUUID();
+  const requestId = clip(request.headers.get('x-request-id'), 100) || idempotencyKey;
   const operationId = crypto.randomUUID();
+  const requestHash = await hashRequest({
+    id, expectedVersion, name, partNo, category, sellPrice, minThreshold,
+    costPrice: requestedCostPrice === undefined ? '__preserve__' : requestedCostPrice,
+    costSource: requestedCostSource === undefined ? '__preserve__' : requestedCostSource,
+    costReference: requestedCostReference === undefined ? '__preserve__' : requestedCostReference,
+    location, supplier, stockDelta, stockNote,
+  });
+  const inventoryEnv = env as InventoryEnv;
+
   try {
+    const replay = await replayExisting(inventoryEnv, idempotencyKey, requestHash, id);
+    if (replay) return replay;
+
     const existing = await env.DB.prepare(
       'SELECT id, version, cost_price AS costPrice, cost_source AS costSource, cost_reference AS costReference FROM inventory_items WHERE id = ?'
     ).bind(id).first();
-    if (existing && Number(body.expectedVersion) !== Number(existing.version)) {
+    if (existing && Number(expectedVersion) !== Number(existing.version)) {
       return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขจากอุปกรณ์อื่นแล้ว กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
     }
-    if (!existing && body.expectedVersion !== undefined) {
+    if (!existing && expectedVersion !== null) {
       return json({ ok: false, error: 'ไม่พบสินค้าเดิมสำหรับการแก้ไข', conflict: true }, 409);
     }
     if (existing && existing.costPrice !== null && requestedCostPrice === null) {
@@ -52,15 +99,11 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     }
 
     const currentCost = existing?.costPrice === null || existing?.costPrice === undefined
-      ? null
-      : Number(existing.costPrice);
+      ? null : Number(existing.costPrice);
     const costPrice = requestedCostPrice === undefined ? currentCost : requestedCostPrice;
-    const costSource = requestedCostSource === undefined
-      ? (existing?.costSource ?? null)
-      : requestedCostSource;
+    const costSource = requestedCostSource === undefined ? (existing?.costSource ?? null) : requestedCostSource;
     const costReference = requestedCostReference === undefined
-      ? (existing?.costReference ?? null)
-      : clip(requestedCostReference, 160).trim() || null;
+      ? (existing?.costReference ?? null) : clip(requestedCostReference, 160).trim() || null;
     const costChanged = costPrice !== null && (currentCost === null || costPrice !== currentCost);
 
     if (costPrice === null) {
@@ -74,15 +117,12 @@ export const onRequestPost: Handler = async ({ request, env }) => {
       if (costChanged && (requestedCostSource === undefined || requestedCostReference === undefined)) {
         return json({ ok: false, error: 'เมื่อตั้งหรือเปลี่ยนต้นทุน ต้องระบุแหล่งที่มาและเลขอ้างอิงใหม่' }, 400);
       }
-      if (sellPrice < costPrice) {
-        return json({ ok: false, error: 'ราคาขายต้องไม่น้อยกว่าต้นทุนจริง' }, 400);
-      }
+      if (sellPrice < costPrice) return json({ ok: false, error: 'ราคาขายต้องไม่น้อยกว่าต้นทุนจริง' }, 400);
     }
     if (costPrice === null && stockDelta > 0) {
       return json({ ok: false, error: 'ต้องระบุต้นทุนจริงพร้อมหลักฐานก่อนรับสินค้าเข้าสตอก' }, 400);
     }
 
-    const version = existing ? Number(existing.version) + 1 : 1;
     const before = existing ? await env.DB.prepare('SELECT * FROM inventory_items WHERE id = ?').bind(id).first() : null;
     const stock = existing ? Number(before?.stock_quantity) : 0;
     if (!Number.isSafeInteger(stock) || stock < 0 || stock + stockDelta < 0) {
@@ -91,22 +131,35 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     const afterStock = stock + stockDelta;
     if (afterStock > 2_000_000_000) return json({ ok: false, error: 'จำนวนสตอกเกินขอบเขต' }, 400);
 
+    const version = existing ? Number(existing.version) + 1 : 1;
+    const now = new Date().toISOString();
+    const resultBody: WriteResult = { ok: true, id, version, stock: afterStock, updatedAt: now };
+    const resultJson = JSON.stringify(resultBody);
     const movementId = crypto.randomUUID();
     const statements = [
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO inventory_operation_keys
+         (idempotency_key,claim_token,request_hash,item_id,operation,result_json,created_at)
+         VALUES (?,?,?,?,'upsert',NULL,?)`
+      ).bind(idempotencyKey, operationId, requestHash, id, now),
       existing
         ? env.DB.prepare(
             `UPDATE inventory_items SET name=?, part_no=?, category=?, min_threshold=?,
              cost_price=?, cost_source=?, cost_reference=?, sell_price=?, location=?, supplier=?, stock_quantity=?,
-             version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=?`
+             version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=?
+             AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=? AND operation='upsert')`
           ).bind(name, partNo, category, minThreshold, costPrice, costSource, costReference, sellPrice,
-            location, supplier, afterStock, version, now, operationId, id, Number(existing.version))
+            location, supplier, afterStock, version, now, operationId, id, Number(existing.version),
+            idempotencyKey, operationId, requestHash)
         : env.DB.prepare(
             `INSERT INTO inventory_items
              (id,name,part_no,category,stock_quantity,min_threshold,cost_price,cost_source,cost_reference,
               sell_price,currency,location,supplier,version,is_active,created_at,updated_at,last_operation_id)
-             VALUES (?,?,?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?, ?)`
+             SELECT ?,?,?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?, ?
+             WHERE NOT EXISTS (SELECT 1 FROM inventory_items WHERE id=?)
+               AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=? AND operation='upsert')`
           ).bind(id,name,partNo,category,afterStock,minThreshold,costPrice,costSource,costReference,
-            sellPrice,location,supplier,now,now,operationId),
+            sellPrice,location,supplier,now,now,operationId,id,idempotencyKey,operationId,requestHash),
     ];
 
     if (stockDelta !== 0) {
@@ -115,46 +168,62 @@ export const onRequestPost: Handler = async ({ request, env }) => {
          (id,item_id,movement_type,quantity_delta,balance_before,balance_after,idempotency_key,
           actor_id,actor_type,source,note,created_at)
          SELECT ?,?,?,?,?,?,?,'shop_owner','owner','shop_web',?,?
-         WHERE EXISTS (
-           SELECT 1 FROM inventory_items
-           WHERE id = ? AND version = ? AND last_operation_id = ?
-         )`
+         WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id=? AND version=? AND last_operation_id=?)
+           AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=?)`
       ).bind(movementId,id,stockDelta > 0 ? 'receipt' : 'adjustment',stockDelta,stock,afterStock,
-        idempotencyKey,clip(body.stockNote,300),now,id,version,operationId));
+        idempotencyKey,stockNote,now,id,version,operationId,idempotencyKey,operationId,requestHash));
     }
 
     statements.push(env.DB.prepare(
       `INSERT INTO inventory_audit_log
        (id,item_id,action,actor_id,actor_type,source,request_id,before_json,after_json,created_at)
        SELECT ?,?,?, 'shop_owner','owner','shop_web',?,?,?,?
-       WHERE EXISTS (
-         SELECT 1 FROM inventory_items
-         WHERE id = ? AND version = ? AND last_operation_id = ?
-       )`
+       WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id=? AND version=? AND last_operation_id=?)
+         AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=?)`
     ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,
       before ? JSON.stringify(before) : null,
       JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,costSource,costReference,sellPrice,location,supplier,version }),
-      now,id,version,operationId));
+      now,id,version,operationId,idempotencyKey,operationId,requestHash));
+
+    statements.push(env.DB.prepare(
+      `UPDATE inventory_operation_keys SET result_json=?
+       WHERE idempotency_key=? AND claim_token=? AND request_hash=?
+         AND EXISTS (SELECT 1 FROM inventory_audit_log WHERE item_id=? AND request_id=? AND created_at=? AND action=?)`
+    ).bind(resultJson,idempotencyKey,operationId,requestHash,id,requestId,now,existing ? 'update' : 'create'));
 
     const results = await env.DB.batch(statements);
-    if (existing && Number(results?.[0]?.meta?.changes || 0) !== 1) {
-      return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขพร้อมกันจากอุปกรณ์อื่น กรุณาโหลดใหม่', conflict: true }, 409);
+    if (Number(results?.[0]?.meta?.changes || 0) === 0) {
+      const replayAfterRace = await replayExisting(inventoryEnv, idempotencyKey, requestHash, id);
+      return replayAfterRace || json({ ok: false, error: 'คำขอซ้ำยังไม่สามารถยืนยันผลได้ กรุณาตรวจสอบคลังกลาง', conflict: true }, 409);
     }
-    const movementIndex = stockDelta !== 0 ? 1 : -1;
-    if (movementIndex >= 0 && Number(results?.[movementIndex]?.meta?.changes || 0) !== 1) {
-      return json({ ok: false, error: 'รายการสตอกไม่ผ่านการยืนยัน Operation กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
+
+    const itemIndex = 1;
+    const movementIndex = stockDelta !== 0 ? 2 : -1;
+    const auditIndex = statements.length - 2;
+    const resultIndex = statements.length - 1;
+    const itemChanged = Number(results?.[itemIndex]?.meta?.changes || 0) === 1;
+    const movementChanged = movementIndex < 0 || Number(results?.[movementIndex]?.meta?.changes || 0) === 1;
+    const auditChanged = Number(results?.[auditIndex]?.meta?.changes || 0) === 1;
+    const resultChanged = Number(results?.[resultIndex]?.meta?.changes || 0) === 1;
+    if (!itemChanged || !movementChanged || !auditChanged || !resultChanged) {
+      await env.DB.prepare(
+        'DELETE FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND result_json IS NULL'
+      ).bind(idempotencyKey, operationId).run();
+      if (existing && !itemChanged) {
+        return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขพร้อมกันจากอุปกรณ์อื่น กรุณาโหลดใหม่', conflict: true }, 409);
+      }
+      if (!existing && !itemChanged) {
+        return json({ ok: false, error: 'รหัสสินค้าอาจถูกสร้างจากอุปกรณ์อื่นแล้ว กรุณาโหลดใหม่', conflict: true }, 409);
+      }
+      return json({ ok: false, error: 'ไม่สามารถยืนยันรายการสตอกหรือประวัติ Audit ได้ กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
     }
-    const auditIndex = results.length - 1;
-    if (Number(results?.[auditIndex]?.meta?.changes || 0) !== 1) {
-      return json({ ok: false, error: 'ไม่สามารถยืนยันประวัติ Audit ของรายการนี้ได้', conflict: true }, 409);
-    }
-    return json({ ok: true, id, version, stock: afterStock, updatedAt: now }, existing ? 200 : 201);
+    return json(resultBody, existing ? 200 : 201);
   } catch (error: any) {
     const message = String(error?.message || '');
     if (message.includes('inventory_stock_movements.idempotency_key')) {
-      return json({ ok: false, error: 'รายการนี้ถูกส่งและบันทึกแล้ว กรุณาโหลดสตอกล่าสุด', conflict: true, duplicate: true }, 409);
+      return json({ ok: false, error: 'รายการสตอกนี้ถูกบันทึกแล้วด้วย operation อื่น กรุณาตรวจสอบประวัติก่อนดำเนินการ', conflict: true, duplicate: true }, 409);
     }
-    if (message.includes('UNIQUE')) return json({ ok: false, error: 'รหัสอะไหล่ซ้ำกับสินค้าอื่น' }, 409);
+    if (message.includes('UNIQUE')) return json({ ok: false, error: 'รหัสอะไหล่ซ้ำกับสินค้าอื่น', conflict: true }, 409);
     return json({ ok: false, error: 'บันทึกสินค้าไม่สำเร็จ' }, 503);
   }
 };
