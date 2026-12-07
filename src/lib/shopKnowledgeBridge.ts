@@ -141,7 +141,8 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
     lines.push(`คำเรียก/อาการที่ช่างใช้: ${slang.says}${slang.customerSays ? ` / ${slang.customerSays}` : ''} หมายถึง ${slang.means}`);
     if (slang.neverSay) lines.push(`อย่าสรุปเป็น: ${slang.neverSay}`);
   }
-  for (const item of authoritativeResolvedTerms(resolved).slice(0, 5)) {
+  const safeTerms = resolved.blocked.length ? [] : authoritativeResolvedTerms(resolved);
+  for (const item of safeTerms.slice(0, 5)) {
     const term = item.term;
     lines.push(`ชื่ออะไหล่มาตรฐาน: ${term.th} (${term.en})`);
     lines.push(`หมวด: ${term.group} · ระบบ: ${term.scope === 'in' ? 'ในเครื่อง' : 'ข้างนอกเครื่อง'}`);
@@ -153,7 +154,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
   if (resolved.askMore) lines.push(`ต้องถามเพิ่มก่อนสรุป: ${resolved.askMore}`);
   for (const blocked of resolved.blocked.slice(0, 3)) lines.push(`ห้าม AI เสนออะไหล่จากการอนุมานนี้: ${blocked}`);
   for (const warning of resolved.warnings.slice(0, 2)) lines.push(`คำเตือน: ${warning}`);
-  const ficheFacts = ficheFactsForPrompt(query, ficheEntries);
+  const ficheFacts = resolved.blocked.length ? '' : ficheFactsForPrompt(query, ficheEntries);
   if (ficheFacts) {
     lines.push(ficheFacts);
     lines.push('หมายเหตุ: ข้อมูลผัง OEM ใช้ยืนยันได้เฉพาะรุ่น/ปีที่ระบุ ห้ามเหมารวมว่าใช้แทนกันได้ทุกรุ่น');
