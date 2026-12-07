@@ -43,8 +43,9 @@ assert(/request_hash TEXT NOT NULL/i.test(idempotencySql) && /result_json TEXT/i
 assert(/INSERT OR IGNORE INTO inventory_operation_keys/i.test(deactivateApi), 'duplicate requests must claim the key before writing');
 assert(/claim_token\s*=\s*\?/i.test(deactivateApi), 'only the request that claimed the key may mutate the item');
 assert(/replayed: true/i.test(deactivateApi), 'same request retry returns the original successful result');
+assert(/operation=CASE[\\s\\S]*ELSE 'invalid' END/i.test(deactivateApi), 'deactivation rolls back the item update if its audit result cannot be committed');
 assert(/hashRequest/.test(inventoryApi) && /replayExisting/.test(inventoryApi), 'upsert retries verify request hash and return the original result');
 assert(/operation=CASE[\s\S]*ELSE 'invalid' END/i.test(inventoryApi), 'upsert ledger and audit assertions roll back incomplete batches');
 assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
 
-console.log('inventory schema contract: 29 passed, 0 failed');
+console.log('inventory schema contract: 30 passed, 0 failed');
