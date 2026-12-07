@@ -47,5 +47,5 @@ check('failed cloud writes roll back optimistic local linked-row changes',
   hook.includes('ตรวจสอบ Outbox ก่อนส่งซ้ำ'));
 check('a committed cloud write is not rolled back when only the follow-up snapshot refresh fails',
   hook.includes('writeCommitted = true') &&
-  hook.includes('writeCommitted ?'));
+  /setCloudError\(\s*writeCommitted\s*\?/.test(hook));
 console.log('inventory linked-cloud write-through contract: 16 passed, 0 failed');
