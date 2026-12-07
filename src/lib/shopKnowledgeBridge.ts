@@ -43,7 +43,8 @@ export function shopDictionaryFactsForPrompt(query: string): string {
   if (!resolved.terms.length && !resolved.slang.length) return '';
 
   const lines: string[] = [];
-  for (const item of authoritativeResolvedTerms(resolved).slice(0, 5)) {
+  const safeTerms = resolved.blocked.length ? [] : authoritativeResolvedTerms(resolved);
+  for (const item of safeTerms.slice(0, 5)) {
     const term = item.term;
     lines.push(`- คำมาตรฐานร้าน: ${term.th} (${term.en}) · หมวด ${term.group}`);
     lines.push(`  ขอบเขต: ${term.scope === 'in' ? 'ในเครื่อง' : 'ข้างนอกเครื่อง'} · รูปแบบ: ${item.mode === 'set' ? 'ชุด' : 'ชิ้นเดียว'}`);
@@ -150,6 +151,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
     if (term.forbidden?.length) lines.push(`ห้ามใช้กับเครื่อง: ${term.forbidden.join(', ')}`);
   }
   if (resolved.askMore) lines.push(`ต้องถามเพิ่มก่อนสรุป: ${resolved.askMore}`);
+  for (const blocked of resolved.blocked.slice(0, 3)) lines.push(`ห้าม AI เสนออะไหล่จากการอนุมานนี้: ${blocked}`);
   for (const warning of resolved.warnings.slice(0, 2)) lines.push(`คำเตือน: ${warning}`);
   const ficheFacts = ficheFactsForPrompt(query, ficheEntries);
   if (ficheFacts) {
