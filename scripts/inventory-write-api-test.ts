@@ -33,7 +33,7 @@ class FakeD1 {
     if (claimed) this.operationKeys.set(key, { claimToken: token, requestHash, itemId, operation: 'upsert', resultJson: null, createdAt });
     const changes = statements.map((_, i) => this.batchChanges?.[i] ?? 1);
     changes[0] = claimed ? 1 : 0;
-    if (!claimed) {
+    if (!claimed || changes[1] === 0) {
       for (let i = 1; i < changes.length; i++) changes[i] = 0;
     } else if (changes[changes.length - 1] === 1) {
       const resultArgs = (statements[statements.length - 1] as any).args;
