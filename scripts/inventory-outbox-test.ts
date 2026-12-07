@@ -53,9 +53,20 @@ assert(conflictBlock.includes('await fetchInventoryCloud()') && conflictBlock.in
   'conflict resolution refreshes D1 and rebases against its current version');
 assert(conflictBlock.includes("resolution === 'keep_cloud'") && conflictBlock.includes('enqueueInventoryConflictReplacement'),
   'owner can keep D1 or explicitly queue a reviewed replacement');
+assert(conflictBlock.includes("setItems((previous) => previous.map((item) => item.id === remote?.id") &&
+  conflictBlock.includes('toInventoryItem(remote, item)'),
+  'keeping the cloud version reconciles the linked local item from the latest D1 row');
+assert(conflictBlock.includes('let committed = false;') &&
+  conflictBlock.includes('await markInventoryOperationCompleted(replacement.id);') &&
+  conflictBlock.includes('committed = true;'),
+  'a successful replacement write is marked committed before the follow-up snapshot');
+assert(conflictBlock.includes('refreshed: false, committed') &&
+  conflictBlock.includes('toInventoryItem(confirmed, item)'),
+  'snapshot refresh failure cannot downgrade a committed operation and successful refresh reconciles local data');
+
 assert(inventoryModal.includes('ค่าที่ส่งเดิม') && inventoryModal.includes('ค่า D1 ล่าสุด') &&
   inventoryModal.includes("handleResolveConflict(entry.id, 'keep_cloud')") &&
   inventoryModal.includes("handleResolveConflict(entry.id, 'use_attempted')"),
   'UI compares attempted and current values and exposes explicit owner decisions');
 
-console.log('inventory outbox contract: 32 passed, 0 failed');
+console.log('inventory outbox contract: 35 passed, 0 failed');
