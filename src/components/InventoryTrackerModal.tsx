@@ -378,7 +378,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   ['ราคาขาย', 'sellPrice', attempted.sellPrice, remote.sellPrice],
                   ['ตำแหน่งเก็บ', 'location', attempted.location, remote.location],
                   ['ผู้จำหน่าย', 'supplier', attempted.supplier, remote.supplier],
-                  ['ผลต่างสต็อก', 'stockDelta', attempted.stockDelta, 'คงเหลือปัจจุบัน ' + remote.stock],
+                  ['สต็อกหลังใช้ผลต่าง', 'stockDelta', typeof attempted.stockDelta === 'number' ? remote.stock + attempted.stockDelta : null, remote.stock],
                 ] : [];
                 const changedFields = fields.filter(([, , localValue, cloudValue]) =>
                   formatConflictValue(localValue) !== formatConflictValue(cloudValue));
