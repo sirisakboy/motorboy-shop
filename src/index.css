@@ -387,6 +387,10 @@ code,
     transform: translate3d(0, calc(100% - 3.25rem), 0);
   }
 
+  .fiche-parts-panel.is-collapsed > :not(.fiche-parts-sheet-toggle) {
+    visibility: hidden;
+  }
+
   .fiche-parts-panel.is-open {
     transform: translate3d(0, 0, 0);
   }
