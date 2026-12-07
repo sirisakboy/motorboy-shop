@@ -90,6 +90,36 @@ export function relevantFicheKnowledge(
     }));
 }
 
+/** Format only validated, query-relevant OEM entries for the server-side AI prompt. */
+export function ficheFactsForPrompt(query: string, entries: unknown): string {
+  if (!isPartsQuestion(query) || !Array.isArray(entries)) return '';
+  const aliases = queryAliases(query);
+  if (!aliases.length) return '';
+  const lines: string[] = [];
+  for (const raw of entries.slice(0, 8)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as Partial<LearnedPart>;
+    if (entry.source !== 'fiche' || !Array.isArray(entry.names)) continue;
+    const names = entry.names
+      .filter((name): name is string => typeof name === 'string')
+      .map((name) => name.trim().slice(0, 240))
+      .filter(Boolean)
+      .slice(0, 4);
+    const candidates = [typeof entry.q === 'string' ? entry.q : '', ...names].map(normalize);
+    const relevant = candidates.some((candidate) =>
+      candidate && aliases.some((alias) => candidate.includes(alias) || alias.includes(candidate))
+    );
+    if (!relevant || !names.length) continue;
+    lines.push(`- OEM Fiche ที่ตรงกับคำถาม: ${names.join(' / ')}`);
+  }
+  if (!lines.length) return '';
+  return [
+    '[รายการอะไหล่จากผัง OEM ที่ร้านเคยเปิดดู — แหล่งอ้างอิงระดับสูง]',
+    'ใช้ชื่อ Part Number รุ่นรถ ปี และตำแหน่งผังตามข้อมูลที่ให้มาเท่านั้น หากรุ่นรถไม่ตรงหรือไม่ระบุ ให้ถามก่อนยืนยันว่าใช้แทนกันได้',
+    ...lines,
+  ].join(String.fromCharCode(10)).slice(0, 1200);
+}
+
 /** Convert known shop terms to normalized OEM/catalog search candidates. */
 export function shopPartSearchAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
