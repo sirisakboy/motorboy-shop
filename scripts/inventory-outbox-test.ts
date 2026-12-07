@@ -18,7 +18,7 @@ assert(outbox.includes('expectedVersion: input.expectedVersion'), 'expected vers
 assert(outbox.includes("status: 'queued'"), 'new operations start queued and are not sent automatically');
 assert(outbox.includes("attempts: next === 'sending' ? current.attempts + 1 : current.attempts"), 'attempt count increments only when sending begins');
 assert(outbox.includes("transition(id, ['failed'], 'queued')"), 'retry reuses the original operation record and idempotency key');
-assert(outbox.includes("transition(id, ['sending'], 'conflict'"), 'conflicts are a terminal manual-review state');
+assert(outbox.includes("transition(id, ['sending', 'failed'], 'conflict'"), 'conflicts are a terminal manual-review state');
 assert(outbox.includes('data:image'), 'inline image payloads are rejected');
 assert(outbox.includes('imageDataUrl'), 'local image data field is rejected');
 assert(outbox.includes("database.transaction('rw'"), 'state transitions are serialized in a Dexie transaction');
@@ -32,4 +32,8 @@ assert(outbox.includes("entry.status === 'queued'") && outbox.includes("entry.st
   outbox.includes("entry.status === 'failed'") && outbox.includes("entry.status === 'conflict'"), 'unresolved states block duplicate enqueue');
 assert(inventoryHook.includes('recoverInterruptedInventoryOperations()'), 'startup hook invokes crash recovery');
 assert(!inventoryHook.includes('retryInventoryOperation('), 'startup recovery never automatically retries');
-console.log('inventory outbox contract: 19 passed, 0 failed');
+
+assert(inventoryHook.includes('retryFailedInventoryOperation'), 'manual guarded retry is exposed by the inventory hook');
+assert(inventoryHook.includes('latest.version === operation.expectedVersion'), 'manual upsert retry checks the latest cloud version');
+assert(inventoryHook.includes('await retryInventoryOperation(operation.id)'), 'manual retry reuses the existing durable operation');
+console.log('inventory outbox contract: 22 passed, 0 failed');
