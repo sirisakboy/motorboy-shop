@@ -51,6 +51,7 @@ const pin = 'test-owner-pin-1234';
 const token = await createInventorySession(secret);
 const cookie = inventoryCookie(token).split(';')[0];
 const base = {
+  id: 'item-create-001',
   name: 'หัวเทียนทดสอบ',
   partNo: 'TEST-SPARK-001',
   category: 'ระบบจุดระเบิด',
@@ -92,6 +93,12 @@ const belowCost = await onRequestPost(context(new FakeD1(), {
   costReference: 'owner-note-001',
 }));
 check('sell price below purchase cost is rejected', belowCost.status === 400);
+
+const missingId = await onRequestPost(context(new FakeD1(), {
+  ...base, id: '', costPrice: 80, costSource: 'purchase_invoice',
+  costReference: 'INV-MISSING-ID', stockDelta: 1, idempotencyKey: 'missing-item-id-001',
+}));
+check('stable item ID is required for idempotent writes', missingId.status === 400);
 
 const noIdempotency = await onRequestPost(context(new FakeD1(), {
   ...base, costPrice: 80, costSource: 'purchase_invoice',
@@ -209,4 +216,4 @@ const mismatchedReplayBody = await mismatchedReplay.json() as any;
 check('same key with a changed payload is rejected as conflict', mismatchedReplay.status === 409
   && mismatchedReplayBody.duplicate === true);
 
-console.log('inventory write API: 19 passed, 0 failed');
+console.log('inventory write API: 20 passed, 0 failed');
