@@ -250,7 +250,12 @@ export function useInventory() {
    */
   const syncLinkedCloudItem = async (target: InventoryItem, remote: CloudInventoryRow, stockDelta: number) => {
     if (cloudStatus !== 'connected') {
-      setCloudError('บันทึกในเครื่องแล้ว แต่ยังไม่ได้ซิงค์: กรุณาเชื่อมต่อคลังกลาง');
+      // A linked cloud row must not drift locally when the transport is unavailable.
+      // Keep the last observed cloud values; local-only rows remain independently editable.
+      setItems((prev) => prev.map((item) => item.id === target.id
+        ? toInventoryItem(remote, item)
+        : item));
+      setCloudError('ยังไม่ซิงค์: คืนรายการที่ผูกกับคลาวด์เป็นข้อมูลล่าสุดที่ทราบ กรุณาเชื่อมต่อก่อนแก้ไขอีกครั้ง');
       return;
     }
     if (cloudMutationBusyIds.current.has(target.id)) {
@@ -260,6 +265,7 @@ export function useInventory() {
     cloudMutationBusyIds.current.add(target.id);
     let operationId: string | null = null;
     let sending = false;
+    let writeCommitted = false;
     try {
       if (remote.costPrice !== null && target.costPriceKnown !== true) {
         throw new Error('คลังกลางมีต้นทุนที่ยืนยันแล้ว ต้องตรวจสอบข้อมูลต้นทุนก่อนแก้ไขรายการนี้');
@@ -299,6 +305,7 @@ export function useInventory() {
       await pushInventoryUpsert(markedSending);
       await markInventoryOperationCompleted(operation.id);
       sending = false;
+      writeCommitted = true;
       const rows = await fetchInventoryCloud();
       cloudIds.current = new Set(rows.map((row) => row.id));
       setCloudItems(rows);
@@ -318,7 +325,16 @@ export function useInventory() {
           await markInventoryOperationFailed(operationId, reason);
         }
       }
-      setCloudError(reason);
+      if (!writeCommitted) {
+        // Preserve the last observed cloud row after a failed/offline write.
+        // The durable outbox entry keeps the attempted payload for explicit review.
+        setItems((prev) => prev.map((item) => item.id === target.id
+          ? toInventoryItem(remote, item)
+          : item));
+      }
+      setCloudError(writeCommitted
+        ? `${reason} — บันทึกบนคลาวด์แล้ว แต่รีเฟรชข้อมูลไม่สำเร็จ`
+        : `${reason} — คืนข้อมูลเครื่องเป็นรายการคลาวด์ล่าสุดที่ทราบ; ตรวจสอบ Outbox ก่อนส่งซ้ำ`);
     } finally {
       cloudMutationBusyIds.current.delete(target.id);
     }
