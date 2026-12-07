@@ -6,7 +6,7 @@ const DEFAULT_LIMIT = 100;
 
 /**
  * Authenticated incremental inventory change feed.
- * The cursor is an opaque timestamp|audit-id pair; clients should persist it
+ * The cursor is an opaque timestamp|SQLite-rowid pair; rowid preserves insertion order
  * only after successfully applying every event in the returned page.
  */
 export const onRequestGet: Handler = async ({ request, env }) => {
@@ -18,12 +18,12 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   if (checkpoint) {
     try {
       const latest = await env.DB.prepare(
-        'SELECT created_at AS createdAt, id FROM inventory_audit_log ORDER BY created_at DESC, id DESC LIMIT 1'
+        'SELECT created_at AS createdAt, rowid AS seq FROM inventory_audit_log ORDER BY created_at DESC, rowid DESC LIMIT 1'
       ).first();
       return new Response(JSON.stringify({
         ok: true,
         events: [],
-        nextCursor: latest?.createdAt && latest?.id ? `${latest.createdAt}|${latest.id}` : null,
+        nextCursor: latest?.createdAt && Number.isSafeInteger(Number(latest?.seq)) ? `${latest.createdAt}|${latest.seq}` : null,
         hasMore: false,
       }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' } });
     } catch {
@@ -34,8 +34,9 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   const rawCursor = url.searchParams.get('cursor') || '';
   const separator = rawCursor.indexOf('|');
   const cursorTime = separator >= 0 ? rawCursor.slice(0, separator) : '';
-  const cursorId = separator >= 0 ? rawCursor.slice(separator + 1) : '';
-  if (rawCursor && (separator < 1 || !Number.isFinite(Date.parse(cursorTime)) || !cursorId || cursorId.length > 80)) {
+  const cursorSequence = separator >= 0 ? Number(rawCursor.slice(separator + 1)) : 0;
+  if (rawCursor && (separator < 1 || !Number.isFinite(Date.parse(cursorTime)) ||
+      !Number.isSafeInteger(cursorSequence) || cursorSequence < 1)) {
     return json({ ok: false, error: 'Change feed cursor ไม่ถูกต้อง' }, 400);
   }
 
@@ -46,18 +47,18 @@ export const onRequestGet: Handler = async ({ request, env }) => {
 
   try {
     const result = await env.DB.prepare(
-      `SELECT id, item_id AS itemId, action, request_id AS requestId,
+      `SELECT rowid AS seq, id, item_id AS itemId, action, request_id AS requestId,
               before_json AS beforeJson, after_json AS afterJson, created_at AS createdAt
        FROM inventory_audit_log
-       WHERE (? = '' OR created_at > ? OR (created_at = ? AND id > ?))
-       ORDER BY created_at ASC, id ASC
+       WHERE (? = '' OR created_at > ? OR (created_at = ? AND rowid > ?))
+       ORDER BY created_at ASC, rowid ASC
        LIMIT ?`
-    ).bind(cursorTime, cursorTime, cursorTime, cursorId, limit + 1).all();
+    ).bind(cursorTime, cursorTime, cursorTime, cursorSequence, limit + 1).all();
 
     const rows = result.results || [];
     const hasMore = rows.length > limit;
     if (hasMore) rows.pop();
-    const last = rows[rows.length - 1] as { createdAt?: string; id?: string } | undefined;
+    const last = rows[rows.length - 1] as { createdAt?: string; seq?: number } | undefined;
 
     return new Response(JSON.stringify({
       ok: true,
@@ -66,7 +67,7 @@ export const onRequestGet: Handler = async ({ request, env }) => {
         before: typeof row.beforeJson === 'string' ? safeJson(row.beforeJson) : null,
         after: typeof row.afterJson === 'string' ? safeJson(row.afterJson) : null,
       })),
-      nextCursor: last?.createdAt && last?.id ? `${last.createdAt}|${last.id}` : rawCursor || null,
+      nextCursor: last?.createdAt && Number.isSafeInteger(Number(last?.seq)) ? `${last.createdAt}|${last.seq}` : rawCursor || null,
       hasMore,
     }), {
       status: 200,
