@@ -37,7 +37,7 @@ const unauthorized = await onRequestGet({
 assert(unauthorized.status === 401, 'unauthenticated change feed rejected');
 
 const invalidCursor = await onRequestGet({
-  request: new Request('https://example.test/api/inventory/changes?cursor=broken'),
+  request: new Request('https://example.test/api/inventory/changes?cursor=broken', { headers: { Cookie: cookie } }),
   env: makeEnv(),
   params: {},
   next: async () => new Response(),
@@ -75,4 +75,4 @@ assert(checkpointBody.events.length === 0, 'checkpoint does not replay historica
 assert(checkpointBody.nextCursor === '2026-12-01T10:01:00.000Z|audit-2', 'checkpoint captures latest audit cursor');
 assert(checkpointBody.hasMore === false, 'checkpoint is a stable high-water mark');
 
-console.log('inventory change feed contract: 12 passed, 0 failed');
+console.log('inventory change feed contract: 13 passed, 0 failed');
