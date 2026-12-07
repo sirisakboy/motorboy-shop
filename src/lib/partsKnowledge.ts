@@ -901,7 +901,7 @@ export function partsFactsForPrompt(query: string, store?: KnowledgeStore): stri
   if (!isPartsQuestion(query)) return '';
   const hit = lookupPartTerm(query);
   const kind = detectEngineKind(query);
-  const learned = !hit ? lookupLearnedPart(store || defaultKnowledgeStore(), query) : null;
+  const learned = lookupLearnedPart(store || defaultKnowledgeStore(), query);
   if (!hit && !kind && !learned) return '';
 
   const lines: string[] = [];
@@ -914,7 +914,8 @@ export function partsFactsForPrompt(query: string, store?: KnowledgeStore): stri
     if (t.confuseWith) lines.push(`- ห้ามสับสนหรือแนะนำแทนด้วย "${t.confuseWith.trade}" เพราะ${t.confuseWith.why}`);
     const st = searchTermsForPart(query).slice(0, 4);
     if (st.length) lines.push(`- คำค้นอะไหล่ที่ร้านใช้: ${st.join(', ')}`);
-  } else if (learned && learned.names.length) {
+  }
+  if (learned && learned.names.length) {
     lines.push(`- คำนี้ร้านบันทึกไว้ว่าหมายถึง (แหล่ง: ${SOURCE_LABEL[learned.source]}): ${learned.names.slice(0, 4).join(' / ')}`);
   }
   if (kind) {
