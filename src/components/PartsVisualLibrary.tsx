@@ -1481,6 +1481,7 @@ export const FicheTab: React.FC<{
   const [currentPageNo, setCurrentPageNo] = useState<number | null>(null);
   const [diagramPrice, setDiagramPrice] = useState<{ partNo: string; price: number } | null>(null);
   const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
+  const [isPartsSheetOpen, setIsPartsSheetOpen] = useState(false);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   // ตัวดูผัง (DiagramZoomViewer) จัดการซูม/ลาก/เต็มจอเองด้วยนิ้ว — ที่นี่เก็บเฉพาะค่าที่ต้องใช้คำนวณจุดหมายเลข
   const [pxPerNatural, setPxPerNatural] = useState(0);
@@ -1528,6 +1529,16 @@ export const FicheTab: React.FC<{
       setModelsLoading(false);
     }
   }, []);
+
+  // Mobile parts sheet: Escape closes it without touching diagram/viewer state.
+  useEffect(() => {
+    if (!isPartsSheetOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsPartsSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPartsSheetOpen]);
 
   // Load models on mount
   useEffect(() => {
@@ -2626,7 +2637,25 @@ ${partsList}${manualText}`;
           )}
 
           {/* Parts List of Current Diagram */}
-          <section className="fiche-parts-panel min-w-0 bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5" aria-label="รายการอะไหล่ในผัง">
+          <section
+            id="fiche-parts-sheet"
+            className={`fiche-parts-panel min-w-0 bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5 ${isPartsSheetOpen ? 'is-open' : 'is-collapsed'}`}
+            aria-label="รายการอะไหล่ในผัง"
+          >
+            <button
+              type="button"
+              className="fiche-parts-sheet-toggle sm:hidden"
+              aria-controls="fiche-parts-sheet"
+              aria-expanded={isPartsSheetOpen}
+              onClick={() => setIsPartsSheetOpen((open) => !open)}
+            >
+              <span className="min-w-0 truncate">
+                {isPartsSheetOpen ? 'ปิดรายการอะไหล่' : 'รายการอะไหล่'}
+                <span className="ml-2 text-amber-300 font-mono">{diagram.parts.length}</span>
+                {selectedMarker ? <span className="ml-2 text-amber-200">· เลือก #{selectedMarker}</span> : null}
+              </span>
+              <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${isPartsSheetOpen ? 'rotate-180' : ''}`} />
+            </button>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="font-bold text-xs text-white flex items-center gap-2 flex-wrap">
                 <span>รายการอะไหล่ในผังนี้</span>
