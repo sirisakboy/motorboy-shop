@@ -1013,7 +1013,9 @@ async function main() {
   // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
-    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
+    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main/fix branches + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
+      /branches:\s*\[main, 'fix\/\*\*'\]/.test(apkWf)
+      && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
     // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
@@ -1423,7 +1425,7 @@ async function main() {
     check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
     check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
     check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
-    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (5 = รุ่นตรวจซ้ำเชิงลึก) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 5') && appGradle.includes('5.0-shell-hardening'));
+    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (6 = แก้สิทธิ์ไมโครโฟน/กล้อง) เพื่อให้เครื่องร้านติดตั้งทับรุ่นเดิมได้', appGradle.includes('versionCode = 6') && appGradle.includes('6.0-mic-permission-fix'));
     check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 

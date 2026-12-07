@@ -6,7 +6,7 @@ on:
   # push เข้า main ไม่รันซ้ำที่นี่ — deploy-pages รันเทสต์+บิลด์+health check ครบในตัวอยู่แล้ว
   # (มติ 2026-11-12: ลดรันซ้ำซ้อน = ประหยัดนาที Actions + เน็ต/ดิสก์ตอนติดตั้งแพคเกจ)
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, 'feat/inventory-cloud-sync', 'fix/voice-device-permissions' ]
   workflow_dispatch: 
 
 concurrency:
@@ -47,6 +47,10 @@ jobs:
       - run: npm run test:inventory-write-api
       # Soft-deactivation retry idempotency: duplicate replay, mismatched key rejection, optimistic version guard and durable audit result.
       - run: npm run test:inventory-deactivate-api
+      # Authenticated incremental inventory audit feed and initial high-water mark.
+      - run: npm run test:inventory-change-feed
+      # Write-through safety for edits to records already linked to the central inventory.
+      - run: npm run test:inventory-linked-cloud-sync
       # Shared pricing engine: integer-satang arithmetic, VAT modes, overhead, labor and fuel allocations.
       - run: npm run test:pricing
       # Internal pricing APIs: bearer auth fail-closed, draft-only writes, validation and audit batching.

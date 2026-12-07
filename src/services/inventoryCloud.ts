@@ -62,6 +62,65 @@ export async function fetchInventoryCloud(): Promise<CloudInventoryRow[]> {
   return all;
 }
 
+export interface InventoryCloudChange {
+  id: string;
+  itemId: string | null;
+  action: 'create' | 'update' | 'deactivate' | 'reactivate' | 'stock_movement';
+  requestId: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface InventoryCloudChangePage {
+  events: InventoryCloudChange[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+/** Capture a high-water mark before loading the initial snapshot to avoid missing concurrent writes. */
+export async function fetchInventoryChangeCheckpoint(): Promise<string | null> {
+  const result = await readJson<{
+    ok: boolean;
+    events: InventoryCloudChange[];
+    nextCursor: string | null;
+    hasMore: boolean;
+  }>(await fetch('/api/inventory/changes?checkpoint=1', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  }));
+  if (!Array.isArray(result.events) || result.events.length !== 0 || result.hasMore !== false) {
+    throw new Error('Inventory change-feed checkpoint returned an invalid response.');
+  }
+  return result.nextCursor;
+}
+
+/** Read one incremental page; callers advance the cursor only after applying the page. */
+export async function fetchInventoryChanges(
+  cursor: string | null,
+  limit = 100
+): Promise<InventoryCloudChangePage> {
+  const query = new URLSearchParams({ limit: String(Math.min(200, Math.max(1, Math.floor(limit)))) });
+  if (cursor) query.set('cursor', cursor);
+  const result = await readJson<{
+    ok: boolean;
+    events: InventoryCloudChange[];
+    nextCursor: string | null;
+    hasMore: boolean;
+  }>(await fetch(`/api/inventory/changes?${query.toString()}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  }));
+  if (!Array.isArray(result.events) || typeof result.hasMore !== 'boolean') {
+    throw new Error('Inventory change feed returned an invalid response.');
+  }
+  return {
+    events: result.events,
+    nextCursor: result.nextCursor,
+    hasMore: result.hasMore,
+  };
+}
+
 export interface InventoryCloudWriteResult {
   id: string;
   version: number;

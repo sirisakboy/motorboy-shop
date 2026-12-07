@@ -76,7 +76,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [callStatus, setCallStatus] = useState<CallConnectionStatus>('connecting');
   const [connectionNote, setConnectionNote] = useState<string>('กำลังเชื่อมต่อสายกับ Racing MotorBoy...');
   const [callDuration, setCallDuration] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useState(true);
   const [transcript, setTranscript] = useState('');
   const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
   const [micActive, setMicActive] = useState(false);
@@ -280,11 +280,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   }, [dialect, activeJob, callHistory, storeContext, screenContext, pendingAction, handleExecuteAction, onLogExchange]);
 
   // Resume listening helper
-  const resumeListening = useCallback(() => {
+  const resumeListening = useCallback((fromUserGesture = false) => {
     if (
       !isCalling ||
       callStatus !== 'connected' ||
-      isMuted ||
+      (isMuted && !fromUserGesture) ||
       processingLockRef.current ||
       isAiSpeaking ||
       speechService.isSpeakingOrQueued()
@@ -311,7 +311,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       },
       (listening) => {
         setMicActive(listening);
-      }
+      },
+      { onError: (message) => {
+        setMicError(message);
+        setMicActive(false);
+      } }
     );
 
     if (!started) {
@@ -453,6 +457,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   useEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
       setIsCalling(true);
+      setIsMuted(true);
       setCallDuration(0);
       setMicError(null);
       setTranscript('');
@@ -515,9 +520,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       speechService.stopListening();
       setMicActive(false);
     }
-    return () => {
-      speechService.stopListening();
-    };
+    // ไม่ stop ใน effect cleanup: เมื่อผู้ใช้แตะเปิดไมค์ React จะ cleanup effect เก่าหลัง click
+    // ซึ่งอาจหยุด recognition session ที่เพิ่งเริ่มจาก user gesture ไปแล้ว
   }, [isOpen, isCalling, callStatus, isMuted, isAiSpeaking, isAiProcessing]);
 
   if (!isOpen) return null;
@@ -531,8 +535,28 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const handleEndCall = () => {
     speechService.stopSpeaking();
     speechService.stopListening();
+    setIsMuted(true);
+    setMicActive(false);
     setIsCalling(false);
     onClose();
+  };
+
+  const handleToggleMic = () => {
+    if (!isMuted) {
+      setIsMuted(true);
+      speechService.stopListening();
+      setMicActive(false);
+      setMicError(null);
+      return;
+    }
+    if (isAiSpeaking || isAiProcessing || processingLockRef.current || speechService.isSpeakingOrQueued()) {
+      setMicError('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง');
+      return;
+    }
+    setMicError(null);
+    setIsMuted(false);
+    // เรียก start() ภายใน click handler โดยตรง เพื่อรักษา user activation ของ Chrome/WebView
+    resumeListening(true);
   };
 
   const handleToggleDialect = () => {
@@ -616,10 +640,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
             </div>
             <p className="text-[11px] text-amber-400 font-mono">
               {callStatus === 'connecting'
-                ? 'กำลังต่อสาย... • Turbo Live Voice'
+                ? 'กำลังเชื่อมต่อ AI... • Voice Chat'
                 : callStatus === 'disconnected'
-                ? 'รอการเชื่อมต่อสาย • Turbo Live Voice'
-                : 'เชื่อมต่อสายแล้ว • Turbo Live Voice'}
+                ? 'รอการเชื่อมต่อ AI • Voice Chat'
+                : 'เชื่อมต่อ AI แล้ว • Voice Chat (STT/TTS)'}
             </p>
             {activeJob && activeJob.bikeModel && (
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-amber-500/30 text-[10px] text-amber-300 font-medium">
@@ -864,13 +888,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         {/* Bottom Call Controls */}
         <div className="flex items-center justify-center gap-6 pt-1 shrink-0">
           <button
-            onClick={() => setIsMuted(!isMuted)}
+            onClick={handleToggleMic}
+            disabled={isMuted && (isAiSpeaking || isAiProcessing)}
             className={`p-3.5 rounded-full border transition cursor-pointer ${
               isMuted
                 ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
                 : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
-            title={isMuted ? 'เปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
+            title={isMuted ? ((isAiSpeaking || isAiProcessing) ? 'รอ AI ตอบจบก่อนเปิดไมค์' : 'แตะเพื่อเปิดไมโครโฟน') : 'ปิดไมโครโฟน'}
           >
             {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>

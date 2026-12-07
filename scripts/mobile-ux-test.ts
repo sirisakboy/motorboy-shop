@@ -110,6 +110,57 @@ function check(name: string, cond: boolean, detail = '') {
 
 const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูกค้าคนนี้', 'ดูผังอะไหล่แท้ Wave 110i'];
 
+// =====================================================================
+// Voice chat / device permission regression checks
+// =====================================================================
+{
+  const voice = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
+  const speech = fs.readFileSync('src/services/speechService.ts', 'utf8');
+  const shellBridge = fs.readFileSync('src/lib/androidShell.ts', 'utf8');
+  const permissionText = fs.readFileSync('src/lib/devicePermissions.ts', 'utf8');
+  const native = fs.readFileSync('app/src/main/java/com/example/motorboy/MainActivity.kt', 'utf8');
+  const onCreate = native.match(/override fun onCreate\([\s\S]*?private fun applySystemBarInsets/);
+
+  check('VOICE1 เปิดสายมาเริ่มแบบปิดไมค์ — ผู้ใช้ต้องแตะเปิดเอง',
+    /const \[isMuted, setIsMuted\] = useState\(true\)/.test(voice)
+    && voice.includes('onClick={handleToggleMic}')
+    && voice.includes('resumeListening(true)'));
+  check('VOICE2 การเริ่มฟังอยู่ใน click handler และปุ่มรอ AI พูดจบก่อนเปิดไมค์',
+    voice.includes('const handleToggleMic = () =>')
+    && voice.includes('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
+    && voice.includes('disabled={isMuted && (isAiSpeaking || isAiProcessing)}'));
+  const listenEffect = voice.slice(voice.indexOf('// Start listening when call is connected'), voice.indexOf('  if (!isOpen) return null;'));
+  check('VOICE3 effect ไม่มี cleanup ที่หยุด session ซึ่งเพิ่งเริ่มจาก click handler',
+    listenEffect.length > 0 && !listenEffect.includes('return () =>') && !listenEffect.includes('return () => {'));
+  check('VOICE4 SpeechRecognition กัน start ซ้อน/กัน re-entrant จาก speaking listener',
+    speech.includes('private isStarting: boolean = false;')
+    && speech.includes('if (this.isListening || this.isStarting) return true;')
+    && speech.indexOf('this.isStarting = true;') < speech.indexOf('this.stopSpeaking();'));
+  check('VOICE5 Android shell ตรวจค่าตอบกลับ startSpeech=false ไม่ปล่อยสถานะ started ค้าง',
+    shellBridge.includes('const accepted = s.startSpeech(')
+    && shellBridge.includes('if (accepted === false)')
+    && shellBridge.includes("this.onerror?.({ error: 'not-allowed'"));
+  check('VOICE6 Android ไม่ขอสิทธิ์ไมค์/กล้องตั้งแต่ onCreate',
+    Boolean(onCreate) && !onCreate![0].includes('ensureRuntimePermissions'));
+  check('VOICE7 Android ขอ RECORD_AUDIO อย่างเดียวสำหรับ SpeechRecognizer',
+    native.includes('ensureRuntimePermissions(arrayOf(Manifest.permission.RECORD_AUDIO))'));
+  check('VOICE8 WebView แยก AUDIO_CAPTURE/VIDEO_CAPTURE และไม่ grant resource ที่ไม่รู้จัก',
+    native.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE')
+    && native.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE')
+    && native.includes('else -> false'));
+  check('VOICE9 VoiceCall ไม่แสดงคำว่า Turbo Live Voice ที่ทำให้เข้าใจว่าเป็น Realtime duplex',
+    !voice.includes('Turbo Live Voice') && voice.includes('Voice Chat (STT/TTS)'));
+  check('VOICE10 ข้อความแก้สิทธิ์ตรงกับการขอแบบ on-demand และไม่บอกว่า WebView ขออัตโนมัติตอนติดตั้ง',
+    permissionText.includes('ตั้งค่า Android → แอป → MotorBoy → สิทธิ์')
+    && !permissionText.includes('สิทธิ์ถูกขออัตโนมัติครั้งเดียวตอนติดตั้ง'));
+  check('VOICE11 แสดงรายละเอียด native SpeechRecognizer (เช่นไม่มี Google speech service) แทนการแจ้งผิดว่าไมค์ถูกบล็อก',
+    speech.includes('const nativeMessage = typeof event?.message')
+    && permissionText.includes("case 'service-not-allowed':"));
+  check('VOICE12 เมื่อ Android ปฏิเสธไมค์ ให้ fallback ไปแสดงวิธีเปิดสิทธิ์ ไม่กลบด้วยข้อความสั้นจาก native',
+    native.includes('if (code == "not-allowed") ""')
+    && permissionText.includes("case 'not-allowed':"));
+}
+
 function makeAction(over: Partial<GarageAction> = {}): GarageAction {
   return {
     id: 'act-1',

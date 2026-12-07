@@ -7,6 +7,25 @@ import { PartImageField } from './parts/PartImageField';
 import { PartImageViewer } from './parts/PartImageViewer';
 import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
 import type { CloudInventoryRow } from '../services/inventoryCloud';
+import { listInventoryOutbox } from '../lib/inventoryOutbox';
+import type { InventoryOutboxRecord } from '../lib/db';
+
+function readOutboxPayload(entry: InventoryOutboxRecord): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(entry.payloadJson);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatConflictValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
 
 interface InventoryTrackerModalProps {
   isOpen: boolean;
@@ -28,6 +47,8 @@ interface InventoryTrackerModalProps {
   onCloudRefresh?: () => Promise<void>;
   onCloudDeactivate?: (id: string, expectedVersion: number) => Promise<unknown>;
   onCloudPublish?: (id: string) => Promise<unknown>;
+  onCloudRetry?: (id: string) => Promise<unknown>;
+  onCloudResolveConflict?: (id: string, resolution: 'keep_cloud' | 'use_attempted') => Promise<unknown>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -51,11 +72,16 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onCloudRefresh,
   onCloudDeactivate,
   onCloudPublish,
+  onCloudRetry,
+  onCloudResolveConflict,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
   const [cloudPin, setCloudPin] = useState('');
   const [cloudActionBusy, setCloudActionBusy] = useState(false);
+  const [outboxEntries, setOutboxEntries] = useState<InventoryOutboxRecord[]>([]);
+  const [outboxBusyId, setOutboxBusyId] = useState<string | null>(null);
+  const [outboxMessage, setOutboxMessage] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [partNo, setPartNo] = useState('');
@@ -95,6 +121,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   // ใบสั่งซื้อค้าง (สร้างอัตโนมัติตอนออกบิลแล้วของหมด — ก่อนหน้านี้ไม่มีที่ดู)
   const [pendingPOs, setPendingPOs] = useState<Awaited<ReturnType<typeof getPendingPurchaseOrders>>>([]);
   const [showPOs, setShowPOs] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    listInventoryOutbox().then(setOutboxEntries).catch(() => setOutboxEntries([]));
+  }, [isOpen, cloudStatus]);
 
   useEffect(() => {
     if (isOpen) {
@@ -140,6 +171,24 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       imageDataUrl: editForm.imageDataUrl || '',
     });
     setEditingId(null);
+  };
+
+  const handleResolveConflict = async (id: string, resolution: 'keep_cloud' | 'use_attempted') => {
+    if (!onCloudResolveConflict) return;
+    setOutboxBusyId(id);
+    setOutboxMessage('');
+    try {
+      await onCloudResolveConflict(id, resolution);
+      setOutboxMessage(resolution === 'keep_cloud'
+        ? 'ยืนยันใช้ข้อมูลคลังกลางแล้ว'
+        : 'ส่งรายการใหม่จากค่าที่ตรวจสอบแล้ว');
+    } catch (error) {
+      setOutboxMessage(error instanceof Error ? error.message : 'แก้ไข Conflict ไม่สำเร็จ');
+    } finally {
+      const latest = await listInventoryOutbox().catch(() => outboxEntries);
+      setOutboxEntries(latest);
+      setOutboxBusyId(null);
+    }
   };
 
   const handleReceivePO = async (id: number) => {
@@ -307,6 +356,101 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             )}
           </div>
         )}
+
+        <div className="px-4 py-2 border-b border-slate-800 bg-slate-950/20">
+          <details>
+            <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-slate-300">
+              <span>Outbox · รายการซิงค์ที่ต้องตรวจสอบ</span>
+              <span className="text-amber-300">{outboxEntries.filter((entry) => entry.status !== 'completed' && entry.status !== 'resolved').length} ค้าง</span>
+            </summary>
+            <div className="mt-2 space-y-2 max-h-72 overflow-y-auto">
+              {outboxEntries.filter((entry) => entry.status !== 'completed' && entry.status !== 'resolved').slice(0, 20).map((entry) => {
+                const attempted = entry.status === 'conflict' ? readOutboxPayload(entry) : null;
+                const remote = entry.status === 'conflict' ? cloudItems.find((row) => row.id === entry.entityId) : undefined;
+                const fields: Array<[string, string, unknown, unknown]> = attempted && remote ? [
+                  ['ชื่อสินค้า', 'name', attempted.name, remote.name],
+                  ['รหัสอะไหล่', 'partNo', attempted.partNo, remote.partNo],
+                  ['หมวดหมู่', 'category', attempted.category, remote.category],
+                  ['ขั้นต่ำ', 'minThreshold', attempted.minThreshold, remote.minThreshold],
+                  ['ต้นทุน', 'costPrice', attempted.costPrice, remote.costPrice],
+                  ['แหล่งต้นทุน', 'costSource', attempted.costSource, remote.costSource],
+                  ['อ้างอิงต้นทุน', 'costReference', attempted.costReference, remote.costReference],
+                  ['ราคาขาย', 'sellPrice', attempted.sellPrice, remote.sellPrice],
+                  ['ตำแหน่งเก็บ', 'location', attempted.location, remote.location],
+                  ['ผู้จำหน่าย', 'supplier', attempted.supplier, remote.supplier],
+                  ['สต็อกหลังใช้ผลต่าง', 'stockDelta', typeof attempted.stockDelta === 'number' ? remote.stock + attempted.stockDelta : null, remote.stock],
+                ] : [];
+                const changedFields = fields.filter(([, , localValue, cloudValue]) =>
+                  formatConflictValue(localValue) !== formatConflictValue(cloudValue));
+                return (
+                  <div key={entry.id} className="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-2 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-200 truncate">{entry.operation === 'deactivate' ? 'ปิดใช้งานสินค้า' : 'แก้ไขสินค้า'} · {entry.entityId}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {entry.status === 'failed' ? 'ส่งไม่สำเร็จ' : entry.status === 'conflict' ? 'ข้อมูลชนกัน — ต้องตรวจสอบ' : entry.status === 'sending' ? 'กำลังส่ง / รอการกู้คืน' : 'รอการดำเนินการ'}
+                          {' · '}ลองส่ง {entry.attempts} ครั้ง
+                        </div>
+                        {entry.status === 'conflict' && <div className="text-[10px] text-rose-300 mt-1">Expected version เดิม: {entry.expectedVersion ?? 'ใหม่'} · เวอร์ชันคลาวด์ล่าสุด: {remote?.version ?? 'ไม่พบ'}</div>}
+                        {entry.lastError && <div className="text-[10px] text-rose-300 break-words">{entry.lastError}</div>}
+                      </div>
+                      {entry.status === 'failed' && onCloudRetry && (
+                        <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id}
+                          onClick={async () => {
+                            setOutboxBusyId(entry.id); setOutboxMessage('');
+                            try { await onCloudRetry(entry.id); setOutboxMessage('ส่งรายการซ้ำสำเร็จ'); }
+                            catch (error) { setOutboxMessage(error instanceof Error ? error.message : 'ส่งรายการซ้ำไม่สำเร็จ'); }
+                            finally {
+                              const latest = await listInventoryOutbox().catch(() => outboxEntries);
+                              setOutboxEntries(latest); setOutboxBusyId(null);
+                            }
+                          }}
+                          className="shrink-0 px-2.5 py-1.5 rounded-md border border-amber-500/30 text-amber-300 text-[10px] disabled:opacity-40">
+                          {outboxBusyId === entry.id ? 'กำลังตรวจ...' : 'ตรวจแล้วส่งซ้ำ'}
+                        </button>
+                      )}
+                    </div>
+                    {entry.status === 'conflict' && (
+                      <div className="space-y-2 border-t border-slate-800 pt-2">
+                        <div className="text-[10px] text-slate-400">เปรียบเทียบค่าที่พยายามส่งกับ D1 ปัจจุบัน</div>
+                        {remote && attempted ? (
+                          <div className="space-y-1">
+                            <div className="grid grid-cols-3 gap-2 text-[9px] text-slate-500"><span>ฟิลด์</span><span>ค่าที่ส่งเดิม</span><span>ค่า D1 ล่าสุด</span></div>
+                            {changedFields.length > 0 ? changedFields.map(([label, key, localValue, cloudValue]) => (
+                              <div key={key} className="grid grid-cols-3 gap-2 text-[10px]">
+                                <span className="text-slate-400">{label}</span>
+                                <span className="text-amber-200 break-words">{formatConflictValue(localValue)}</span>
+                                <span className="text-sky-200 break-words">{formatConflictValue(cloudValue)}</span>
+                              </div>
+                            )) : <p className="text-[10px] text-slate-500">ไม่พบค่าที่ต่างกันในฟิลด์ที่แสดง</p>}
+                          </div>
+                        ) : <p className="text-[10px] text-rose-300">ไม่พบสินค้า Active หรืออ่าน payload เดิมไม่ได้ — อนุญาตเฉพาะการคงข้อมูลคลาวด์</p>}
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id || !onCloudResolveConflict}
+                            onClick={() => void handleResolveConflict(entry.id, 'keep_cloud')}
+                            className="px-2.5 py-1.5 rounded-md border border-slate-600 text-slate-200 text-[10px] disabled:opacity-40">
+                            {outboxBusyId === entry.id ? 'กำลังบันทึก...' : 'คงข้อมูลคลาวด์'}
+                          </button>
+                          {entry.operation === 'upsert' && remote?.isActive && attempted && (
+                            <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id || !onCloudResolveConflict}
+                              onClick={() => void handleResolveConflict(entry.id, 'use_attempted')}
+                              className="px-2.5 py-1.5 rounded-md bg-amber-600/20 border border-amber-500/30 text-amber-200 text-[10px] disabled:opacity-40">
+                              ใช้ค่าที่ตรวจแล้วสร้างรายการใหม่
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[9px] text-slate-500">การใช้ค่าเดิมจะสร้าง idempotency key ใหม่และส่งด้วยเวอร์ชัน D1 ล่าสุดเท่านั้น ไม่มีการ replay operation เดิม</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {outboxEntries.every((entry) => entry.status === 'completed' || entry.status === 'resolved') && <p className="text-[10px] text-slate-500">ไม่มีรายการค้างใน Outbox</p>}
+            </div>
+            {outboxMessage && <p className="mt-2 text-[10px] text-sky-300">{outboxMessage}</p>}
+            <p className="mt-2 text-[10px] text-slate-500">รายการ Conflict จะไม่ถูกส่งซ้ำจากหน้านี้ ต้องเทียบข้อมูลก่อน ส่วน Failed จะให้เซิร์ฟเวอร์ตรวจ idempotency key และ expectedVersion ก่อนเขียน</p>
+          </details>
+        </div>
 
         {/* Search & Action bar */}
         <div className="p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">

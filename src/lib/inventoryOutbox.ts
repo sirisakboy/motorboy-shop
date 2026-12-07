@@ -104,20 +104,25 @@ async function transition(
 
 /**
  * A tab/app can close after marking an operation as sending.
- * On the next startup, move these ambiguous operations to failed for explicit review.
+ * On the next startup, move queued or interrupted sending operations to failed for explicit review.
  * Keep the same idempotency key; never replay them automatically.
  */
 export async function recoverInterruptedInventoryOperations(): Promise<number> {
   const database = getDb();
   return database.transaction('rw', database.inventoryOutbox, async () => {
-    const interrupted = await database.inventoryOutbox.where('status').equals('sending').toArray();
+    const interrupted = await database.inventoryOutbox
+      .where('status')
+      .anyOf('queued', 'sending')
+      .toArray();
     if (interrupted.length === 0) return 0;
     const recoveredAt = new Date().toISOString();
     await database.inventoryOutbox.bulkPut(interrupted.map((entry) => ({
       ...entry,
       status: 'failed' as const,
       updatedAt: recoveredAt,
-      lastError: 'การส่งหยุดกลางคันจากการปิดแอปหรือรีเฟรช กรุณาตรวจสอบสถานะบนคลาวด์ก่อนกดส่งซ้ำ',
+      lastError: entry.status === 'queued'
+        ? 'แอปปิดก่อนเริ่มส่งรายการ กรุณาตรวจสอบแล้วกดส่งด้วยตนเอง'
+        : 'การส่งหยุดกลางคันจากการปิดแอปหรือรีเฟรช กรุณาตรวจสอบสถานะบนคลาวด์ก่อนกดส่งซ้ำ',
     })));
     return interrupted.length;
   });
@@ -132,11 +137,65 @@ export function markInventoryOperationFailed(id: string, reason: string): Promis
 }
 
 export function markInventoryOperationConflict(id: string, reason: string): Promise<InventoryOutboxRecord> {
-  return transition(id, ['sending'], 'conflict', reason.slice(0, 500));
+  return transition(id, ['sending', 'failed'], 'conflict', reason.slice(0, 500));
 }
 
 export function markInventoryOperationCompleted(id: string): Promise<InventoryOutboxRecord> {
   return transition(id, ['sending'], 'completed');
+}
+
+/** Mark an explicitly reviewed conflict as resolved without replaying its payload. */
+export function markInventoryOperationResolved(id: string): Promise<InventoryOutboxRecord> {
+  return transition(id, ['conflict'], 'resolved');
+}
+
+/**
+ * Atomically close the conflicted attempt and queue a freshly keyed replacement
+ * against the latest cloud version selected by the owner.
+ */
+export async function enqueueInventoryConflictReplacement(
+  id: string,
+  input: EnqueueInventoryOperation
+): Promise<InventoryOutboxRecord> {
+  if (!input.entityId.trim()) throw new Error('Inventory entity ID is required.');
+  if (input.expectedVersion === null || !Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
+    throw new Error('Conflict replacement requires the latest positive cloud version.');
+  }
+  if (input.operation !== 'upsert') throw new Error('Only reviewed upsert conflicts can be rebased.');
+  const record: InventoryOutboxRecord = {
+    id: createOperationId(),
+    idempotencyKey: '',
+    entityId: input.entityId,
+    operation: input.operation,
+    payloadJson: serializeSafePayload(input.payload),
+    expectedVersion: input.expectedVersion,
+    status: 'queued',
+    attempts: 0,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  record.idempotencyKey = record.id;
+  const database = getDb();
+  return database.transaction('rw', database.inventoryOutbox, async () => {
+    const previous = await database.inventoryOutbox.get(id);
+    if (!previous || previous.status !== 'conflict' || previous.entityId !== input.entityId) {
+      throw new Error('Conflict operation changed; refresh and review it again.');
+    }
+    const pending = await database.inventoryOutbox
+      .where('entityId')
+      .equals(input.entityId)
+      .filter((entry) => entry.id !== id && entry.status !== 'completed' && entry.status !== 'resolved')
+      .first();
+    if (pending) throw new Error('Another unresolved operation exists for this item.');
+    await database.inventoryOutbox.put({
+      ...previous,
+      status: 'resolved',
+      updatedAt: new Date().toISOString(),
+      lastError: 'เจ้าของร้านตรวจสอบแล้ว และสร้างรายการใหม่ด้วยเวอร์ชันล่าสุด',
+    });
+    await database.inventoryOutbox.add(record);
+    return record;
+  });
 }
 
 export function retryInventoryOperation(id: string): Promise<InventoryOutboxRecord> {

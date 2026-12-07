@@ -135,7 +135,7 @@ class ShellSpeechRecognition {
     this.started = true;
     activeRecognition = this;
     try {
-      s.startSpeech(
+      const accepted = s.startSpeech(
         JSON.stringify({
           lang: this.lang || 'th-TH',
           continuous: this.continuous,
@@ -143,6 +143,12 @@ class ShellSpeechRecognition {
           maxAlts: Math.max(1, Math.min(5, this.maxAlternatives || 1)),
         })
       );
+      if (accepted === false) {
+        this.started = false;
+        if (activeRecognition === this) activeRecognition = null;
+        this.onerror?.({ error: 'not-allowed', message: 'แอปไม่อนุญาตให้เปิดไมโครโฟนในหน้านี้' });
+        this.onend?.({});
+      }
     } catch (err) {
       this.started = false;
       this.onerror?.({ error: 'service-not-allowed', message: String(err) });
