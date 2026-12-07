@@ -43,7 +43,7 @@ export interface InventoryOutboxRecord {
   operation: 'upsert' | 'deactivate';
   payloadJson: string;
   expectedVersion: number | null;
-  status: 'queued' | 'sending' | 'failed' | 'conflict' | 'completed';
+  status: 'queued' | 'sending' | 'failed' | 'conflict' | 'completed' | 'resolved';
   attempts: number;
   createdAt: string;
   updatedAt: string;
