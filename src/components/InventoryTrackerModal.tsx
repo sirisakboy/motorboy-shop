@@ -35,7 +35,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [category, setCategory] = useState('อะไหล่ทั่วไป');
   const [stock, setStock] = useState(5);
   const [minThreshold, setMinThreshold] = useState(2);
-  const [costPrice, setCostPrice] = useState(100);
+  const [costPrice, setCostPrice] = useState(0);
   const [sellPrice, setSellPrice] = useState(150);
   const [location, setLocation] = useState('');
 
@@ -47,6 +47,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     stock: 0,
     minThreshold: 2,
     costPrice: 0,
+    costPriceKnown: false,
     sellPrice: 0,
     location: '',
     imageDataUrl: '',
@@ -76,6 +77,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       stock: item.stock,
       minThreshold: item.minThreshold,
       costPrice: item.costPrice,
+      costPriceKnown: item.costPriceKnown === true,
       sellPrice: item.sellPrice,
       location: item.location || '',
       imageDataUrl: item.imageDataUrl || '',
@@ -92,6 +94,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       stock: Math.max(0, Math.floor(Number(editForm.stock) || 0)),
       minThreshold: Math.max(0, Math.floor(Number(editForm.minThreshold) || 0)),
       costPrice: Math.max(0, Number(editForm.costPrice) || 0),
+      costPriceKnown: editForm.costPriceKnown,
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
       location: editForm.location.trim(),
       // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
@@ -129,6 +132,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       stock,
       minThreshold,
       costPrice,
+      costPriceKnown: costPrice > 0,
       sellPrice,
       location,
       imageDataUrl: newImage || undefined,
@@ -178,7 +182,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             onClick={() => {
               const lowStockItems = items.filter(i => i.stock <= i.minThreshold);
               const lowSummary = lowStockItems.length > 0
-                ? lowStockItems.map(i => `- ${i.name} (คงเหลือ ${i.stock} ชิ้น, จุดสั่งซื้อขั้นต่ำ ${i.minThreshold} ชิ้น | ทุน ~${i.costPrice || 0}฿)`).join('\n')
+                ? lowStockItems.map(i => `- ${i.name} (คงเหลือ ${i.stock} ชิ้น, จุดสั่งซื้อขั้นต่ำ ${i.minThreshold} ชิ้น | ${i.costPriceKnown === true ? 'ทุนจริง ฿' + i.costPrice : 'ยังไม่ยืนยันต้นทุน'})`).join('\n')
                 : 'ขณะนี้อะไหล่ทุกรายการในสต็อกยังอยู่ในระดับปกติ';
               onSendToChat(
                 `วิเคราะห์สต็อกอะไหล่และวางแผนสั่งซื้อของเข้าร้าน:\n- รายการอะไหล่ที่ต่ำกว่าเกณฑ์ (${lowStockItems.length} รายการ):\n${lowSummary}\n\nกรุณาช่วยดำเนินการ:
@@ -436,6 +440,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           onChange={(e) => setEditForm((f) => ({ ...f, costPrice: parseFloat(e.target.value) || 0 }))}
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
                         />
+                        <label className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
+                          <input type="checkbox" checked={editForm.costPriceKnown} onChange={(e) => setEditForm((f) => ({ ...f, costPriceKnown: e.target.checked }))} />
+                          ยืนยันว่าต้นทุนมาจากราคาซื้อจริง
+                        </label>
                       </div>
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-0.5">ราคาขาย (฿)</label>
@@ -506,7 +514,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
                         <span>รหัส: <strong className="text-slate-200 font-mono">{item.partNo}</strong></span>
                         {item.location && <span>ตำแหน่ง: {item.location}</span>}
-                        <span>ทุน ฿{item.costPrice.toLocaleString()} | ขาย ฿{item.sellPrice.toLocaleString()}</span>
+                        <span>{item.costPriceKnown === true ? `ทุน ฿${item.costPrice.toLocaleString()}` : 'ทุนยังไม่ยืนยัน'} | ขาย ฿{item.sellPrice.toLocaleString()}</span>
                       </div>
                     </div>
                     </div>
@@ -596,7 +604,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         type="button"
                         onClick={() => {
                           onSendToChat(
-                            `ขอข้อมูลเจาะจงสำหรับอะไหล่ในสต็อกร้าน: "${item.name}"\n- รหัสพาร์ท OEM: ${item.partNo || 'ไม่มีรหัส'}\n- หมวดหมู่: ${item.category || 'ทั่วไป'}\n- สต็อกคงเหลือ: ${item.stock} ชิ้น (จุดสั่งซื้อขั้นต่ำ: ${item.minThreshold})\n- ราคาต้นทุน: ฿${item.costPrice || 0} | ราคาขายหน้าร้าน: ฿${item.sellPrice || 0}\n\nกรุณาช่วยวิเคราะห์:\n1) รถรุ่นที่สามารถนำชิ้นส่วนนี้ไปใช้ร่วมกันได้ (Cross-reference models)\n2) ราคาตลาดเปรียบเทียบในไทย (แท้ศูนย์ vs เทียบเกรด A) และกำไรของร้านเหมาะสมหรือไม่\n3) จุดระวังพิเศษในการติดตั้งและสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n4) หากต้องการเปิดดูผังหรือสร้างบิล แนะนำ action card \`\`\`garage_action ให้ด้วยครับ`
+                            `ขอข้อมูลเจาะจงสำหรับอะไหล่ในสต็อกร้าน: "${item.name}"\n- รหัสพาร์ท OEM: ${item.partNo || 'ไม่มีรหัส'}\n- หมวดหมู่: ${item.category || 'ทั่วไป'}\n- สต็อกคงเหลือ: ${item.stock} ชิ้น (จุดสั่งซื้อขั้นต่ำ: ${item.minThreshold})\n- ราคาต้นทุน: ${item.costPriceKnown === true ? '฿' + item.costPrice : 'ยังไม่ยืนยัน ห้ามสรุปกำไร'} | ราคาขายหน้าร้าน: ฿${item.sellPrice || 0}\n\nกรุณาช่วยวิเคราะห์:\n1) รถรุ่นที่สามารถนำชิ้นส่วนนี้ไปใช้ร่วมกันได้ (Cross-reference models)\n2) ราคาตลาดเปรียบเทียบในไทย (แท้ศูนย์ vs เทียบเกรด A) และกำไรของร้านเหมาะสมหรือไม่\n3) จุดระวังพิเศษในการติดตั้งและสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n4) หากต้องการเปิดดูผังหรือสร้างบิล แนะนำ action card \`\`\`garage_action ให้ด้วยครับ`
                           );
                           onClose();
                         }}

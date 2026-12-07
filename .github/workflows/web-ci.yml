@@ -1,6 +1,8 @@
 name: Web CI - Typecheck, Bill/Cloudflare Tests & Build
 
 on:
+  push:
+    branches: [ 'feat/pricing-engine-foundation' ]
   # push เข้า main ไม่รันซ้ำที่นี่ — deploy-pages รันเทสต์+บิลด์+health check ครบในตัวอยู่แล้ว
   # (มติ 2026-11-12: ลดรันซ้ำซ้อน = ประหยัดนาที Actions + เน็ต/ดิสก์ตอนติดตั้งแพคเกจ)
   pull_request:
@@ -33,6 +35,10 @@ jobs:
       - run: npm run test:catalog
       # ตรวจสัญญาความปลอดภัยของ schema สต็อก: ไม่มี stock ปลอม, ต้นทุนไม่ทราบเป็น NULL, ledger/audit ครบ
       - run: npm run test:inventory-schema
+      # Shared pricing engine: integer-satang arithmetic, VAT modes, overhead, labor and fuel allocations.
+      - run: npm run test:pricing
+      # Internal pricing APIs: bearer auth fail-closed, draft-only writes, validation and audit batching.
+      - run: npm run test:pricing-api
       # เทสต์เชิงพฤติกรรมสาย AI ฝั่ง Express: ยิง HTTP จริงเข้า app จริง (Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL)
       # ตรวจว่าทุกชั้นส่ง meta บอกที่มา / สตรีมขาดกลางทางไม่ทำให้คำตอบซ้ำ / provider ที่ร้านเลือกถูกเคารพ
       # (เดิมฝั่งนี้ถูกตรวจด้วย src.includes(...) ล้วนๆ จึงจับบั๊กเชิงพฤติกรรมไม่ได้ — ดู docs/AI_SYSTEM_REVIEW.md §5)

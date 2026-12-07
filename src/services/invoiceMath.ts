@@ -280,7 +280,7 @@ export function parseBackupPayload(raw: unknown): ParsedBackupPayload {
   };
 }
 
-/** เติมราคาทุนจากคลังอะไหล่ให้รายการอะไหล่ที่ยังไม่ระบุต้นทุน (cost <= 0) */
+/** เติมต้นทุนเฉพาะรายการที่ยืนยันจากราคาซื้อจริงแล้ว; ค่าเดา/ค่าเก่าที่ไม่ทราบที่มาไม่ถูกใช้ */
 export function enrichInvoiceItemsWithInventoryCost<
   T extends { name: string; cost?: number; type?: 'part' | 'labor'; partId?: string; partNo?: string }
 >(items: T[], inventoryItems: InventoryItem[]): T[] {
@@ -295,7 +295,7 @@ export function enrichInvoiceItemsWithInventoryCost<
       partNo: item.partNo,
       name: item.name,
     });
-    if (!match || !(Number(match.costPrice) > 0)) return item;
+    if (!match || match.costPriceKnown !== true || !(Number(match.costPrice) > 0)) return item;
     return {
       ...item,
       cost: Number(match.costPrice),
