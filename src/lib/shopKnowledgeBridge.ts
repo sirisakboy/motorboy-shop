@@ -140,7 +140,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
     lines.push(`คำเรียก/อาการที่ช่างใช้: ${slang.says}${slang.customerSays ? ` / ${slang.customerSays}` : ''} หมายถึง ${slang.means}`);
     if (slang.neverSay) lines.push(`อย่าสรุปเป็น: ${slang.neverSay}`);
   }
-  for (const item of resolved.terms.slice(0, 5)) {
+  for (const item of authoritativeResolvedTerms(resolved).slice(0, 5)) {
     const term = item.term;
     lines.push(`ชื่ออะไหล่มาตรฐาน: ${term.th} (${term.en})`);
     lines.push(`หมวด: ${term.group} · ระบบ: ${term.scope === 'in' ? 'ในเครื่อง' : 'ข้างนอกเครื่อง'}`);
@@ -168,7 +168,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
 export function shopPartSearchAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
   const aliases = new Set<string>(searchTermsForPart(query));
-  for (const item of resolved.terms) {
+  for (const item of authoritativeResolvedTerms(resolved)) {
     aliases.add(item.term.th);
     aliases.add(item.term.en);
     aliases.add(item.term.group);
