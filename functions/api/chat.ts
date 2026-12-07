@@ -28,7 +28,7 @@ import {
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
 import { groundedPartsAnswer, partsFactsForPrompt } from '../../src/lib/partsKnowledge';
-import { ficheFactsForPrompt, shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
+import { ficheFactsForPrompt, groundedShopPartsAnswer, shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
 // ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
 import {
   routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
@@ -591,10 +591,12 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
           : null,
         set: (_value: string) => undefined,
       };
-      const partsKnowledgeText = groundedPartsAnswer(message, {
-        dialect: 'isan',
-        store: requestPartsKnowledgeStore,
-      });
+      const partsKnowledgeText =
+        groundedShopPartsAnswer(message, body.storeContext?.partsKnowledge) ||
+        groundedPartsAnswer(message, {
+          dialect: 'isan',
+          store: requestPartsKnowledgeStore,
+        });
       // บริบทของชั้นออฟไลน์ — ต้องเป็นข้อมูลจริงจากเครื่องร้านเท่านั้น (คิวงาน + สต็อก) ห้ามแต่งตัวเลขเอง
       const inv = body.storeContext?.inventoryStats;
       const offlineCtx = {
