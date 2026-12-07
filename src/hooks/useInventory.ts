@@ -120,7 +120,7 @@ export function useInventory() {
   };
   const deactivateCloudItem = async (id: string, expectedVersion: number) => {
     if (cloudStatus !== 'connected') throw new Error('ต้องเชื่อมต่อคลังกลางก่อนปิดใช้งานสินค้า');
-    const existing = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed');
+    const existing = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed' && entry.status !== 'resolved');
     if (existing && existing.operation !== 'deactivate') {
       throw new Error('สินค้านี้มีรายการซิงค์อื่นค้างอยู่ กรุณาตรวจสอบรายการเดิมก่อน');
     }
