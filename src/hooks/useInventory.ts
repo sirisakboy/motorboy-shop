@@ -46,6 +46,7 @@ export function useInventory() {
   const cloudIds = useRef<Set<string>>(new Set());
   const changeCursor = useRef<string | null>(null);
   const changePollInFlight = useRef(false);
+  const cloudMutationBusyIds = useRef<Set<string>>(new Set());
 
   const acceptCloudSnapshot = (rows: CloudInventoryRow[]) => {
     cloudIds.current = new Set(rows.map((row) => row.id));
@@ -242,20 +243,124 @@ export function useInventory() {
     };
   }, [cloudStatus]);
 
+  /**
+   * Write-through only for records already linked to D1. Local-only records are
+   * never created remotely as a side effect of editing. A single in-flight write
+   * per item plus the server version guard prevents overlapping stock mutations.
+   */
+  const syncLinkedCloudItem = async (target: InventoryItem, remote: CloudInventoryRow) => {
+    if (cloudStatus !== 'connected') {
+      setCloudError('บันทึกในเครื่องแล้ว แต่ยังไม่ได้ซิงค์: กรุณาเชื่อมต่อคลังกลาง');
+      return;
+    }
+    if (cloudMutationBusyIds.current.has(target.id)) {
+      setCloudError('รายการนี้กำลังซิงค์อยู่ กรุณารอให้เสร็จก่อนแก้ไขซ้ำ');
+      return;
+    }
+    cloudMutationBusyIds.current.add(target.id);
+    let operationId: string | null = null;
+    let sending = false;
+    try {
+      if (remote.costPrice !== null && target.costPriceKnown !== true) {
+        throw new Error('คลังกลางมีต้นทุนที่ยืนยันแล้ว ต้องตรวจสอบข้อมูลต้นทุนก่อนแก้ไขรายการนี้');
+      }
+      const costPrice = target.costPriceKnown === true ? target.costPrice : null;
+      const costSource = costPrice === null ? null : target.costSource || null;
+      const costReference = costPrice === null ? null : target.costReference?.trim() || null;
+      if (costPrice !== null && (!costSource || !costReference)) {
+        throw new Error('ต้องระบุแหล่งที่มาและเลขอ้างอิงต้นทุนก่อนซิงค์');
+      }
+      if (costPrice !== null && target.sellPrice < costPrice) {
+        throw new Error('ราคาขายต้องไม่น้อยกว่าต้นทุนจริง');
+      }
+      const stockDelta = target.stock - remote.stock;
+      if (!Number.isSafeInteger(stockDelta)) throw new Error('จำนวนสต็อกต้องเป็นจำนวนเต็ม');
+      const payload = {
+        name: target.name,
+        partNo: target.partNo || '',
+        category: target.category || 'อะไหล่ทั่วไป',
+        minThreshold: target.minThreshold,
+        costPrice,
+        costSource,
+        costReference,
+        sellPrice: target.sellPrice,
+        location: target.location || null,
+        supplier: target.supplier || null,
+        stockDelta,
+      };
+      const operation = await enqueueInventoryOperation({
+        entityId: target.id,
+        operation: 'upsert',
+        payload,
+        expectedVersion: remote.version,
+      });
+      operationId = operation.id;
+      const markedSending = await markInventoryOperationSending(operation.id);
+      sending = true;
+      await pushInventoryUpsert(markedSending);
+      await markInventoryOperationCompleted(operation.id);
+      sending = false;
+      const rows = await fetchInventoryCloud();
+      cloudIds.current = new Set(rows.map((row) => row.id));
+      setCloudItems(rows);
+      setCloudError('');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'ซิงค์สินค้าไปคลังกลางไม่สำเร็จ';
+      if (operationId && sending) {
+        if (error instanceof InventoryCloudWriteError && error.conflict) {
+          await markInventoryOperationConflict(operationId, reason);
+        } else {
+          await markInventoryOperationFailed(operationId, reason);
+        }
+      }
+      setCloudError(reason);
+    } finally {
+      cloudMutationBusyIds.current.delete(target.id);
+    }
+  };
+
   const updateStock = (id: string, newStock: number) => {
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, stock: Math.max(0, newStock), updatedAt: new Date().toISOString() } : item
-      )
-    );
+    const current = items.find((item) => item.id === id);
+    if (!current) return;
+    const remote = cloudItems.find((row) => row.id === id && row.isActive);
+    if (remote && cloudMutationBusyIds.current.has(id)) {
+      setCloudError('รายการนี้กำลังซิงค์อยู่ กรุณารอให้เสร็จก่อนปรับสต็อกอีกครั้ง');
+      return;
+    }
+    const updated = { ...current, stock: Math.max(0, Math.floor(newStock)), updatedAt: new Date().toISOString() };
+    setItems((prev) => prev.map((item) => item.id === id ? updated : item));
+    if (remote && updated.stock !== remote.stock) void syncLinkedCloudItem(updated, remote);
+    else if (!remote && cloudStatus === 'connected') {
+      // A local-only item remains local until the owner explicitly publishes it.
+    }
   };
 
   const updateItem = (id: string, updates: Partial<InventoryItem>) => {
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, ...updates, updatedAt: new Date().toISOString() } : item
-      )
-    );
+    const current = items.find((item) => item.id === id);
+    if (!current) return;
+    const remote = cloudItems.find((row) => row.id === id && row.isActive);
+    if (remote && cloudMutationBusyIds.current.has(id)) {
+      setCloudError('รายการนี้กำลังซิงค์อยู่ กรุณารอให้เสร็จก่อนบันทึกอีกครั้ง');
+      return;
+    }
+    const updated = { ...current, ...updates, updatedAt: new Date().toISOString() };
+    setItems((prev) => prev.map((item) => item.id === id ? updated : item));
+    if (remote) {
+      const cloudFieldsChanged =
+        updated.name !== current.name ||
+        updated.partNo !== current.partNo ||
+        updated.category !== current.category ||
+        updated.stock !== current.stock ||
+        updated.minThreshold !== current.minThreshold ||
+        updated.costPrice !== current.costPrice ||
+        updated.costPriceKnown !== current.costPriceKnown ||
+        updated.costSource !== current.costSource ||
+        updated.costReference !== current.costReference ||
+        updated.sellPrice !== current.sellPrice ||
+        updated.location !== current.location ||
+        updated.supplier !== current.supplier;
+      if (cloudFieldsChanged) void syncLinkedCloudItem(updated, remote);
+    }
   };
 
   const addItem = (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => {
