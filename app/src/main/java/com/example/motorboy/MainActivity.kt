@@ -515,6 +515,7 @@ class MainActivity : Activity() {
     // ---------- สิทธิ์ Android (ไมค์/กล้อง/พื้นที่เก็บไฟล์สำหรับเครื่องเก่า) ----------
 
     // ผู้เรียกต้องส่งเฉพาะสิทธิ์ที่ฟีเจอร์นั้นใช้: SpeechRecognizer=ไมค์, WebView=resource ที่ร้องขอ
+    // อย่ารวม CAMERA กับ RECORD_AUDIO: การปฏิเสธกล้องต้องไม่ทำให้การสนทนาเสียงใช้ไม่ได้
     private fun ensureRuntimePermissions(requiredPermissions: Array<String>): Boolean {
         val needed = requiredPermissions.distinct()
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
