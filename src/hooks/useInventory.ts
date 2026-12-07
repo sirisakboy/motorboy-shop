@@ -4,7 +4,7 @@ import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
 import { fetchInventoryCloud, fetchInventoryChangeCheckpoint, fetchInventoryChanges, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, toInventoryItem, type CloudInventoryRow } from '../services/inventoryCloud';
-import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations, retryInventoryOperation } from '../lib/inventoryOutbox';
+import { enqueueInventoryConflictReplacement, enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationResolved, markInventoryOperationSending, recoverInterruptedInventoryOperations, retryInventoryOperation } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -194,6 +194,68 @@ export function useInventory() {
           await markInventoryOperationFailed(operation.id, reason);
         }
       }
+      throw error;
+    }
+  };
+
+  /**
+   * Resolve one conflict only after fetching the current D1 row.
+   * "keep_cloud" closes the attempted local write; "use_attempted" creates a
+   * new idempotency key against the latest version and sends only after owner action.
+   */
+  const resolveInventoryConflict = async (id: string, resolution: 'keep_cloud' | 'use_attempted') => {
+    if (cloudStatus !== 'connected') throw new Error('ต้องเชื่อมต่อคลังกลางก่อนแก้ Conflict');
+    const operation = (await listInventoryOutbox()).find((entry) => entry.id === id);
+    if (!operation || operation.status !== 'conflict') {
+      throw new Error('ไม่พบรายการ Conflict ที่รอการตรวจสอบ');
+    }
+    const latestRows = await fetchInventoryCloud();
+    acceptCloudSnapshot(latestRows);
+    const remote = latestRows.find((row) => row.id === operation.entityId && row.isActive);
+    if (resolution === 'keep_cloud') {
+      await markInventoryOperationResolved(operation.id);
+      return { resolved: true, kept: 'cloud' as const };
+    }
+    if (operation.operation !== 'upsert') {
+      throw new Error('รายการปิดใช้งานไม่สามารถนำกลับมาใช้เป็นการแก้ไขสินค้าได้');
+    }
+    if (!remote) throw new Error('ไม่พบสินค้า Active ในคลังกลาง จึงยัง Rebase รายการนี้ไม่ได้');
+    let attempted: unknown;
+    try { attempted = JSON.parse(operation.payloadJson); }
+    catch { throw new Error('ข้อมูลที่พยายามส่งเดิมอ่านไม่ได้ กรุณาเก็บข้อมูลคลาวด์ไว้ก่อน'); }
+    if (!attempted || typeof attempted !== 'object' || Array.isArray(attempted)) {
+      throw new Error('ข้อมูลที่พยายามส่งเดิมไม่ถูกต้อง');
+    }
+    const payload = { ...(attempted as Record<string, unknown>) };
+    delete payload.id;
+    delete payload.expectedVersion;
+    delete payload.idempotencyKey;
+    if (typeof payload.stockDelta !== 'number' || !Number.isSafeInteger(payload.stockDelta)) {
+      throw new Error('รายการเดิมไม่มี stock delta ที่ตรวจสอบได้');
+    }
+    const replacement = await enqueueInventoryConflictReplacement(operation.id, {
+      entityId: operation.entityId,
+      operation: 'upsert',
+      payload,
+      expectedVersion: remote.version,
+    });
+    const sending = await markInventoryOperationSending(replacement.id);
+    try {
+      await pushInventoryUpsert(sending);
+      await markInventoryOperationCompleted(replacement.id);
+      const rows = await fetchInventoryCloud();
+      acceptCloudSnapshot(rows);
+      setCloudStatus('connected');
+      setCloudError('');
+      return { resolved: true, replacementId: replacement.id };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'ส่งรายการที่แก้ Conflict ใหม่ไม่สำเร็จ';
+      if (error instanceof InventoryCloudWriteError && error.conflict) {
+        await markInventoryOperationConflict(replacement.id, reason);
+      } else {
+        await markInventoryOperationFailed(replacement.id, reason);
+      }
+      setCloudError(reason);
       throw error;
     }
   };
@@ -516,6 +578,7 @@ export function useInventory() {
     publishCloudItem,
     deactivateCloudItem,
     retryFailedInventoryOperation,
+    resolveInventoryConflict,
     setItems,
     updateStock,
     updateItem,
