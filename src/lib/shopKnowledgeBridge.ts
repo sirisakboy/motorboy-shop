@@ -178,16 +178,26 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
 }
 
 /** Official names and validated Part Numbers from matching OEM fiche records for catalog search. */
-export function fichePartSearchAliases(query: string): string[] {
-  return relevantFicheKnowledge(query)
-    .flatMap((entry) => entry.names)
-    .flatMap((raw) => {
-      const officialName = raw.split(' (')[0].split(' [')[0].trim();
-      const partNo = raw.match(/\(([A-Za-z0-9._-]{4,})\)/)?.[1] || '';
-      return [partNo ? `${officialName} ${partNo}` : officialName, officialName, partNo].filter(Boolean);
-    })
-    .filter((value, index, all) => all.indexOf(value) === index)
-    .slice(0, 8);
+export function fichePartSearchAliases(
+  query: string,
+  store: KnowledgeStore = defaultKnowledgeStore(),
+): string[] {
+  const records = relevantFicheKnowledge(query, store);
+  const candidates = records.flatMap((entry) => entry.names).map((raw) => {
+    const officialName = raw.split(' (')[0].split(' [')[0].trim();
+    const partNo = raw.match(/\(([A-Za-z0-9._-]{4,})\)/)?.[1] || '';
+    return { officialName, partNo, key: partNo || officialName };
+  }).filter((item) => item.officialName);
+  const distinctParts = new Set(candidates.map((item) => item.key));
+  // หลาย Part Number ที่ตรงกับคำเดียวกัน = ยังไม่รู้ชิ้นที่ถูกต้อง ห้ามเลือกตัวแรกให้เอง
+  if (distinctParts.size !== 1) return [];
+  const selected = candidates[0];
+  if (!selected) return [];
+  return [
+    selected.partNo ? `${selected.officialName} ${selected.partNo}` : selected.officialName,
+    selected.officialName,
+    selected.partNo,
+  ].filter(Boolean);
 }
 
 /** True only when a shop slang inference violates an engine-specific golden rule. */
