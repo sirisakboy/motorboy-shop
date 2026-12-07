@@ -51,12 +51,17 @@ check('a committed cloud write is not rolled back when only the follow-up snapsh
 check('manual retry is exposed as an explicit inventory action',
   hook.includes('const retryFailedInventoryOperation = async') &&
   hook.includes('retryFailedInventoryOperation,'));
-check('manual upsert retry checks the latest cloud version before sending',
-  hook.includes('const latestRows = await fetchInventoryCloud()') &&
-  hook.includes('latest.version === operation.expectedVersion'));
-check('manual retry moves version-mismatched operations to conflict without sending',
-  hook.includes('await markInventoryOperationConflict(') &&
-  hook.includes('ไม่ส่งซ้ำ'));
+const retryBlock = hook.slice(hook.indexOf('const retryFailedInventoryOperation'), hook.indexOf('const disconnectCloud'));
+check('manual retry refreshes the cloud snapshot without pre-blocking a committed idempotent replay',
+  retryBlock.includes('const latestRows = await fetchInventoryCloud()') &&
+  retryBlock.includes('let the server resolve the') &&
+  !retryBlock.includes('latest.version === operation.expectedVersion'));
+check('manual retry sends the original operation through the server idempotency guard',
+  retryBlock.includes('await pushInventoryUpsert(sending)') &&
+  retryBlock.includes('await pushInventoryDeactivation(sending)'));
+check('server 409 conflicts remain in manual-review state',
+  retryBlock.includes('error instanceof InventoryCloudWriteError && error.conflict') &&
+  retryBlock.includes('markInventoryOperationConflict(operation.id, reason)'));
 check('manual retry reuses the original durable operation and idempotency key',
   hook.includes('await retryInventoryOperation(operation.id)') &&
   hook.includes('markInventoryOperationSending(operation.id)'));
