@@ -183,7 +183,7 @@ export function fichePartSearchAliases(query: string): string[] {
     .flatMap((entry) => entry.names)
     .flatMap((raw) => {
       const officialName = raw.split(' (')[0].split(' [')[0].trim();
-      const partNo = raw.match(/\\(([A-Za-z0-9._/-]{4,})\\)/)?.[1] || '';
+      const partNo = raw.match(/\(([A-Za-z0-9._-]{4,})\)/)?.[1] || '';
       return [officialName, partNo].filter(Boolean);
     })
     .filter((value, index, all) => all.indexOf(value) === index)
