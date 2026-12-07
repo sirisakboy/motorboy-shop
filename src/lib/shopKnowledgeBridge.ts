@@ -26,6 +26,7 @@ function authoritativeResolvedTerms(resolved: ReturnType<typeof resolveShopSpeak
 
 function queryAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
+  if (resolved.blocked.length) return [];
   const aliases = new Set<string>([query, ...searchTermsForPart(query)]);
   for (const item of authoritativeResolvedTerms(resolved)) {
     aliases.add(item.term.th);
@@ -170,6 +171,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
 /** Convert known shop terms to normalized OEM/catalog search candidates. */
 export function shopPartSearchAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
+  if (resolved.blocked.length) return [];
   const aliases = new Set<string>(searchTermsForPart(query));
   for (const item of authoritativeResolvedTerms(resolved)) {
     aliases.add(item.term.th);
