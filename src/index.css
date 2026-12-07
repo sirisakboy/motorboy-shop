@@ -362,3 +362,9 @@ code,
 @media (prefers-reduced-motion: no-preference) {
   .fiche-parts-panel > :last-child { scroll-behavior: smooth; }
 }
+
+
+/* Grid replaces the former vertical stack; remove the old space-y margins. */
+.fiche-diagram-workspace > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 0;
+}
