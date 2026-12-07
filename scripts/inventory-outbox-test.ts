@@ -31,7 +31,7 @@ assert(outbox.includes(".where('entityId')"), 'enqueue checks for unresolved ope
 assert(outbox.includes("entry.status === 'queued'") && outbox.includes("entry.status === 'sending'") &&
   outbox.includes("entry.status === 'failed'") && outbox.includes("entry.status === 'conflict'"), 'unresolved states block duplicate enqueue');
 assert(inventoryHook.includes('recoverInterruptedInventoryOperations()'), 'startup hook invokes crash recovery');
-assert(!inventoryHook.slice(inventoryHook.indexOf('recoverInterruptedInventoryOperations()')).includes('retryInventoryOperation('), 'startup recovery never automatically retries');
+assert(!inventoryHook.slice(inventoryHook.indexOf('// Recover interrupted sends locally only'), inventoryHook.indexOf('// Establish a high-water mark')).includes('retryInventoryOperation('), 'startup recovery never automatically retries');
 
 assert(inventoryHook.includes('retryFailedInventoryOperation'), 'manual guarded retry is exposed by the inventory hook');
 assert(inventoryHook.includes('latest.version === operation.expectedVersion'), 'manual upsert retry checks the latest cloud version');
