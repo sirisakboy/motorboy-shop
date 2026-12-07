@@ -187,8 +187,6 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
     };
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const getCurrentSavedPartEdits = (): Record<string, any> => {
     try {
       const raw = localStorage.getItem(PARTS_EDITS_STORAGE_KEY);
@@ -522,6 +520,9 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
       p.partNo?.toLowerCase().includes(search.toLowerCase()) ||
       p.compatibleModels.some((m) => m.toLowerCase().includes(search.toLowerCase()))
   );
+
+  // Keep every hook above this visibility guard; the component stays mounted while closed.
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
