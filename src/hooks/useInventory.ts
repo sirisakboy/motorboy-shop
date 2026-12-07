@@ -248,7 +248,7 @@ export function useInventory() {
    * never created remotely as a side effect of editing. A single in-flight write
    * per item plus the server version guard prevents overlapping stock mutations.
    */
-  const syncLinkedCloudItem = async (target: InventoryItem, remote: CloudInventoryRow) => {
+  const syncLinkedCloudItem = async (target: InventoryItem, remote: CloudInventoryRow, stockDelta: number) => {
     if (cloudStatus !== 'connected') {
       setCloudError('บันทึกในเครื่องแล้ว แต่ยังไม่ได้ซิงค์: กรุณาเชื่อมต่อคลังกลาง');
       return;
@@ -273,7 +273,6 @@ export function useInventory() {
       if (costPrice !== null && target.sellPrice < costPrice) {
         throw new Error('ราคาขายต้องไม่น้อยกว่าต้นทุนจริง');
       }
-      const stockDelta = target.stock - remote.stock;
       if (!Number.isSafeInteger(stockDelta)) throw new Error('จำนวนสต็อกต้องเป็นจำนวนเต็ม');
       const payload = {
         name: target.name,
@@ -303,6 +302,12 @@ export function useInventory() {
       const rows = await fetchInventoryCloud();
       cloudIds.current = new Set(rows.map((row) => row.id));
       setCloudItems(rows);
+      const confirmed = rows.find((row) => row.id === target.id);
+      if (confirmed) {
+        setItems((prev) => prev.map((item) => item.id === target.id
+          ? { ...item, stock: confirmed.stock, updatedAt: confirmed.updatedAt }
+          : item));
+      }
       setCloudError('');
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'ซิงค์สินค้าไปคลังกลางไม่สำเร็จ';
@@ -329,7 +334,7 @@ export function useInventory() {
     }
     const updated = { ...current, stock: Math.max(0, Math.floor(newStock)), updatedAt: new Date().toISOString() };
     setItems((prev) => prev.map((item) => item.id === id ? updated : item));
-    if (remote && updated.stock !== remote.stock) void syncLinkedCloudItem(updated, remote);
+    if (remote && updated.stock !== current.stock) void syncLinkedCloudItem(updated, remote, updated.stock - current.stock);
     else if (!remote && cloudStatus === 'connected') {
       // A local-only item remains local until the owner explicitly publishes it.
     }
@@ -359,7 +364,12 @@ export function useInventory() {
         updated.sellPrice !== current.sellPrice ||
         updated.location !== current.location ||
         updated.supplier !== current.supplier;
-      if (cloudFieldsChanged) void syncLinkedCloudItem(updated, remote);
+      if (cloudFieldsChanged) {
+        const stockDelta = updates.stock !== undefined && updated.stock !== current.stock
+          ? updated.stock - current.stock
+          : 0;
+        void syncLinkedCloudItem(updated, remote, stockDelta);
+      }
     }
   };
 
@@ -383,7 +393,7 @@ export function useInventory() {
       const previous = items.find((item) => item.id === updated.id);
       if (!previous || previous.stock === updated.stock) continue;
       const remote = cloudItems.find((row) => row.id === updated.id && row.isActive);
-      if (remote) void syncLinkedCloudItem(updated, remote);
+      if (remote) void syncLinkedCloudItem(updated, remote, updated.stock - previous.stock);
     }
     return preview;
   };
