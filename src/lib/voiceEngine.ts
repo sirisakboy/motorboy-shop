@@ -187,3 +187,22 @@ export function estimateOpusBytes(seconds: number, kbps: number = 32): number {
 export function whisperFitsLimit(rawBytes: number): boolean {
   return rawBytes > 0 && rawBytes <= WHISPER_MAX_RAW_BYTES;
 }
+
+/**
+ * ตรวจคำยืนยันคำสั่งเสียงแบบ fail-closed
+ * คำปฏิเสธ/ลังเลมีลำดับเหนือคำยืนยันเสมอ เพื่อไม่ให้ "ไม่ตกลง" ถูกตีความว่าอนุมัติ
+ */
+export function isVoiceConfirmation(rawText: string): boolean {
+  const text = String(rawText || '').normalize('NFC').toLowerCase().replace(/[\\s\\p{P}\\p{S}]+/gu, '');
+  if (!text) return false;
+
+  const negative = [
+    'ไม่', 'ยังไม่', 'ไม่ได้', 'ไม่ต้อง', 'ไม่เอา', 'อย่า', 'อย่าพึ่ง', 'อย่าเพิ่ง',
+    'ยกเลิก', 'ปฏิเสธ', 'หยุดก่อน', 'รอก่อน', 'เดี๋ยวก่อน', 'ขอคิดก่อน', 'ยังคิดดูก่อน',
+    'ไม่แน่ใจ', 'ไม่ใช่',
+  ];
+  if (negative.some((phrase) => text.includes(phrase))) return false;
+
+  const affirmative = ['ตกลง', 'โอเค', 'ยืนยัน', 'เอาเลย', 'เปิดเลย', 'จัดไป', 'แม่นแล้ว', 'ตามนั้น'];
+  return affirmative.some((phrase) => text.includes(phrase));
+}

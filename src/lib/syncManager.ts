@@ -51,20 +51,50 @@ export const WEEKLY_HYGIENE_LAST_KEY = 'motorboy:weekly_hygiene_last_at';
 export const WEEKLY_ARCHIVE_DAYS = 7;
 
 /**
- * Compute deterministic content hash for anti-loop Push/Pull comparison
+ * Serialize JSON-compatible sync data with recursively sorted object keys.
+ * Array order remains significant; undefined object properties follow JSON semantics.
+ * Invalid/circular payloads throw so a failed hash can never be mistaken for a synced state.
  */
-export function computeSyncHash(data: unknown): string {
-  try {
-    const str = JSON.stringify(data, Object.keys((data as Record<string, unknown>) || {}).sort());
-    let h = 2166136261;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return (h >>> 0).toString(16);
-  } catch {
-    return String(Date.now());
+function canonicalizeSyncValue(value: unknown, ancestors = new WeakSet<object>()): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (value instanceof Date) return value.toJSON();
+
+  if (ancestors.has(value)) {
+    throw new TypeError('Cloud sync payload must not contain circular references');
   }
+
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => canonicalizeSyncValue(item, ancestors));
+    }
+
+    const source = value as Record<string, unknown>;
+    const normalized: Record<string, unknown> = {};
+    for (const key of Object.keys(source).sort()) {
+      const child = source[key];
+      if (child !== undefined && typeof child !== 'function' && typeof child !== 'symbol') {
+        normalized[key] = canonicalizeSyncValue(child, ancestors);
+      }
+    }
+    return normalized;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+export function computeSyncHash(data: unknown): string {
+  const serialized = JSON.stringify(canonicalizeSyncValue(data));
+  if (serialized === undefined) {
+    throw new TypeError('Cloud sync payload is not JSON-serializable');
+  }
+
+  let h = 2166136261;
+  for (let i = 0; i < serialized.length; i++) {
+    h ^= serialized.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 export type SyncStrategy = 
