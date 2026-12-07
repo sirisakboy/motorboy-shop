@@ -168,6 +168,11 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
   ].join(String.fromCharCode(10)).slice(0, 1800);
 }
 
+/** True only when a shop slang inference violates an engine-specific golden rule. */
+export function shopPartSearchBlocked(query: string): boolean {
+  return isPartsQuestion(query) && resolveShopSpeak(query).blocked.length > 0;
+}
+
 /** Convert known shop terms to normalized OEM/catalog search candidates. */
 export function shopPartSearchAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
