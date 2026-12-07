@@ -70,7 +70,8 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     return json({ ok: false, error: 'expectedVersion ไม่ถูกต้อง' }, 400);
   }
 
-  const requestId = clip(request.headers.get('x-request-id'), 100) || idempotencyKey;
+  // Keep audit identity stable across retries; the body key is the canonical operation ID.
+  const requestId = idempotencyKey;
   const operationId = crypto.randomUUID();
   const requestHash = await hashRequest({
     id, expectedVersion, name, partNo, category, sellPrice, minThreshold,
@@ -229,6 +230,20 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     return json(resultBody, existing ? 200 : 201);
   } catch (error: any) {
     const message = String(error?.message || '');
+    if (message.includes('CHECK constraint failed: operation')) {
+      try {
+        const latest = await env.DB.prepare(
+          'SELECT id, version FROM inventory_items WHERE id = ?'
+        ).bind(id).first() as { id?: string; version?: number } | null;
+        if ((expectedVersion === null && latest) ||
+            (expectedVersion !== null && latest && Number(latest.version) !== expectedVersion)) {
+          return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขพร้อมกันจากอุปกรณ์อื่น กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
+        }
+      } catch {
+        // Fall through to a retry-safe service error when the latest row cannot be verified.
+      }
+      return json({ ok: false, error: 'ไม่สามารถยืนยันรายการสตอกหรือประวัติ Audit แบบครบชุดได้ กรุณาตรวจสอบคลังกลางก่อนส่งซ้ำ', conflict: true }, 409);
+    }
     if (message.includes('inventory_stock_movements.idempotency_key')) {
       return json({ ok: false, error: 'รายการสตอกนี้ถูกบันทึกแล้วด้วย operation อื่น กรุณาตรวจสอบประวัติก่อนดำเนินการ', conflict: true, duplicate: true }, 409);
     }
