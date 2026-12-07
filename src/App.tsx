@@ -2533,10 +2533,6 @@ export default function App() {
                   showToast('ลบความจำดังกล่าวออกแล้ว', 'info');
                 }}
                 onOpenAIMemory={() => setIsAIMemoryOpen(true)}
-                onInsertText={(text) => {
-                  // แผงศัพท์ร้านแตะคำมา → เติมต่อท้ายสิ่งที่พิมพ์ค้างไว้ ไม่ลบงานช่าง
-                  setInput((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
-                }}
               />
           )
         }
