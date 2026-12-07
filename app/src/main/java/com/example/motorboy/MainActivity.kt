@@ -560,7 +560,7 @@ class MainActivity : Activity() {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         startSpeechInternal(pendingSpeech)
                     } else {
-                        emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", "ยังไม่ได้ให้สิทธิ์ไมโครโฟน"))
+                        emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", ""))
                         emitSpeech("end")
                     }
                 }
@@ -733,7 +733,13 @@ class MainActivity : Activity() {
                 return
             }
             speechActive = false
-            emitSpeech("error", JSONObject().put("error", code).put("message", "ระบบรู้จำเสียงแจ้งข้อผิดพลาด (code $error)"))
+            emitSpeech(
+                "error",
+                JSONObject().put("error", code).put(
+                    "message",
+                    if (code == "not-allowed") "" else "ระบบรู้จำเสียงแจ้งข้อผิดพลาด (code $error)"
+                )
+            )
             emitSpeech("end")
             destroySpeech()
         }
