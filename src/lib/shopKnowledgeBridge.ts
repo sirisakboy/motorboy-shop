@@ -14,7 +14,7 @@ import {
 } from './partsKnowledge';
 
 const normalize = (value: string): string =>
-  String(value || '').toLowerCase().replace(/[\\s\\-_./,()[\\]]+/g, '').trim();
+  String(value || '').toLowerCase().replaceAll(' ', '').replaceAll('-', '').replaceAll('_', '').replaceAll('.', '').replaceAll('/', '').replaceAll(',', '').replaceAll('(', '').replaceAll(')', '').replaceAll('[', '').replaceAll(']', '').trim();
 
 function queryAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
