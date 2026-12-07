@@ -62,10 +62,6 @@ interface AIChatAnalyzerProps {
   onUpdateMemoryCategory?: (memoryId: string, category: MemoryCategory) => void;
   onDeleteMemory?: (memoryId: string) => void;
   onOpenAIMemory?: () => void;
-  /**
-   * Legacy callback retained for parent compatibility; dictionary selection is now handled in the background.
-   */
-  onInsertText?: (text: string) => void;
 }
 
 export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
