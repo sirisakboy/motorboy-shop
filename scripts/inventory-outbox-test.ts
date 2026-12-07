@@ -6,6 +6,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const db = fs.readFileSync(join(root, 'src/lib/db.ts'), 'utf8');
 const outbox = fs.readFileSync(join(root, 'src/lib/inventoryOutbox.ts'), 'utf8');
 const inventoryHook = fs.readFileSync(join(root, 'src/hooks/useInventory.ts'), 'utf8');
+const inventoryModal = fs.readFileSync(join(root, 'src/components/InventoryTrackerModal.tsx'), 'utf8');
 
 function assert(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
@@ -37,4 +38,23 @@ assert(inventoryHook.includes('retryFailedInventoryOperation'), 'manual guarded 
 const retryBlock = inventoryHook.slice(inventoryHook.indexOf('const retryFailedInventoryOperation'), inventoryHook.indexOf('const disconnectCloud'));
 assert(retryBlock.includes('let the server resolve the') && !retryBlock.includes('latest.version === operation.expectedVersion'), 'manual retry allows the server to replay an already committed idempotent write');
 assert(inventoryHook.includes('await retryInventoryOperation(operation.id)'), 'manual retry reuses the existing durable operation');
-console.log('inventory outbox contract: 23 passed, 0 failed');
+assert(db.includes("'resolved'"), 'outbox schema type includes a resolved terminal state');
+assert(outbox.includes("transition(id, ['conflict'], 'resolved')"), 'only a conflict can be explicitly resolved');
+assert(outbox.includes('enqueueInventoryConflictReplacement'), 'conflict replacement has a dedicated queue operation');
+const replacementBlock = outbox.slice(outbox.indexOf('export async function enqueueInventoryConflictReplacement'));
+assert(replacementBlock.includes("previous.status !== 'conflict'") &&
+  replacementBlock.includes("status: 'resolved'") && replacementBlock.includes('database.inventoryOutbox.add(record)'),
+  'replacement atomically resolves the old conflict and queues a new operation');
+assert(replacementBlock.includes('idempotencyKey = record.id') && replacementBlock.includes('expectedVersion: input.expectedVersion'),
+  'replacement uses a fresh idempotency key and the latest observed version');
+const conflictBlock = inventoryHook.slice(inventoryHook.indexOf('const resolveInventoryConflict'), inventoryHook.indexOf('const disconnectCloud'));
+assert(conflictBlock.includes('await fetchInventoryCloud()') && conflictBlock.includes('expectedVersion: remote.version'),
+  'conflict resolution refreshes D1 and rebases against its current version');
+assert(conflictBlock.includes("resolution === 'keep_cloud'") && conflictBlock.includes('enqueueInventoryConflictReplacement'),
+  'owner can keep D1 or explicitly queue a reviewed replacement');
+assert(inventoryModal.includes('ค่าที่ส่งเดิม') && inventoryModal.includes('ค่า D1 ล่าสุด') &&
+  inventoryModal.includes("handleResolveConflict(entry.id, 'keep_cloud')") &&
+  inventoryModal.includes("handleResolveConflict(entry.id, 'use_attempted')"),
+  'UI compares attempted and current values and exposes explicit owner decisions');
+
+console.log('inventory outbox contract: 31 passed, 0 failed');
