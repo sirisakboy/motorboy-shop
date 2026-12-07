@@ -20,6 +20,7 @@ function makeEnv(resultRows = rows) {
       prepare: () => ({
         bind: (...args: unknown[]) => ({
           all: async () => ({ results: resultRows.slice(0, Number(args[4]) || 100) }),
+          first: async () => ({ createdAt: '2026-12-01T10:01:00.000Z', id: 'audit-2' }),
         }),
       }),
     },
@@ -60,4 +61,18 @@ assert((body.events[0].after as { version: number }).version === 1, 'parses audi
 assert(body.nextCursor === '2026-12-01T10:01:00.000Z|audit-2', 'returns timestamp and id cursor');
 assert(body.hasMore === false, 'marks completed page');
 
-console.log('inventory change feed contract: 9 passed, 0 failed');
+
+const checkpoint = await onRequestGet({
+  request: new Request('https://example.test/api/inventory/changes?checkpoint=1', { headers: { Cookie: cookie } }),
+  env: makeEnv(),
+  params: {},
+  next: async () => new Response(),
+  waitUntil: () => undefined,
+});
+assert(checkpoint.status === 200, 'authenticated initial checkpoint succeeds');
+const checkpointBody = await checkpoint.json() as { events: unknown[]; nextCursor: string; hasMore: boolean };
+assert(checkpointBody.events.length === 0, 'checkpoint does not replay historical events');
+assert(checkpointBody.nextCursor === '2026-12-01T10:01:00.000Z|audit-2', 'checkpoint captures latest audit cursor');
+assert(checkpointBody.hasMore === false, 'checkpoint is a stable high-water mark');
+
+console.log('inventory change feed contract: 12 passed, 0 failed');
