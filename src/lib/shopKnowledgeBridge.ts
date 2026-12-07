@@ -151,7 +151,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
     lines.push(`คำเรียก/อาการที่ช่างใช้: ${slang.says}${slang.customerSays ? ` / ${slang.customerSays}` : ''} หมายถึง ${slang.means}`);
     if (slang.neverSay) lines.push(`อย่าสรุปเป็น: ${slang.neverSay}`);
   }
-  const safeTerms = resolved.blocked.length ? [] : authoritativeResolvedTerms(resolved);
+  const safeTerms = hasHardShopBlock(resolved) ? [] : authoritativeResolvedTerms(resolved);
   for (const item of safeTerms.slice(0, 5)) {
     const term = item.term;
     lines.push(`ชื่ออะไหล่มาตรฐาน: ${term.th} (${term.en})`);
@@ -185,7 +185,7 @@ export function shopPartSearchBlocked(query: string): boolean {
 /** Convert known shop terms to normalized OEM/catalog search candidates. */
 export function shopPartSearchAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
-  if (resolved.blocked.length) return [];
+  if (hasHardShopBlock(resolved)) return [];
   const aliases = new Set<string>(searchTermsForPart(query));
   for (const item of authoritativeResolvedTerms(resolved)) {
     aliases.add(item.term.th);
