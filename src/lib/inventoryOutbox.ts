@@ -104,7 +104,7 @@ async function transition(
 
 /**
  * A tab/app can close after marking an operation as sending.
- * On the next startup, move these ambiguous operations to failed for explicit review.
+ * On the next startup, move queued or interrupted sending operations to failed for explicit review.
  * Keep the same idempotency key; never replay them automatically.
  */
 export async function recoverInterruptedInventoryOperations(): Promise<number> {
