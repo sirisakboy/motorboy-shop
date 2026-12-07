@@ -37,4 +37,4 @@ assert(inventoryHook.includes('retryFailedInventoryOperation'), 'manual guarded 
 const retryBlock = inventoryHook.slice(inventoryHook.indexOf('const retryFailedInventoryOperation'), inventoryHook.indexOf('const disconnectCloud'));
 assert(retryBlock.includes('let the server resolve the') && !retryBlock.includes('latest.version === operation.expectedVersion'), 'manual retry allows the server to replay an already committed idempotent write');
 assert(inventoryHook.includes('await retryInventoryOperation(operation.id)'), 'manual retry reuses the existing durable operation');
-console.log('inventory outbox contract: 22 passed, 0 failed');
+console.log('inventory outbox contract: 23 passed, 0 failed');
