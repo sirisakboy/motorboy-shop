@@ -40,7 +40,7 @@ class FakeD1 {
     if (audited) this.audits.add(auditId);
     changes.push(audited ? 1 : 0);
     const resultArgs = (statements[3] as any).args;
-    const saved = audited && this.keys.get(key)?.claimToken === token && this.audits.has(resultArgs[4]);
+    const saved = audited && this.keys.get(key)?.claimToken === token && this.audits.has(resultArgs[1]);
     if (saved) this.keys.get(key)!.resultJson = resultArgs[0];
     changes.push(saved ? 1 : 0);
     const cleanup = (statements[4] as any).args;
@@ -89,6 +89,8 @@ const valid = await onRequestDelete(context(validDb, { expectedVersion: 2 }));
 const validBody = await valid.json() as any;
 check('valid deactivation succeeds and increments version', valid.status === 200 && validBody.isActive === false && validBody.version === 3);
 check('deactivation, audit and result key are committed in one batch', validDb.batches[0]?.length === 5 && validDb.keys.size === 1 && typeof [...validDb.keys.values()][0].resultJson === 'string');
+check('result-key update has a CHECK-guarded audit assertion that rolls back incomplete deactivation batches',
+  validDb.batches[0]?.[3]?.sql.includes("ELSE 'invalid' END") && validDb.batches[0]?.[3]?.sql.includes('inventory_audit_log'));
 check('deactivation uses soft-delete, never physical DELETE', validDb.batches[0]?.[1]?.sql.includes('SET is_active=0') && !validDb.batches[0]?.[1]?.sql.trimStart().startsWith('DELETE'));
 check('audit action is deactivate', validDb.batches[0]?.[2]?.sql.includes("'deactivate'"));
 
