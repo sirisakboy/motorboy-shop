@@ -14,6 +14,23 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   if (denied) return denied;
 
   const url = new URL(request.url);
+  const checkpoint = url.searchParams.get('checkpoint') === '1';
+  if (checkpoint) {
+    try {
+      const latest = await env.DB.prepare(
+        'SELECT created_at AS createdAt, id FROM inventory_audit_log ORDER BY created_at DESC, id DESC LIMIT 1'
+      ).first();
+      return new Response(JSON.stringify({
+        ok: true,
+        events: [],
+        nextCursor: latest?.createdAt && latest?.id ? `${latest.createdAt}|${latest.id}` : null,
+        hasMore: false,
+      }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private' } });
+    } catch {
+      return json({ ok: false, error: 'ไม่สามารถอ่านจุดเริ่มต้น Change Feed ได้' }, 503);
+    }
+  }
+
   const rawCursor = url.searchParams.get('cursor') || '';
   const separator = rawCursor.indexOf('|');
   const cursorTime = separator >= 0 ? rawCursor.slice(0, separator) : '';
@@ -30,7 +47,7 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   try {
     const result = await env.DB.prepare(
       `SELECT id, item_id AS itemId, action, request_id AS requestId,
-              before_json AS before, after_json AS after, created_at AS createdAt
+              before_json AS beforeJson, after_json AS afterJson, created_at AS createdAt
        FROM inventory_audit_log
        WHERE (? = '' OR created_at > ? OR (created_at = ? AND id > ?))
        ORDER BY created_at ASC, id ASC
@@ -46,8 +63,8 @@ export const onRequestGet: Handler = async ({ request, env }) => {
       ok: true,
       events: rows.map((row: any) => ({
         ...row,
-        before: typeof row.before === 'string' ? safeJson(row.before) : null,
-        after: typeof row.after === 'string' ? safeJson(row.after) : null,
+        before: typeof row.beforeJson === 'string' ? safeJson(row.beforeJson) : null,
+        after: typeof row.afterJson === 'string' ? safeJson(row.afterJson) : null,
       })),
       nextCursor: last?.createdAt && last?.id ? `${last.createdAt}|${last.id}` : rawCursor || null,
       hasMore,
