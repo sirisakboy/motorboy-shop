@@ -525,6 +525,7 @@ export function useInventory() {
     refreshCloud,
     publishCloudItem,
     deactivateCloudItem,
+    retryFailedInventoryOperation,
     setItems,
     updateStock,
     updateItem,
