@@ -183,11 +183,16 @@ export function fichePartSearchAliases(
   store: KnowledgeStore = defaultKnowledgeStore(),
 ): string[] {
   const records = relevantFicheKnowledge(query, store);
+  const queryKey = normalize(query);
   const candidates = records.flatMap((entry) => entry.names).map((raw) => {
     const officialName = raw.split(' (')[0].split(' [')[0].trim();
     const partNo = raw.match(/\(([A-Za-z0-9._-]{4,})\)/)?.[1] || '';
-    return { officialName, partNo, key: partNo || officialName };
-  }).filter((item) => item.officialName);
+    const provenance = raw.match(/\[ผัง OEM · ([^·]+) · ([^·]+) ·/);
+    const model = provenance?.[1] ? normalize(provenance[1]) : '';
+    const year = provenance?.[2] ? normalize(provenance[2]) : '';
+    const contextMatches = Boolean(model && year && queryKey.includes(model) && queryKey.includes(year));
+    return { officialName, partNo, key: partNo || officialName, contextMatches };
+  }).filter((item) => item.officialName && item.contextMatches);
   const distinctParts = new Set(candidates.map((item) => item.key));
   // หลาย Part Number ที่ตรงกับคำเดียวกัน = ยังไม่รู้ชิ้นที่ถูกต้อง ห้ามเลือกตัวแรกให้เอง
   if (distinctParts.size !== 1) return [];
