@@ -55,7 +55,7 @@ export function shopDictionaryFactsForPrompt(query: string): string {
     '[พจนานุกรมช่าง MotorBoy — ข้อมูลเบื้องหลัง ไม่ต้องแสดงชื่อโมดูลให้ผู้ใช้]',
     'ใช้คำมาตรฐานและข้อห้ามเหล่านี้เป็นตัวช่วยตีความเท่านั้น หากคำกำกวมให้ถามเพิ่ม ห้ามเดา Part Number หรือความเข้ากันได้',
     ...lines,
-  ].join('\\n').slice(0, 1400);
+  ].join(String.fromCharCode(10)).slice(0, 1400);
 }
 
 /** Select a small, relevant set of locally learned OEM fiche entries for the chat request. */
