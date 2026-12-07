@@ -2284,7 +2284,8 @@ async function main() {
       chatSrc.includes('groundedShopPartsAnswer(message, body.storeContext?.partsKnowledge)')
       && chatSrc.includes('groundedPartsAnswer(message, {')
       && chatSrc.includes('offlineIsanProbe(message, offlineCtx, partsKnowledgeText)')
-      && srvSrc.includes("groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' })"));
+      && srvSrc.includes('groundedShopPartsAnswer(sanitizedMessage')
+      && srvSrc.includes('groundedPartsAnswer(sanitizedMessage, {')));
     check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก/คำเรียกมาตรฐาน + บันทึกความเข้าใจออนไลน์ลงคลังเครื่อง',
       aiSrc.includes('primarySearchTerm(cleanItemName) ||')
       && aiSrc.includes('shopPartSearchAliases(cleanItemName)')
@@ -2352,7 +2353,9 @@ async function main() {
           && c.includes('shopDictionaryFactsForPrompt(partsQuery)')
           && c.includes('ficheFactsForPrompt(partsQuery')
           && c.includes('if (partsFacts) s +=')
-          && v.includes('partsFactsForPrompt(sanitizedMessage') && v.includes('systemInstruction +='); })());
+          && v.includes('partsFactsForPrompt(partsQueryForOnline, requestPartsKnowledgeStore)')
+          && v.includes('shopDictionaryFactsForPrompt(partsQueryForOnline)')
+          && v.includes('systemInstruction +='); })());
 
     // --- ด่านตรวจผลจากตลาด/AI ก่อนโชว์ให้ช่างกด ---
     check('vet: ถามโซ่ราวลิ้นแต่ได้ชุดโซ่สเตอร์ทั้งกลุ่ม → drop พร้อมเหตุผล (ไม่ให้โชว์จนกดสั่งผิด)',
