@@ -34,6 +34,8 @@ export interface Env {
   BIGGO_API_DOMAIN?: string;
   BIGGO_AUTH_DOMAIN?: string;
   BIGGO_SEARCH_TYPE?: string;
+  /** Server-to-server pricing API token. Never expose to browser or APK. */
+  SHOP_PRICING_API_TOKEN?: string;
 }
 
 export interface CfContext {
@@ -51,6 +53,18 @@ export function json(data: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
   });
+}
+
+/** Fail-closed authorization for trusted server-to-server pricing operations. */
+export function authorizePricingService(request: Request, env: Env): Response | null {
+  const expected = env.SHOP_PRICING_API_TOKEN || '';
+  if (expected.length < 32) return json({ ok: false, error: 'Pricing service is not configured' }, 503);
+  const supplied = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const a = new TextEncoder().encode(expected);
+  const b = new TextEncoder().encode(supplied);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] || 0) ^ (b[i] || 0);
+  return diff === 0 ? null : json({ ok: false, error: 'Unauthorized' }, 401);
 }
 
 export async function readJson(request: Request): Promise<any> {

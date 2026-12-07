@@ -742,7 +742,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 8 ชุด (รวม BigGo Open API + ต้นแบบ UI/UX มือถือ + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 9 ชุด (รวม Catalog API + BigGo Open API + ต้นแบบ UI/UX มือถือ + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:catalog', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
@@ -1013,7 +1013,9 @@ async function main() {
   // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
-    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
+    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main/fix branches + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
+      /branches:\s*\[main, 'fix\/\*\*'\]/.test(apkWf)
+      && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
     // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
@@ -1423,7 +1425,7 @@ async function main() {
     check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
     check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
     check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
-    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (5 = รุ่นตรวจซ้ำเชิงลึก) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 5') && appGradle.includes('5.0-shell-hardening'));
+    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (6 = แก้สิทธิ์ไมโครโฟน/กล้อง) เพื่อให้เครื่องร้านติดตั้งทับรุ่นเดิมได้', appGradle.includes('versionCode = 6') && appGradle.includes('6.0-mic-permission-fix'));
     check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 
@@ -1925,7 +1927,7 @@ async function main() {
     check('CI แนบ APK เข้า dist/ ก่อน deploy โดยใช้รอบบิลด์ของ commit เดียวกัน (ไม่มีจึงถอยไปรอบล่าสุดที่ผ่านบน main)',
       deployCi34.includes('cp "$APK" dist/motorboy.apk')
       && deployCi34.includes('gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA"')
-      && deployCi34.includes('--branch=main --status=success'));
+      && deployCi34.includes('--branch=main --status=success --limit 20'));
     // ตัดเอาเฉพาะ "ขั้นแนบ APK" มาตรวจ (ไม่ใช้ระยะตัวอักษรตายตัว — ขั้นนี้ยาวขึ้นเรื่อย ๆ ตามทาง fallback ที่เพิ่ม)
     const apkStepStart = deployCi34.indexOf('แนบ APK ล่าสุดไปกับเว็บ');
     const apkStep = apkStepStart >= 0
@@ -1947,9 +1949,9 @@ async function main() {
     check('log ของรอบ deploy บอกทางโหลดแอปไว้ท้ายสุด (เปิดดูในมือถือได้ไม่ต้องไล่หา artifact)',
       deployCi34.includes('https://motorboy-shop.pages.dev/apk.html'));
     check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
-      /gh run list --workflow=build-apk\.yml --status=success --limit 20/.test(deployCi34)
+      /gh run list --workflow=build-apk\.yml --conclusion=success --limit 1/.test(deployCi34)
       && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
-      && deployCi34.indexOf('--branch=main --status=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --status=success --limit 20'));
+      && deployCi34.indexOf('--branch=main --status=success --limit 20') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --status=success --limit 20'));
   }
 
   // ===== 34b) ทาง deploy ของ Cloudflare + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
