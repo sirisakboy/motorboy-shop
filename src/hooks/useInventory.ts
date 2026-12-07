@@ -3,7 +3,7 @@ import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
-import { fetchInventoryCloud, fetchInventoryChangeCheckpoint, fetchInventoryChanges, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, type CloudInventoryRow } from '../services/inventoryCloud';
+import { fetchInventoryCloud, fetchInventoryChangeCheckpoint, fetchInventoryChanges, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, toInventoryItem, type CloudInventoryRow } from '../services/inventoryCloud';
 import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
@@ -305,7 +305,7 @@ export function useInventory() {
       const confirmed = rows.find((row) => row.id === target.id);
       if (confirmed) {
         setItems((prev) => prev.map((item) => item.id === target.id
-          ? { ...item, stock: confirmed.stock, updatedAt: confirmed.updatedAt }
+          ? toInventoryItem(confirmed, item)
           : item));
       }
       setCloudError('');
@@ -334,7 +334,10 @@ export function useInventory() {
     }
     const updated = { ...current, stock: Math.max(0, Math.floor(newStock)), updatedAt: new Date().toISOString() };
     setItems((prev) => prev.map((item) => item.id === id ? updated : item));
-    if (remote && updated.stock !== current.stock) void syncLinkedCloudItem(updated, remote, updated.stock - current.stock);
+    if (remote && updated.stock !== current.stock) {
+      const cloudTarget = toInventoryItem(remote, current);
+      void syncLinkedCloudItem(cloudTarget, remote, updated.stock - current.stock);
+    }
     else if (!remote && cloudStatus === 'connected') {
       // A local-only item remains local until the owner explicitly publishes it.
     }
@@ -365,10 +368,21 @@ export function useInventory() {
         updated.location !== current.location ||
         updated.supplier !== current.supplier;
       if (cloudFieldsChanged) {
+        const cloudTarget = toInventoryItem(remote, current);
+        const cloudKeys: Array<keyof InventoryItem> = [
+          'name', 'partNo', 'category', 'minThreshold', 'costPrice',
+          'costPriceKnown', 'costSource', 'costReference', 'sellPrice',
+          'location', 'supplier',
+        ];
+        const mutableCloudTarget = cloudTarget as unknown as Record<string, unknown>;
+        for (const key of cloudKeys) {
+          const value = updates[key];
+          if (value !== undefined && value !== current[key]) mutableCloudTarget[key] = value;
+        }
         const stockDelta = updates.stock !== undefined && updated.stock !== current.stock
           ? updated.stock - current.stock
           : 0;
-        void syncLinkedCloudItem(updated, remote, stockDelta);
+        void syncLinkedCloudItem(cloudTarget, remote, stockDelta);
       }
     }
   };
@@ -393,7 +407,10 @@ export function useInventory() {
       const previous = items.find((item) => item.id === updated.id);
       if (!previous || previous.stock === updated.stock) continue;
       const remote = cloudItems.find((row) => row.id === updated.id && row.isActive);
-      if (remote) void syncLinkedCloudItem(updated, remote, updated.stock - previous.stock);
+      if (remote) {
+        const cloudTarget = toInventoryItem(remote, previous);
+        void syncLinkedCloudItem(cloudTarget, remote, updated.stock - previous.stock);
+      }
     }
     return preview;
   };
