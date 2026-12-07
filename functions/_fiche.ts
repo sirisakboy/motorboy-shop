@@ -188,14 +188,9 @@ export function findTags(html: string, tagName: string): string[] {
 
 /** อ่านค่า attribute จากแท็กเปิด (รองรับ ' " และไม่มีเครื่องหมาย) */
 export function attr(tag: string, name: string): string {
-  // Match a complete attribute name: asking for "src" must not accidentally read "data-src".
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\export function attr(tag: string, name: string): string {
-  const re = new RegExp(`${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
-  const m = tag.match(re);
-  if (!m) return '';
-  return decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
-}');
-  const re = new RegExp(`(?:^|\\s)${escapedName}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  // Match a complete attribute name: "src" must not accidentally read "data-src".
+  if (!/^[a-zA-Z_:][\w:.-]*$/.test(name)) return '';
+  const re = new RegExp('(?:^|\\s)' + name + '\\s*=\\s*("([^"]*)"|\\'([^\\']*)\\'|([^\\s>]+))', 'i');
   const m = tag.match(re);
   if (!m) return '';
   return decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
@@ -214,39 +209,14 @@ export function decodeEntities(s: string): string {
 /** ดึงช่วง HTML ของ element ตาม class แล้วคืนรายการแท็กเปิด + เนื้อใน (best effort สำหรับ div/li ที่ไม่ซ้อนกันลึก) */
 export function elementsByClass(html: string, className: string, tag = '*'): Array<{ open: string; inner: string }> {
   const out: Array<{ open: string; inner: string }> = [];
-  // Cheerio's $(".class") matches any element, not only div. Keep the Worker parser in parity.
-  const tagPattern = tag === '*' ? '[a-z][\\w:-]*' : tag.replace(/[.*+?^${}()|[\]\\]/g, '\\export function elementsByClass(html: string, className: string, tag = 'div'): Array<{ open: string; inner: string }> {
-  const out: Array<{ open: string; inner: string }> = [];
-  const re = new RegExp(`<${tag}\\b[^>]*class\\s*=\\s*["'][^"']*\\b${className}\\b[^"']*["'][^>]*>`, 'gi');
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html))) {
-    const open = m[0];
-    // เนื้อใน: เอาถึง element พี่น้องตัวถัดไปหรือความยาวจำกัด — พอสำหรับ <b>/<img> ที่อยู่ข้างใน
-    const rest = html.slice(m.index + open.length, m.index + open.length + 3000);
-    const stop = rest.search(new RegExp(`<${tag}\\b[^>]*class\\s*=\\s*["'][^"']*\\b${className}\\b`, 'i'));
-    out.push({ open, inner: stop > 0 ? rest.slice(0, stop) : rest });
-  }
-  return out;
-}');
-  const classPattern = className.replace(/[.*+?^${}()|[\]\\]/g, '\\export function elementsByClass(html: string, className: string, tag = 'div'): Array<{ open: string; inner: string }> {
-  const out: Array<{ open: string; inner: string }> = [];
-  const re = new RegExp(`<${tag}\\b[^>]*class\\s*=\\s*["'][^"']*\\b${className}\\b[^"']*["'][^>]*>`, 'gi');
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html))) {
-    const open = m[0];
-    // เนื้อใน: เอาถึง element พี่น้องตัวถัดไปหรือความยาวจำกัด — พอสำหรับ <b>/<img> ที่อยู่ข้างใน
-    const rest = html.slice(m.index + open.length, m.index + open.length + 3000);
-    const stop = rest.search(new RegExp(`<${tag}\\b[^>]*class\\s*=\\s*["'][^"']*\\b${className}\\b`, 'i'));
-    out.push({ open, inner: stop > 0 ? rest.slice(0, stop) : rest });
-  }
-  return out;
-}');
-  const re = new RegExp(`<${tagPattern}\\b[^>]*class\\s*=\\s*["'][^"']*\\b${classPattern}\\b[^"']*["'][^>]*>`, 'gi');
+  // Match any element by default, mirroring Cheerio's $(".class") selector.
+  const tagPattern = tag === '*' ? '[a-z][\\w:-]*' : tag;
+  const re = new RegExp('<' + tagPattern + '\\b[^>]*class\\s*=\\s*["\\'][^"\\']*\\b' + className + '\\b[^"\\']*["\\'][^>]*>', 'gi');
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
     const open = m[0];
     const rest = html.slice(m.index + open.length, m.index + open.length + 3000);
-    const stop = rest.search(new RegExp(`<${tagPattern}\\b[^>]*class\\s*=\\s*["'][^"']*\\b${classPattern}\\b`, 'i'));
+    const stop = rest.search(new RegExp('<' + tagPattern + '\\b[^>]*class\\s*=\\s*["\\'][^"\\']*\\b' + className + '\\b', 'i'));
     out.push({ open, inner: stop > 0 ? rest.slice(0, stop) : rest });
   }
   return out;
