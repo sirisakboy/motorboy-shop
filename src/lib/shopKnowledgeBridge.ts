@@ -116,7 +116,7 @@ export function ficheFactsForPrompt(query: string, entries: unknown): string {
   if (!lines.length) return '';
   return [
     '[รายการอะไหล่จากผัง OEM ที่ร้านเคยเปิดดู — แหล่งอ้างอิงระดับสูง]',
-    'ใช้ชื่อ Part Number รุ่นรถ ปี และตำแหน่งผังตามข้อมูลที่ให้มาเท่านั้น หากรุ่นรถไม่ตรงหรือไม่ระบุ ให้ถามก่อนยืนยันว่าใช้แทนกันได้',
+    'ใช้ชื่อ Part Number รุ่นรถ ปี และตำแหน่งผังตามข้อมูลที่ให้มาเท่านั้น หากมีหลาย Part Number หรือรุ่นรถไม่ตรง/ไม่ระบุ ให้ถามหรือเปิดผังตรวจตำแหน่งก่อน ห้ามเลือกแทนเอง',
     ...lines,
   ].join(String.fromCharCode(10)).slice(0, 1200);
 }
@@ -152,7 +152,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
   return [
     'ข้อมูลอะไหล่จากคลังร้านและพจนานุกรมช่าง:',
     ...lines,
-    'หากชื่อเรียกยังไม่ชัดหรือไม่มีรุ่นรถ ให้ถามช่างก่อนยืนยัน Part Number และความเข้ากันได้',
+    'หากมีหลาย Part Number ชื่อเรียกยังไม่ชัด หรือไม่มีรุ่นรถ ให้ถามช่าง/ตรวจตำแหน่งในผังก่อนยืนยันความเข้ากันได้',
   ].join(String.fromCharCode(10)).slice(0, 1800);
 }
 
