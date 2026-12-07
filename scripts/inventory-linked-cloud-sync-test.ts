@@ -29,10 +29,14 @@ check('successful cloud writes complete their outbox record',
   hook.includes('markInventoryOperationCompleted(operation.id)'));
 check('version conflicts are retained for manual review',
   hook.includes('markInventoryOperationConflict(operationId, reason)'));
-check('one cloud mutation per item is guarded against overlapping clicks',
+check('one cloud mutation per item is guarded against overlapping edits',
   hook.includes('cloudMutationBusyIds.current.has(target.id)'));
 check('local-only add flow does not implicitly publish new catalog records',
   !hook.slice(hook.indexOf('const addItem ='), hook.indexOf('const deleteItem =')).includes('enqueueInventoryOperation'));
-check('invoice stock batch adjustments invoke the linked-item cloud write path',
-  hook.includes('if (remote) void syncLinkedCloudItem(updated, remote)'));
-console.log('inventory linked-cloud write-through contract: 10 passed, 0 failed');
+check('batch stock changes use the intended delta from the pre-batch local balance',
+  hook.includes('syncLinkedCloudItem(cloudTarget, remote, updated.stock - previous.stock)'));
+check('batch stock changes are rejected before local mutation when a linked item is busy',
+  hook.includes('const busyLinkedItem = preview.nextItems.find') &&
+  hook.includes('nextItems: items') &&
+  hook.includes('ชุดปรับสต็อกถูกยกเลิก'));
+console.log('inventory linked-cloud write-through contract: 13 passed, 0 failed');
