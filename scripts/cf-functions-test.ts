@@ -2285,7 +2285,7 @@ async function main() {
       && chatSrc.includes('groundedPartsAnswer(message, {')
       && chatSrc.includes('offlineIsanProbe(message, offlineCtx, partsKnowledgeText)')
       && srvSrc.includes('groundedShopPartsAnswer(sanitizedMessage')
-      && srvSrc.includes('groundedPartsAnswer(sanitizedMessage, {')));
+      && srvSrc.includes('groundedPartsAnswer(sanitizedMessage, {'));
     check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก/คำเรียกมาตรฐาน + บันทึกความเข้าใจออนไลน์ลงคลังเครื่อง',
       aiSrc.includes('primarySearchTerm(cleanItemName) ||')
       && aiSrc.includes('shopPartSearchAliases(cleanItemName)')
