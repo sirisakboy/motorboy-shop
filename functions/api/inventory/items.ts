@@ -87,8 +87,11 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     if (replay) return replay;
 
     const existing = await env.DB.prepare(
-      'SELECT id, version, cost_price AS costPrice, cost_source AS costSource, cost_reference AS costReference FROM inventory_items WHERE id = ?'
+      'SELECT id, version, is_active AS isActive, cost_price AS costPrice, cost_source AS costSource, cost_reference AS costReference FROM inventory_items WHERE id = ?'
     ).bind(id).first();
+    if (existing && existing.isActive === 0) {
+      return json({ ok: false, error: 'สินค้านี้ถูกปิดใช้งานแล้ว ไม่อนุญาตให้แก้ไขผ่านรายการปกติ', conflict: true }, 409);
+    }
     if (existing && Number(expectedVersion) !== Number(existing.version)) {
       return json({ ok: false, error: 'ข้อมูลสินค้าถูกแก้ไขจากอุปกรณ์อื่นแล้ว กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
     }
@@ -148,7 +151,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
         ? env.DB.prepare(
             `UPDATE inventory_items SET name=?, part_no=?, category=?, min_threshold=?,
              cost_price=?, cost_source=?, cost_reference=?, sell_price=?, location=?, supplier=?, stock_quantity=?,
-             version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=?
+             version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=? AND is_active=1
              AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=? AND operation='upsert')`
           ).bind(name, partNo, category, minThreshold, costPrice, costSource, costReference, sellPrice,
             location, supplier, afterStock, version, now, operationId, id, Number(existing.version),
