@@ -156,6 +156,9 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
   check('VOICE11 แสดงรายละเอียด native SpeechRecognizer (เช่นไม่มี Google speech service) แทนการแจ้งผิดว่าไมค์ถูกบล็อก',
     speech.includes('const nativeMessage = typeof event?.message')
     && permissionText.includes("case 'service-not-allowed':"));
+  check('VOICE12 เมื่อ Android ปฏิเสธไมค์ ให้ fallback ไปแสดงวิธีเปิดสิทธิ์ ไม่กลบด้วยข้อความสั้นจาก native',
+    native.includes('if (code == "not-allowed") ""')
+    && permissionText.includes("case 'not-allowed':"));
 }
 
 function makeAction(over: Partial<GarageAction> = {}): GarageAction {
