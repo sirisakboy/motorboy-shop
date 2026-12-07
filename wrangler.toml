@@ -56,6 +56,15 @@ binding = "DB"
 database_name = "motorboy-db-preview"
 database_id = "4c24ccbf-bd74-4605-b978-cf3c0cdd4566"
 
+# Preview environments do not inherit top-level bindings or vars.
+[env.preview.ai]
+binding = "AI"
+
+[env.preview.vars]
+APP_NAME = "MotorBoy - บอย อะไหล่ยนต์ PRO"
+GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_TRANSCRIBE_MODEL = "gemini-2.5-flash"
+
 # ---- Workers AI (AI สำรองชั้นที่ 2 ของแคสเคด: Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → Local-0.1) ----
 # สำคัญมาก: Cloudflare Pages **ไม่ได้ผูก binding นี้ให้อัตโนมัติ** (โค้ดใน functions/ เช็ก `env.AI`
 # จึงเป็น undefined มาตลอด → แคสเคดข้ามชั้น 2 ไปชั้น 3 เสมอ ทั้งที่เอกสารบอกว่ามีชั้นนี้)
