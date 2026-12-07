@@ -23,7 +23,6 @@ function queryAliases(query: string): string[] {
     aliases.add(item.term.th);
     aliases.add(item.term.en);
     aliases.add(item.term.group);
-    aliases.add(item.term.group);
     for (const alias of item.term.alias || []) aliases.add(alias);
   }
   return [...aliases].map(normalize).filter((value) => value.length >= 2);
@@ -120,6 +119,41 @@ export function ficheFactsForPrompt(query: string, entries: unknown): string {
     'ใช้ชื่อ Part Number รุ่นรถ ปี และตำแหน่งผังตามข้อมูลที่ให้มาเท่านั้น หากรุ่นรถไม่ตรงหรือไม่ระบุ ให้ถามก่อนยืนยันว่าใช้แทนกันได้',
     ...lines,
   ].join(String.fromCharCode(10)).slice(0, 1200);
+}
+
+/** Grounded, human-readable offline answer from the same hidden dictionary + OEM records. */
+export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): string | null {
+  if (!isPartsQuestion(query)) return null;
+  const resolved = resolveShopSpeak(query);
+  if (!resolved.terms.length && !resolved.slang.length) return null;
+
+  const lines: string[] = [];
+  for (const slang of resolved.slang.slice(0, 3)) {
+    lines.push(`คำเรียก/อาการที่ช่างใช้: ${slang.says}${slang.customerSays ? ` / ${slang.customerSays}` : ''} หมายถึง ${slang.means}`);
+    if (slang.neverSay) lines.push(`อย่าสรุปเป็น: ${slang.neverSay}`);
+  }
+  for (const item of resolved.terms.slice(0, 5)) {
+    const term = item.term;
+    lines.push(`ชื่ออะไหล่มาตรฐาน: ${term.th} (${term.en})`);
+    lines.push(`หมวด: ${term.group} · ระบบ: ${term.scope === 'in' ? 'ในเครื่อง' : 'ข้างนอกเครื่อง'}`);
+    lines.push(`ขอบเขตงาน: ${item.mode === 'set' ? term.set : term.single}`);
+    if (term.rule) lines.push(`ข้อควรระวัง: ${term.rule}`);
+    if (term.only?.length) lines.push(`ใช้เฉพาะเครื่อง: ${term.only.join(', ')}`);
+    if (term.forbidden?.length) lines.push(`ห้ามใช้กับเครื่อง: ${term.forbidden.join(', ')}`);
+  }
+  if (resolved.askMore) lines.push(`ต้องถามเพิ่มก่อนสรุป: ${resolved.askMore}`);
+  for (const warning of resolved.warnings.slice(0, 2)) lines.push(`คำเตือน: ${warning}`);
+  const ficheFacts = ficheFactsForPrompt(query, ficheEntries);
+  if (ficheFacts) {
+    lines.push(ficheFacts);
+    lines.push('หมายเหตุ: ข้อมูลผัง OEM ใช้ยืนยันได้เฉพาะรุ่น/ปีที่ระบุ ห้ามเหมารวมว่าใช้แทนกันได้ทุกรุ่น');
+  }
+  if (!lines.length) return null;
+  return [
+    'ข้อมูลอะไหล่จากคลังร้านและพจนานุกรมช่าง:',
+    ...lines,
+    'หากชื่อเรียกยังไม่ชัดหรือไม่มีรุ่นรถ ให้ถามช่างก่อนยืนยัน Part Number และความเข้ากันได้',
+  ].join(String.fromCharCode(10)).slice(0, 1800);
 }
 
 /** Convert known shop terms to normalized OEM/catalog search candidates. */
