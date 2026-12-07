@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {
-  defaultKnowledgeStore,
   rememberFicheDiagramItems,
   type KnowledgeStore,
 } from '../src/lib/partsKnowledge';
