@@ -132,7 +132,7 @@ export function markInventoryOperationFailed(id: string, reason: string): Promis
 }
 
 export function markInventoryOperationConflict(id: string, reason: string): Promise<InventoryOutboxRecord> {
-  return transition(id, ['sending'], 'conflict', reason.slice(0, 500));
+  return transition(id, ['sending', 'failed'], 'conflict', reason.slice(0, 500));
 }
 
 export function markInventoryOperationCompleted(id: string): Promise<InventoryOutboxRecord> {
