@@ -199,4 +199,4 @@ const mismatchedReplayBody = await mismatchedReplay.json() as any;
 check('same key with a changed payload is rejected as conflict', mismatchedReplay.status === 409
   && mismatchedReplayBody.duplicate === true);
 
-console.log('inventory write API: 17 passed, 0 failed');
+console.log('inventory write API: 19 passed, 0 failed');
