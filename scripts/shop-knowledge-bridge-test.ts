@@ -26,6 +26,10 @@ assert.ok(slangFacts.includes('ชุดโซ่สเตอร์'), 'customer
 assert.ok(slangFacts.includes('ห้ามสรุปผิดเป็น'), 'slang anti-confusion rule should reach AI context');
 assert.ok(!slangFacts.includes('คำมาตรฐานร้าน: โซ่ ('), 'slang mapping must not collapse to a generic single chain');
 
+const unsafeTwoStrokeValve = groundedShopPartsAnswer('วาล์วยัน 2T');
+assert.ok(unsafeTwoStrokeValve?.includes('ห้าม AI เสนออะไหล่จากการอนุมานนี้'), 'offline resolver must enforce engine-specific prohibitions');
+assert.ok(!unsafeTwoStrokeValve?.includes('ชื่ออะไหล่มาตรฐาน: วาล์วไอดี'), 'blocked 2T valve inference must not expose a part recommendation');
+
 const ambiguousFacts = shopDictionaryFactsForPrompt('ซีลรั่ว');
 assert.ok(ambiguousFacts.includes('ต้องถามเพิ่ม'), 'ambiguous seal leak must ask for location');
 
