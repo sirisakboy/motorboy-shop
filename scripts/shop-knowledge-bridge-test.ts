@@ -5,6 +5,7 @@ import {
 } from '../src/lib/partsKnowledge';
 import {
   ficheFactsForPrompt,
+  groundedShopPartsAnswer,
   relevantFicheKnowledge,
   shopDictionaryFactsForPrompt,
 } from '../src/lib/shopKnowledgeBridge';
@@ -36,6 +37,9 @@ assert.equal(ficheHits.length, 1, 'shop slang should resolve to a matching OEM p
 const ficheFacts = ficheFactsForPrompt('โซ่ดัง', ficheHits);
 assert.ok(ficheFacts.includes('OEM Fiche'), 'matched fiche evidence should be formatted for AI context');
 assert.ok(ficheFacts.includes('โซ่ขับ'), 'shop slang should link to the OEM fiche part name');
+const offlineAnswer = groundedShopPartsAnswer('โซ่ดัง', ficheHits);
+assert.ok(offlineAnswer?.includes('40540-KYZ-900'), 'offline AI answer should include the matching OEM Part Number');
+assert.ok(offlineAnswer?.includes('Wave 125i'), 'offline AI answer should preserve OEM model context');
 assert.ok(ficheHits[0].names[0].includes('40540-KYZ-900'), 'OEM Part Number must be retained');
 assert.ok(ficheHits[0].names[0].includes('Wave 125i'), 'OEM model provenance must be retained');
 assert.ok(ficheHits[0].names[0].includes('ตำแหน่ง 7'), 'diagram marker provenance must be retained');
