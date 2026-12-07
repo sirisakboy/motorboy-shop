@@ -51,7 +51,7 @@ const invalidCursor = await onRequestGet({
 });
 assert(invalidCursor.status === 400, 'malformed cursor rejected');
 const invalidSequence = await onRequestGet({
-  request: new Request('https://example.test/api/inventory/changes?cursor=2026-12-01T10%3A00%3A00.000Z%7Enot-a-sequence', { headers: { Cookie: cookie } }),
+  request: new Request('https://example.test/api/inventory/changes?cursor=2026-12-01T10%3A00%3A00.000Z%7Cnot-a-sequence', { headers: { Cookie: cookie } }),
   env: makeEnv(), params: {}, next: async () => new Response(), waitUntil: () => undefined,
 });
 assert(invalidSequence.status === 400, 'non-numeric rowid cursor rejected');
