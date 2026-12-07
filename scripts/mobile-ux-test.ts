@@ -1073,13 +1073,17 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && !panelSrc.includes('fetch(') && !panelSrc.includes('http://') && !panelSrc.includes('https://')
     && panelSrc.includes('เครื่องนี้ไม่ให้คัดลอกอัตโนมัติ'));
 
-  // W12 — ต่อสายจริงในแชท + ไม่ลบงานที่ช่างพิมพ์ค้าง + เอกสารล็อกกติกา
+  // W12 — พจนานุกรมไม่แสดงใน UI แต่เชื่อมกับ AI และ OEM Fiche เบื้องหลัง
   const aca2 = fs.readFileSync('src/components/chat/AIChatAnalyzer.tsx', 'utf8');
   const app2 = fs.readFileSync('src/App.tsx', 'utf8');
-  check('W12 ต่อสายแผงศัพท์ร้านในแชทจริง (ปุ่ม ≥48px + เติมข้อความต่อท้ายโดยไม่ลบของเดิม + โชว์ว่า AI เข้าใจอะไร)',
-    aca2.includes('ศัพท์ร้าน') && aca2.includes('ShopDictionaryPanel') && aca2.includes('onInsertText')
-    && aca2.includes('AI เข้าใจว่า') && aca2.includes('dictOpen')
-    && app2.includes('onInsertText={(text) => {') && app2.includes('setInput((prev) =>')
+  const bridge2 = fs.readFileSync('src/lib/shopKnowledgeBridge.ts', 'utf8');
+  const ai2 = fs.readFileSync('src/services/aiService.ts', 'utf8');
+  check('W12 ซ่อนพจนานุกรมจาก UI และเชื่อมศัพท์ร้าน/OEM เข้ากับ AI + BigGo',
+    !aca2.includes('ShopDictionaryPanel') && !aca2.includes('เปิดแผงศัพท์ร้าน')
+    && !aca2.includes('dictOpen') && !aca2.includes('onInsertText')
+    && !app2.includes('onInsertText={(text) => {')
+    && bridge2.includes('shopDictionaryFactsForPrompt') && bridge2.includes('ficheFactsForPrompt')
+    && bridge2.includes('fichePartSearchAliases') && ai2.includes('relevantFicheKnowledge')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('พจนานุกรมร้าน (ช่าง = AI)'));
 }
 
