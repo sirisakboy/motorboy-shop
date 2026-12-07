@@ -363,7 +363,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
               )}
             </div>
             {outboxMessage && <p className="mt-2 text-[10px] text-sky-300">{outboxMessage}</p>}
-            <p className="mt-2 text-[10px] text-slate-500">รายการ Conflict จะไม่ถูกส่งซ้ำจากหน้านี้ ต้องเทียบกับข้อมูลคลาวด์ก่อน ส่วนรายการ Failed จะตรวจเวอร์ชันล่าสุดก่อนส่ง</p>
+            <p className="mt-2 text-[10px] text-slate-500">รายการ Conflict จะไม่ถูกส่งซ้ำจากหน้านี้ ต้องเทียบข้อมูลก่อน ส่วน Failed จะให้เซิร์ฟเวอร์ตรวจ idempotency key และ expectedVersion ก่อนเขียน</p>
           </details>
         </div>
 
