@@ -110,6 +110,35 @@ function check(name: string, cond: boolean, detail = '') {
 
 const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูกค้าคนนี้', 'ดูผังอะไหล่แท้ Wave 110i'];
 
+// Voice-call microphone must be opt-in and activated by a direct user gesture.
+{
+  const voice = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
+  const speech = fs.readFileSync('src/services/speechService.ts', 'utf8');
+  const native = fs.readFileSync('app/src/main/java/com/example/motorboy/MainActivity.kt', 'utf8');
+  const onCreate = native.slice(native.indexOf('override fun onCreate('), native.indexOf('private fun applySystemBarInsets'));
+  check('VOICE1 เปิดสายมาเริ่มแบบปิดไมค์ และต้องแตะปุ่มเพื่อเปิดเอง',
+    voice.includes('const [isMuted, setIsMuted] = useState(true)')
+    && voice.includes('onClick={handleToggleMic}') && voice.includes('resumeListening(true)'));
+  check('VOICE2 ปุ่มเปิดไมค์ถูกปิดระหว่าง AI กำลังตอบ และแสดงคำแนะนำให้รอ',
+    voice.includes('const handleToggleMic = () =>')
+    && voice.includes('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
+    && voice.includes('disabled={isMuted && (isAiSpeaking || isAiProcessing)}'));
+  check('VOICE3 SpeechRecognition กัน start ซ้อนและ reset สถานะเริ่มฟัง',
+    speech.includes('private isStarting: boolean = false;')
+    && speech.includes('if (this.isListening || this.isStarting) return true;'));
+  check('VOICE4 Android ไม่ขอสิทธิ์ไมค์/กล้องตั้งแต่ onCreate',
+    onCreate.length > 0 && !onCreate.includes('requestPermissions('));
+  check('VOICE5 SpeechRecognizer ขอเฉพาะ RECORD_AUDIO',
+    native.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_SPEECH_PERMISSION)'));
+  check('VOICE6 WebView ตรวจ trusted origin และ grant เฉพาะ AUDIO/VIDEO ที่ร้องขอ',
+    native.includes('isTrustedWebPermissionOrigin(origin)')
+    && native.includes('allowed.size != requested.size')
+    && native.includes('request.grant(allowed.toTypedArray())')
+    && !native.includes('request.grant(request.resources)'));
+  check('VOICE7 UI ไม่โฆษณาว่าเป็น WebRTC/Realtime duplex เมื่อใช้ browser speech',
+    voice.includes('Browser Speech + AI Chat') && !voice.includes('Turbo Live Voice'));
+}
+
 function makeAction(over: Partial<GarageAction> = {}): GarageAction {
   return {
     id: 'act-1',

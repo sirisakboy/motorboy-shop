@@ -76,7 +76,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [callStatus, setCallStatus] = useState<CallConnectionStatus>('connecting');
   const [connectionNote, setConnectionNote] = useState<string>('กำลังเชื่อมต่อสายกับ Racing MotorBoy...');
   const [callDuration, setCallDuration] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useState(true);
   const [transcript, setTranscript] = useState('');
   const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
   const [micActive, setMicActive] = useState(false);
@@ -274,11 +274,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   }, [dialect, activeJob, callHistory, storeContext, screenContext, pendingAction, handleExecuteAction, onLogExchange]);
 
   // Resume listening helper
-  const resumeListening = useCallback(() => {
+  const resumeListening = useCallback((fromUserGesture = false) => {
     if (
       !isCalling ||
       callStatus !== 'connected' ||
-      isMuted ||
+      (isMuted && !fromUserGesture) ||
       processingLockRef.current ||
       isAiSpeaking ||
       speechService.isSpeakingOrQueued()
@@ -305,7 +305,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       },
       (listening) => {
         setMicActive(listening);
-      }
+      },
+      { onError: (message) => {
+        setMicError(message);
+        setMicActive(false);
+      } }
     );
 
     if (!started) {
@@ -313,6 +317,17 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       setMicActive(false);
     }
   }, [isCalling, callStatus, isMuted, isAiSpeaking, handleProcessUserQuery]);
+
+  const handleToggleMic = () => {
+    if (!isMuted) {
+      speechService.stopListening();
+      setMicActive(false);
+      setIsMuted(true);
+      return;
+    }
+    setIsMuted(false);
+    resumeListening(true);
+  };
 
   // ref ของ callback/ข้อมูลล่าสุด — กัน effect วิ่งซ้ำทุกครั้งที่ App เรนเดอร์ (ตัวฟังก์ชันเปลี่ยนทุกเรนเดอร์)
   // เดิมตอนปิดหน้าต่างอยู่ก็ยังสั่ง stopListening()/setState ทุกเรนเดอร์ของทั้งแอป
@@ -917,13 +932,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         {/* Bottom Call Controls */}
         <div className="flex items-center justify-center gap-6 pt-1 shrink-0">
           <button
-            onClick={() => setIsMuted(!isMuted)}
+            onClick={handleToggleMic}
+            disabled={isMuted && (isAiSpeaking || isAiProcessing)}
             className={`p-3.5 rounded-full border transition cursor-pointer ${
               isMuted
                 ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
                 : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
-            title={isMuted ? 'เปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
+            title={isMuted ? ((isAiSpeaking || isAiProcessing) ? 'รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง' : 'เปิดไมโครโฟน') : 'ปิดเสียงไมค์'}
             aria-label={isMuted ? 'เปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
           >
             {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}

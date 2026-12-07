@@ -71,7 +71,7 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npm run lint
 
-      - name: เทสต์ระบบ 12 ชุด + ตรวจ Android shell (ตกข้อเดียว = หยุด ไม่deploy)
+      - name: เทสต์ระบบทั้งหมด + Inventory/Pricing + Android shell (ตกข้อเดียว = หยุด ไม่deploy)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           npm run test:bill
@@ -82,10 +82,22 @@ jobs:
           npm run test:key
           npm run test:biggo
           npm run test:ux
+          npm run test:dept
           npm run test:voice-safety
           npm run test:sync-hash
           npm run test:invoice-stock
-          npm run test:dept
+          npm run test:catalog
+          npm run test:inventory-schema
+          npm run test:pricing
+          npm run test:pricing-api
+          npm run test:inventory-api
+          npm run test:inventory-write-api
+          npm run test:inventory-deactivate-api
+          npm run test:inventory-outbox
+          npm run test:inventory-cloud-write
+          npm run test:inventory-cloud-deactivate
+          npm run test:inventory-change-feed
+          npm run test:inventory-linked-cloud-sync
           npm run android:check
 
       - name: build เว็บ (dist/)

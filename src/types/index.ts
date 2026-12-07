@@ -10,6 +10,11 @@ export interface InventoryItem {
   stock: number;
   minThreshold: number;
   costPrice: number;
+  /** True only after the purchase cost has been confirmed from a real source. */
+  costPriceKnown?: boolean;
+  /** Provenance required before a confirmed cost can be written to central inventory. */
+  costSource?: 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed';
+  costReference?: string;
   sellPrice: number;
   location?: string;
   supplier?: string;
