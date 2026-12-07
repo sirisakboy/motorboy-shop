@@ -9,8 +9,8 @@ const secret = 'test-only-secret-with-at-least-thirty-two-characters';
 const token = await createInventorySession(secret);
 const cookie = inventoryCookie(token).split(';')[0];
 const rows = [
-  { id: 'audit-1', itemId: 'part-1', action: 'create', requestId: 'req-1', before: null, after: '{"version":1}', createdAt: '2026-12-01T10:00:00.000Z' },
-  { id: 'audit-2', itemId: 'part-1', action: 'update', requestId: 'req-2', before: '{"version":1}', after: '{"version":2}', createdAt: '2026-12-01T10:01:00.000Z' },
+  { id: 'audit-1', itemId: 'part-1', action: 'create', requestId: 'req-1', beforeJson: null, afterJson: '{"version":1}', createdAt: '2026-12-01T10:00:00.000Z' },
+  { id: 'audit-2', itemId: 'part-1', action: 'update', requestId: 'req-2', beforeJson: '{"version":1}', afterJson: '{"version":2}', createdAt: '2026-12-01T10:01:00.000Z' },
 ];
 
 function makeEnv(resultRows = rows) {
