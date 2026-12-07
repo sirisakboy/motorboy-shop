@@ -42,7 +42,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   if (denied) return denied;
   const parsed = await readJson(request);
   const body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  const id = clip(body.id, 80) || crypto.randomUUID();
+  const id = clip(body.id, 80).trim();
   const name = clip(body.name, 200).trim();
   const partNo = clip(body.partNo, 80).trim();
   const category = clip(body.category, 120).trim();
@@ -58,6 +58,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const stockNote = clip(body.stockNote, 300);
   const expectedVersion = body.expectedVersion === undefined ? null : body.expectedVersion;
 
+  if (!id) return json({ ok: false, error: 'ต้องระบุรหัสสินค้าที่คงเดิมเมื่อส่งคำขอซ้ำ' }, 400);
   if (!name || !money(sellPrice) || !safeInt(minThreshold) ||
       (requestedCostPrice !== null && requestedCostPrice !== undefined && !money(requestedCostPrice)) ||
       typeof stockDelta !== 'number' || !Number.isSafeInteger(stockDelta)) {
