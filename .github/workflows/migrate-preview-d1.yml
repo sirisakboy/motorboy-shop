@@ -1,0 +1,78 @@
+name: Preview D1 migrations (manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_preview:
+        description: "ยืนยันว่าต้องการ migrate เฉพาะ motorboy-db-preview (ไม่ใช่ Production)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: motorboy-d1-preview-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate-preview:
+    name: Verify Preview target → List → Apply migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: preview
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Require explicit Preview confirmation and credentials
+        env:
+          CONFIRM_PREVIEW: ${{ inputs.confirm_preview }}
+        run: |
+          if [ "$CONFIRM_PREVIEW" != "true" ]; then
+            echo "::error::หยุดทำงาน: ต้องเลือก confirm_preview=true เพื่อยืนยันการเปลี่ยนแปลงเฉพาะ Preview"
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::ต้องตั้ง CLOUDFLARE_API_TOKEN และ CLOUDFLARE_ACCOUNT_ID ใน GitHub Secrets"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Wrangler
+        run: npm ci --no-audit --no-fund
+
+      - name: Assert the exact Preview D1 binding
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const config = readFileSync("wrangler.toml", "utf8");
+          const marker = "[[env.preview.d1_databases]]";
+          const start = config.indexOf(marker);
+          if (start < 0) throw new Error("Preview D1 binding is missing");
+          const section = config.slice(start + marker.length).split(/\n\s*\[/, 1)[0];
+          const name = section.match(/^\s*database_name\s*=\s*"([^"]+)"/m)?.[1];
+          const id = section.match(/^\s*database_id\s*=\s*"([^"]+)"/m)?.[1];
+          const expectedId = "4c24ccbf-bd74-4605-b978-cf3c0cdd4566";
+          if (name !== "motorboy-db-preview" || id !== expectedId) {
+            throw new Error(`Refusing migration: expected motorboy-db-preview (${expectedId}), got ${name || "missing"} (${id || "missing"})`);
+          }
+          console.log("Verified exact Preview target:", name, id);
+          NODE
+
+      - name: List pending Preview migrations
+        run: npx wrangler d1 migrations list motorboy-db-preview --remote --env preview
+
+      - name: Apply migrations to Preview only
+        run: npx wrangler d1 migrations apply motorboy-db-preview --remote --env preview
+
+      - name: Verify Preview migration state
+        run: npx wrangler d1 migrations list motorboy-db-preview --remote --env preview

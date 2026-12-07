@@ -294,6 +294,8 @@ export default function App() {
     refreshCloud,
     publishCloudItem,
     deactivateCloudItem,
+    retryFailedInventoryOperation,
+    resolveInventoryConflict,
   } = useInventory();
 
   const lowStockCount = useMemo(() => {
@@ -2224,6 +2226,8 @@ export default function App() {
         onCloudRefresh={refreshCloud}
         onCloudDeactivate={deactivateCloudItem}
         onCloudPublish={publishCloudItem}
+        onCloudRetry={retryFailedInventoryOperation}
+        onCloudResolveConflict={resolveInventoryConflict}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);
