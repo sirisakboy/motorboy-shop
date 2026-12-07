@@ -186,7 +186,8 @@ export function useInventory() {
         const rows = await fetchInventoryCloud();
         if (!active) return;
         changeCursor.current = checkpoint;
-        acceptCloudSnapshot(rows);
+        cloudIds.current = new Set(rows.map((row) => row.id));
+        setCloudItems(rows);
         setCloudStatus('connected');
         setCloudError('');
       } catch {
