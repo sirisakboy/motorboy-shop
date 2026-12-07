@@ -338,9 +338,6 @@ export function useInventory() {
       const cloudTarget = toInventoryItem(remote, current);
       void syncLinkedCloudItem(cloudTarget, remote, updated.stock - current.stock);
     }
-    else if (!remote && cloudStatus === 'connected') {
-      // A local-only item remains local until the owner explicitly publishes it.
-    }
   };
 
   const updateItem = (id: string, updates: Partial<InventoryItem>) => {
