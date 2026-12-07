@@ -138,7 +138,8 @@ export function useInventory() {
       await markInventoryOperationCompleted(operation.id);
       try {
         const rows = await fetchInventoryCloud();
-        acceptCloudSnapshot(rows);
+        cloudIds.current = new Set(rows.map((row) => row.id));
+        setCloudItems(rows);
         setCloudStatus('connected');
         setCloudError('');
       } catch {
@@ -221,7 +222,8 @@ export function useInventory() {
         if (changed) {
           const rows = await fetchInventoryCloud();
           if (!active) return;
-          acceptCloudSnapshot(rows);
+          cloudIds.current = new Set(rows.map((row) => row.id));
+          setCloudItems(rows);
         }
         changeCursor.current = cursor;
         setCloudError('');
