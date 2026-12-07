@@ -39,6 +39,7 @@ const retryBlock = inventoryHook.slice(inventoryHook.indexOf('const retryFailedI
 assert(retryBlock.includes('let the server resolve the') && !retryBlock.includes('latest.version === operation.expectedVersion'), 'manual retry allows the server to replay an already committed idempotent write');
 assert(inventoryHook.includes('await retryInventoryOperation(operation.id)'), 'manual retry reuses the existing durable operation');
 assert(db.includes("'resolved'"), 'outbox schema type includes a resolved terminal state');
+assert(inventoryHook.split("entry.status !== 'resolved'").length >= 3, 'publish and deactivate flows ignore resolved outbox history');
 assert(outbox.includes("transition(id, ['conflict'], 'resolved')"), 'only a conflict can be explicitly resolved');
 assert(outbox.includes('enqueueInventoryConflictReplacement'), 'conflict replacement has a dedicated queue operation');
 const replacementBlock = outbox.slice(outbox.indexOf('export async function enqueueInventoryConflictReplacement'));
@@ -57,4 +58,4 @@ assert(inventoryModal.includes('ค่าที่ส่งเดิม') && inv
   inventoryModal.includes("handleResolveConflict(entry.id, 'use_attempted')"),
   'UI compares attempted and current values and exposes explicit owner decisions');
 
-console.log('inventory outbox contract: 31 passed, 0 failed');
+console.log('inventory outbox contract: 32 passed, 0 failed');
