@@ -269,7 +269,8 @@ export const aiService = {
               }
             : undefined,
         },
-        groundedShopPartsAnswer(message, relevantFicheKnowledge(message)) ||
+      },
+      groundedShopPartsAnswer(message, relevantFicheKnowledge(message)) ||
           groundedPartsAnswer(message, { store: defaultKnowledgeStore() }),
       );
       onChunk?.(fullText);
