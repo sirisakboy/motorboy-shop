@@ -25,7 +25,8 @@ assert(outbox.includes('imageDataUrl'), 'local image data field is rejected');
 assert(outbox.includes("database.transaction('rw'"), 'state transitions are serialized in a Dexie transaction');
 assert(outbox.includes("input.operation === 'deactivate' && input.expectedVersion === null"), 'deactivation requires an observed version');
 assert(outbox.includes('recoverInterruptedInventoryOperations'), 'interrupted sends have a recovery path');
-assert(outbox.includes(".where('status').equals('sending')"), 'recovery only selects interrupted sending records');
+assert(outbox.includes(".anyOf('queued', 'sending')"), 'recovery selects queued and interrupted sending records');
+assert(outbox.includes("entry.status === 'queued'"), 'queued operations interrupted before transport become failed for manual review');
 assert(outbox.includes("status: 'failed' as const"), 'recovery marks interrupted sends failed for manual review');
 assert(outbox.slice(outbox.indexOf('export async function recoverInterruptedInventoryOperations')).includes('...entry'), 'recovery preserves the complete original record, including its idempotency key and payload');
 assert(outbox.includes(".where('entityId')"), 'enqueue checks for unresolved operations by item');
@@ -69,4 +70,4 @@ assert(inventoryModal.includes('ค่าที่ส่งเดิม') && inv
   inventoryModal.includes("handleResolveConflict(entry.id, 'use_attempted')"),
   'UI compares attempted and current values and exposes explicit owner decisions');
 
-console.log('inventory outbox contract: 35 passed, 0 failed');
+console.log('inventory outbox contract: 36 passed, 0 failed');
