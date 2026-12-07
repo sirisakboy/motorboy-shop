@@ -2280,12 +2280,14 @@ async function main() {
     const srvSrc = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
     const aiSrc = fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8');
     const pvlSrc = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
-    check('parts: ทั้งสองรันไทม์ (Functions + Express) ส่งความรู้เข้า probe/answer ชั้นเดียวกัน',
-      chatSrc.includes("groundedPartsAnswer(message, { dialect: 'isan' })")
+    check('parts: Functions ใช้ hidden dictionary + OEM evidence ก่อน fallback และ Express ยังใช้ grounded parts knowledge',
+      chatSrc.includes('groundedShopPartsAnswer(message, body.storeContext?.partsKnowledge)')
+      && chatSrc.includes('groundedPartsAnswer(message, {')
       && chatSrc.includes('offlineIsanProbe(message, offlineCtx, partsKnowledgeText)')
       && srvSrc.includes("groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' })"));
-    check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก + บันทึกความเข้าใจออนไลน์ลงคลังเครื่องทุกครั้งที่ได้กลุ่มอะไหล่',
-      aiSrc.includes('primarySearchTerm(cleanItemName) || cleanItemName')
+    check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก/คำเรียกมาตรฐาน + บันทึกความเข้าใจออนไลน์ลงคลังเครื่อง',
+      aiSrc.includes('primarySearchTerm(cleanItemName) ||')
+      && aiSrc.includes('shopPartSearchAliases(cleanItemName)')
       && aiSrc.includes("rememberPartNames(defaultKnowledgeStore(), message, learnedNames, 'online')"));
     check('parts: เปิดผังอะไหล่แท้สำเร็จต้องจำชื่อทางการ+รหัสลงคลังเครื่อง (แหล่ง fiche = เชื่อถือสูงสุด)',
       pvlSrc.includes('rememberFicheItems(') && pvlSrc.includes('defaultKnowledgeStore()'));
@@ -2346,7 +2348,10 @@ async function main() {
     check('prompt-facts: ทั้ง 2 รันไทม์แนบก้อนความจริงเดียวกันเข้าพรอมต์ (Functions + Express)',
       (() => { const c = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
         const v = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
-        return c.includes('partsFactsForPrompt(String(body?.message || finalMessage') && c.includes('if (partsFacts) s +=')
+        return c.includes('partsFactsForPrompt(partsQuery, partsKnowledgeStore)')
+          && c.includes('shopDictionaryFactsForPrompt(partsQuery)')
+          && c.includes('ficheFactsForPrompt(partsQuery')
+          && c.includes('if (partsFacts) s +=')
           && v.includes('partsFactsForPrompt(sanitizedMessage') && v.includes('systemInstruction +='); })());
 
     // --- ด่านตรวจผลจากตลาด/AI ก่อนโชว์ให้ช่างกด ---
