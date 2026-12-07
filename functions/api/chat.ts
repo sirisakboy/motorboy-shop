@@ -28,7 +28,7 @@ import {
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
 import { groundedPartsAnswer, partsFactsForPrompt } from '../../src/lib/partsKnowledge';
-import { shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
+import { ficheFactsForPrompt, shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
 // ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
 import {
   routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
@@ -286,8 +286,10 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
   const partsQuery = String(body?.message || finalMessage || '');
   const partsFacts = partsFactsForPrompt(partsQuery, partsKnowledgeStore);
   const dictionaryFacts = shopDictionaryFactsForPrompt(partsQuery);
+  const ficheFacts = ficheFactsForPrompt(partsQuery, body?.storeContext?.partsKnowledge);
   if (partsFacts) s += `\n\n${partsFacts}`;
   if (dictionaryFacts) s += `\n\n${dictionaryFacts}`;
+  if (ficheFacts) s += `\n\n${ficheFacts}`;
 
   s += `\n\n[ทางลัดคำถามถัดไป (บังคับรูปแบบ)]: ปิดท้ายคำตอบทุกครั้งด้วยแท็กซ่อนบรรทัดสุดท้าย 1 บรรทัด: <!--SUGGESTIONS:["...","...","..."]--> เป็น JSON array 3 ข้อที่ช่างน่าจะถาม/สั่งต่อจากคำตอบนี้จริงๆ`;
 
