@@ -214,9 +214,9 @@ export function useInventory() {
     const remote = latestRows.find((row) => row.id === operation.entityId && row.isActive);
     if (resolution === 'keep_cloud') {
       await markInventoryOperationResolved(operation.id);
-      setItems((previous) => previous.map((item) => item.id === remote?.id
-        ? toInventoryItem(remote, item)
-        : item));
+      setItems((previous) => remote
+        ? previous.map((item) => item.id === remote.id ? toInventoryItem(remote, item) : item)
+        : previous.filter((item) => item.id !== operation.entityId));
       return { resolved: true, kept: 'cloud' as const };
     }
     if (operation.operation !== 'upsert') {
