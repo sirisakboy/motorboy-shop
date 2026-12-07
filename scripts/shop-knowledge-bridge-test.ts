@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   rememberFicheDiagramItems,
   type KnowledgeStore,
@@ -15,6 +16,10 @@ class MemoryStore implements KnowledgeStore {
   get(): string | null { return this.value; }
   set(value: string): void { this.value = value; }
 }
+
+const chatUi = readFileSync(new URL('../src/components/chat/AIChatAnalyzer.tsx', import.meta.url), 'utf-8');
+assert.ok(!chatUi.includes('ShopDictionaryPanel'), 'dictionary panel must not be rendered in chat UI');
+assert.ok(!chatUi.includes('เปิดแผงศัพท์ร้าน'), 'dictionary entry point must remain hidden');
 
 const slangFacts = shopDictionaryFactsForPrompt('โซ่ดัง');
 assert.ok(slangFacts.includes('ชุดโซ่สเตอร์'), 'customer slang should resolve to the shop canonical part');
