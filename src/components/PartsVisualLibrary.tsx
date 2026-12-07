@@ -38,7 +38,7 @@ import { aiMemoryService } from '../services/aiMemoryService';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
 // ผังอะไหล่แท้ = แหล่งชื่อทางการ+รหัสชิ้นส่วนที่จริงที่สุด → จำไว้เป็นฐานความรู้ตอนออฟไลน์
-import { rememberFicheItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
+import { rememberFicheItems, rememberFicheDiagramItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
 import { DiagramZoomViewer, type DiagramZoomViewerHandle } from './parts/DiagramZoomViewer';
 import type { CustomBikeModelRecord } from '../lib/db';
 import type { BigGoPart } from '../types/chat';
@@ -1800,6 +1800,19 @@ export const FicheTab: React.FC<{
       );
       const nextDiagram = ficheDiagram(data);
       setDiagram(nextDiagram);
+      // เก็บชื่อทางการ + Part Number + รุ่น/ปี/หน้าผัง/Marker เข้าแหล่งความรู้ OEM
+      // ข้อมูลนี้เป็นความรู้เบื้องหลังสำหรับ AI ไม่สร้าง UI เพิ่ม
+      if (nextDiagram.parts.length) {
+        rememberFicheDiagramItems(
+          defaultKnowledgeStore(),
+          { modelName: m.modelName, year: m.year, pageName: m.pageName, pageNo: m.pageNo },
+          nextDiagram.parts.slice(0, 100).map((part) => ({
+            name: part.name,
+            partNo: part.partNo,
+            marker: part.marker,
+          })),
+        );
+      }
       if (sourcePart && sourcePart.price > 0) {
         setDiagramPrice({ partNo: sourcePart.partNo, price: sourcePart.price });
       }
