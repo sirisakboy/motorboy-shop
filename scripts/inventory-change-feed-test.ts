@@ -18,9 +18,9 @@ function makeEnv(resultRows = rows) {
     SHOP_INVENTORY_SESSION_SECRET: secret,
     DB: {
       prepare: () => ({
+        first: async () => ({ createdAt: '2026-12-01T10:01:00.000Z', id: 'audit-2' }),
         bind: (...args: unknown[]) => ({
           all: async () => ({ results: resultRows.slice(0, Number(args[4]) || 100) }),
-          first: async () => ({ createdAt: '2026-12-01T10:01:00.000Z', id: 'audit-2' }),
         }),
       }),
     },
