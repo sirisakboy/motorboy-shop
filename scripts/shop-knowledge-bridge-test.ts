@@ -24,6 +24,7 @@ assert.ok(!chatUi.includes('เปิดแผงศัพท์ร้าน'), 
 const slangFacts = shopDictionaryFactsForPrompt('โซ่ดัง');
 assert.ok(slangFacts.includes('ชุดโซ่สเตอร์'), 'customer slang should resolve to the shop canonical part');
 assert.ok(slangFacts.includes('ห้ามสรุปผิดเป็น'), 'slang anti-confusion rule should reach AI context');
+assert.ok(!slangFacts.includes('คำมาตรฐานร้าน: โซ่ ('), 'slang mapping must not collapse to a generic single chain');
 
 const ambiguousFacts = shopDictionaryFactsForPrompt('ซีลรั่ว');
 assert.ok(ambiguousFacts.includes('ต้องถามเพิ่ม'), 'ambiguous seal leak must ask for location');
