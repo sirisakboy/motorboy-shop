@@ -4,6 +4,7 @@ import {
   type KnowledgeStore,
 } from '../src/lib/partsKnowledge';
 import {
+  ficheFactsForPrompt,
   relevantFicheKnowledge,
   shopDictionaryFactsForPrompt,
 } from '../src/lib/shopKnowledgeBridge';
@@ -27,12 +28,15 @@ const store = new MemoryStore();
 rememberFicheDiagramItems(
   store,
   { modelName: 'Wave 125i', year: '2018', pageName: 'Cylinder Head', pageNo: 3 },
-  [{ name: 'โซ่ราวลิ้น', partNo: '14401-KYZ-900', marker: '7' }],
+  [{ name: 'โซ่ขับ', partNo: '40540-KYZ-900', marker: '7' }],
   1_800_000_000_000,
 );
-const ficheHits = relevantFicheKnowledge('โซ่ราวลิ้น', store);
-assert.equal(ficheHits.length, 1, 'matching OEM part should be included in AI context');
-assert.ok(ficheHits[0].names[0].includes('14401-KYZ-900'), 'OEM Part Number must be retained');
+const ficheHits = relevantFicheKnowledge('โซ่ดัง', store);
+assert.equal(ficheHits.length, 1, 'shop slang should resolve to a matching OEM part name');
+const ficheFacts = ficheFactsForPrompt('โซ่ดัง', ficheHits);
+assert.ok(ficheFacts.includes('OEM Fiche'), 'matched fiche evidence should be formatted for AI context');
+assert.ok(ficheFacts.includes('โซ่ขับ'), 'shop slang should link to the OEM fiche part name');
+assert.ok(ficheHits[0].names[0].includes('40540-KYZ-900'), 'OEM Part Number must be retained');
 assert.ok(ficheHits[0].names[0].includes('Wave 125i'), 'OEM model provenance must be retained');
 assert.ok(ficheHits[0].names[0].includes('ตำแหน่ง 7'), 'diagram marker provenance must be retained');
 
