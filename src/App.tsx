@@ -282,6 +282,20 @@ export default function App() {
     addItem: handleAddInventoryItem,
     deleteItem: handleDeleteInventoryItem,
     adjustStockBatch,
+    cloudStatus,
+    cloudError,
+    cloudItemCount,
+    cloudItems,
+    cloudConflictCount,
+    cloudOnlyCount,
+    localOnlyCount,
+    connectCloud,
+    disconnectCloud,
+    refreshCloud,
+    publishCloudItem,
+    deactivateCloudItem,
+    retryFailedInventoryOperation,
+    resolveInventoryConflict,
   } = useInventory();
 
   const lowStockCount = useMemo(() => {
@@ -2200,6 +2214,20 @@ export default function App() {
         onUpdateItem={updateItem}
         onDeleteItem={handleDeleteInventoryItem}
         onAddItem={handleAddInventoryItem}
+        cloudStatus={cloudStatus}
+        cloudError={cloudError}
+        cloudItemCount={cloudItemCount}
+        cloudItems={cloudItems}
+        cloudConflictCount={cloudConflictCount}
+        cloudOnlyCount={cloudOnlyCount}
+        localOnlyCount={localOnlyCount}
+        onCloudLogin={connectCloud}
+        onCloudLogout={disconnectCloud}
+        onCloudRefresh={refreshCloud}
+        onCloudDeactivate={deactivateCloudItem}
+        onCloudPublish={publishCloudItem}
+        onCloudRetry={retryFailedInventoryOperation}
+        onCloudResolveConflict={resolveInventoryConflict}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);

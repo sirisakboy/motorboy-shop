@@ -18,9 +18,10 @@ export function permissionHelpThai(kind: DevicePermKind): string {
   const what = KIND_THAI[kind];
   return (
     `วิธีเปิดสิทธิ์${what}: ` +
-    'เว็บแอปที่ติดตั้งไว้ → แตะค้างที่ไอคอนแอป → ข้อมูลแอป → สิทธิ์ → เปิด' +
-    ` · แท็บ Chrome → แตะไอคอนล็อก/ตั้งค่าซ้ายช่องที่อยู่ → การตั้งค่าเว็บไซต์ → ${what} = อนุญาต` +
-    ' · แอป WebView ของร้าน → สิทธิ์ถูกขออัตโนมัติครั้งเดียวตอนติดตั้ง'
+    `แอป MotorBoy (WebView) → ตั้งค่า Android → แอป → MotorBoy → สิทธิ์ → ${what} → อนุญาต` +
+    ` · PWA → แตะค้างไอคอน → ข้อมูลแอป → สิทธิ์ → ${what} → อนุญาต` +
+    ` · Chrome → ไอคอนตั้งค่าซ้ายช่องที่อยู่ → การตั้งค่าเว็บไซต์ → ${what} → อนุญาต` +
+    ' · หากเปิดเว็บผ่าน iframe/หน้าครอบ ให้เปิด URL ร้านโดยตรงหรือให้หน้าแม่อนุญาต microphone'
   );
 }
 
@@ -79,8 +80,9 @@ export async function queryPermissionState(
 export function speechErrorThai(error: string): string | null {
   switch (error) {
     case 'not-allowed':
-    case 'service-not-allowed':
       return `สิทธิ์ไมโครโฟนสำหรับฟังเสียงพูดถูกบล็อก — ${permissionHelpThai('microphone')}`;
+    case 'service-not-allowed':
+      return 'ระบบรู้จำเสียงไม่พร้อมใช้งาน — ตรวจว่าเครื่องมีบริการ Speech Recognition และลองใหม่';
     case 'audio-capture':
       return 'ไม่พบไมโครโฟนในเครื่องนี้ — ตรวจการเชื่อมต่อไมค์แล้วลองใหม่';
     case 'no-speech':

@@ -20,7 +20,7 @@ name: Build Android APK (WebView shell)
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/**']
     paths:
       - 'app/**'
       - 'gradle/**'

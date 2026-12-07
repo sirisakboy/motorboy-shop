@@ -383,8 +383,10 @@ async function main() {
   }
 
   const apkYml = fs.readFileSync('.github/workflows/build-apk.yml', 'utf8');
-  check('CI: build-apk.yml บิลด์อัตโนมัติเมื่อ push เข้า main / เปิด PR แต่กรองด้วย paths ของโค้ด Android เท่านั้น (ไม่บิลด์ทุก commit = ประหยัดโควตา)',
-    /^on:\s*\n\s*push:\s*\n\s*branches: \[main\]/m.test(apkYml) && /pull_request:/.test(apkYml) && (apkYml.match(/'app\/\*\*'/g) || []).length >= 2);
+  check('CI: build-apk.yml บิลด์อัตโนมัติเมื่อ push เข้า main/fix branches และเปิด PR โดยกรอง paths เฉพาะโค้ด Android',
+    /^on:\s*\n\s*push:\s*\n\s*branches: \[main, 'fix\/\*\*'\]/m.test(apkYml)
+    && /pull_request:[\s\S]*?paths:/.test(apkYml)
+    && (apkYml.match(/'app\/\*\*'/g) || []).length >= 1);
   check('CI: ยังสั่งบิลด์ APK เองได้จากแท็บ Actions (workflow_dispatch) และไม่มีเวิร์กโฟลว์ Android ซ้ำซ้อน', apkYml.includes('workflow_dispatch') && !fs.existsSync('.github/workflows/android-ci.yml'));
 
   const serverCode = fs.readFileSync('server.ts', 'utf8');

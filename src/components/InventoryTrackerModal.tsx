@@ -6,6 +6,26 @@ import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/aut
 import { PartImageField } from './parts/PartImageField';
 import { PartImageViewer } from './parts/PartImageViewer';
 import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
+import type { CloudInventoryRow } from '../services/inventoryCloud';
+import { listInventoryOutbox } from '../lib/inventoryOutbox';
+import type { InventoryOutboxRecord } from '../lib/db';
+
+function readOutboxPayload(entry: InventoryOutboxRecord): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(entry.payloadJson);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatConflictValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
 
 interface InventoryTrackerModalProps {
   isOpen: boolean;
@@ -15,6 +35,20 @@ interface InventoryTrackerModalProps {
   onUpdateItem: (id: string, updates: Partial<InventoryItem>) => void;
   onDeleteItem?: (id: string) => void;
   onAddItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
+  cloudStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
+  cloudError?: string;
+  cloudItemCount?: number;
+  cloudItems?: CloudInventoryRow[];
+  cloudConflictCount?: number;
+  cloudOnlyCount?: number;
+  localOnlyCount?: number;
+  onCloudLogin?: (pin: string) => Promise<void>;
+  onCloudLogout?: () => Promise<void>;
+  onCloudRefresh?: () => Promise<void>;
+  onCloudDeactivate?: (id: string, expectedVersion: number) => Promise<unknown>;
+  onCloudPublish?: (id: string) => Promise<unknown>;
+  onCloudRetry?: (id: string) => Promise<unknown>;
+  onCloudResolveConflict?: (id: string, resolution: 'keep_cloud' | 'use_attempted') => Promise<unknown>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -26,9 +60,28 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onUpdateItem,
   onDeleteItem,
   onAddItem,
+  cloudStatus = 'disconnected',
+  cloudError = '',
+  cloudItemCount = 0,
+  cloudItems = [],
+  cloudConflictCount = 0,
+  cloudOnlyCount = 0,
+  localOnlyCount = 0,
+  onCloudLogin,
+  onCloudLogout,
+  onCloudRefresh,
+  onCloudDeactivate,
+  onCloudPublish,
+  onCloudRetry,
+  onCloudResolveConflict,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [cloudPin, setCloudPin] = useState('');
+  const [cloudActionBusy, setCloudActionBusy] = useState(false);
+  const [outboxEntries, setOutboxEntries] = useState<InventoryOutboxRecord[]>([]);
+  const [outboxBusyId, setOutboxBusyId] = useState<string | null>(null);
+  const [outboxMessage, setOutboxMessage] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [partNo, setPartNo] = useState('');
@@ -36,6 +89,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [stock, setStock] = useState(5);
   const [minThreshold, setMinThreshold] = useState(2);
   const [costPrice, setCostPrice] = useState(0);
+  const [costSource, setCostSource] = useState<'' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed'>('');
+  const [costReference, setCostReference] = useState('');
   const [sellPrice, setSellPrice] = useState(150);
   const [location, setLocation] = useState('');
 
@@ -48,11 +103,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     minThreshold: 2,
     costPrice: 0,
     costPriceKnown: false,
+    costSource: '' as '' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed',
+    costReference: '',
     sellPrice: 0,
     location: '',
     imageDataUrl: '',
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmCloudDeactivateId, setConfirmCloudDeactivateId] = useState<string | null>(null);
+  const [cloudDeactivateBusyId, setCloudDeactivateBusyId] = useState<string | null>(null);
+  const [confirmCloudPublishId, setConfirmCloudPublishId] = useState<string | null>(null);
+  const [cloudPublishBusyId, setCloudPublishBusyId] = useState<string | null>(null);
   // ภาพอะไหล่ของฟอร์มเพิ่มใหม่ + กล่องดูภาพขยาย (null = ไม่ได้ดูอยู่)
   const [newImage, setNewImage] = useState('');
   const [viewer, setViewer] = useState<{ image: string; title: string; subtitle?: string } | null>(null);
@@ -60,6 +121,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   // ใบสั่งซื้อค้าง (สร้างอัตโนมัติตอนออกบิลแล้วของหมด — ก่อนหน้านี้ไม่มีที่ดู)
   const [pendingPOs, setPendingPOs] = useState<Awaited<ReturnType<typeof getPendingPurchaseOrders>>>([]);
   const [showPOs, setShowPOs] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    listInventoryOutbox().then(setOutboxEntries).catch(() => setOutboxEntries([]));
+  }, [isOpen, cloudStatus]);
 
   useEffect(() => {
     if (isOpen) {
@@ -78,6 +144,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold: item.minThreshold,
       costPrice: item.costPrice,
       costPriceKnown: item.costPriceKnown === true,
+      costSource: item.costSource || '',
+      costReference: item.costReference || '',
       sellPrice: item.sellPrice,
       location: item.location || '',
       imageDataUrl: item.imageDataUrl || '',
@@ -95,12 +163,32 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold: Math.max(0, Math.floor(Number(editForm.minThreshold) || 0)),
       costPrice: Math.max(0, Number(editForm.costPrice) || 0),
       costPriceKnown: editForm.costPriceKnown,
+      costSource: editForm.costPriceKnown && editForm.costSource ? editForm.costSource : undefined,
+      costReference: editForm.costPriceKnown ? editForm.costReference.trim() : undefined,
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
       location: editForm.location.trim(),
       // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
       imageDataUrl: editForm.imageDataUrl || '',
     });
     setEditingId(null);
+  };
+
+  const handleResolveConflict = async (id: string, resolution: 'keep_cloud' | 'use_attempted') => {
+    if (!onCloudResolveConflict) return;
+    setOutboxBusyId(id);
+    setOutboxMessage('');
+    try {
+      await onCloudResolveConflict(id, resolution);
+      setOutboxMessage(resolution === 'keep_cloud'
+        ? 'ยืนยันใช้ข้อมูลคลังกลางแล้ว'
+        : 'ส่งรายการใหม่จากค่าที่ตรวจสอบแล้ว');
+    } catch (error) {
+      setOutboxMessage(error instanceof Error ? error.message : 'แก้ไข Conflict ไม่สำเร็จ');
+    } finally {
+      const latest = await listInventoryOutbox().catch(() => outboxEntries);
+      setOutboxEntries(latest);
+      setOutboxBusyId(null);
+    }
   };
 
   const handleReceivePO = async (id: number) => {
@@ -133,6 +221,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       minThreshold,
       costPrice,
       costPriceKnown: costPrice > 0,
+      costSource: costPrice > 0 && costSource ? costSource : undefined,
+      costReference: costPrice > 0 ? costReference.trim() : undefined,
       sellPrice,
       location,
       imageDataUrl: newImage || undefined,
@@ -164,6 +254,202 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Cloud inventory session — local data remains untouched until explicit reconciliation */}
+        <div className="px-4 py-2.5 border-b border-slate-800 bg-slate-950/50 flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[150px]">
+            <div className="flex items-center gap-2 text-[11px] font-bold">
+              <span className={cloudStatus === 'connected' ? 'text-emerald-400' : cloudStatus === 'connecting' ? 'text-amber-300' : 'text-slate-400'}>
+                {cloudStatus === 'connected' ? '● คลังกลางเชื่อมต่อแล้ว' : cloudStatus === 'connecting' ? '● กำลังเชื่อมต่อ...' : cloudStatus === 'error' ? '● เชื่อมต่อไม่สำเร็จ' : '● โหมดข้อมูลในเครื่อง'}
+              </span>
+              {cloudStatus === 'connected' && <span className="text-slate-500 font-normal">คลาวด์ {cloudItemCount} รายการ · อ่านข้อมูลกลาง (การแก้ไขยังไม่ซิงค์)</span>}
+            </div>
+            {cloudStatus === 'connected' && localOnlyCount > 0 && (
+              <p className="text-[10px] text-amber-300/90 mt-1">มีข้อมูลเฉพาะเครื่อง {localOnlyCount} รายการ — ยังไม่ได้นำเข้าคลังกลาง</p>
+            )}
+            {cloudError && <p className="text-[10px] text-rose-300 mt-1">{cloudError}</p>}
+          </div>
+          {cloudStatus === 'connected' ? (
+            <>
+              <button type="button" disabled={cloudActionBusy} onClick={async () => {
+                setCloudActionBusy(true);
+                try { await onCloudRefresh?.(); } finally { setCloudActionBusy(false); }
+              }} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 text-[11px] font-semibold disabled:opacity-50">
+                รีเฟรชข้อมูล
+              </button>
+              <button type="button" disabled={cloudActionBusy} onClick={async () => {
+                setCloudActionBusy(true);
+                try { await onCloudLogout?.(); } finally { setCloudActionBusy(false); }
+              }} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-400 text-[11px] disabled:opacity-50">
+                ออกจากระบบ
+              </button>
+            </>
+          ) : (
+            <form className="flex items-center gap-2 w-full sm:w-auto" onSubmit={async (event) => {
+              event.preventDefault();
+              if (!cloudPin || !onCloudLogin) return;
+              setCloudActionBusy(true);
+              try { await onCloudLogin(cloudPin); setCloudPin(''); } catch { /* status is shown by the hook */ }
+              finally { setCloudActionBusy(false); }
+            }}>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-label="รหัส PIN เจ้าของร้าน"
+                placeholder="PIN เจ้าของร้าน"
+                value={cloudPin}
+                onChange={(event) => setCloudPin(event.target.value)}
+                className="w-36 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white"
+              />
+              <button type="submit" disabled={cloudActionBusy || cloudStatus === 'connecting' || !cloudPin} className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold disabled:opacity-50">
+                เชื่อมคลังกลาง
+              </button>
+            </form>
+          )}
+        </div>
+
+        {cloudStatus === 'connected' && (
+          <div className="px-4 py-2 border-b border-slate-800 bg-slate-950/30 space-y-2">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px]">
+              <span className="text-amber-300">เฉพาะเครื่อง {localOnlyCount}</span>
+              <span className="text-sky-300">เฉพาะคลาวด์ {cloudOnlyCount}</span>
+              <span className={cloudConflictCount > 0 ? 'text-rose-300' : 'text-emerald-300'}>
+                ข้อมูลไม่ตรงกัน {cloudConflictCount}
+              </span>
+            </div>
+            {(cloudOnlyCount > 0 || cloudConflictCount > 0) && (
+              <details className="text-[11px]">
+                <summary className="cursor-pointer text-slate-300 select-none">ตรวจรายการที่ต้องเทียบก่อนซิงค์</summary>
+                <div className="mt-2 max-h-32 overflow-y-auto space-y-1.5">
+                  {cloudItems.filter((remote) => !items.some((local) => local.id === remote.id)).slice(0, 20).map((remote) => (
+                    <div key={remote.id} className="flex items-start justify-between gap-2 rounded-lg bg-slate-900/80 px-2 py-1.5">
+                      <span className="min-w-0 text-slate-200 truncate">{remote.name} <span className="text-slate-500">({remote.partNo || remote.id})</span></span>
+                      <span className="shrink-0 text-sky-300">คลาวด์เท่านั้น</span>
+                    </div>
+                  ))}
+                  {items.filter((local) => {
+                    const remote = cloudItems.find((row) => row.id === local.id);
+                    return remote && (
+                      local.name !== remote.name ||
+                      local.partNo !== remote.partNo ||
+                      local.category !== remote.category ||
+                      local.stock !== remote.stock ||
+                      local.minThreshold !== remote.minThreshold ||
+                      (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
+                      (local.costSource || null) !== remote.costSource ||
+                      (local.costReference || null) !== remote.costReference ||
+                      local.sellPrice !== remote.sellPrice ||
+                      (local.location || '') !== (remote.location || '') ||
+                      (local.supplier || null) !== remote.supplier
+                    );
+                  }).slice(0, 20).map((local) => (
+                    <div key={local.id} className="flex items-start justify-between gap-2 rounded-lg bg-rose-950/20 px-2 py-1.5">
+                      <span className="min-w-0 text-slate-200 truncate">{local.name} <span className="text-slate-500">({local.partNo || local.id})</span></span>
+                      <span className="shrink-0 text-rose-300">ข้อมูลต่างกัน</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-2 text-[10px] text-slate-500">รายการนี้เป็นการตรวจสอบเท่านั้น ยังไม่มีการเขียนทับ นำเข้า หรือลบข้อมูลจากทั้งสองฝั่ง</p>
+              </details>
+            )}
+          </div>
+        )}
+
+        <div className="px-4 py-2 border-b border-slate-800 bg-slate-950/20">
+          <details>
+            <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-slate-300">
+              <span>Outbox · รายการซิงค์ที่ต้องตรวจสอบ</span>
+              <span className="text-amber-300">{outboxEntries.filter((entry) => entry.status !== 'completed' && entry.status !== 'resolved').length} ค้าง</span>
+            </summary>
+            <div className="mt-2 space-y-2 max-h-72 overflow-y-auto">
+              {outboxEntries.filter((entry) => entry.status !== 'completed' && entry.status !== 'resolved').slice(0, 20).map((entry) => {
+                const attempted = entry.status === 'conflict' ? readOutboxPayload(entry) : null;
+                const remote = entry.status === 'conflict' ? cloudItems.find((row) => row.id === entry.entityId) : undefined;
+                const fields: Array<[string, string, unknown, unknown]> = attempted && remote ? [
+                  ['ชื่อสินค้า', 'name', attempted.name, remote.name],
+                  ['รหัสอะไหล่', 'partNo', attempted.partNo, remote.partNo],
+                  ['หมวดหมู่', 'category', attempted.category, remote.category],
+                  ['ขั้นต่ำ', 'minThreshold', attempted.minThreshold, remote.minThreshold],
+                  ['ต้นทุน', 'costPrice', attempted.costPrice, remote.costPrice],
+                  ['แหล่งต้นทุน', 'costSource', attempted.costSource, remote.costSource],
+                  ['อ้างอิงต้นทุน', 'costReference', attempted.costReference, remote.costReference],
+                  ['ราคาขาย', 'sellPrice', attempted.sellPrice, remote.sellPrice],
+                  ['ตำแหน่งเก็บ', 'location', attempted.location, remote.location],
+                  ['ผู้จำหน่าย', 'supplier', attempted.supplier, remote.supplier],
+                  ['สต็อกหลังใช้ผลต่าง', 'stockDelta', typeof attempted.stockDelta === 'number' ? remote.stock + attempted.stockDelta : null, remote.stock],
+                ] : [];
+                const changedFields = fields.filter(([, , localValue, cloudValue]) =>
+                  formatConflictValue(localValue) !== formatConflictValue(cloudValue));
+                return (
+                  <div key={entry.id} className="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-2 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-200 truncate">{entry.operation === 'deactivate' ? 'ปิดใช้งานสินค้า' : 'แก้ไขสินค้า'} · {entry.entityId}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {entry.status === 'failed' ? 'ส่งไม่สำเร็จ' : entry.status === 'conflict' ? 'ข้อมูลชนกัน — ต้องตรวจสอบ' : entry.status === 'sending' ? 'กำลังส่ง / รอการกู้คืน' : 'รอการดำเนินการ'}
+                          {' · '}ลองส่ง {entry.attempts} ครั้ง
+                        </div>
+                        {entry.status === 'conflict' && <div className="text-[10px] text-rose-300 mt-1">Expected version เดิม: {entry.expectedVersion ?? 'ใหม่'} · เวอร์ชันคลาวด์ล่าสุด: {remote?.version ?? 'ไม่พบ'}</div>}
+                        {entry.lastError && <div className="text-[10px] text-rose-300 break-words">{entry.lastError}</div>}
+                      </div>
+                      {entry.status === 'failed' && onCloudRetry && (
+                        <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id}
+                          onClick={async () => {
+                            setOutboxBusyId(entry.id); setOutboxMessage('');
+                            try { await onCloudRetry(entry.id); setOutboxMessage('ส่งรายการซ้ำสำเร็จ'); }
+                            catch (error) { setOutboxMessage(error instanceof Error ? error.message : 'ส่งรายการซ้ำไม่สำเร็จ'); }
+                            finally {
+                              const latest = await listInventoryOutbox().catch(() => outboxEntries);
+                              setOutboxEntries(latest); setOutboxBusyId(null);
+                            }
+                          }}
+                          className="shrink-0 px-2.5 py-1.5 rounded-md border border-amber-500/30 text-amber-300 text-[10px] disabled:opacity-40">
+                          {outboxBusyId === entry.id ? 'กำลังตรวจ...' : 'ตรวจแล้วส่งซ้ำ'}
+                        </button>
+                      )}
+                    </div>
+                    {entry.status === 'conflict' && (
+                      <div className="space-y-2 border-t border-slate-800 pt-2">
+                        <div className="text-[10px] text-slate-400">เปรียบเทียบค่าที่พยายามส่งกับ D1 ปัจจุบัน</div>
+                        {remote && attempted ? (
+                          <div className="space-y-1">
+                            <div className="grid grid-cols-3 gap-2 text-[9px] text-slate-500"><span>ฟิลด์</span><span>ค่าที่ส่งเดิม</span><span>ค่า D1 ล่าสุด</span></div>
+                            {changedFields.length > 0 ? changedFields.map(([label, key, localValue, cloudValue]) => (
+                              <div key={key} className="grid grid-cols-3 gap-2 text-[10px]">
+                                <span className="text-slate-400">{label}</span>
+                                <span className="text-amber-200 break-words">{formatConflictValue(localValue)}</span>
+                                <span className="text-sky-200 break-words">{formatConflictValue(cloudValue)}</span>
+                              </div>
+                            )) : <p className="text-[10px] text-slate-500">ไม่พบค่าที่ต่างกันในฟิลด์ที่แสดง</p>}
+                          </div>
+                        ) : <p className="text-[10px] text-rose-300">ไม่พบสินค้า Active หรืออ่าน payload เดิมไม่ได้ — อนุญาตเฉพาะการคงข้อมูลคลาวด์</p>}
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id || !onCloudResolveConflict}
+                            onClick={() => void handleResolveConflict(entry.id, 'keep_cloud')}
+                            className="px-2.5 py-1.5 rounded-md border border-slate-600 text-slate-200 text-[10px] disabled:opacity-40">
+                            {outboxBusyId === entry.id ? 'กำลังบันทึก...' : 'คงข้อมูลคลาวด์'}
+                          </button>
+                          {entry.operation === 'upsert' && remote?.isActive && attempted && (
+                            <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id || !onCloudResolveConflict}
+                              onClick={() => void handleResolveConflict(entry.id, 'use_attempted')}
+                              className="px-2.5 py-1.5 rounded-md bg-amber-600/20 border border-amber-500/30 text-amber-200 text-[10px] disabled:opacity-40">
+                              ใช้ค่าที่ตรวจแล้วสร้างรายการใหม่
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[9px] text-slate-500">การใช้ค่าเดิมจะสร้าง idempotency key ใหม่และส่งด้วยเวอร์ชัน D1 ล่าสุดเท่านั้น ไม่มีการ replay operation เดิม</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {outboxEntries.every((entry) => entry.status === 'completed' || entry.status === 'resolved') && <p className="text-[10px] text-slate-500">ไม่มีรายการค้างใน Outbox</p>}
+            </div>
+            {outboxMessage && <p className="mt-2 text-[10px] text-sky-300">{outboxMessage}</p>}
+            <p className="mt-2 text-[10px] text-slate-500">รายการ Conflict จะไม่ถูกส่งซ้ำจากหน้านี้ ต้องเทียบข้อมูลก่อน ส่วน Failed จะให้เซิร์ฟเวอร์ตรวจ idempotency key และ expectedVersion ก่อนเขียน</p>
+          </details>
         </div>
 
         {/* Search & Action bar */}
@@ -264,6 +550,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                 />
               </div>
               <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">แหล่งที่มาต้นทุน</label>
+                <select value={costSource} onChange={(e) => setCostSource(e.target.value as typeof costSource)} className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                  <option value="">ยังไม่ระบุ</option>
+                  <option value="purchase_invoice">ใบกำกับ/ใบเสร็จซื้อ</option>
+                  <option value="supplier_receipt">ใบส่งของจากผู้จำหน่าย</option>
+                  <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
+                </select>
+                <input type="text" value={costReference} onChange={(e) => setCostReference(e.target.value)} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="mt-1.5 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                {costPrice > 0 && (!costSource || !costReference.trim()) && <p className="mt-1 text-[10px] text-amber-300">ยังขาดหลักฐานอ้างอิง — ใช้ข้อมูลในเครื่องได้ แต่ยังส่งเข้าคลังกลางไม่ได้</p>}
+              </div>
+              <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">ราคาขายหน้าร้าน (บาท)</label>
                 <input
                   type="number"
@@ -361,6 +658,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             const isLow = item.stock <= item.minThreshold;
             const isEditing = editingId === item.id;
             const isConfirmingDelete = confirmDeleteId === item.id;
+            const remoteCloudItem = cloudItems.find((row) => row.id === item.id && row.isActive);
+            const hasCloudItem = cloudItems.some((row) => row.id === item.id);
+            const isConfirmingCloudPublish = confirmCloudPublishId === item.id;
+            const isConfirmingCloudDeactivate = confirmCloudDeactivateId === item.id;
 
             return (
               <div
@@ -444,6 +745,18 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           <input type="checkbox" checked={editForm.costPriceKnown} onChange={(e) => setEditForm((f) => ({ ...f, costPriceKnown: e.target.checked }))} />
                           ยืนยันว่าต้นทุนมาจากราคาซื้อจริง
                         </label>
+                        {editForm.costPriceKnown && (
+                          <div className="mt-2 space-y-1.5">
+                            <select value={editForm.costSource} onChange={(e) => setEditForm((f) => ({ ...f, costSource: e.target.value as typeof f.costSource }))} className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white">
+                              <option value="">ยังไม่ระบุแหล่งที่มา</option>
+                              <option value="purchase_invoice">ใบกำกับ/ใบเสร็จซื้อ</option>
+                              <option value="supplier_receipt">ใบส่งของจากผู้จำหน่าย</option>
+                              <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
+                            </select>
+                            <input type="text" value={editForm.costReference} onChange={(e) => setEditForm((f) => ({ ...f, costReference: e.target.value }))} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white" />
+                            {(!editForm.costSource || !editForm.costReference.trim()) && <p className="text-[10px] text-amber-300">ข้อมูลต้นทุนยังไม่ครบสำหรับคลังกลาง</p>}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-0.5">ราคาขาย (฿)</label>
@@ -600,6 +913,57 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         )
                       )}
 
+                      {onCloudPublish && cloudStatus === 'connected' && !hasCloudItem && item.stock === 0 && (
+                        isConfirmingCloudPublish ? (
+                          <div className="flex items-center gap-1 bg-sky-950/40 border border-sky-500/40 rounded-xl px-2 py-1">
+                            <button type="button" disabled={cloudPublishBusyId === item.id}
+                              onClick={async () => {
+                                setCloudPublishBusyId(item.id);
+                                try { await onCloudPublish(item.id); setConfirmCloudPublishId(null); }
+                                catch { /* cloud status/error is reported by the inventory hook */ }
+                                finally { setCloudPublishBusyId(null); }
+                              }}
+                              className="px-2 py-0.5 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-bold disabled:opacity-50">
+                              {cloudPublishBusyId === item.id ? 'กำลังส่ง...' : 'ยืนยันส่งข้อมูล'}
+                            </button>
+                            <button type="button" onClick={() => setConfirmCloudPublishId(null)}
+                              className="px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded text-[11px]">ยกเลิก</button>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setConfirmCloudPublishId(item.id)}
+                            className="px-2 py-1.5 rounded-lg bg-sky-950/30 hover:bg-sky-900/50 text-sky-300 border border-sky-700/50 text-[10px] font-semibold"
+                            title="ส่งเฉพาะข้อมูลสินค้าและสต็อกศูนย์ ไม่ส่งยอดสต็อกเดิม">
+                            ส่งคลาวด์
+                          </button>
+                        )
+                      )}
+                      {onCloudDeactivate && cloudStatus === 'connected' && remoteCloudItem && (
+                        isConfirmingCloudDeactivate ? (
+                          <div className="flex items-center gap-1 bg-amber-950/40 border border-amber-500/40 rounded-xl px-2 py-1">
+                            <button
+                              type="button"
+                              disabled={cloudDeactivateBusyId === item.id}
+                              onClick={async () => {
+                                setCloudDeactivateBusyId(item.id);
+                                try { await onCloudDeactivate(item.id, remoteCloudItem.version); setConfirmCloudDeactivateId(null); }
+                                catch { /* cloud status/error is reported by the inventory hook */ }
+                                finally { setCloudDeactivateBusyId(null); }
+                              }}
+                              className="px-2 py-0.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[11px] font-bold disabled:opacity-50"
+                            >
+                              {cloudDeactivateBusyId === item.id ? 'กำลังปิด...' : 'ยืนยันปิดคลาวด์'}
+                            </button>
+                            <button type="button" onClick={() => setConfirmCloudDeactivateId(null)}
+                              className="px-1.5 py-0.5 bg-slate-800 text-slate-300 rounded text-[11px]">ยกเลิก</button>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setConfirmCloudDeactivateId(item.id)}
+                            className="px-2 py-1.5 rounded-lg bg-amber-950/30 hover:bg-amber-900/50 text-amber-300 border border-amber-700/50 text-[10px] font-semibold"
+                            title="ปิดใช้งานเฉพาะรายการในคลังกลาง ไม่ลบข้อมูลในเครื่อง">
+                            ปิดคลาวด์
+                          </button>
+                        )
+                      )}
                       <button
                         type="button"
                         onClick={() => {
