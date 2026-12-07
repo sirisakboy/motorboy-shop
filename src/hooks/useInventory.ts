@@ -214,6 +214,9 @@ export function useInventory() {
     const remote = latestRows.find((row) => row.id === operation.entityId && row.isActive);
     if (resolution === 'keep_cloud') {
       await markInventoryOperationResolved(operation.id);
+      setItems((previous) => previous.map((item) => item.id === remote?.id
+        ? toInventoryItem(remote, item)
+        : item));
       return { resolved: true, kept: 'cloud' as const };
     }
     if (operation.operation !== 'upsert') {
@@ -240,14 +243,11 @@ export function useInventory() {
       expectedVersion: remote.version,
     });
     const sending = await markInventoryOperationSending(replacement.id);
+    let committed = false;
     try {
       await pushInventoryUpsert(sending);
       await markInventoryOperationCompleted(replacement.id);
-      const rows = await fetchInventoryCloud();
-      acceptCloudSnapshot(rows);
-      setCloudStatus('connected');
-      setCloudError('');
-      return { resolved: true, replacementId: replacement.id };
+      committed = true;
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'ส่งรายการที่แก้ Conflict ใหม่ไม่สำเร็จ';
       if (error instanceof InventoryCloudWriteError && error.conflict) {
@@ -257,6 +257,25 @@ export function useInventory() {
       }
       setCloudError(reason);
       throw error;
+    }
+
+    // A committed write must stay completed even if the follow-up snapshot fails.
+    try {
+      const rows = await fetchInventoryCloud();
+      acceptCloudSnapshot(rows);
+      const confirmed = rows.find((row) => row.id === replacement.entityId && row.isActive);
+      if (confirmed) {
+        setItems((previous) => previous.map((item) => item.id === confirmed.id
+          ? toInventoryItem(confirmed, item)
+          : item));
+      }
+      setCloudStatus('connected');
+      setCloudError('');
+      return { resolved: true, replacementId: replacement.id, refreshed: true };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'รีเฟรชข้อมูลคลาวด์ไม่สำเร็จ';
+      setCloudError(`บันทึกการแก้ Conflict บนคลาวด์แล้ว แต่รีเฟรชรายการไม่สำเร็จ: ${reason}`);
+      return { resolved: true, replacementId: replacement.id, refreshed: false, committed };
     }
   };
 
