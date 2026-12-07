@@ -16,10 +16,18 @@ import {
 const normalize = (value: string): string =>
   String(value || '').toLowerCase().replaceAll(' ', '').replaceAll('-', '').replaceAll('_', '').replaceAll('.', '').replaceAll('/', '').replaceAll(',', '').replaceAll('(', '').replaceAll(')', '').replaceAll('[', '').replaceAll(']', '').trim();
 
+function authoritativeResolvedTerms(resolved: ReturnType<typeof resolveShopSpeak>) {
+  // เมื่อคำลูกค้าตรงกับ slang ที่ร้านล็อกไว้ ให้ชุด termIds ของ slang ชนะคำค้นย่อยที่อาจตีความเป็นชิ้นเดียว
+  // เช่น "โซ่ดัง" ต้องไม่แตกเป็น "โซ่" อย่างเดียว หรือ "ลูกสูบหลวม" ต้องไม่เหลือแค่ลูกสูบ
+  return resolved.slang.length
+    ? resolved.terms.filter((item) => item.from !== 'typed')
+    : resolved.terms;
+}
+
 function queryAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
   const aliases = new Set<string>([query, ...searchTermsForPart(query)]);
-  for (const item of resolved.terms) {
+  for (const item of authoritativeResolvedTerms(resolved)) {
     aliases.add(item.term.th);
     aliases.add(item.term.en);
     aliases.add(item.term.group);
@@ -35,7 +43,7 @@ export function shopDictionaryFactsForPrompt(query: string): string {
   if (!resolved.terms.length && !resolved.slang.length) return '';
 
   const lines: string[] = [];
-  for (const item of resolved.terms.slice(0, 5)) {
+  for (const item of authoritativeResolvedTerms(resolved).slice(0, 5)) {
     const term = item.term;
     lines.push(`- คำมาตรฐานร้าน: ${term.th} (${term.en}) · หมวด ${term.group}`);
     lines.push(`  ขอบเขต: ${term.scope === 'in' ? 'ในเครื่อง' : 'ข้างนอกเครื่อง'} · รูปแบบ: ${item.mode === 'set' ? 'ชุด' : 'ชิ้นเดียว'}`);
