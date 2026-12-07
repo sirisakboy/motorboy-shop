@@ -41,6 +41,7 @@
     "test:sync-hash": "tsx scripts/sync-hash-test.ts",
     "test:invoice-stock": "tsx scripts/invoice-stock-identity-test.ts",
     "test:catalog": "tsx scripts/catalog-api-test.ts",
+    "test:fiche-parser": "tsx scripts/fiche-parser-test.ts",
     "test:inventory-schema": "tsx scripts/inventory-schema-test.ts",
     "test:pricing": "tsx scripts/pricing-engine-test.ts",
     "test:pricing-api": "tsx scripts/pricing-api-test.ts",
