@@ -48,4 +48,16 @@ check('failed cloud writes roll back optimistic local linked-row changes',
 check('a committed cloud write is not rolled back when only the follow-up snapshot refresh fails',
   hook.includes('writeCommitted = true') &&
   /setCloudError\(\s*writeCommitted\s*\?/.test(hook));
-console.log('inventory linked-cloud write-through contract: 16 passed, 0 failed');
+check('manual retry is exposed as an explicit inventory action',
+  hook.includes('const retryFailedInventoryOperation = async') &&
+  hook.includes('retryFailedInventoryOperation,'));
+check('manual upsert retry checks the latest cloud version before sending',
+  hook.includes('const latestRows = await fetchInventoryCloud()') &&
+  hook.includes('latest.version === operation.expectedVersion'));
+check('manual retry moves version-mismatched operations to conflict without sending',
+  hook.includes('await markInventoryOperationConflict(') &&
+  hook.includes('ไม่ส่งซ้ำ'));
+check('manual retry reuses the original durable operation and idempotency key',
+  hook.includes('await retryInventoryOperation(operation.id)') &&
+  hook.includes('markInventoryOperationSending(operation.id)'));
+console.log('inventory linked-cloud write-through contract: 20 passed, 0 failed');
