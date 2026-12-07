@@ -136,6 +136,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     const resultBody: WriteResult = { ok: true, id, version, stock: afterStock, updatedAt: now };
     const resultJson = JSON.stringify(resultBody);
     const movementId = crypto.randomUUID();
+    const auditId = crypto.randomUUID();
     const statements = [
       env.DB.prepare(
         `INSERT OR IGNORE INTO inventory_operation_keys
@@ -180,16 +181,24 @@ export const onRequestPost: Handler = async ({ request, env }) => {
        SELECT ?,?,?, 'shop_owner','owner','shop_web',?,?,?,?
        WHERE EXISTS (SELECT 1 FROM inventory_items WHERE id=? AND version=? AND last_operation_id=?)
          AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=?)`
-    ).bind(crypto.randomUUID(),id,existing ? 'update' : 'create',requestId,
+    ).bind(auditId,id,existing ? 'update' : 'create',requestId,
       before ? JSON.stringify(before) : null,
       JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,costSource,costReference,sellPrice,location,supplier,version }),
       now,id,version,operationId,idempotencyKey,operationId,requestHash));
 
     statements.push(env.DB.prepare(
-      `UPDATE inventory_operation_keys SET result_json=?
-       WHERE idempotency_key=? AND claim_token=? AND request_hash=?
-         AND EXISTS (SELECT 1 FROM inventory_audit_log WHERE item_id=? AND request_id=? AND created_at=? AND action=?)`
-    ).bind(resultJson,idempotencyKey,operationId,requestHash,id,requestId,now,existing ? 'update' : 'create'));
+      `UPDATE inventory_operation_keys
+       SET result_json=?,
+           operation=CASE
+             WHEN EXISTS (SELECT 1 FROM inventory_audit_log WHERE id=? AND item_id=?)
+               AND (? = 0 OR EXISTS (
+                 SELECT 1 FROM inventory_stock_movements
+                 WHERE id=? AND item_id=? AND idempotency_key=?
+               ))
+             THEN operation ELSE 'invalid' END
+       WHERE idempotency_key=? AND claim_token=? AND request_hash=?`
+    ).bind(resultJson,auditId,id,stockDelta, movementId,id,idempotencyKey,
+      idempotencyKey,operationId,requestHash));
 
     const results = await env.DB.batch(statements);
     if (Number(results?.[0]?.meta?.changes || 0) === 0) {
