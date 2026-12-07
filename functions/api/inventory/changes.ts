@@ -6,8 +6,8 @@ const DEFAULT_LIMIT = 100;
 
 /**
  * Authenticated incremental inventory change feed.
- * The cursor is an opaque timestamp|SQLite-rowid pair; rowid preserves insertion order
- * only after successfully applying every event in the returned page.
+ * The cursor is an opaque timestamp|SQLite-rowid pair. Clients advance it only
+ * after successfully applying every event in the returned page.
  */
 export const onRequestGet: Handler = async ({ request, env }) => {
   const denied = await requireInventoryOwner(request, env as InventoryEnv);
