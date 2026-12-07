@@ -379,6 +379,12 @@ export function useInventory() {
   const adjustStockBatch = (requests: StockDeltaRequest[]): StockAdjustmentResult => {
     const preview = applyStockAdjustments(items, requests);
     setItems((prev) => applyStockAdjustments(prev, requests).nextItems);
+    for (const updated of preview.nextItems) {
+      const previous = items.find((item) => item.id === updated.id);
+      if (!previous || previous.stock === updated.stock) continue;
+      const remote = cloudItems.find((row) => row.id === updated.id && row.isActive);
+      if (remote) void syncLinkedCloudItem(updated, remote);
+    }
     return preview;
   };
 
