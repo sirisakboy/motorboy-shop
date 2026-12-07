@@ -66,10 +66,13 @@ export const onRequestDelete: Handler = async ({ request, env, params }) => {
          )`
       ).bind(auditId, id, idempotencyKey, before ? JSON.stringify(before) : null, JSON.stringify(resultBody), now, id, version, operationId),
       env.DB.prepare(
-        `UPDATE inventory_operation_keys SET result_json=?
-         WHERE idempotency_key=? AND claim_token=? AND request_hash=?
-           AND EXISTS (SELECT 1 FROM inventory_audit_log WHERE id=?)`
-      ).bind(resultJson, idempotencyKey, operationId, hash, auditId),
+        `UPDATE inventory_operation_keys
+         SET result_json=?,
+             operation=CASE
+               WHEN EXISTS (SELECT 1 FROM inventory_audit_log WHERE id=?)
+               THEN operation ELSE 'invalid' END
+         WHERE idempotency_key=? AND claim_token=? AND request_hash=?`
+      ).bind(resultJson, auditId, idempotencyKey, operationId, hash),
       env.DB.prepare(
         `DELETE FROM inventory_operation_keys
          WHERE idempotency_key=? AND claim_token=? AND result_json IS NULL`
@@ -107,7 +110,11 @@ export const onRequestDelete: Handler = async ({ request, env, params }) => {
       return json({ ok: false, error: 'ไม่สามารถยืนยัน Audit หรือผลลัพธ์ของการปิดใช้งานได้', conflict: true }, 503);
     }
     return json(resultBody);
-  } catch {
+  } catch (error) {
+    const message = String((error as { message?: string })?.message || '');
+    if (message.includes('CHECK constraint failed: operation')) {
+      return json({ ok: false, error: 'ไม่สามารถยืนยัน Audit และผลลัพธ์การปิดใช้งานแบบครบชุดได้ — ไม่มีการยืนยันรายการ กรุณาโหลดข้อมูลล่าสุด', conflict: true }, 409);
+    }
     return json({ ok: false, error: 'ปิดใช้งานสินค้าไม่สำเร็จ' }, 503);
   }
 };
