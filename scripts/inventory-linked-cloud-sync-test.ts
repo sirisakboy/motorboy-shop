@@ -1,0 +1,34 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const hook = fs.readFileSync(join(root, 'src/hooks/useInventory.ts'), 'utf8');
+
+function check(name: string, condition: boolean) {
+  if (!condition) throw new Error('FAIL: ' + name);
+  console.log('PASS:', name);
+}
+
+check('cloud writes are restricted to items already present and active in the cloud snapshot',
+  hook.includes("cloudItems.find((row) => row.id === id && row.isActive)"));
+check('write path uses the observed cloud version for optimistic concurrency',
+  hook.includes('expectedVersion: remote.version'));
+check('stock changes are sent as a delta from the observed cloud balance',
+  hook.includes('const stockDelta = target.stock - remote.stock'));
+check('local image data is not part of the cloud write payload',
+  !hook.slice(hook.indexOf('const payload = {', hook.indexOf('const syncLinkedCloudItem')),
+    hook.indexOf('const operation = await enqueueInventoryOperation')).includes('imageDataUrl'));
+check('cloud operations are durably enqueued before transport',
+  hook.includes('enqueueInventoryOperation({') && hook.includes('markInventoryOperationSending(operation.id)'));
+check('successful cloud writes complete their outbox record',
+  hook.includes('markInventoryOperationCompleted(operation.id)'));
+check('version conflicts are retained for manual review',
+  hook.includes('markInventoryOperationConflict(operationId, reason)'));
+check('one cloud mutation per item is guarded against overlapping clicks',
+  hook.includes('cloudMutationBusyIds.current.has(target.id)'));
+check('local-only add flow does not implicitly publish new catalog records',
+  !hook.slice(hook.indexOf('const addItem ='), hook.indexOf('const deleteItem =')).includes('enqueueInventoryOperation'));
+check('invoice stock batch adjustments invoke the linked-item cloud write path',
+  hook.includes('if (remote) void syncLinkedCloudItem(updated, remote)'));
+console.log('inventory linked-cloud write-through contract: 10 passed, 0 failed');
