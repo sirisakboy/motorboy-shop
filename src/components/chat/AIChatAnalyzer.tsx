@@ -8,8 +8,7 @@ import {
   FileText,
   Trash2,
   ExternalLink,
-  ArrowUpDown,
-  BookOpen
+  ArrowUpDown
 } from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
@@ -64,7 +63,7 @@ interface AIChatAnalyzerProps {
   onDeleteMemory?: (memoryId: string) => void;
   onOpenAIMemory?: () => void;
   /**
-   * ใส่ข้อความลงช่องพิมพ์ให้ช่าง (มติลูกพี่ 2026-11-12: แตะศัพท์ร้านแล้วได้ประโยครหัสเลย ไม่ต้องพิมพ์)
+   * Legacy callback retained for parent compatibility; dictionary selection is now handled in the background.
    */
   onInsertText?: (text: string) => void;
 }
