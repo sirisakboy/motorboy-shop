@@ -26,7 +26,7 @@ assert(/actor_type IN \('owner', 'staff', 'ai_service', 'system'\)/i.test(sql), 
 assert(/FOREIGN KEY \(item_id\) REFERENCES inventory_items\(id\) ON DELETE RESTRICT/i.test(sql), 'history cannot be orphaned by deleting items');
 assert(!/^\s*INSERT\s+INTO\s+inventory_items/im.test(sql), 'migration does not invent or import stock quantities');
 assert(/ADD COLUMN last_operation_id TEXT/i.test(operationGuardSql), 'item row records the operation that last changed its version');
-assert(/version = \? AND last_operation_id = \?/i.test(inventoryApi), 'ledger and audit writes are guarded by the exact successful operation');
+assert(/WHERE id=\? AND version=\? AND last_operation_id=\?/i.test(inventoryApi), 'ledger and audit writes are guarded by the exact successful operation');
 
 assert(/ADD COLUMN cost_source TEXT/i.test(operationGuardSql) && /ADD COLUMN cost_reference TEXT/i.test(operationGuardSql), 'purchase cost provenance is persisted');
 assert(/costSource/.test(inventoryApi) && /costReference/.test(inventoryApi), 'API requires purchase cost source and reference');
