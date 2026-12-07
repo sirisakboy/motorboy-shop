@@ -128,6 +128,7 @@ staleDb.existing = existing;
 const stale = await onRequestPost(context(staleDb, {
   ...base, id: 'item-existing', expectedVersion: 3, costPrice: 80,
   costSource: 'purchase_invoice', costReference: 'INV-2026-OLD',
+  idempotencyKey: 'stale-version-write-001',
 }));
 check('stale client version is rejected before write', stale.status === 409 && staleDb.batches.length === 0);
 
@@ -135,6 +136,7 @@ const clearCostDb = new FakeD1();
 clearCostDb.existing = existing;
 const clearCost = await onRequestPost(context(clearCostDb, {
   ...base, id: 'item-existing', expectedVersion: 4, costPrice: null,
+  idempotencyKey: 'clear-cost-write-001',
 }));
 check('verified purchase cost cannot be cleared', clearCost.status === 400);
 
@@ -142,7 +144,7 @@ const changedCostDb = new FakeD1();
 changedCostDb.existing = existing;
 const changedCost = await onRequestPost(context(changedCostDb, {
   ...base, id: 'item-existing', expectedVersion: 4, costPrice: 90,
-  costSource: 'purchase_invoice',
+  costSource: 'purchase_invoice', idempotencyKey: 'change-cost-write-001',
 }));
 check('changing cost requires new reference evidence', changedCost.status === 400);
 
