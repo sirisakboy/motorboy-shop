@@ -71,18 +71,34 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npm run lint
 
-      - name: เทสต์ 9 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
+      - name: เทสต์ระบบทั้งหมด + Inventory/Pricing + Android shell (ตกข้อเดียว = หยุด ไม่deploy)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           npm run test:bill
           npm run test:cf
-          npm run test:catalog
+          npm run test:express
           npm run test:cal
           npm run test:ev
           npm run test:key
           npm run test:biggo
           npm run test:ux
           npm run test:dept
+          npm run test:voice-safety
+          npm run test:sync-hash
+          npm run test:invoice-stock
+          npm run test:catalog
+          npm run test:inventory-schema
+          npm run test:pricing
+          npm run test:pricing-api
+          npm run test:inventory-api
+          npm run test:inventory-write-api
+          npm run test:inventory-deactivate-api
+          npm run test:inventory-outbox
+          npm run test:inventory-cloud-write
+          npm run test:inventory-cloud-deactivate
+          npm run test:inventory-change-feed
+          npm run test:inventory-linked-cloud-sync
+          npm run android:check
 
       - name: build เว็บ (dist/)
         if: env.CLOUDFLARE_API_TOKEN != ''
@@ -125,13 +141,13 @@ jobs:
           # 2) ไม่มีรอบของ commit นี้ (งานเว็บล้วน) หรือรอบนั้นพัง → ใช้รอบล่าสุดบน main ที่บิลด์ผ่าน
           APK_FROM=""
           if [ "$APK_OK" != "1" ]; then
-            RUN_ID=$(gh run list --workflow=build-apk.yml --branch=main --conclusion=success --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null)
+            RUN_ID=$(gh run list --workflow=build-apk.yml --branch=main --status=success --limit 20 --json databaseId -q '.[0].databaseId' 2>/dev/null)
             APK_FROM="main"
           fi
           # 3) บน main ยังไม่เคยมีรอบบิลด์ APK ที่ผ่านเลย (เช่นเพิ่งย้ายมา deploy ทาง Actions ครั้งแรก)
           #    → ถอยไปรอบล่าสุดของทุก branch ที่บิลด์ผ่าน แล้ว **บอกที่มาให้ชัดในสรุป** ไม่แอบใช้ของเงียบ ๆ
           if [ -z "$RUN_ID" ]; then
-            RUN_ID=$(gh run list --workflow=build-apk.yml --conclusion=success --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null)
+            RUN_ID=$(gh run list --workflow=build-apk.yml --status=success --limit 20 --json databaseId -q '.[0].databaseId' 2>/dev/null)
             APK_FROM="branch อื่น (บน main ยังไม่มีรอบบิลด์ APK ที่ผ่าน)"
           fi
           if [ -n "$RUN_ID" ]; then
@@ -146,18 +162,36 @@ jobs:
           if [ -n "$APK" ]; then
             cp "$APK" dist/motorboy.apk
             SIZE=$(du -h dist/motorboy.apk | cut -f1)
-            VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -1)
-            echo "แนบ APK ไปกับ deploy: dist/motorboy.apk ($SIZE, versionCode $VC) จากรัน $RUN_ID"
-            {
-              echo "## 📱 APK ตัวล่าสุดโหลดตรงได้จากเว็บร้าน (ไม่ต้องล็อกอิน GitHub)"
-              echo ""
-              echo "**หน้าโหลด (ส่งลิงก์นี้ให้ช่าง): https://motorboy-shop.pages.dev/apk.html**"
-              echo ""
-              echo "ลิงก์ตรงตัวไฟล์: https://motorboy-shop.pages.dev/motorboy.apk"
-              echo ""
-              echo "- ขนาด $SIZE · versionCode $VC (ตาม app/build.gradle.kts รอบนี้) · APK มาจาก build-apk run $RUN_ID ($APK_FROM)"
-              echo "- เปิดลิงก์ในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (debug build เซ็นอัตโนมัติ ติดตั้งทับได้เลย)"
-            } >> "$GITHUB_STEP_SUMMARY"
+            APK_VERSION_NAME="ไม่ทราบ (artifact รุ่นเก่า)"
+            APK_VERSION_CODE="ไม่ทราบ"
+            APK_BUILD_SHA="ไม่ทราบ"
+            APK_SHA256=$(sha256sum dist/motorboy.apk | cut -d' ' -f1)
+            if [ -f /tmp/apk/apk-metadata.txt ]; then
+              APK_VERSION_NAME=$(sed -n 's/^version_name=//p' /tmp/apk/apk-metadata.txt | head -1)
+              APK_VERSION_CODE=$(sed -n 's/^version_code=//p' /tmp/apk/apk-metadata.txt | head -1)
+              APK_BUILD_SHA=$(sed -n 's/^commit_sha=//p' /tmp/apk/apk-metadata.txt | head -1)
+              EXPECTED_SHA=$(sed -n 's/^apk_sha256=//p' /tmp/apk/apk-metadata.txt | head -1)
+              if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "$APK_SHA256" ]; then
+                echo "::warning::APK checksum ไม่ตรงกับ metadata — ไม่แนบไฟล์นี้ขึ้น production"
+                rm -f dist/motorboy.apk
+                APK=""
+              fi
+            fi
+            if [ -n "$APK" ]; then
+              echo "แนบ APK ไปกับ deploy: dist/motorboy.apk ($SIZE, $APK_VERSION_NAME/$APK_VERSION_CODE, sha256 $APK_SHA256) จากรัน $RUN_ID (commit $APK_BUILD_SHA)"
+              {
+                echo "## 📱 APK ตัวล่าสุดโหลดตรงได้จากเว็บร้าน (ไม่ต้องล็อกอิน GitHub)"
+                echo ""
+                echo "**หน้าโหลด (ส่งลิงก์นี้ให้ช่าง): https://motorboy-shop.pages.dev/apk.html**"
+                echo ""
+                echo "ลิงก์ตรงตัวไฟล์: https://motorboy-shop.pages.dev/motorboy.apk"
+                echo ""
+                echo "- ขนาด $SIZE · version $APK_VERSION_NAME / versionCode $APK_VERSION_CODE · APK build commit $APK_BUILD_SHA · SHA-256 $APK_SHA256 · run $RUN_ID ($APK_FROM)"
+                echo "- เปิดลิงก์ในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (debug build เซ็นอัตโนมัติ ติดตั้งทับได้เลย)"
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "ตรวจ APK artifact ไม่ผ่าน — จะไม่เผยแพร่ไฟล์ APK ที่ checksum ผิด" >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "ยังหา APK ที่บิลด์ผ่านไม่ได้ — deploy เว็บต่อตามปกติ (APK จะถูกแนบในรอบถัดไปที่บิลด์ผ่าน)"
           fi
