@@ -54,9 +54,10 @@ assert(conflictBlock.includes('await fetchInventoryCloud()') && conflictBlock.in
   'conflict resolution refreshes D1 and rebases against its current version');
 assert(conflictBlock.includes("resolution === 'keep_cloud'") && conflictBlock.includes('enqueueInventoryConflictReplacement'),
   'owner can keep D1 or explicitly queue a reviewed replacement');
-assert(conflictBlock.includes("setItems((previous) => previous.map((item) => item.id === remote?.id") &&
-  conflictBlock.includes('toInventoryItem(remote, item)'),
-  'keeping the cloud version reconciles the linked local item from the latest D1 row');
+assert(conflictBlock.includes("setItems((previous) => remote") &&
+  conflictBlock.includes("previous.map((item) => item.id === remote.id ? toInventoryItem(remote, item) : item)") &&
+  conflictBlock.includes('previous.filter((item) => item.id !== operation.entityId)'),
+  'keeping the cloud version reconciles the linked local item from the latest D1 row or removes it when no active D1 row exists');
 assert(conflictBlock.includes('let committed = false;') &&
   conflictBlock.includes('await markInventoryOperationCompleted(replacement.id);') &&
   conflictBlock.includes('committed = true;'),
