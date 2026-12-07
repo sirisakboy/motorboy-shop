@@ -3,7 +3,7 @@ import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
 import { useEffect, useRef, useState } from 'react';
-import { fetchInventoryCloud, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, type CloudInventoryRow } from '../services/inventoryCloud';
+import { fetchInventoryCloud, fetchInventoryChangeCheckpoint, fetchInventoryChanges, loginInventoryCloud, logoutInventoryCloud, pushInventoryDeactivation, pushInventoryUpsert, InventoryCloudWriteError, type CloudInventoryRow } from '../services/inventoryCloud';
 import { enqueueInventoryOperation, listInventoryOutbox, markInventoryOperationCompleted, markInventoryOperationConflict, markInventoryOperationFailed, markInventoryOperationSending, recoverInterruptedInventoryOperations } from '../lib/inventoryOutbox';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
@@ -44,6 +44,8 @@ export function useInventory() {
   const [cloudError, setCloudError] = useState('');
   const [cloudItems, setCloudItems] = useState<CloudInventoryRow[]>([]);
   const cloudIds = useRef<Set<string>>(new Set());
+  const changeCursor = useRef<string | null>(null);
+  const changePollInFlight = useRef(false);
 
   const acceptCloudSnapshot = (rows: CloudInventoryRow[]) => {
     cloudIds.current = new Set(rows.map((row) => row.id));
@@ -55,7 +57,9 @@ export function useInventory() {
     setCloudStatus('connecting');
     setCloudError('');
     try {
+      const checkpoint = await fetchInventoryChangeCheckpoint();
       const rows = await fetchInventoryCloud();
+      changeCursor.current = checkpoint;
       acceptCloudSnapshot(rows);
       setCloudStatus('connected');
     } catch (error) {
@@ -157,6 +161,7 @@ export function useInventory() {
       await logoutInventoryCloud();
     } finally {
       cloudIds.current = new Set();
+      changeCursor.current = null;
       setCloudItems([]);
       setCloudStatus('disconnected');
       setCloudError('');
@@ -170,22 +175,69 @@ export function useInventory() {
     });
   }, []);
 
-  // Cookie เป็น HttpOnly จึงตรวจ session ด้วย API แทนการเก็บ token ใน localStorage
+  // Establish a high-water mark before the first snapshot. Changes committed while
+  // that snapshot is loading will be picked up by the feed poller below.
   useEffect(() => {
     let active = true;
-    fetchInventoryCloud()
-      .then((rows) => {
+    void (async () => {
+      try {
+        const checkpoint = await fetchInventoryChangeCheckpoint();
+        const rows = await fetchInventoryCloud();
         if (!active) return;
-        cloudIds.current = new Set(rows.map((row) => row.id));
-        setCloudItems(rows);
+        changeCursor.current = checkpoint;
+        acceptCloudSnapshot(rows);
         setCloudStatus('connected');
-      })
-      .catch(() => {
-        // 401 คือยังไม่ได้เข้าสู่ระบบ — ไม่รบกวนโหมด local เดิม
+        setCloudError('');
+      } catch {
+        // 401 means no owner session; preserve the existing local-only experience.
         if (active) setCloudStatus('disconnected');
-      });
+      }
+    })();
     return () => { active = false; };
   }, []);
+
+  // Poll the append-only feed. Events refresh only the cloud snapshot; local
+  // LocalStorage records are never overwritten or silently reconciled here.
+  useEffect(() => {
+    if (cloudStatus !== 'connected') return;
+    let active = true;
+    const poll = async () => {
+      if (!active || changePollInFlight.current) return;
+      changePollInFlight.current = true;
+      try {
+        let cursor = changeCursor.current;
+        let changed = false;
+        let hasMore = true;
+        while (active && hasMore) {
+          const page = await fetchInventoryChanges(cursor, 100);
+          if (page.events.length > 0) changed = true;
+          cursor = page.nextCursor;
+          hasMore = page.hasMore;
+          if (hasMore && cursor === changeCursor.current) {
+            throw new Error('Inventory change feed did not advance its cursor.');
+          }
+        }
+        if (!active) return;
+        if (changed) {
+          const rows = await fetchInventoryCloud();
+          if (!active) return;
+          acceptCloudSnapshot(rows);
+        }
+        changeCursor.current = cursor;
+        setCloudError('');
+      } catch (error) {
+        if (active) setCloudError(error instanceof Error ? error.message : 'ซิงค์สถานะคลังกลางไม่สำเร็จ');
+      } finally {
+        changePollInFlight.current = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [cloudStatus]);
 
   const updateStock = (id: string, newStock: number) => {
     setItems((prev) =>
