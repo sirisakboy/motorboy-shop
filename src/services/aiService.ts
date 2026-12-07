@@ -10,6 +10,7 @@ import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
+import { relevantFicheKnowledge } from '../lib/shopKnowledgeBridge';
 
 export interface AIResponseMeta {
   source: AISourceType;
@@ -160,7 +161,11 @@ export const aiService = {
           model: config?.geminiModel || undefined,
           dialect: activeDialect,
           memories: promptMemories,
-          storeContext,
+          storeContext: {
+            ...(storeContext && typeof storeContext === 'object' ? storeContext : {}),
+            // ส่งเฉพาะรายการ OEM ที่เกี่ยวข้องกับคำถามนี้ ไม่ส่งคลังทั้งก้อนขึ้น API
+            partsKnowledge: relevantFicheKnowledge(message),
+          },
           // syncContext ไม่ถูกส่งขึ้นเซิร์ฟเวอร์แล้ว (ไม่มีฝั่งไหนอ่าน) — ใช้เฉพาะตอนตอบออฟไลน์ในเครื่อง
           centralKnowledge: Array.isArray(centralKnowledge) ? centralKnowledge.slice(0, 12) : undefined,
           screenContext: screenContext || undefined,
