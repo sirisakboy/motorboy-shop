@@ -45,4 +45,4 @@ assert(/hashRequest/.test(inventoryApi) && /replayExisting/.test(inventoryApi), 
 assert(/operation=CASE[\s\S]*ELSE 'invalid' END/i.test(inventoryApi), 'upsert ledger and audit assertions roll back incomplete batches');
 assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
 
-console.log('inventory schema contract: 23 passed, 0 failed');
+console.log('inventory schema contract: 28 passed, 0 failed');
