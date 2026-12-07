@@ -292,7 +292,7 @@ export const aiService = {
               if (shopPartSearchBlocked(`${message} ${cleanItemName}`)) continue;
               // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
               const searchQuery =
-                fichePartSearchAliases(cleanItemName)[0] ||
+                fichePartSearchAliases(`${message} ${cleanItemName}`)[0] ||
                 primarySearchTerm(cleanItemName) ||
                 shopPartSearchAliases(cleanItemName)[0] ||
                 cleanItemName;
@@ -314,7 +314,7 @@ export const aiService = {
         const cleanUserPart = biggoService.cleanPartSearchQuery(message);
         if (cleanUserPart && !shopPartSearchBlocked(message)) {
           const enrichedQuery =
-            fichePartSearchAliases(cleanUserPart)[0] ||
+            fichePartSearchAliases(message)[0] ||
             primarySearchTerm(cleanUserPart) ||
             shopPartSearchAliases(cleanUserPart)[0] ||
             cleanUserPart;
