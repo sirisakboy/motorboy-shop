@@ -25,6 +25,7 @@ import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, c
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
 import { groundedPartsAnswer, partsFactsForPrompt } from "./src/lib/partsKnowledge.ts";
+import { ficheFactsForPrompt, groundedShopPartsAnswer, shopDictionaryFactsForPrompt } from './src/lib/shopKnowledgeBridge.ts';
 // ตารางแบ่งแผนก AI — แหล่งเดียวกับ functions/api/chat.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
 import { routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, departmentSummary, DEPARTMENT_SHORT_NAME } from "./src/lib/aiDepartments.ts";
 import {
@@ -861,8 +862,19 @@ app.post("/api/chat", async (req, res) => {
 
   // [โหมดออนไลน์เรียนจากออฟไลน์] แนบข้อเท็จจริงชิ้นส่วนจากคลังร้านเข้าพรอมต์ (ฝั่ง Express ต้องเหมือนฝั่ง Functions)
   // ไม่รู้จักคำชิ้นส่วน = ไม่แนบอะไรเลย → พรอมต์เหมือนเดิมทุกตัวอักษร (กันพรอมต์บวมตามมติลูกพี่)
-  const partsFactsForOnline = partsFactsForPrompt(sanitizedMessage || "");
+  const requestPartsKnowledgeStore = {
+    get: () => Array.isArray((storeContext as any)?.partsKnowledge)
+      ? JSON.stringify((storeContext as any).partsKnowledge)
+      : null,
+    set: (_value: string) => undefined,
+  };
+  const partsQueryForOnline = sanitizedMessage || "";
+  const partsFactsForOnline = partsFactsForPrompt(partsQueryForOnline, requestPartsKnowledgeStore);
+  const dictionaryFactsForOnline = shopDictionaryFactsForPrompt(partsQueryForOnline);
+  const ficheFactsForOnline = ficheFactsForPrompt(partsQueryForOnline, (storeContext as any)?.partsKnowledge);
   if (partsFactsForOnline) systemInstruction += `\n\n${partsFactsForOnline}`;
+  if (dictionaryFactsForOnline) systemInstruction += `\n\n${dictionaryFactsForOnline}`;
+  if (ficheFactsForOnline) systemInstruction += `\n\n${ficheFactsForOnline}`;
 
   // Inject live date and time context (Asia/Bangkok)
   const nowForPrompt = new Date();
@@ -1122,7 +1134,13 @@ app.post("/api/chat", async (req, res) => {
   /** ชั้นท้ายสุดของแคสเคด: Local-0.1 (ภาษาอีสาน) ตอบเสมอ ล้มไม่ได้ */
   const answerFromLocal = () => {
     const outOfTime = !hasBudget(cascadeStartedAt);
-    const probe = offlineIsanProbe(sanitizedMessage, localCtx(), groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' }));
+    const offlinePartsKnowledge =
+      groundedShopPartsAnswer(sanitizedMessage, (storeContext as any)?.partsKnowledge) ||
+      groundedPartsAnswer(sanitizedMessage, {
+        dialect: 'isan',
+        store: requestPartsKnowledgeStore,
+      });
+    const probe = offlineIsanProbe(sanitizedMessage, localCtx(), offlinePartsKnowledge);
     writeMeta({
       source: 'offline_isan',
       model: OFFLINE_AI_MODEL,
