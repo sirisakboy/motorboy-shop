@@ -110,14 +110,19 @@ async function transition(
 export async function recoverInterruptedInventoryOperations(): Promise<number> {
   const database = getDb();
   return database.transaction('rw', database.inventoryOutbox, async () => {
-    const interrupted = await database.inventoryOutbox.where('status').equals('sending').toArray();
+    const interrupted = await database.inventoryOutbox
+      .where('status')
+      .anyOf('queued', 'sending')
+      .toArray();
     if (interrupted.length === 0) return 0;
     const recoveredAt = new Date().toISOString();
     await database.inventoryOutbox.bulkPut(interrupted.map((entry) => ({
       ...entry,
       status: 'failed' as const,
       updatedAt: recoveredAt,
-      lastError: 'การส่งหยุดกลางคันจากการปิดแอปหรือรีเฟรช กรุณาตรวจสอบสถานะบนคลาวด์ก่อนกดส่งซ้ำ',
+      lastError: entry.status === 'queued'
+        ? 'แอปปิดก่อนเริ่มส่งรายการ กรุณาตรวจสอบแล้วกดส่งด้วยตนเอง'
+        : 'การส่งหยุดกลางคันจากการปิดแอปหรือรีเฟรช กรุณาตรวจสอบสถานะบนคลาวด์ก่อนกดส่งซ้ำ',
     })));
     return interrupted.length;
   });
