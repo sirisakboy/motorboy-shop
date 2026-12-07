@@ -10,7 +10,7 @@ import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
-import { relevantFicheKnowledge, shopPartSearchAliases } from '../lib/shopKnowledgeBridge';
+import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases } from '../lib/shopKnowledgeBridge';
 
 export interface AIResponseMeta {
   source: AISourceType;
@@ -269,7 +269,9 @@ export const aiService = {
               }
             : undefined,
         },
-      });
+        groundedShopPartsAnswer(message, relevantFicheKnowledge(message)) ||
+          groundedPartsAnswer(message, { store: defaultKnowledgeStore() }),
+      );
       onChunk?.(fullText);
     }
 
