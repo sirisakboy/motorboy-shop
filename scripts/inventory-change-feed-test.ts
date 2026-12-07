@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const feedSource = fs.readFileSync(join(root, 'functions/api/inventory/changes.ts'), 'utf8');
+const pageSizes: number[] = [];
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -26,7 +27,7 @@ function makeEnv(resultRows = rows) {
       prepare: () => ({
         first: async () => ({ createdAt: '2026-12-01T10:01:00.000Z', seq: 13 }),
         bind: (...args: unknown[]) => ({
-          all: async () => ({ results: resultRows.slice(0, Number(args[4]) || 100) }),
+          all: async () => { pageSizes.push(Number(args[4])); return { results: resultRows.slice(0, Number(args[4]) || 100) }; },
         }),
       }),
     },
@@ -73,6 +74,11 @@ assert(body.events[0].id === 'z-audit-1' && body.events[1].id === 'a-audit-2', '
 assert((body.events[0].after as { version: number }).version === 1, 'parses audit JSON payload');
 assert(body.nextCursor === '2026-12-01T10:01:00.000Z|13', 'returns timestamp and monotonic SQLite rowid cursor');
 assert(body.hasMore === false, 'marks completed page');
+const defaultLimitResponse = await onRequestGet({
+  request: new Request('https://example.test/api/inventory/changes', { headers: { Cookie: cookie } }),
+  env: makeEnv(), params: {}, next: async () => new Response(), waitUntil: () => undefined,
+});
+assert(defaultLimitResponse.status === 200 && pageSizes[pageSizes.length - 1] === 101, 'omitted limit uses the documented default page size of 100');
 
 
 const checkpoint = await onRequestGet({
@@ -88,4 +94,4 @@ assert(checkpointBody.events.length === 0, 'checkpoint does not replay historica
 assert(checkpointBody.nextCursor === '2026-12-01T10:01:00.000Z|13', 'checkpoint captures latest SQLite rowid even when UUID order differs');
 assert(checkpointBody.hasMore === false, 'checkpoint is a stable high-water mark');
 
-console.log('inventory change feed contract: 16 passed, 0 failed');
+console.log('inventory change feed contract: 17 passed, 0 failed');
