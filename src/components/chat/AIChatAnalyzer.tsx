@@ -18,7 +18,6 @@ import { AiSourceBadge } from './AiSourceBadge';
 import { GarageActionCard } from './GarageActionCard';
 import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
-import { ShopDictionaryPanel } from './ShopDictionaryPanel';
 import {
   loadChatOrderSettings,
   saveChatOrderSettings,
@@ -93,7 +92,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   onUpdateMemoryCategory,
   onDeleteMemory,
   onOpenAIMemory,
-  onInsertText,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -101,9 +99,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   // ลำดับแชทแบบกลับด้าน (มติร้าน: ท้ายขึ้นบน อ่านล่าง→บน) — ค่าเริ่มต้นตามวิธีอ่านของลูกพี่
   const [chatOrder, setChatOrder] = useState<ChatOrderSettings>(() => loadChatOrderSettings());
   const [orderNote, setOrderNote] = useState('');
-  // แผงศัพท์ร้าน (ช่าง = AI) — พับไว้ = ไม่กินที่หน้าจอเลย
-  const [dictOpen, setDictOpen] = useState(false);
-  const [dictNote, setDictNote] = useState('');
 
   // Sync with global speechService
   useEffect(() => {
@@ -589,14 +584,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
       )}
       <div ref={messagesEndRef} className="h-1" />
       </div>
-      <ShopDictionaryPanel
-        open={dictOpen}
-        onClose={() => setDictOpen(false)}
-        onPick={(insert, understood) => {
-          if (onInsertText) onInsertText(insert);
-          setDictNote(`ใส่ในช่องพิมพ์แล้ว · AI เข้าใจว่า: ${understood || insert}`);
-        }}
-      />
+      {/* พจนานุกรมถูกย้ายไปทำงานเบื้องหลังใน shopKnowledgeBridge.ts */}
     </>
   );
 };
