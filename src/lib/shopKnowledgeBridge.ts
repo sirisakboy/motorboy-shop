@@ -3,7 +3,6 @@
  * Combines the shop's fixed dictionary, mechanic slang, curated part terms,
  * and locally learned OEM fiche records without adding any dictionary UI.
  */
-import { SHOP_TERMS } from '../data/shopDictionary';
 import { resolveShopSpeak } from './shopSpeak';
 import {
   defaultKnowledgeStore,
