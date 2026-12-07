@@ -89,7 +89,7 @@ export function useInventory() {
     if (!item) throw new Error('ไม่พบสินค้าในข้อมูลเครื่อง');
     if (item.stock !== 0) throw new Error('รอบนี้ส่งขึ้นคลาวด์ได้เฉพาะข้อมูลที่สต็อกเป็นศูนย์ เพื่อไม่ให้นำเข้าสต็อกเก่าโดยไม่มีหลักฐาน');
     if (cloudItems.some((row) => row.id === id)) throw new Error('สินค้านี้มีอยู่ในคลังกลางแล้ว กรุณาใช้ขั้นตอนเทียบข้อมูล');
-    const pending = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed');
+    const pending = (await listInventoryOutbox()).find((entry) => entry.entityId === id && entry.status !== 'completed' && entry.status !== 'resolved');
     if (pending && pending.operation !== 'upsert') throw new Error('สินค้านี้มีรายการคลาวด์ชนิดอื่นค้างอยู่ กรุณาตรวจสอบก่อน');
     if (pending?.status === 'conflict' || pending?.status === 'sending') throw new Error('รายการเดิมยังต้องตรวจสอบก่อนส่งซ้ำ');
     const payload = {
