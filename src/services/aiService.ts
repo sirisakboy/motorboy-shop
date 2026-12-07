@@ -10,7 +10,7 @@ import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
-import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases, shopPartSearchBlocked } from '../lib/shopKnowledgeBridge';
+import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases, shopPartSearchBlocked, fichePartSearchAliases } from '../lib/shopKnowledgeBridge';
 
 export interface AIResponseMeta {
   source: AISourceType;
@@ -292,6 +292,7 @@ export const aiService = {
               if (shopPartSearchBlocked(`${message} ${cleanItemName}`)) continue;
               // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
               const searchQuery =
+                fichePartSearchAliases(cleanItemName)[0] ||
                 primarySearchTerm(cleanItemName) ||
                 shopPartSearchAliases(cleanItemName)[0] ||
                 cleanItemName;
@@ -313,6 +314,7 @@ export const aiService = {
         const cleanUserPart = biggoService.cleanPartSearchQuery(message);
         if (cleanUserPart && !shopPartSearchBlocked(message)) {
           const enrichedQuery =
+            fichePartSearchAliases(cleanUserPart)[0] ||
             primarySearchTerm(cleanUserPart) ||
             shopPartSearchAliases(cleanUserPart)[0] ||
             cleanUserPart;
