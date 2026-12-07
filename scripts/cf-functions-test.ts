@@ -1014,7 +1014,7 @@ async function main() {
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main/fix branches + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
-      /branches:\\s*\\[main, 'fix\\/\\*\\*'\\]/.test(apkWf)
+      /branches:\s*\[main, 'fix\/\*\*'\]/.test(apkWf)
       && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
