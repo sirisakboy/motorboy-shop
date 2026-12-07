@@ -87,6 +87,7 @@ jobs:
           npm run test:sync-hash
           npm run test:invoice-stock
           npm run test:catalog
+          npm run test:knowledge
           npm run test:inventory-schema
           npm run test:pricing
           npm run test:pricing-api
