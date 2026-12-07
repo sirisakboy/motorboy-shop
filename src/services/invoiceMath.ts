@@ -303,7 +303,7 @@ export function enrichInvoiceItemsWithInventoryCost<
       partNo: item.partNo,
       name: item.name,
     });
-    if (!match || !(Number(match.costPrice) > 0)) return item;
+    if (!match || match.costPriceKnown !== true || !(Number(match.costPrice) > 0)) return item;
     return {
       ...item,
       cost: Number(match.costPrice),
