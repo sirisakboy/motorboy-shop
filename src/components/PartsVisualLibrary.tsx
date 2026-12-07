@@ -2050,9 +2050,9 @@ ${partsList}${manualText}`;
 
       {/* ================= DIAGRAM VIEW ================= */}
       {diagram ? (
-        <div className="space-y-3">
+        <div className="fiche-diagram-workspace space-y-3">
           {/* Breadcrumb & Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+          <div className="fiche-diagram-header flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
             <div className="flex items-center gap-1.5 text-xs">
               <button
                 type="button"
@@ -2147,16 +2147,19 @@ ${partsList}${manualText}`;
           </div>
 
           {/* คู่มือปฏิบัติจริง & กันลืมประจำผังนี้ (ถ่ายภาพบันทึกอาการหน้างาน) */}
-          <DiagramFieldSymptomBar
-            bikeModelName={selectedModel?.name}
-            diagramTitle={diagram.title}
-            selectedPart={selectedPart}
-            cases={fieldCases}
-            onOpenLoggerWithPreset={onOpenLoggerWithPreset}
-            onSwitchToManualTab={onSwitchToManualTab}
-          />
+          <div className="fiche-symptom-panel">
+            <DiagramFieldSymptomBar
+              bikeModelName={selectedModel?.name}
+              diagramTitle={diagram.title}
+              selectedPart={selectedPart}
+              cases={fieldCases}
+              onOpenLoggerWithPreset={onOpenLoggerWithPreset}
+              onSwitchToManualTab={onSwitchToManualTab}
+            />
+          </div>
 
           {/* ตัวดูผังอะไหล่: จีบ 2 นิ้วซูม / ลากเลื่อน / แตะ 2 ครั้ง / เต็มจอ — ออกแบบสำหรับจอแคบ 360dp ก่อน */}
+          <section className="fiche-viewer-panel min-w-0" aria-label="แผนภาพผังอะไหล่">
           <DiagramZoomViewer
             ref={viewerRef}
             src={diagram.imageDataUrl}
@@ -2272,8 +2275,9 @@ ${partsList}${manualText}`;
                 })
               : null}
           </DiagramZoomViewer>
+          </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
+          <div className="fiche-selection-status flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               {selectedMarker && selectedPart ? (
                 <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 rounded-lg text-amber-300 font-medium">
@@ -2333,7 +2337,7 @@ ${partsList}${manualText}`;
           </div>
 
           {/* ================= DEDICATED IN-DIAGRAM AI BAR & CONTROLS ================= */}
-          <div className="bg-slate-950/70 border border-amber-500/30 rounded-2xl p-3 sm:p-3.5 shadow-lg space-y-2.5">
+          <div className="fiche-ai-panel bg-slate-950/70 border border-amber-500/30 rounded-2xl p-3 sm:p-3.5 shadow-lg space-y-2.5">
             {/* Top row: Status & Active Pin Info */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2516,7 +2520,7 @@ ${partsList}${manualText}`;
 
           {/* ================= IN-DIAGRAM LIVE AI RESPONSE PANEL ================= */}
           {inDiagramAiOpen && (
-            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="fiche-ai-response bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
               {/* Header */}
               <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <div className="flex items-center gap-2">
@@ -2622,7 +2626,7 @@ ${partsList}${manualText}`;
           )}
 
           {/* Parts List of Current Diagram */}
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5">
+          <section className="fiche-parts-panel min-w-0 bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5" aria-label="รายการอะไหล่ในผัง">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="font-bold text-xs text-white flex items-center gap-2 flex-wrap">
                 <span>รายการอะไหล่ในผังนี้</span>
@@ -2745,7 +2749,7 @@ ${partsList}${manualText}`;
                   );
                 })}
             </div>
-          </div>
+          </section>
         </div>
       ) : navMode === 'model' ? (
         /* ================= MODEL BROWSER MODE ================= */
