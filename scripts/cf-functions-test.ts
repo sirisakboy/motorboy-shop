@@ -1013,8 +1013,8 @@ async function main() {
   // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
-    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main/fix branches + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
-      /branches:\s*\[main, 'fix\/\*\*'\]/.test(apkWf)
+    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
+      /branches:\s*\[main\]/.test(apkWf)
       && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
@@ -1949,7 +1949,7 @@ async function main() {
     check('log ของรอบ deploy บอกทางโหลดแอปไว้ท้ายสุด (เปิดดูในมือถือได้ไม่ต้องไล่หา artifact)',
       deployCi34.includes('https://motorboy-shop.pages.dev/apk.html'));
     check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
-      /gh run list --workflow=build-apk\.yml --conclusion=success --limit 1/.test(deployCi34)
+      /gh run list --workflow=build-apk\.yml --status=success --limit 20/.test(deployCi34)
       && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
       && deployCi34.indexOf('--branch=main --status=success --limit 20') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --status=success --limit 20'));
   }
