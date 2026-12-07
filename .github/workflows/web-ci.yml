@@ -33,6 +33,7 @@ jobs:
       - run: npm run test:cf
       # เทสต์ API อ่านราคาอะไหล่/บริการ/ค่าแรงจาก D1 แบบจำลอง พร้อมกรองและ rate limit
       - run: npm run test:catalog
+      - run: npm run test:fiche-parser
       # ตรวจสัญญาความปลอดภัยของ schema สต็อก: ไม่มี stock ปลอม, ต้นทุนไม่ทราบเป็น NULL, ledger/audit ครบ
       - run: npm run test:inventory-schema
       # Durable local inventory outbox contract: stable idempotency, version guards and manual conflict handling.
