@@ -37,6 +37,7 @@
     "cf:fiche:check": "node scripts/fiche-live-check.mjs",
     "android:check": "node scripts/check-android-shell.mjs",
     "cf:ci:setup": "node scripts/cf-ci-setup.mjs",
+    "test:knowledge": "tsx scripts/shop-knowledge-bridge-test.ts",
     "test:voice-safety": "tsx scripts/voice-safety-test.ts",
     "test:sync-hash": "tsx scripts/sync-hash-test.ts",
     "test:invoice-stock": "tsx scripts/invoice-stock-identity-test.ts",
