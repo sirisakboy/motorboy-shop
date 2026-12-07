@@ -22,6 +22,7 @@ function queryAliases(query: string): string[] {
   for (const item of resolved.terms) {
     aliases.add(item.term.th);
     aliases.add(item.term.en);
+    aliases.add(item.term.group);
     for (const alias of item.term.alias || []) aliases.add(alias);
   }
   return [...aliases].map(normalize).filter((value) => value.length >= 2);
