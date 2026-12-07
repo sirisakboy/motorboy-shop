@@ -63,7 +63,7 @@ export function shopDictionaryFactsForPrompt(query: string): string {
 export function relevantFicheKnowledge(
   query: string,
   store: KnowledgeStore = defaultKnowledgeStore(),
-  limit = 8,
+  limit = 6,
 ): LearnedPart[] {
   if (!isPartsQuestion(query)) return [];
   const aliases = queryAliases(query);
@@ -85,7 +85,7 @@ export function relevantFicheKnowledge(
     .slice(0, Math.max(1, Math.min(12, limit)))
     .map(({ entry }) => ({
       q: entry.q,
-      names: entry.names.slice(0, 6),
+      names: entry.names.slice(0, 4),
       source: 'fiche',
       ts: entry.ts,
     }));
@@ -97,13 +97,13 @@ export function ficheFactsForPrompt(query: string, entries: unknown): string {
   const aliases = queryAliases(query);
   if (!aliases.length) return '';
   const lines: string[] = [];
-  for (const raw of entries.slice(0, 8)) {
+  for (const raw of entries.slice(0, 6)) {
     if (!raw || typeof raw !== 'object') continue;
     const entry = raw as Partial<LearnedPart>;
     if (entry.source !== 'fiche' || !Array.isArray(entry.names)) continue;
     const names = entry.names
       .filter((name): name is string => typeof name === 'string')
-      .map((name) => name.trim().slice(0, 240))
+      .map((name) => name.trim().slice(0, 180))
       .filter(Boolean)
       .slice(0, 4);
     const candidates = [typeof entry.q === 'string' ? entry.q : '', ...names].map(normalize);
