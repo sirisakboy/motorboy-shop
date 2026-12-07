@@ -260,19 +260,9 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
     <>
       {/* แถบสลับลำดับแชท — กติการ้าน: วิธีอ่านของลูกพี่คือซ้าย→ขวา ล่าง→บน (ท้ายขึ้นบน) */}
       <div className="shrink-0 flex items-center justify-between gap-2 px-3 pt-2 pb-1">
-        <span className="text-[10px] text-slate-500 font-mono min-w-0 truncate" title={dictNote || orderNote}>
-          {dictNote || orderNote || `ลำดับแชท: ${chatOrder.reversed ? 'ท้ายขึ้นบน (อ่านล่าง→บน)' : 'ปกติ (หัวขึ้นบน)'}`}
+        <span className="text-[10px] text-slate-500 font-mono min-w-0 truncate" title={orderNote}>
+          {orderNote || `ลำดับแชท: ${chatOrder.reversed ? 'ท้ายขึ้นบน (อ่านล่าง→บน)' : 'ปกติ (หัวขึ้นบน)'}`}
         </span>
-        <button
-          type="button"
-          onClick={() => setDictOpen(true)}
-          title="ศัพท์ร้าน: แตะเลือกอะไหล่ได้เลย ไม่ต้องพิมพ์ (พจนานุกรมช่าง = AI + รหัสไบนารี)"
-          aria-label="เปิดแผงศัพท์ร้าน"
-          className="min-h-[48px] px-3 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/40 text-[11px] font-bold text-amber-200 flex items-center gap-1.5 transition cursor-pointer shrink-0"
-        >
-          <BookOpen className="w-3.5 h-3.5" />
-          <span>ศัพท์ร้าน</span>
-        </button>
         <button
           type="button"
           onClick={handleToggleChatOrder}
