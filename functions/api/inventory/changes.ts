@@ -40,7 +40,8 @@ export const onRequestGet: Handler = async ({ request, env }) => {
     return json({ ok: false, error: 'Change feed cursor ไม่ถูกต้อง' }, 400);
   }
 
-  const requestedLimit = Number(url.searchParams.get('limit'));
+  const rawLimit = url.searchParams.get('limit');
+  const requestedLimit = rawLimit === null ? DEFAULT_LIMIT : Number(rawLimit);
   const limit = Number.isInteger(requestedLimit)
     ? Math.min(MAX_LIMIT, Math.max(1, requestedLimit))
     : DEFAULT_LIMIT;
