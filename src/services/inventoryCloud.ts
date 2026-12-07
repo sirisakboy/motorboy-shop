@@ -78,6 +78,23 @@ export interface InventoryCloudChangePage {
   hasMore: boolean;
 }
 
+/** Capture a high-water mark before loading the initial snapshot to avoid missing concurrent writes. */
+export async function fetchInventoryChangeCheckpoint(): Promise<string | null> {
+  const result = await readJson<{
+    ok: boolean;
+    events: InventoryCloudChange[];
+    nextCursor: string | null;
+    hasMore: boolean;
+  }>(await fetch('/api/inventory/changes?checkpoint=1', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  }));
+  if (!Array.isArray(result.events) || result.events.length !== 0 || result.hasMore !== false) {
+    throw new Error('Inventory change-feed checkpoint returned an invalid response.');
+  }
+  return result.nextCursor;
+}
+
 /** Read one incremental page; callers advance the cursor only after applying the page. */
 export async function fetchInventoryChanges(
   cursor: string | null,
