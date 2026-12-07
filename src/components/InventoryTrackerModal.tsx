@@ -7,6 +7,8 @@ import { PartImageField } from './parts/PartImageField';
 import { PartImageViewer } from './parts/PartImageViewer';
 import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
 import type { CloudInventoryRow } from '../services/inventoryCloud';
+import { listInventoryOutbox } from '../lib/inventoryOutbox';
+import type { InventoryOutboxRecord } from '../lib/db';
 
 interface InventoryTrackerModalProps {
   isOpen: boolean;
@@ -28,6 +30,7 @@ interface InventoryTrackerModalProps {
   onCloudRefresh?: () => Promise<void>;
   onCloudDeactivate?: (id: string, expectedVersion: number) => Promise<unknown>;
   onCloudPublish?: (id: string) => Promise<unknown>;
+  onCloudRetry?: (id: string) => Promise<unknown>;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -51,11 +54,15 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onCloudRefresh,
   onCloudDeactivate,
   onCloudPublish,
+  onCloudRetry,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
   const [cloudPin, setCloudPin] = useState('');
   const [cloudActionBusy, setCloudActionBusy] = useState(false);
+  const [outboxEntries, setOutboxEntries] = useState<InventoryOutboxRecord[]>([]);
+  const [outboxBusyId, setOutboxBusyId] = useState<string | null>(null);
+  const [outboxMessage, setOutboxMessage] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [partNo, setPartNo] = useState('');
@@ -95,6 +102,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   // ใบสั่งซื้อค้าง (สร้างอัตโนมัติตอนออกบิลแล้วของหมด — ก่อนหน้านี้ไม่มีที่ดู)
   const [pendingPOs, setPendingPOs] = useState<Awaited<ReturnType<typeof getPendingPurchaseOrders>>>([]);
   const [showPOs, setShowPOs] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    listInventoryOutbox().then(setOutboxEntries).catch(() => setOutboxEntries([]));
+  }, [isOpen, cloudStatus]);
 
   useEffect(() => {
     if (isOpen) {
@@ -307,6 +319,53 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             )}
           </div>
         )}
+
+        <div className="px-4 py-2 border-b border-slate-800 bg-slate-950/20">
+          <details>
+            <summary className="cursor-pointer select-none flex items-center justify-between text-[11px] text-slate-300">
+              <span>Outbox · รายการซิงค์ที่ต้องตรวจสอบ</span>
+              <span className="text-amber-300">{outboxEntries.filter((entry) => entry.status !== 'completed').length} ค้าง</span>
+            </summary>
+            <div className="mt-2 space-y-1.5 max-h-36 overflow-y-auto">
+              {outboxEntries.filter((entry) => entry.status !== 'completed').slice(0, 20).map((entry) => (
+                <div key={entry.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-2.5 py-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-200 truncate">{entry.operation === 'deactivate' ? 'ปิดใช้งานสินค้า' : 'แก้ไขสินค้า'} · {entry.entityId}</div>
+                    <div className="text-[10px] text-slate-500">
+                      {entry.status === 'failed' ? 'ส่งไม่สำเร็จ' : entry.status === 'conflict' ? 'ข้อมูลชนกัน — ต้องตรวจสอบ' : entry.status === 'sending' ? 'กำลังส่ง / รอการกู้คืน' : 'รอการดำเนินการ'}
+                      {' · '}ลองส่ง {entry.attempts} ครั้ง
+                    </div>
+                    {entry.lastError && <div className="text-[10px] text-rose-300 break-words">{entry.lastError}</div>}
+                  </div>
+                  {entry.status === 'failed' && onCloudRetry && (
+                    <button type="button" disabled={cloudStatus !== 'connected' || outboxBusyId === entry.id}
+                      onClick={async () => {
+                        setOutboxBusyId(entry.id); setOutboxMessage('');
+                        try {
+                          await onCloudRetry(entry.id);
+                          setOutboxMessage('ส่งรายการซ้ำสำเร็จ');
+                        } catch (error) {
+                          setOutboxMessage(error instanceof Error ? error.message : 'ส่งรายการซ้ำไม่สำเร็จ');
+                        } finally {
+                          const latest = await listInventoryOutbox().catch(() => outboxEntries);
+                          setOutboxEntries(latest);
+                          setOutboxBusyId(null);
+                        }
+                      }}
+                      className="shrink-0 px-2.5 py-1.5 rounded-md border border-amber-500/30 text-amber-300 text-[10px] disabled:opacity-40">
+                      {outboxBusyId === entry.id ? 'กำลังตรวจ...' : 'ตรวจแล้วส่งซ้ำ'}
+                    </button>
+                  )}
+                </div>
+              ))}
+              {outboxEntries.every((entry) => entry.status === 'completed') && (
+                <p className="text-[10px] text-slate-500">ไม่มีรายการค้างใน Outbox</p>
+              )}
+            </div>
+            {outboxMessage && <p className="mt-2 text-[10px] text-sky-300">{outboxMessage}</p>}
+            <p className="mt-2 text-[10px] text-slate-500">รายการ Conflict จะไม่ถูกส่งซ้ำจากหน้านี้ ต้องเทียบกับข้อมูลคลาวด์ก่อน ส่วนรายการ Failed จะตรวจเวอร์ชันล่าสุดก่อนส่ง</p>
+          </details>
+        </div>
 
         {/* Search & Action bar */}
         <div className="p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">
