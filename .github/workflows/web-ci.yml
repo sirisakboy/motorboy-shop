@@ -85,7 +85,8 @@ jobs:
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle
-      - run: npm run cf:check || true
+      # Cloudflare deploy-readiness check is a required gate; never swallow failures.
+      - run: npm run cf:check
       - name: Verify deploy artifacts
         run: |
           test -f dist/index.html
