@@ -166,21 +166,11 @@ export function useInventory() {
       throw new Error('อนุญาตให้ส่งซ้ำเฉพาะรายการที่ล้มเหลวและผ่านการตรวจสอบแล้ว');
     }
 
+    // Refresh the observed snapshot for the UI, but let the server resolve the
+    // durable idempotency key before applying expectedVersion. A previous write may
+    // already have committed even when this client never received its response.
     const latestRows = await fetchInventoryCloud();
-    const latest = latestRows.find((row) => row.id === operation.entityId);
-    if (operation.operation === 'upsert') {
-      const expectedMatches = operation.expectedVersion === null
-        ? !latest
-        : Boolean(latest?.isActive && latest.version === operation.expectedVersion);
-      if (!expectedMatches) {
-        await markInventoryOperationConflict(
-          operation.id,
-          'เวอร์ชันคลาวด์เปลี่ยนไปหรือพบรายการที่สร้างไว้แล้ว ต้องตรวจสอบและเทียบข้อมูลก่อนส่งซ้ำ'
-        );
-        acceptCloudSnapshot(latestRows);
-        throw new Error('พบข้อมูลคลาวด์เปลี่ยนแปลง: ย้ายรายการไปสถานะ Conflict แล้ว ไม่ส่งซ้ำ');
-      }
-    }
+    acceptCloudSnapshot(latestRows);
 
     await retryInventoryOperation(operation.id);
     const sending = await markInventoryOperationSending(operation.id);
