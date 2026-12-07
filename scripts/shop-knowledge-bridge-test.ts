@@ -10,6 +10,7 @@ import {
   relevantFicheKnowledge,
   shopDictionaryFactsForPrompt,
   shopPartSearchAliases,
+  shopPartSearchBlocked,
 } from '../src/lib/shopKnowledgeBridge';
 
 class MemoryStore implements KnowledgeStore {
@@ -31,6 +32,7 @@ const unsafeTwoStrokeValve = groundedShopPartsAnswer('วาล์วยัน 2
 assert.ok(unsafeTwoStrokeValve?.includes('ห้าม AI เสนออะไหล่จากการอนุมานนี้'), 'offline resolver must enforce engine-specific prohibitions');
 assert.ok(!unsafeTwoStrokeValve?.includes('ชื่ออะไหล่มาตรฐาน: วาล์วไอดี'), 'blocked 2T valve inference must not expose a part recommendation');
 assert.deepEqual(shopPartSearchAliases('วาล์วยัน 2T'), [], 'blocked engine terms must not trigger market searches');
+assert.equal(shopPartSearchBlocked('วาล์วยัน 2T'), true, 'engine rule violations must be detected before BigGo lookup');
 assert.equal(ficheFactsForPrompt('วาล์วยัน 2T', [{ source: 'fiche', q: 'วาล์วไอดี', names: ['วาล์วไอดี (14711-KYZ-900)'], ts: 1 }]), '', 'blocked engine terms must not attach incompatible OEM records');
 
 const ambiguousFacts = shopDictionaryFactsForPrompt('ซีลรั่ว');
