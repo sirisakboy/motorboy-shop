@@ -549,6 +549,45 @@ export function rememberFicheItems(
   return rememberPartNames(store, query, names, 'fiche', now);
 }
 
+/**
+ * บันทึกอะไหล่ทุกชิ้นจากผัง OEM พร้อมบริบทจริงของรุ่น/ปี/หน้า/ตำแหน่ง
+ * ใช้ q เป็นชื่ออะไหล่เพื่อให้ค้นย้อนจากคำเรียกได้ และเก็บ Part Number แยกในชื่ออ้างอิง
+ */
+export function rememberFicheDiagramItems(
+  store: KnowledgeStore,
+  context: { modelName: string; year: string; pageName: string; pageNo: number },
+  items: Array<{ name: string; partNo?: string; marker?: string }>,
+  now: number = Date.now(),
+): LearnedPart[] {
+  const list = loadLearnedParts(store);
+  for (const item of items) {
+    const name = String(item.name || '').trim();
+    const partNo = String(item.partNo || '').trim();
+    const q = normalizePartText(name);
+    if (!q || !partNo) continue;
+    const provenance = [
+      'ผัง OEM',
+      context.modelName,
+      context.year,
+      context.pageName,
+      context.pageNo ? `หน้า ${context.pageNo}` : '',
+      item.marker ? `ตำแหน่ง ${item.marker}` : '',
+    ].filter(Boolean).join(' · ');
+    const learnedName = `${name} (${partNo}) [${provenance}]`;
+    const found = list.find((entry) => entry.q === q && entry.source === 'fiche');
+    if (found) {
+      if (!found.names.includes(learnedName)) found.names.unshift(learnedName);
+      found.names = found.names.slice(0, 12);
+      found.ts = now;
+    } else {
+      list.unshift({ q, names: [learnedName], source: 'fiche', ts: now });
+    }
+  }
+  const trimmed = list.slice(0, LEARNED_PARTS_MAX);
+  saveLearnedParts(store, trimmed);
+  return trimmed;
+}
+
 /** ค้นชั้น learned: คำค้นตรงกัน หรือคำค้นอยู่ในคำที่เคยเรียน */
 export function lookupLearnedPart(store: KnowledgeStore, query: string): LearnedPart | null {
   const q = normalizePartText(query);
@@ -862,7 +901,7 @@ export function partsFactsForPrompt(query: string, store?: KnowledgeStore): stri
   if (!isPartsQuestion(query)) return '';
   const hit = lookupPartTerm(query);
   const kind = detectEngineKind(query);
-  const learned = !hit ? lookupLearnedPart(store || defaultKnowledgeStore(), query) : null;
+  const learned = lookupLearnedPart(store || defaultKnowledgeStore(), query);
   if (!hit && !kind && !learned) return '';
 
   const lines: string[] = [];
@@ -875,7 +914,8 @@ export function partsFactsForPrompt(query: string, store?: KnowledgeStore): stri
     if (t.confuseWith) lines.push(`- ห้ามสับสนหรือแนะนำแทนด้วย "${t.confuseWith.trade}" เพราะ${t.confuseWith.why}`);
     const st = searchTermsForPart(query).slice(0, 4);
     if (st.length) lines.push(`- คำค้นอะไหล่ที่ร้านใช้: ${st.join(', ')}`);
-  } else if (learned && learned.names.length) {
+  }
+  if (learned && learned.names.length) {
     lines.push(`- คำนี้ร้านบันทึกไว้ว่าหมายถึง (แหล่ง: ${SOURCE_LABEL[learned.source]}): ${learned.names.slice(0, 4).join(' / ')}`);
   }
   if (kind) {
