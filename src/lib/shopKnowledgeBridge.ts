@@ -16,6 +16,12 @@ import {
 const normalize = (value: string): string =>
   String(value || '').toLowerCase().replaceAll(' ', '').replaceAll('-', '').replaceAll('_', '').replaceAll('.', '').replaceAll('/', '').replaceAll(',', '').replaceAll('(', '').replaceAll(')', '').replaceAll('[', '').replaceAll(']', '').trim();
 
+function hasHardShopBlock(resolved: ReturnType<typeof resolveShopSpeak>): boolean {
+  return resolved.blocked.some((message) =>
+    message.includes('AI อนุมานเองจากคำสแลง ไม่ได้') || message.includes('กฎทองข้อ 3')
+  );
+}
+
 function authoritativeResolvedTerms(resolved: ReturnType<typeof resolveShopSpeak>) {
   // เมื่อคำลูกค้าตรงกับ slang ที่ร้านล็อกไว้ ให้ชุด termIds ของ slang ชนะคำค้นย่อยที่อาจตีความเป็นชิ้นเดียว
   // เช่น "โซ่ดัง" ต้องไม่แตกเป็น "โซ่" อย่างเดียว หรือ "ลูกสูบหลวม" ต้องไม่เหลือแค่ลูกสูบ
@@ -26,7 +32,7 @@ function authoritativeResolvedTerms(resolved: ReturnType<typeof resolveShopSpeak
 
 function queryAliases(query: string): string[] {
   const resolved = resolveShopSpeak(query);
-  if (resolved.blocked.length) return [];
+  if (hasHardShopBlock(resolved)) return [];
   const aliases = new Set<string>([query, ...searchTermsForPart(query)]);
   for (const item of authoritativeResolvedTerms(resolved)) {
     aliases.add(item.term.th);
@@ -44,7 +50,7 @@ export function shopDictionaryFactsForPrompt(query: string): string {
   if (!resolved.terms.length && !resolved.slang.length) return '';
 
   const lines: string[] = [];
-  const safeTerms = resolved.blocked.length ? [] : authoritativeResolvedTerms(resolved);
+  const safeTerms = hasHardShopBlock(resolved) ? [] : authoritativeResolvedTerms(resolved);
   for (const item of safeTerms.slice(0, 5)) {
     const term = item.term;
     lines.push(`- คำมาตรฐานร้าน: ${term.th} (${term.en}) · หมวด ${term.group}`);
@@ -158,7 +164,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
   if (resolved.askMore) lines.push(`ต้องถามเพิ่มก่อนสรุป: ${resolved.askMore}`);
   for (const blocked of resolved.blocked.slice(0, 3)) lines.push(`ห้าม AI เสนออะไหล่จากการอนุมานนี้: ${blocked}`);
   for (const warning of resolved.warnings.slice(0, 2)) lines.push(`คำเตือน: ${warning}`);
-  const ficheFacts = resolved.blocked.length ? '' : ficheFactsForPrompt(query, ficheEntries);
+  const ficheFacts = hasHardShopBlock(resolved) ? '' : ficheFactsForPrompt(query, ficheEntries);
   if (ficheFacts) {
     lines.push(ficheFacts);
     lines.push('หมายเหตุ: ข้อมูลผัง OEM ใช้ยืนยันได้เฉพาะรุ่น/ปีที่ระบุ ห้ามเหมารวมว่าใช้แทนกันได้ทุกรุ่น');
@@ -173,7 +179,7 @@ export function groundedShopPartsAnswer(query: string, ficheEntries?: unknown): 
 
 /** True only when a shop slang inference violates an engine-specific golden rule. */
 export function shopPartSearchBlocked(query: string): boolean {
-  return isPartsQuestion(query) && resolveShopSpeak(query).blocked.length > 0;
+  return isPartsQuestion(query) && hasHardShopBlock(resolveShopSpeak(query));
 }
 
 /** Convert known shop terms to normalized OEM/catalog search candidates. */
