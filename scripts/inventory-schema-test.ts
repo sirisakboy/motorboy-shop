@@ -7,6 +7,7 @@ const sql = fs.readFileSync(join(root, 'migrations/0003_inventory_d1.sql'), 'utf
 const operationGuardSql = fs.readFileSync(join(root, 'migrations/0007_inventory_operation_guard.sql'), 'utf8');
 const idempotencySql = fs.readFileSync(join(root, 'migrations/0008_inventory_idempotency.sql'), 'utf8');
 const upsertIdempotencySql = fs.readFileSync(join(root, 'migrations/0010_inventory_upsert_idempotency.sql'), 'utf8');
+const changeFeedRowidSql = fs.readFileSync(join(root, 'migrations/0011_inventory_change_feed_rowid_index.sql'), 'utf8');
 const deactivateApi = fs.readFileSync(join(root, 'functions/api/inventory/items/[id].ts'), 'utf8');
 const inventoryApi = fs.readFileSync(join(root, 'functions/api/inventory/items.ts'), 'utf8');
 
@@ -37,6 +38,7 @@ assert(/idempotency_key TEXT PRIMARY KEY/i.test(idempotencySql), 'idempotency ke
 assert(/operation IN \('upsert', 'deactivate'\)/i.test(upsertIdempotencySql), 'durable operation table supports upsert and deactivation');
 assert(/INSERT INTO inventory_operation_keys[\s\S]*FROM inventory_operation_keys_v1/i.test(upsertIdempotencySql), 'migration preserves existing deactivation idempotency records');
 assert(/DROP TABLE inventory_operation_keys_v1/i.test(upsertIdempotencySql), 'legacy operation-key table is replaced after copying its rows');
+assert(/DROP INDEX IF EXISTS idx_inventory_audit_change_feed/i.test(changeFeedRowidSql) && /ON inventory_audit_log\(created_at ASC\)/i.test(changeFeedRowidSql), 'change-feed index uses timestamp with SQLite rowid as the stable implicit tie-breaker');
 assert(/request_hash TEXT NOT NULL/i.test(idempotencySql) && /result_json TEXT/i.test(idempotencySql), 'request identity and original result are persisted');
 assert(/INSERT OR IGNORE INTO inventory_operation_keys/i.test(deactivateApi), 'duplicate requests must claim the key before writing');
 assert(/claim_token\s*=\s*\?/i.test(deactivateApi), 'only the request that claimed the key may mutate the item');
@@ -45,4 +47,4 @@ assert(/hashRequest/.test(inventoryApi) && /replayExisting/.test(inventoryApi), 
 assert(/operation=CASE[\s\S]*ELSE 'invalid' END/i.test(inventoryApi), 'upsert ledger and audit assertions roll back incomplete batches');
 assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
 
-console.log('inventory schema contract: 28 passed, 0 failed');
+console.log('inventory schema contract: 29 passed, 0 failed');
