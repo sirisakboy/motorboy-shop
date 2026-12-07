@@ -113,7 +113,10 @@ export function ficheFactsForPrompt(query: string, entries: unknown): string {
     if (entry.source !== 'fiche' || !Array.isArray(entry.names)) continue;
     const names = entry.names
       .filter((name): name is string => typeof name === 'string')
-      .map((name) => name.replace(/[^\p{L}\p{N}\s().,#/_\-·:]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 180))
+      .map((name) => name
+        .replaceAll('<', ' ').replaceAll('>', ' ').replaceAll('{', ' ').replaceAll('}', ' ')
+        .replaceAll(String.fromCharCode(10), ' ').replaceAll(String.fromCharCode(13), ' ').replaceAll(String.fromCharCode(9), ' ')
+        .replace(/\s+/g, ' ').trim().slice(0, 180))
       .filter(Boolean)
       .slice(0, 4);
     const candidates = [typeof entry.q === 'string' ? entry.q : '', ...names].map(normalize);
