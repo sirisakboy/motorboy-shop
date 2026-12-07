@@ -399,6 +399,24 @@ export function useInventory() {
 
   const adjustStockBatch = (requests: StockDeltaRequest[]): StockAdjustmentResult => {
     const preview = applyStockAdjustments(items, requests);
+    // Reject the whole batch before changing local stock if any linked item is
+    // already sending. Partial local application would leave the batch ambiguous.
+    const busyLinkedItem = preview.nextItems.find((updated) => {
+      const previous = items.find((item) => item.id === updated.id);
+      if (!previous || previous.stock === updated.stock) return false;
+      const remote = cloudItems.find((row) => row.id === updated.id && row.isActive);
+      return Boolean(remote && cloudMutationBusyIds.current.has(updated.id));
+    });
+    if (busyLinkedItem) {
+      setCloudError('ชุดปรับสต็อกถูกยกเลิก: มีสินค้าที่กำลังซิงค์อยู่ กรุณารอแล้วลองใหม่');
+      return {
+        ...preview,
+        nextItems: items,
+        deducted: [],
+        restored: [],
+      };
+    }
+
     setItems((prev) => applyStockAdjustments(prev, requests).nextItems);
     for (const updated of preview.nextItems) {
       const previous = items.find((item) => item.id === updated.id);
