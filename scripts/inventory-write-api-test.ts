@@ -6,6 +6,10 @@ class FakeStatement {
   constructor(private sql: string, private args: any[], private db: FakeD1) {}
   bind(...args: any[]) { return new FakeStatement(this.sql, args, this.db); }
   async first(): Promise<AnyRow | null> {
+    if (this.sql.includes('request_hash AS requestHash')) {
+      const row = this.db.operationKeys.get(this.args[0]);
+      return row ? { requestHash: row.requestHash, itemId: row.itemId, operation: row.operation, resultJson: row.resultJson } : null;
+    }
     if (this.sql.includes('SELECT id, version, cost_price')) return this.db.existing;
     if (this.sql.includes('SELECT * FROM inventory_items')) return this.db.existing;
     return null;
@@ -17,12 +21,25 @@ class FakeD1 {
   existing: AnyRow | null = null;
   batchChanges: number[] | null = null;
   batchError: Error | null = null;
+  operationKeys = new Map<string, AnyRow>();
   batches: Array<Array<{sql:string;args:any[]}>> = [];
   prepare(sql: string) { return new FakeStatement(sql, [], this); }
   async batch(statements: FakeStatement[]) {
     this.batches.push(statements.map((s: any) => ({ sql: s.sql, args: s.args })));
     if (this.batchError) throw this.batchError;
-    return statements.map((_, i) => ({ success: true, meta: { changes: this.batchChanges?.[i] ?? 1 } }));
+    const firstArgs = (statements[0] as any).args;
+    const [key, token, requestHash, itemId, createdAt] = firstArgs;
+    const claimed = !this.operationKeys.has(key);
+    if (claimed) this.operationKeys.set(key, { claimToken: token, requestHash, itemId, operation: 'upsert', resultJson: null, createdAt });
+    const changes = statements.map((_, i) => this.batchChanges?.[i] ?? 1);
+    changes[0] = claimed ? 1 : 0;
+    if (!claimed) {
+      for (let i = 1; i < changes.length; i++) changes[i] = 0;
+    } else if (changes[changes.length - 1] === 1) {
+      const resultArgs = (statements[statements.length - 1] as any).args;
+      this.operationKeys.get(key)!.resultJson = resultArgs[0];
+    }
+    return changes.map((count) => ({ success: true, meta: { changes: count } }));
   }
 }
 function check(name: string, condition: boolean) {
@@ -80,7 +97,7 @@ const noIdempotency = await onRequestPost(context(new FakeD1(), {
   ...base, costPrice: 80, costSource: 'purchase_invoice',
   costReference: 'INV-001', stockDelta: 2,
 }));
-check('stock movements require an idempotency key', noIdempotency.status === 400);
+check('all inventory writes require a stable idempotency key', noIdempotency.status === 400);
 
 const createDb = new FakeD1();
 const created = await onRequestPost(context(createDb, {
@@ -90,7 +107,7 @@ const created = await onRequestPost(context(createDb, {
 }));
 const createdBody = await created.json() as any;
 check('valid item and receipt are created', created.status === 201 && createdBody.ok && createdBody.stock === 3);
-check('create, movement and audit are batched together', createDb.batches[0]?.length === 3);
+check('idempotency claim, create, movement, audit and result are batched together', createDb.batches[0]?.length === 5);
 check('movement carries stable idempotency key', createDb.batches[0]?.[1]?.args.includes('motorboy-test-receipt-001'));
 
 const existing = {
@@ -124,7 +141,7 @@ check('changing cost requires new reference evidence', changedCost.status === 40
 const preserveCostDb = new FakeD1();
 preserveCostDb.existing = existing;
 const preserved = await onRequestPost(context(preserveCostDb, {
-  ...base, id: 'item-existing', expectedVersion: 4,
+  ...base, id: 'item-existing', expectedVersion: 4, idempotencyKey: 'preserve-cost-write-001',
 }));
 check('ordinary edit preserves existing verified cost', preserved.status === 200);
 check('preserved cost and provenance are written unchanged', preserveCostDb.batches[0]?.[0]?.args.includes(80)
@@ -159,4 +176,27 @@ const duplicate = await onRequestPost(context(duplicateDb, {
 const duplicateBody = await duplicate.json() as any;
 check('duplicate idempotency key is returned as conflict', duplicate.status === 409 && duplicateBody.duplicate === true);
 
-console.log('inventory write API: 14 passed, 0 failed');
+const replayDb = new FakeD1();
+const firstWrite = await onRequestPost(context(replayDb, {
+  ...base, costPrice: 80, costSource: 'purchase_invoice', costReference: 'INV-REPLAY-001',
+  stockDelta: 2, idempotencyKey: 'stable-replay-write-001',
+}));
+const firstWriteBody = await firstWrite.json() as any;
+const replayWrite = await onRequestPost(context(replayDb, {
+  ...base, costPrice: 80, costSource: 'purchase_invoice', costReference: 'INV-REPLAY-001',
+  stockDelta: 2, idempotencyKey: 'stable-replay-write-001',
+}));
+const replayWriteBody = await replayWrite.json() as any;
+check('same key and exact payload replays the original committed result', replayWrite.status === 200
+  && replayWriteBody.replayed === true && replayWriteBody.version === firstWriteBody.version);
+check('replayed write does not execute a second D1 batch', replayDb.batches.length === 1);
+
+const mismatchedReplay = await onRequestPost(context(replayDb, {
+  ...base, sellPrice: 121, costPrice: 80, costSource: 'purchase_invoice',
+  costReference: 'INV-REPLAY-001', stockDelta: 2, idempotencyKey: 'stable-replay-write-001',
+}));
+const mismatchedReplayBody = await mismatchedReplay.json() as any;
+check('same key with a changed payload is rejected as conflict', mismatchedReplay.status === 409
+  && mismatchedReplayBody.duplicate === true);
+
+console.log('inventory write API: 17 passed, 0 failed');
