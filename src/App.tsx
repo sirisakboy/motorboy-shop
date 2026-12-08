@@ -2405,6 +2405,7 @@ export default function App() {
             .filter((control) => {
               const rect = control.getBoundingClientRect();
               return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true'
+                && !control.closest('.mascot-root')
                 && !control.matches(':disabled') && control.getAttribute('aria-disabled') !== 'true';
             });
           const menuActions = controls.map((control, index) => {
