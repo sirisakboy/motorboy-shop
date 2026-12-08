@@ -8,6 +8,7 @@ const operationGuardSql = fs.readFileSync(join(root, 'migrations/0007_inventory_
 const idempotencySql = fs.readFileSync(join(root, 'migrations/0008_inventory_idempotency.sql'), 'utf8');
 const upsertIdempotencySql = fs.readFileSync(join(root, 'migrations/0010_inventory_upsert_idempotency.sql'), 'utf8');
 const changeFeedRowidSql = fs.readFileSync(join(root, 'migrations/0011_inventory_change_feed_rowid_index.sql'), 'utf8');
+const fitmentSql = fs.readFileSync(join(root, 'migrations/0012_inventory_compatible_models.sql'), 'utf8');
 const deactivateApi = fs.readFileSync(join(root, 'functions/api/inventory/items/[id].ts'), 'utf8');
 const inventoryApi = fs.readFileSync(join(root, 'functions/api/inventory/items.ts'), 'utf8');
 
@@ -49,3 +50,8 @@ assert(/operation=CASE[\s\S]*ELSE 'invalid' END/i.test(inventoryApi), 'upsert le
 assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
 
 console.log('inventory schema contract: 30 passed, 0 failed');
+
+assert(/ADD COLUMN compatible_models TEXT NOT NULL DEFAULT '\[\]'/i.test(fitmentSql), 'fitment metadata defaults to an empty list for legacy rows');
+assert(/json_valid\(compatible_models\)/i.test(fitmentSql) && /json_type\(compatible_models\) = 'array'/i.test(fitmentSql), 'fitment metadata must be a valid JSON array');
+assert(/compatible_models AS compatibleModels/i.test(fs.readFileSync(join(root, 'functions/api/inventory/index.ts'), 'utf8')), 'inventory snapshot returns fitment metadata');
+assert(/compatible_models=\?/i.test(fs.readFileSync(join(root, 'functions/api/inventory/items.ts'), 'utf8')), 'inventory writes persist fitment metadata');
