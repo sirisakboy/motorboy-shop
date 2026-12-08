@@ -100,7 +100,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {pageMenuActions.map((action) => (
-                <button key={action.id} type="button" onClick={action.onRun} className="min-h-10 min-w-0 px-2 py-2 rounded-lg border border-[var(--m-line)] bg-white/[0.035] text-left text-[11px] text-[var(--m-ink)] hover:border-[var(--m-accent)] transition-colors">
+                <button key={action.id} type="button" onClick={action.onRun} className="min-h-12 min-w-0 px-2 py-2 rounded-lg border border-[var(--m-line)] bg-white/[0.035] text-left text-[11px] text-[var(--m-ink)] hover:border-[var(--m-accent)] transition-colors">
                   <span className="block truncate font-semibold">{action.label}</span>
                   <span className="block truncate text-[9px] text-[var(--m-ink-3)]">{action.kind}</span>
                 </button>
