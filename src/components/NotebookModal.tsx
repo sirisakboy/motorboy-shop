@@ -15,7 +15,6 @@ import {
 import {
   startVoiceNoteRecording,
   transcribeVoiceNote,
-  containsStopPhrase,
   stripStopPhrase,
   suggestCategory,
   loadNotes,
@@ -56,8 +55,8 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
 }) => {
   const [notes, setNotes] = useState<VoiceNote[]>(() => loadNotes());
   const [isRecording, setIsRecording] = useState(false);
+  const [isStartingRecording, setIsStartingRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [interim, setInterim] = useState('');
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
   const [manualText, setManualText] = useState('');
@@ -70,6 +69,9 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
   const controllerRef = useRef<RecordingController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoStartedRef = useRef(false);
+  const startPendingRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   useEffect(() => {
     saveNotes(notes);
@@ -81,8 +83,10 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
     fetch('/api/voice-note/status')
       .then((r) => r.json())
       .then((s) => {
-        if (s?.geminiReady) setProviderStatus('ถอดเสียง: Google Gemini AI');
-        else setProviderStatus('ถอดเสียง: Web Speech ในเครื่อง');
+        if (s?.geminiReady && s?.whisperReady) setProviderStatus('ถอดเสียง: Gemini → Cloudflare Whisper');
+        else if (s?.geminiReady) setProviderStatus('ถอดเสียง: Google Gemini AI');
+        else if (s?.whisperReady) setProviderStatus('ถอดเสียง: Cloudflare Whisper');
+        else setProviderStatus('ถอดเสียง AI ไม่พร้อม • พิมพ์โน้ตเองได้');
       })
       .catch(() => setProviderStatus(''));
   }, [isOpen]);
@@ -96,7 +100,6 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
       }
       controllerRef.current = null;
       setIsRecording(false);
-      setInterim('');
       if (timerRef.current) {
         clearInterval(timerRef.current);
         timerRef.current = null;
@@ -133,57 +136,49 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
     controllerRef.current = null;
     stopTimer();
     setIsRecording(false);
-    if (!controller) {
-      setInterim('');
-      return;
-    }
-    const interimSnapshot = interim;
-    setInterim('');
+    if (!controller) return;
+
     setIsTranscribing(true);
     setRecError(null);
     try {
       const { blob, mimeType } = await controller.stop();
+      if (!blob.size) throw new Error('ไม่พบเสียงที่บันทึก — ลองพูดใกล้ไมค์แล้วบันทึกใหม่');
       const audioUrl = URL.createObjectURL(blob);
       try {
         const { text } = await transcribeVoiceNote(blob, mimeType, 'gemini');
         addNote(text, 'voice-server', audioUrl);
       } catch (err: any) {
-        // เซิร์ฟเวอร์ล้ม -> ใช้ข้อความ interim จากเบราว์เซอร์แทน (ฟรี)
-        const fallback = stripStopPhrase(interimSnapshot);
-        if (fallback) {
-          addNote(fallback, 'voice-browser', audioUrl);
-          setRecError('เซิร์ฟเวอร์ถอดเสียงไม่ได้ — ใช้ข้อความจากเครื่องแทน (อาจไม่เป๊ะ)');
-        } else {
-          URL.revokeObjectURL(audioUrl);
-          setRecError(err?.message || 'ถอดเสียงไม่ได้ ลองพูดใหม่นะจ๊ะ');
-        }
+        URL.revokeObjectURL(audioUrl);
+        setRecError(err?.message || 'เซิร์ฟเวอร์ถอดเสียงไม่ได้ — ลองใหม่หรือพิมพ์โน้ตเองได้');
       }
-    } catch {
-      setRecError('อัดเสียงไม่สำเร็จ ลองใหม่นะจ๊ะ');
+    } catch (err: any) {
+      setRecError(err?.message || 'อัดเสียงไม่สำเร็จ ลองใหม่นะจ๊ะ');
     } finally {
       setIsTranscribing(false);
     }
   };
 
   const startRecording = async () => {
-    if (isRecording || isTranscribing) return;
+    if (isRecording || isStartingRecording || isTranscribing || startPendingRef.current) return;
+    startPendingRef.current = true;
+    setIsStartingRecording(true);
     setRecError(null);
-    setInterim('');
     setElapsed(0);
     try {
-      const controller = await startVoiceNoteRecording({
-        onInterimText: (text) => setInterim(text),
-        onStopPhrase: () => {
-          // พูด "หุบปากค่ะ" -> หยุด+ถอดเสียงอัตโนมัติ
-          void finishRecording();
-        },
-        onError: (msg) => setRecError(msg),
-      });
+      const controller = await startVoiceNoteRecording();
+      // If the permission prompt resolves after the modal was closed, do not leave the mic recording.
+      if (!isOpenRef.current) {
+        controller.cancel();
+        return;
+      }
       controllerRef.current = controller;
       setIsRecording(true);
       timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000);
     } catch (err: any) {
       setRecError(err?.message || 'เปิดไมค์ไม่ได้ ตรวจสิทธิ์ไมโครโฟนจ้า');
+    } finally {
+      startPendingRef.current = false;
+      setIsStartingRecording(false);
     }
   };
 
@@ -246,7 +241,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
             <button
               type="button"
               onClick={isRecording ? () => void finishRecording() : () => void startRecording()}
-              disabled={isTranscribing}
+              disabled={isStartingRecording || isTranscribing}
               className={`w-16 h-16 rounded-full border-4 flex items-center justify-center transition shadow-xl cursor-pointer shrink-0 disabled:opacity-50 ${
                 isRecording
                   ? 'bg-red-500/20 border-red-400 text-red-300 animate-pulse ring-8 ring-red-500/10'
@@ -254,7 +249,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
               }`}
               title={isRecording ? 'สิ้นสุดการบันทึก' : 'เริ่มจดงานด้วยเสียง'}
             >
-              {isRecording ? <Square className="w-7 h-7" /> : <Mic className="w-7 h-7" />}
+              {isRecording ? <Square className="w-7 h-7" /> : isStartingRecording ? <Loader2 className="w-7 h-7 animate-spin" /> : <Mic className="w-7 h-7" />}
             </button>
             <div className="flex-1 min-w-0">
               {isRecording ? (
@@ -262,10 +257,14 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
                     <span className="text-sm font-bold text-white font-mono">{formatElapsed(elapsed)}</span>
-                    <span className="text-[11px] text-slate-400">กำลังจด... พูดว่า <b className="text-amber-300">"หุบปากค่ะ"</b> เพื่อหยุด</span>
+                    <span className="text-[11px] text-slate-400">กำลังบันทึกเสียง... แตะปุ่มสี่เหลี่ยมเพื่อหยุด</span>
                   </div>
-                  <p className="text-xs text-slate-300 mt-1 truncate">{interim || '...'}</p>
                 </>
+              ) : isStartingRecording ? (
+                <div className="flex items-center gap-2 text-xs text-sky-300">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>กำลังขอใช้ไมโครโฟน...</span>
+                </div>
               ) : isTranscribing ? (
                 <div className="flex items-center gap-2 text-xs text-sky-300">
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -274,7 +273,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
               ) : (
                 <>
                   <div className="text-sm font-bold text-white">แตะไมค์เพื่อจดงาน (ไม่ต้องกดค้าง)</div>
-                  <p className="text-[11px] text-slate-400">แตะอีกทีเพื่อสิ้นสุดการบันทึก • หรือพูด "หุบปากค่ะ"</p>
+                  <p className="text-[11px] text-slate-400">แตะอีกทีเพื่อสิ้นสุดการบันทึก • ระบบถอดเสียงหลังอัดเสร็จ</p>
                 </>
               )}
             </div>

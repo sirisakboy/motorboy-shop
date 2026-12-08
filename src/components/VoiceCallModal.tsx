@@ -76,7 +76,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const [callStatus, setCallStatus] = useState<CallConnectionStatus>('connecting');
   const [connectionNote, setConnectionNote] = useState<string>('กำลังเชื่อมต่อสายกับ Racing MotorBoy...');
   const [callDuration, setCallDuration] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
+  // ไม่เปิดไมค์อัตโนมัติหลัง async connect; ให้ผู้ใช้แตะปุ่มไมค์โดยตรงเพื่อให้ browser ขอสิทธิ์ได้ใน user gesture
+  const [isMuted, setIsMuted] = useState(true);
   const [transcript, setTranscript] = useState('');
   const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
   const [micActive, setMicActive] = useState(false);
@@ -91,6 +92,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   const processingLockRef = useRef(false);
   const greetingSpokenRef = useRef(false);
   const connectAttemptRef = useRef(0);
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+  const isAiSpeakingRef = useRef(isAiSpeaking);
+  isAiSpeakingRef.current = isAiSpeaking;
+  const micPermissionBlockedRef = useRef(false);
   const dialectRef = useRef(dialect);
   dialectRef.current = dialect;
 
@@ -177,7 +183,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     processingLockRef.current = true;
     setIsAiProcessing(true);
     setTranscript('');
-    speechService.stopListening();
+    speechService.stopListening('voice-call');
     setMicActive(false);
 
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -284,9 +290,10 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     if (
       !isCalling ||
       callStatus !== 'connected' ||
-      isMuted ||
+      isMutedRef.current ||
+      micPermissionBlockedRef.current ||
       processingLockRef.current ||
-      isAiSpeaking ||
+      isAiSpeakingRef.current ||
       speechService.isSpeakingOrQueued()
     ) {
       return;
@@ -311,14 +318,27 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       },
       (listening) => {
         setMicActive(listening);
+      },
+      {
+        continuous: true,
+        owner: 'voice-call',
+        onError: (message) => {
+          // หยุด auto-resume หลังถูกปฏิเสธ; ให้ผู้ใช้แก้สิทธิ์แล้วแตะเปิดไมค์ใหม่เอง
+          micPermissionBlockedRef.current = true;
+          isMutedRef.current = true;
+          setIsMuted(true);
+          setMicActive(false);
+          setMicError(message);
+        },
       }
     );
 
     if (!started) {
-      setMicError('ไม่สามารถเปิดไมโครโฟนได้ (อาจถูกบล็อกสิทธิ์ไมค์ใน iframe)');
+      micPermissionBlockedRef.current = true;
+      setMicError('เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองใหม่');
       setMicActive(false);
     }
-  }, [isCalling, callStatus, isMuted, isAiSpeaking, handleProcessUserQuery]);
+  }, [isCalling, callStatus, handleProcessUserQuery]);
 
   // ref ของ callback/ข้อมูลล่าสุด — กัน effect วิ่งซ้ำทุกครั้งที่ App เรนเดอร์ (ตัวฟังก์ชันเปลี่ยนทุกเรนเดอร์)
   // เดิมตอนปิดหน้าต่างอยู่ก็ยังสั่ง stopListening()/setState ทุกเรนเดอร์ของทั้งแอป
@@ -332,6 +352,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     if (!isOpen) return;
     const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
     const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
+      isAiSpeakingRef.current = speaking;
       setIsAiSpeaking(speaking);
       // When AI finishes speaking and call is connected & not muted, resume listening
       if (!speaking && isCalling && callStatus === 'connected' && !isMuted && !processingLockRef.current) {
@@ -436,11 +457,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
     if (backendReachable) {
       setCallStatus('connected');
-      setConnectionNote('เชื่อมต่อสายแล้ว • พร้อมคุยกับ RCMB');
+      setConnectionNote('เชื่อมต่อแล้ว • แตะปุ่มไมค์เพื่อเริ่มพูด');
       announceConnectedGreeting('online');
     } else if (allowOfflineFallback) {
       setCallStatus('connected');
-      setConnectionNote('เชื่อมต่อสาย (โหมดออฟไลน์)');
+      setConnectionNote('ต่อสายโหมดออฟไลน์แล้ว • แตะปุ่มไมค์เพื่อเริ่มพูด');
       announceConnectedGreeting('offline');
     } else {
       setCallStatus('disconnected');
@@ -453,6 +474,9 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   useEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
       setIsCalling(true);
+      isMutedRef.current = true;
+      setIsMuted(true);
+      micPermissionBlockedRef.current = false;
       setCallDuration(0);
       setMicError(null);
       setTranscript('');
@@ -465,8 +489,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     } else if (!isOpen && prevIsOpenRef.current) {
       connectAttemptRef.current += 1;
       greetingSpokenRef.current = false;
+      micPermissionBlockedRef.current = false;
+      isMutedRef.current = true;
+      setIsMuted(true);
       speechService.stopSpeaking();
-      speechService.stopListening();
+      speechService.stopListening('voice-call');
       setCallDuration(0);
       setMicActive(false);
       setMicError(null);
@@ -512,11 +539,11 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
     ) {
       resumeListeningRef.current();
     } else {
-      speechService.stopListening();
+      speechService.stopListening('voice-call');
       setMicActive(false);
     }
     return () => {
-      speechService.stopListening();
+      speechService.stopListening('voice-call');
     };
   }, [isOpen, isCalling, callStatus, isMuted, isAiSpeaking, isAiProcessing]);
 
@@ -530,9 +557,31 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
 
   const handleEndCall = () => {
     speechService.stopSpeaking();
-    speechService.stopListening();
+    speechService.stopListening('voice-call');
+    isMutedRef.current = true;
+    setIsMuted(true);
     setIsCalling(false);
     onClose();
+  };
+
+  const handleToggleMute = () => {
+    if (isMutedRef.current) {
+      micPermissionBlockedRef.current = false;
+      isMutedRef.current = false;
+      setIsMuted(false);
+      setMicError(null);
+      // ปุ่มนี้คือ user gesture สำหรับเริ่มไมค์ครั้งแรก — หยุดเสียงต้อนรับก่อน แล้วเริ่มฟังทันที
+      speechService.stopSpeaking();
+      isAiSpeakingRef.current = false;
+      setIsAiSpeaking(false);
+      resumeListeningRef.current();
+      return;
+    }
+
+    isMutedRef.current = true;
+    setIsMuted(true);
+    speechService.stopListening('voice-call');
+    setMicActive(false);
   };
 
   const handleToggleDialect = () => {
@@ -864,13 +913,14 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         {/* Bottom Call Controls */}
         <div className="flex items-center justify-center gap-6 pt-1 shrink-0">
           <button
-            onClick={() => setIsMuted(!isMuted)}
-            className={`p-3.5 rounded-full border transition cursor-pointer ${
+            onClick={handleToggleMute}
+            disabled={callStatus !== 'connected' || !isCalling}
+            className={`p-3.5 rounded-full border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               isMuted
                 ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
                 : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
-            title={isMuted ? 'เปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
+            title={callStatus !== 'connected' ? 'รอเชื่อมต่อก่อน แล้วแตะเพื่อเปิดไมค์' : isMuted ? 'แตะเพื่อเปิดไมโครโฟน' : 'ปิดเสียงไมค์'}
           >
             {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>

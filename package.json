@@ -8,6 +8,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "test:bill": "tsx scripts/bill-logic-test.ts",
+    "test:inventory": "tsx scripts/inventory-sync-test.ts",
     "test:cf": "tsx scripts/cf-functions-test.ts",
     "test:express": "tsx scripts/express-ai-test.ts",
     "test:cal": "tsx scripts/calendar-logic-test.ts",

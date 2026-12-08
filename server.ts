@@ -20,6 +20,16 @@ import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { base64ToBytes, biggoConfigured, biggoSearchByImage, BigGoApiError } from "./src/lib/biggoOpenApi";
 import { PssError, pssFailure, pssParseArray, PSS_TIMEOUT_MS } from "./functions/_fiche.ts";
 import crypto from "crypto";
+import { checkShopInventoryPin, SHOP_INVENTORY_PIN_HEADER } from "./src/lib/shopInventoryPin.ts";
+import {
+  MAX_CLOUD_INVENTORY_ITEMS,
+  MAX_CLOUD_INVENTORY_TOMBSTONES,
+  mergeCloudInventory,
+  normalizeCloudInventoryItem,
+  normalizeInventoryTombstone,
+  type CloudInventoryItem,
+  type InventoryTombstone,
+} from "./src/lib/inventorySync.ts";
 import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
@@ -338,7 +348,7 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`
 • สั่งซิงค์ข้อมูลร้าน (Sync Store):
 \`\`\`garage_action
-{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ข้อมูลร้านขึ้นคลาวด์ของร้าน (ไม่ต้องล็อกอิน)" }
+{ "action": "sync_store", "title": "ซิงค์ข้อมูลร้านทั้งหมด", "summary": "ซิงค์ข้อมูลกลางขึ้นคลาวด์ (ต้องเชื่อมต่อ PIN เจ้าของร้านก่อน)" }
 \`\`\`
 
 กฎเหล็กสำคัญ:
@@ -1479,8 +1489,8 @@ async function streamGeminiWithFallback(
 });
 
 // --- Voice Notebook transcription (สมุดโน๊ตช่างมือเลอะ) ---
-// ถอดเสียงด้วย Gemini 3.5 Transcribe / Gemini 4 Hydrogen
-// client มี Web Speech API เป็น fallback ท้ายสุดเสมอ
+// ถอดเสียงด้วย Gemini cascade; ถ้าฝั่งเซิร์ฟเวอร์ล้ม UI ให้ลองใหม่หรือพิมพ์แทน
+// ห้ามเปิด Web Speech ซ้อนกับ MediaRecorder ระหว่างอัด เพราะอาจแย่ง input/permission ไมค์
 const NOTE_TRANSCRIBE_PROMPT =
   'ถอดเสียงภาษาไทยนี้เป็นข้อความตรงตัว ห้ามสรุป ห้ามเติม ห้ามแปล ' +
   'เก็บชื่ออะไหล่ ตัวเลข หน่วย และศัพท์ช่างไว้ตามที่ได้ยิน ' +
@@ -1997,6 +2007,8 @@ interface CloudSyncStore {
   partEdits: Record<string, any>;
   symptomCases: any[];
   bikeModels: any[];
+  inventoryItems: CloudInventoryItem[];
+  inventoryTombstones: InventoryTombstone[];
 }
 
 const cloudSyncStore: CloudSyncStore = {
@@ -2006,7 +2018,51 @@ const cloudSyncStore: CloudSyncStore = {
   partEdits: {},
   symptomCases: [],
   bikeModels: [],
+  inventoryItems: [],
+  inventoryTombstones: [],
 };
+
+const shopInventoryPinAttempts = new Map<string, { count: number; resetAt: number }>();
+const SHOP_INVENTORY_PIN_ATTEMPT_LIMIT = 10;
+const SHOP_INVENTORY_PIN_WINDOW_MS = 60_000;
+
+function allowShopInventoryPinAttempt(ip: string): boolean {
+  const now = Date.now();
+  const current = shopInventoryPinAttempts.get(ip);
+  if (current && current.resetAt > now) {
+    if (current.count >= SHOP_INVENTORY_PIN_ATTEMPT_LIMIT) return false;
+    current.count += 1;
+    return true;
+  }
+
+  shopInventoryPinAttempts.set(ip, { count: 1, resetAt: now + SHOP_INVENTORY_PIN_WINDOW_MS });
+  if (shopInventoryPinAttempts.size > 10_000) {
+    for (const [key, value] of shopInventoryPinAttempts) {
+      if (value.resetAt <= now) shopInventoryPinAttempts.delete(key);
+    }
+  }
+  return true;
+}
+
+async function authorizeShopInventoryPin(req: express.Request, res: express.Response): Promise<boolean> {
+  const expectedPin = (process.env.SHOP_INVENTORY_PIN || '').trim();
+  if (!expectedPin) {
+    res.status(503).json({ ok: false, error: 'SHOP_INVENTORY_PIN is not configured on the server.' });
+    return false;
+  }
+
+  const suppliedPin = req.get(SHOP_INVENTORY_PIN_HEADER) || '';
+  if ((await checkShopInventoryPin(expectedPin, suppliedPin)) === 'valid') return true;
+
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!allowShopInventoryPinAttempt(ip)) {
+    res.status(429).json({ ok: false, error: 'PIN ตรวจสอบถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
+    return false;
+  }
+
+  res.status(401).json({ ok: false, error: 'PIN เจ้าของร้านไม่ถูกต้องหรือไม่ได้ระบุ' });
+  return false;
+}
 
 // --- บันทึกลงดิสก์เสมอ — เซิร์ฟเวอร์รีสตาร์ตแล้วเคสอาการที่ซิงก์ไว้ต้องไม่หาย ---
 const CLOUD_SYNC_DATA_FILE = process.env.CLOUD_SYNC_DATA_FILE || path.join(process.cwd(), 'data', 'cloud-sync.json');
@@ -2043,8 +2099,20 @@ function loadCloudSyncStore(): void {
       }
       if (Array.isArray(data.symptomCases)) cloudSyncStore.symptomCases = data.symptomCases.slice(0, 300);
       if (Array.isArray(data.bikeModels)) cloudSyncStore.bikeModels = data.bikeModels.slice(0, 2000);
+      if (Array.isArray(data.inventoryItems)) {
+        cloudSyncStore.inventoryItems = data.inventoryItems
+          .map((item: unknown) => normalizeCloudInventoryItem(item))
+          .filter((item: CloudInventoryItem | null): item is CloudInventoryItem => Boolean(item))
+          .slice(0, MAX_CLOUD_INVENTORY_ITEMS);
+      }
+      if (Array.isArray(data.inventoryTombstones)) {
+        cloudSyncStore.inventoryTombstones = data.inventoryTombstones
+          .map((item: unknown) => normalizeInventoryTombstone(item))
+          .filter((item: InventoryTombstone | null): item is InventoryTombstone => Boolean(item))
+          .slice(-MAX_CLOUD_INVENTORY_TOMBSTONES);
+      }
       console.log(
-        `[CloudSync] โหลดข้อมูลซิงค์จากดิสก์แล้ว: เคสอาการ ${cloudSyncStore.symptomCases.length} รายการ, แก้ไขอะไหล่ ${Object.keys(cloudSyncStore.partEdits).length} รายการ (rev ${cloudSyncStore.revision})`
+        `[CloudSync] โหลดข้อมูลซิงค์จากดิสก์แล้ว: เคสอาการ ${cloudSyncStore.symptomCases.length} รายการ, สต็อก ${cloudSyncStore.inventoryItems.length} รายการ, แก้ไขอะไหล่ ${Object.keys(cloudSyncStore.partEdits).length} รายการ (rev ${cloudSyncStore.revision})`
       );
     }
   } catch (err: any) {
@@ -2055,9 +2123,26 @@ loadCloudSyncStore();
 
 app.post("/api/cloud-sync/push", async (req, res) => {
   try {
+    if (!(await authorizeShopInventoryPin(req, res))) return;
     const body = req.body || {};
     const now = new Date().toISOString();
     const incomingHash = typeof body.syncHash === "string" ? body.syncHash : "";
+    if (body.inventoryItems !== undefined && !Array.isArray(body.inventoryItems)) {
+      res.status(400).json({ ok: false, error: 'inventoryItems must be an array.' });
+      return;
+    }
+    if (body.inventoryTombstones !== undefined && !Array.isArray(body.inventoryTombstones)) {
+      res.status(400).json({ ok: false, error: 'inventoryTombstones must be an array.' });
+      return;
+    }
+    if ((body.inventoryItems?.length || 0) > MAX_CLOUD_INVENTORY_ITEMS) {
+      res.status(413).json({ ok: false, error: `คลังอะไหล่เกินขีดจำกัด ${MAX_CLOUD_INVENTORY_ITEMS} รายการ` });
+      return;
+    }
+    if ((body.inventoryTombstones?.length || 0) > MAX_CLOUD_INVENTORY_TOMBSTONES) {
+      res.status(413).json({ ok: false, error: 'รายการลบในคลังอะไหล่มากเกินไป กรุณาซิงค์อุปกรณ์ที่ใช้งานเป็นประจำ' });
+      return;
+    }
 
     // Fast no-op guard: ถ้า syncHash ตรงกับรอบล่าสุดและไม่มีข้อมูลใหม่ ให้ตอบ ok ทันทีโดยไม่เขียนดิสก์ซ้ำ
     if (
@@ -2066,7 +2151,9 @@ app.post("/api/cloud-sync/push", async (req, res) => {
       !body.force &&
       !body.partEdits &&
       !Array.isArray(body.symptomCases) &&
-      !Array.isArray(body.bikeModels)
+      !Array.isArray(body.bikeModels) &&
+      !Array.isArray(body.inventoryItems) &&
+      !Array.isArray(body.inventoryTombstones)
     ) {
       res.json({
         ok: true,
@@ -2137,8 +2224,37 @@ app.post("/api/cloud-sync/push", async (req, res) => {
       cloudSyncStore.bikeModels = Array.from(map.values()).slice(0, 2000);
     }
 
-    // 4. pendingItems / customers: จงใจ "ไม่เก็บ" บนเซิร์ฟเวอร์
-    // endpoint นี้ยังไม่มีการยืนยันตัวตน — ถ้าเก็บไว้ ใครก็ดึงชื่อ/เบอร์โทรลูกค้าผ่าน /pull ได้
+    // 4. Inventory — merge ต่อรายการด้วย updatedAt และเก็บ tombstones กันอุปกรณ์ออฟไลน์กู้รายการที่ลบกลับมา
+    if (Array.isArray(body.inventoryItems) || Array.isArray(body.inventoryTombstones)) {
+      const mergedInventory = mergeCloudInventory(
+        cloudSyncStore.inventoryItems,
+        cloudSyncStore.inventoryTombstones,
+        Array.isArray(body.inventoryItems) ? body.inventoryItems : [],
+        Array.isArray(body.inventoryTombstones) ? body.inventoryTombstones : [],
+        now,
+      );
+      if (mergedInventory.items.length > MAX_CLOUD_INVENTORY_ITEMS) {
+        res.status(413).json({ ok: false, error: `คลังอะไหล่รวมเกินขีดจำกัด ${MAX_CLOUD_INVENTORY_ITEMS} รายการ` });
+        return;
+      }
+      if (mergedInventory.tombstones.length > MAX_CLOUD_INVENTORY_TOMBSTONES) {
+        res.status(413).json({ ok: false, error: 'รายการลบในคลังอะไหล่มากเกินไป กรุณาซิงค์อุปกรณ์ที่ใช้งานเป็นประจำ' });
+        return;
+      }
+      if (mergedInventory.changed) {
+        cloudSyncStore.inventoryItems = mergedInventory.items
+          .map((item) => normalizeCloudInventoryItem(item, now))
+          .filter((item): item is CloudInventoryItem => Boolean(item))
+          .slice(0, MAX_CLOUD_INVENTORY_ITEMS);
+        cloudSyncStore.inventoryTombstones = mergedInventory.tombstones
+          .map((item) => normalizeInventoryTombstone(item, now))
+          .filter((item): item is InventoryTombstone => Boolean(item))
+          .slice(-MAX_CLOUD_INVENTORY_TOMBSTONES);
+        diskDirty = true;
+      }
+    }
+
+    // 5. Customer records and pending bills deliberately remain local-only.
 
     const hashChanged = Boolean(incomingHash && incomingHash !== cloudSyncStore.syncHash);
     if (diskDirty || hashChanged) {
@@ -2162,11 +2278,13 @@ app.post("/api/cloud-sync/push", async (req, res) => {
 
 app.get("/api/cloud-sync/pull", async (req, res) => {
   try {
+    if (!(await authorizeShopInventoryPin(req, res))) return;
     const sinceRev = Number(req.query.sinceRev || 0);
     const force = req.query.force === "1";
+    const includeInventory = req.query.inventory === "1";
 
-    // ถ้าฝั่ง client มี revision ล่าสุดอยู่แล้ว ไม่ต้องส่ง payload ก้อนใหญ่ซ้ำ (ประหยัดแบนด์วิดท์และหน่วยความจำ)
-    if (!force && sinceRev > 0 && sinceRev >= cloudSyncStore.revision) {
+    // Full inventory sync asks for rows even when shared-data revision is already current.
+    if (!force && !includeInventory && sinceRev > 0 && sinceRev >= cloudSyncStore.revision) {
       res.json({
         ok: true,
         unchanged: true,
@@ -2186,7 +2304,9 @@ app.get("/api/cloud-sync/pull", async (req, res) => {
       partEdits: cloudSyncStore.partEdits,
       symptomCases: cloudSyncStore.symptomCases,
       bikeModels: cloudSyncStore.bikeModels,
-      // คงคีย์ไว้ให้ client รุ่นเก่าไม่พัง แต่ไม่ส่งข้อมูลลูกค้าออกจาก endpoint ที่ไม่มี auth
+      inventoryItems: cloudSyncStore.inventoryItems,
+      inventoryTombstones: cloudSyncStore.inventoryTombstones,
+      // คงคีย์ไว้ให้ client รุ่นเก่าไม่พัง; ลูกค้าและบิลยังเป็น local-only
       pendingItems: [],
       customers: [],
     });
@@ -2204,6 +2324,12 @@ app.get("/api/health", (req, res) => {
   res.json({
     status: "ok",
     app: "MotorBoy - บอย อะไหล่ยนต์ PRO",
+    auth: {
+      required: false,
+      cloudSyncOwnerPinRequired: true,
+      cloudSyncOwnerPinConfigured: Boolean((process.env.SHOP_INVENTORY_PIN || '').trim()),
+      note: 'ไม่มีบัญชีผู้ใช้; /api/cloud-sync/* ต้องใช้ PIN เจ้าของร้านจาก SHOP_INVENTORY_PIN',
+    },
     quota: {
       date: quotaUsage.date || new Date().toISOString().slice(0, 10),
       geminiChat: quotaUsage.chat,

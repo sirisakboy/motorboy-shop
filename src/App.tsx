@@ -281,6 +281,7 @@ export default function App() {
     updateItem,
     addItem: handleAddInventoryItem,
     deleteItem: handleDeleteInventoryItem,
+    restoreItems: restoreInventoryItems,
     adjustStockBatch,
   } = useInventory();
 
@@ -291,7 +292,7 @@ export default function App() {
   const { showToast } = useToast();
 
   const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
-    // ไม่มีระบบล็อกอิน: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
+    // ไม่มีบัญชีผู้ใช้: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
     const activeAccount = customAccount || {
       email: 'local-device',
       name: 'ช่างประจำเครื่อง',
@@ -317,8 +318,7 @@ export default function App() {
     showToast(
       <SyncNotification
         count={result.syncedCount}
-        syncedBy={result.authEmail || activeAccount.email}
-        isOwner={activeAccount.role === 'owner' && !result.requiresAuth}
+        syncedBy={activeAccount.name || 'อุปกรณ์นี้'}
         cloudConnected={result.cloudConnected}
         requiresAuth={result.requiresAuth}
         conflictsResolved={result.conflictsResolved}
@@ -328,7 +328,7 @@ export default function App() {
         archivedCount={result.weeklyAnalysis?.staleArchivedCount || 0}
         revision={result.pushedRevision}
       />,
-      result.requiresAuth ? 'info' : 'success'
+      result.cloudConnected ? 'success' : 'info'
     );
   }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, showToast]);
 
@@ -1144,6 +1144,15 @@ export default function App() {
       }
 
       case 'sync_store': {
+        const ownerPin = syncManager.getShopInventoryPin();
+        const ownerPinStatus = ownerPin ? await syncManager.verifyShopInventoryPin(ownerPin) : 'invalid';
+        if (ownerPinStatus !== 'connected') {
+          if (ownerPinStatus === 'invalid') syncManager.clearShopInventoryPin();
+          setIsSyncModalOpen(true);
+          showToast('🔐 เชื่อมต่อ Cloud Sync ด้วย PIN เจ้าของร้านในหน้าซิงค์ก่อน แล้วจึงซิงค์ข้อมูลกลางได้', 'info');
+          break;
+        }
+        // ใช้สถานะที่ handleSyncAll แสดงตามผลจริง; ตรวจ PIN ผ่านอย่างเดียวไม่ได้ยืนยันว่าการซิงค์สำเร็จ
         await handleSyncAll();
         break;
       }
@@ -2184,7 +2193,7 @@ export default function App() {
           await syncManager.replacePendingItems(items);
         }}
         onRestoreCustomers={(restored) => setCustomers(restored)}
-        onRestoreInventory={(restored) => setInventoryItems(restored)}
+        onRestoreInventory={restoreInventoryItems}
         onRunWeeklyHygiene={handleRunWeeklyHygiene}
         onSendToChat={(prompt) => {
           setIsSyncModalOpen(false);
@@ -2200,6 +2209,14 @@ export default function App() {
         onUpdateItem={updateItem}
         onDeleteItem={handleDeleteInventoryItem}
         onAddItem={handleAddInventoryItem}
+        onSyncInventory={handleSyncAll}
+        onOpenCloudSync={() => {
+          setIsInventoryOpen(false);
+          setIsSyncModalOpen(true);
+        }}
+        cloudSyncConnected={Boolean(syncManager.getShopInventoryPin())}
+        isOnline={isOnline}
+        lastSyncAt={syncManager.getInventoryLastSyncedAt()}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);

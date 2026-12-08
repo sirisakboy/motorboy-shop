@@ -6,7 +6,7 @@
 #   ด้วย wrangler + API token ที่เก็บเป็น GitHub secret (รัน npm run cf:ci:setup ครั้งเดียวจบ)
 #
 # สิ่งที่ทำอัตโนมัติทุกครั้งที่ push เข้า main:
-#   1) เทสต์ 5 ชุด + lint (ตกข้อเดียว = ไม่deploy)
+#   1) เทสต์ 9 ชุด + lint (ตกข้อเดียว = ไม่deploy)
 #   2) build เว็บ (dist/)
 #   3) มิกเรต D1 เฉพาะตารางที่ยังไม่ถูก_apply (idempotent — รันซ้ำปลอดภัย)
 #   4) แนบ APK ตัวล่าสุด (จากรอบบิลด์ Android) เข้า dist/ → โหลดตรงได้จากเว็บร้านโดยไม่ต้องล็อกอิน GitHub
@@ -31,6 +31,8 @@ concurrency:
 
 jobs:
   deploy:
+    # workflow_dispatch may be launched from any ref; production is always main-only.
+    if: github.ref == 'refs/heads/main'
     name: Test → Build → Migrate D1 → Deploy → Health check
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -71,10 +73,11 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npm run lint
 
-      - name: เทสต์ 8 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
+      - name: เทสต์ 9 ชุด (ตกข้อเดียว = หยุด ไม่deploy)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: |
           npm run test:bill
+          npm run test:inventory
           npm run test:cf
           npm run test:cal
           npm run test:ev

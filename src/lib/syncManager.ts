@@ -4,7 +4,8 @@
  * and the shop's cloud sync backend (Express ในเครื่อง หรือ Cloudflare Pages Functions + D1 ตอน deploy)
  * with customizable conflict resolution strategies.
  *
- * หมายเหตุ: โปรเจกต์นี้ไม่ผูกกับ Google Cloud / Firestore แล้ว — ไม่มีล็อกอิน ไม่มี token
+ * หมายเหตุ: โปรเจกต์นี้ไม่ผูกกับ Google Cloud / Firestore แล้ว — ไม่มีบัญชีผู้ใช้;
+ * การอ่าน/เขียนข้อมูลกลางบน Cloud Sync ต้องใช้ PIN เจ้าของร้านจาก SHOP_INVENTORY_PIN
  */
 
 import { PendingSyncItem } from '../types/job';
@@ -30,6 +31,22 @@ import { Customer, InventoryItem, RepairRecord } from '../types';
 // ภาพอะไหล่เป็นเรื่องของ "เครื่องนั้น" (ช่างถ่ายที่ร้าน) → แยกออกก่อนเข้า snapshot/ขึ้นคลาวด์
 // เพราะ base64 หลายร้อย KB ต่อชิ้นจะทำให้ localStorage เต็มและ payload ซิงค์พังได้ทั้งระบบ (ดู src/lib/partImages.ts)
 import { stripImagesForSync } from './partImages';
+import {
+  INVENTORY_LAST_SYNCED_AT_KEY,
+  inventorySyncHash,
+  loadInventoryTombstones,
+  mergeCloudInventory,
+  normalizeCloudInventoryItem,
+  normalizeInventoryTombstone,
+  saveInventoryTombstones,
+  type InventoryTombstone,
+} from './inventorySync';
+import {
+  clearShopInventoryPinFromSession,
+  loadShopInventoryPinFromSession,
+  saveShopInventoryPinToSession,
+  SHOP_INVENTORY_PIN_HEADER,
+} from './shopInventoryPin';
 
 export const CUSTOM_BIKE_MODELS_KEY = 'motorboy:custom_bike_models_v1';
 export const SYNC_HASH_REGISTRY_KEY = 'motorboy:sync_hash_registry_v1';
@@ -148,6 +165,14 @@ export interface WeeklyHygieneResult {
   centralEntries: CentralKnowledgeRecord[];
   analysis: WeeklyOldDataAnalysis;
 }
+
+export type ShopInventoryPinVerification =
+  | 'connected'
+  | 'invalid'
+  | 'not_configured'
+  | 'rate_limited'
+  | 'offline'
+  | 'unavailable';
 
 export interface FullCloudSyncResult {
   cloudConnected: boolean;
@@ -401,6 +426,44 @@ export class SyncManager {
     };
   }
 
+  /** PIN is held only in sessionStorage and sent only to the cloud-sync API. */
+  public getShopInventoryPin(): string {
+    return loadShopInventoryPinFromSession();
+  }
+
+  public saveShopInventoryPin(pin: string): boolean {
+    return saveShopInventoryPinToSession(pin);
+  }
+
+  public clearShopInventoryPin(): void {
+    clearShopInventoryPinFromSession();
+  }
+
+  public async verifyShopInventoryPin(pin: string): Promise<ShopInventoryPinVerification> {
+    const normalizedPin = typeof pin === 'string' ? pin.trim() : '';
+    if (!normalizedPin || normalizedPin.length > 256) return 'invalid';
+
+    try {
+      // Use a high revision to perform an auth-only read without downloading shared data.
+      const response = await fetch('/api/cloud-sync/pull?sinceRev=9007199254740991', {
+        headers: { [SHOP_INVENTORY_PIN_HEADER]: normalizedPin },
+        cache: 'no-store',
+      });
+      if (response.ok) return 'connected';
+      if (response.status === 401) return 'invalid';
+      if (response.status === 503) return 'not_configured';
+      if (response.status === 429) return 'rate_limited';
+      return 'unavailable';
+    } catch {
+      return 'offline';
+    }
+  }
+
+  private shopInventoryPinHeaders(): Record<string, string> {
+    const pin = this.getShopInventoryPin();
+    return pin ? { [SHOP_INVENTORY_PIN_HEADER]: pin } : {};
+  }
+
   public getStrategy(): SyncStrategy {
     const saved = localStorage.getItem('motorboy:syncStrategy') as SyncStrategy;
     return saved || this.defaultStrategy;
@@ -417,6 +480,10 @@ export class SyncManager {
 
   public setLastSyncedAt(timestamp: string): void {
     localStorage.setItem('motorboy:lastSyncedAt', timestamp);
+  }
+
+  public getInventoryLastSyncedAt(): string | null {
+    return localStorage.getItem(INVENTORY_LAST_SYNCED_AT_KEY);
   }
 
   public getSyncedByAccount(): { email: string; name: string; role: string; isOwner: boolean } {
@@ -1085,30 +1152,33 @@ export class SyncManager {
 
     let mergedCustomers = [...params.customers];
     let mergedInventory = [...params.inventoryItems];
-    let mergedPending = workingPending.map((item) =>
-      item.status === 'sync_pending' ? { ...item, status: 'synced' as const, syncedAt: now, updatedAt: now } : item
-    );
+    let mergedInventoryTombstones = loadInventoryTombstones();
+    let remoteInventoryItems: InventoryItem[] = [];
+    let remoteInventoryTombstones: InventoryTombstone[] = [];
+    // Bills and customer-linked work stay local-only; a successful inventory sync must not mark them cloud-synced.
+    let mergedPending = [...workingPending];
     let centralEntries = loadLocalCentralKnowledge();
     let conflictsResolved = 0;
     let cloudConnected = false;
     let pushedRevision = Number(localStorage.getItem('motorboy:sync_revision') || '1');
 
-    // ไม่มีระบบล็อกอิน: ซิงค์ผ่าน backend ของร้านเสมอ (Express ในเครื่อง / Cloudflare D1 ตอน deploy)
-    const requiresAuth = false;
+    // ไม่มีบัญชีผู้ใช้ แต่ Cloud Sync ต้องยืนยัน PIN เจ้าของร้านก่อนเข้าถึงข้อมูลกลาง
+    const requiresAuth = !this.getShopInventoryPin();
     const authEmail: string | undefined = undefined;
 
     if (online && typeof fetch !== 'undefined') {
       try {
         // 3. Pull ข้อมูลจาก Cloud เพื่อนำมาเปรียบเทียบและแก้ข้อมูลชนกัน
         const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
-        const pullUrl = lastPullRev > 0 ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}` : '/api/cloud-sync/pull';
+        const pullUrl = lastPullRev > 0
+          ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}&inventory=1`
+          : '/api/cloud-sync/pull?inventory=1';
 
-        const pullRes = await fetch(pullUrl);
+        const pullRes = await fetch(pullUrl, { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
 
         const remoteDatasets: Array<{
-          customers?: Customer[];
           inventoryItems?: InventoryItem[];
-          pendingItems?: PendingSyncItem[];
+          inventoryTombstones?: InventoryTombstone[];
           centralKnowledge?: CentralKnowledgeRecord[];
           revision?: number;
         }> = [];
@@ -1118,128 +1188,55 @@ export class SyncManager {
           if (Number(remote?.revision) > 0) {
             localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
           }
+          if (Array.isArray(remote.inventoryItems)) remoteInventoryItems = remote.inventoryItems as InventoryItem[];
+          if (Array.isArray(remote.inventoryTombstones)) remoteInventoryTombstones = remote.inventoryTombstones as InventoryTombstone[];
           remoteDatasets.push(remote);
         }
 
         const detectedConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
 
         for (const remote of remoteDatasets) {
-          // 3A. Customers conflict resolution
-          if (Array.isArray(remote.customers) && remote.customers.length > 0) {
-            const cMap = new Map<string, Customer>();
-            for (const rc of remote.customers as Customer[]) {
-              if (rc?.id) cMap.set(rc.id, rc);
-            }
-            for (const lc of mergedCustomers) {
-              const rc = cMap.get(lc.id);
-              if (!rc) {
-                cMap.set(lc.id, lc);
-              } else if (computeSyncHash(lc) !== computeSyncHash(rc)) {
-                const res = this.resolveConflict(
-                  { id: lc.id, data: lc, updatedAt: lc.updatedAt || lc.lastVisit || now },
-                  { id: rc.id, data: rc, updatedAt: rc.updatedAt || rc.lastVisit || now },
-                  strategy
-                );
-                if (res.hasConflict) {
-                  conflictsResolved++;
-                  detectedConflicts.push({
-                    entityType: 'customers',
-                    recordId: lc.id,
-                    recordLabel: lc.name || rc.name || lc.id,
-                    winner: res.winner,
-                    strategy,
-                    localUpdatedAt: lc.updatedAt || lc.lastVisit,
-                    remoteUpdatedAt: rc.updatedAt || rc.lastVisit,
-                    localSummary: `${lc.bikeModel || '-'} · ยอด ฿${lc.totalSpent || 0}`,
-                    remoteSummary: `${rc.bikeModel || '-'} · ยอด ฿${rc.totalSpent || 0}`,
-                    resolvedAt: now,
-                  });
-                }
-                cMap.set(lc.id, res.resolvedData);
-              }
-            }
-            mergedCustomers = Array.from(cMap.values());
-          }
-
-          // 3B. Inventory conflict resolution
-          if (Array.isArray(remote.inventoryItems) && remote.inventoryItems.length > 0) {
-            const iMap = new Map<string, InventoryItem>();
-            for (const ri of remote.inventoryItems as InventoryItem[]) {
-              if (ri?.id) iMap.set(ri.id, ri);
-            }
-            for (const li of mergedInventory) {
-              const ri = iMap.get(li.id);
-              if (!ri) {
-                iMap.set(li.id, li);
-              } else if (computeSyncHash(li) !== computeSyncHash(ri)) {
-                const res = this.resolveConflict(
-                  { id: li.id, data: li, updatedAt: li.updatedAt || 0 },
-                  { id: ri.id, data: ri, updatedAt: ri.updatedAt || 0 },
-                  strategy
-                );
-                if (res.hasConflict) {
-                  conflictsResolved++;
-                  detectedConflicts.push({
-                    entityType: 'inventoryItems',
-                    recordId: li.id,
-                    recordLabel: li.name || ri.name || li.partNo,
-                    winner: res.winner,
-                    strategy,
-                    localUpdatedAt: li.updatedAt,
-                    remoteUpdatedAt: ri.updatedAt,
-                    localSummary: `คงเหลือ ${li.stock} · ขาย ฿${li.sellPrice}`,
-                    remoteSummary: `คงเหลือ ${ri.stock} · ขาย ฿${ri.sellPrice}`,
-                    resolvedAt: now,
-                  });
-                }
-                // ภาพอะไหล่ไม่ซิงค์ → ไม่ว่าฝั่งไหนชนะ ต้องไม่ทำภาพที่ถ่ายไว้ในเครื่องนี้หาย
-                const resolvedItem = res.resolvedData as InventoryItem;
-                if (resolvedItem && !resolvedItem.imageDataUrl && li.imageDataUrl) {
-                  resolvedItem.imageDataUrl = li.imageDataUrl;
-                }
-                iMap.set(li.id, resolvedItem);
-              }
-            }
-            mergedInventory = Array.from(iMap.values());
-          }
-
-          // 3C. PendingSyncItems conflict resolution
-          if (Array.isArray(remote.pendingItems) && remote.pendingItems.length > 0) {
-            const pMap = new Map<string, PendingSyncItem>();
-            for (const rp of remote.pendingItems as PendingSyncItem[]) {
-              if (rp?.id) pMap.set(rp.id, rp);
-            }
-            for (const lp of mergedPending) {
-              const rp = pMap.get(lp.id);
-              if (!rp) {
-                pMap.set(lp.id, lp);
-              } else if (computeSyncHash(lp) !== computeSyncHash(rp)) {
-                const res = this.resolveConflict(
-                  { id: lp.id, data: lp, updatedAt: lp.updatedAt || lp.syncedAt || lp.createdAt },
-                  { id: rp.id, data: rp, updatedAt: rp.updatedAt || rp.syncedAt || rp.createdAt },
-                  strategy
-                );
-                if (res.hasConflict) {
-                  conflictsResolved++;
-                  detectedConflicts.push({
-                    entityType: 'pendingItems',
-                    recordId: lp.id,
-                    recordLabel: lp.title || rp.title || lp.id,
-                    winner: res.winner,
-                    strategy,
-                    localUpdatedAt: lp.updatedAt || lp.syncedAt || lp.createdAt,
-                    remoteUpdatedAt: rp.updatedAt || rp.syncedAt || rp.createdAt,
-                    localSummary: `${lp.status} · ฿${lp.amount || 0}`,
-                    remoteSummary: `${rp.status} · ฿${rp.amount || 0}`,
-                    resolvedAt: now,
-                  });
-                }
-                pMap.set(lp.id, res.resolvedData);
-              }
-            }
-            mergedPending = Array.from(pMap.values()).sort((a, b) =>
-              String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+          // 3B. Inventory — per-record LWW merge; tombstones prevent deleted rows returning
+          if (Array.isArray(remote.inventoryItems) || Array.isArray(remote.inventoryTombstones)) {
+            const localById = new Map(mergedInventory.map((item) => [item.id, item]));
+            const remoteById = new Map(
+              (Array.isArray(remote.inventoryItems) ? remote.inventoryItems : [])
+                .filter((item: InventoryItem) => item?.id)
+                .map((item: InventoryItem) => [item.id, item]),
             );
+            const inventoryMerge = mergeCloudInventory(
+              mergedInventory,
+              mergedInventoryTombstones,
+              Array.isArray(remote.inventoryItems) ? remote.inventoryItems as InventoryItem[] : [],
+              Array.isArray(remote.inventoryTombstones) ? remote.inventoryTombstones as InventoryTombstone[] : [],
+              now,
+            );
+            mergedInventory = inventoryMerge.items;
+            mergedInventoryTombstones = inventoryMerge.tombstones;
+            saveInventoryTombstones(mergedInventoryTombstones);
+
+            // Keep a concise conflict trail for simultaneous edits to the same stock item.
+            for (const [id, localItem] of localById) {
+              const remoteItem = remoteById.get(id);
+              if (!remoteItem || inventorySyncHash([localItem], []) === inventorySyncHash([remoteItem], [])) continue;
+              const resolved = mergedInventory.find((item) => item.id === id);
+              const winner = resolved && inventorySyncHash([resolved], []) === inventorySyncHash([localItem], [])
+                ? 'local'
+                : 'remote';
+              conflictsResolved++;
+              detectedConflicts.push({
+                entityType: 'inventoryItems',
+                recordId: id,
+                recordLabel: localItem.name || remoteItem.name || localItem.partNo || id,
+                winner,
+                strategy: 'LAST_WRITE_WINS',
+                localUpdatedAt: localItem.updatedAt,
+                remoteUpdatedAt: remoteItem.updatedAt,
+                localSummary: `คงเหลือ ${localItem.stock} · ขาย ฿${localItem.sellPrice}`,
+                remoteSummary: `คงเหลือ ${remoteItem.stock} · ขาย ฿${remoteItem.sellPrice}`,
+                resolvedAt: now,
+              });
+            }
           }
 
           // 3D. Merge anonymized neutral centralKnowledge
@@ -1263,23 +1260,47 @@ export class SyncManager {
         }
 
         const nextRevision = Math.max(1, pushedRevision + 1);
+        const remoteInventoryById = new Map<string, ReturnType<typeof normalizeCloudInventoryItem>>(
+          remoteInventoryItems
+            .map((item) => normalizeCloudInventoryItem(item))
+            .filter((item): item is NonNullable<typeof item> => Boolean(item))
+            .map((item) => [item.id, item] as const),
+        );
+        const remoteTombstoneById = new Map<string, InventoryTombstone>(
+          remoteInventoryTombstones
+            .map((tombstone) => normalizeInventoryTombstone(tombstone))
+            .filter((item): item is InventoryTombstone => Boolean(item))
+            .map((item) => [item.id, item] as const),
+        );
+        const inventoryItemsToPush = mergedInventory
+          .map((item) => normalizeCloudInventoryItem(item, now))
+          .filter((item): item is NonNullable<typeof item> => {
+            if (!item) return false;
+            const remoteItem = remoteInventoryById.get(item.id);
+            return !remoteItem || inventorySyncHash([item], []) !== inventorySyncHash([remoteItem], []);
+          });
+        const inventoryTombstonesToPush = mergedInventoryTombstones
+          .map((item) => normalizeInventoryTombstone(item, now))
+          .filter((item): item is InventoryTombstone => {
+            if (!item) return false;
+            const remoteTombstone = remoteTombstoneById.get(item.id);
+            return !remoteTombstone || Date.parse(item.deletedAt) > Date.parse(remoteTombstone.deletedAt);
+          });
         const nextHash = computeSyncHash({
-          customersCount: mergedCustomers.length,
-          inventoryCount: mergedInventory.length,
-          pendingCount: mergedPending.length,
+          inventoryHash: inventorySyncHash(mergedInventory, mergedInventoryTombstones),
           centralCount: centralEntries.length,
-          updatedAt: now,
         });
         const customModels = this.getCustomBikeModels();
 
-        // 4. Push ข้อมูลที่ผสานแล้วขึ้น Cloud
-        // ส่งเฉพาะองค์ความรู้กลาง + รุ่นรถ + partEdits/เคสอาการ (ไม่ส่งชื่อ-เบอร์ลูกค้า/บิลค้างขึ้นคลาวด์
-        // เพราะ endpoint นี้ไม่มีระบบล็อกอิน — ข้อมูลส่วนบุคคลต้องอยู่ในเครื่องร้านเท่านั้น)
+        // 4. Push changed inventory records/tombstones plus shared knowledge using the owner PIN.
+        // Photos, customer records and pending bills remain device-local.
         const pushPayload: Record<string, any> = {
           strategy,
           revision: nextRevision,
           syncHash: nextHash,
           updatedAt: now,
+          inventoryItems: inventoryItemsToPush,
+          inventoryTombstones: inventoryTombstonesToPush,
           centralKnowledge: centralEntries,
           bikeModels: customModels,
           weeklyHygieneMeta: {
@@ -1291,7 +1312,7 @@ export class SyncManager {
         };
         const pushRes = await fetch('/api/cloud-sync/push', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...this.shopInventoryPinHeaders() },
           body: JSON.stringify(pushPayload),
         });
 
@@ -1300,6 +1321,8 @@ export class SyncManager {
           cloudConnected = true;
           pushedRevision = Number(pushedJson.revision) || nextRevision;
           localStorage.setItem('motorboy:sync_revision', String(pushedRevision));
+          saveInventoryTombstones(mergedInventoryTombstones);
+          localStorage.setItem(INVENTORY_LAST_SYNCED_AT_KEY, now);
           this.setLastSyncedAt(now);
         }
 
@@ -1308,20 +1331,14 @@ export class SyncManager {
       }
     }
 
-    // 5. Persist merged collections into Dexie IndexedDB
-    if (cloudConnected) {
-      await this.processSyncQueue(mergedPending);
-    }
+    // 5. Persist local collections into Dexie IndexedDB. Customer records and pending bills never leave this device.
     await this.syncCollectionsToDexie(mergedCustomers, mergedInventory);
-
-    const syncedQueueItemsCount = params.pendingItems.filter((i) => i.status === 'sync_pending').length;
-    const totalSyncedCount = syncedQueueItemsCount > 0 ? syncedQueueItemsCount : mergedPending.length + mergedCustomers.length;
 
     return {
       cloudConnected,
       requiresAuth,
       authEmail,
-      syncedCount: Math.max(1, totalSyncedCount),
+      syncedCount: cloudConnected ? mergedInventory.length : 0,
       pushedRevision,
       conflictsResolved,
       strategyUsed: strategy,
@@ -1343,9 +1360,6 @@ export class SyncManager {
     symptomCases?: any[];
     bikeModels?: CustomBikeModelRecord[];
     centralKnowledge?: CentralKnowledgeRecord[];
-    pendingItems?: PendingSyncItem[];
-    customers?: Customer[];
-    inventoryItems?: InventoryItem[];
     force?: boolean;
   }): Promise<{ pushed: boolean; pushedAt: string; skippedNoChange: boolean; revision: number }> {
     const now = new Date().toISOString();
@@ -1370,7 +1384,10 @@ export class SyncManager {
     const nextRevision = Number(localStorage.getItem('motorboy:sync_revision') || '0') + 1;
 
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...this.shopInventoryPinHeaders(),
+      };
       const res = await fetch('/api/cloud-sync/push', {
         method: 'POST',
         headers,
@@ -1378,7 +1395,9 @@ export class SyncManager {
           revision: nextRevision,
           syncHash: currentHash,
           updatedAt: now,
-          ...withoutPartImages(payload),
+          partEdits: payload.partEdits || {},
+          symptomCases: payload.symptomCases || [],
+          bikeModels: payload.bikeModels || [],
           centralKnowledge,
         }),
       });
@@ -1433,7 +1452,7 @@ export class SyncManager {
         : lastPullRev > 0
         ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}`
         : '/api/cloud-sync/pull';
-      const res = await fetch(query);
+      const res = await fetch(query, { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
       if (!res.ok) {
         return { hasChanges: false, ...currentState, pulledAt: now };
       }

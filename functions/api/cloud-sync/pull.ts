@@ -1,10 +1,13 @@
-// GET /api/cloud-sync/pull — ดึงสถานะซิงค์ + เคสอาการ + รุ่นรถ จาก D1 (mirror ฝั่ง Express)
-import { json, clientIp, rateLimit, safeParse, type Handler } from '../../_shared';
+// GET /api/cloud-sync/pull — ดึงข้อมูลกลางและคลังอะไหล่จาก D1 (ต้องยืนยัน PIN เจ้าของร้าน)
+import { authorizeShopInventoryPin, json, clientIp, rateLimit, safeParse, type Handler } from '../../_shared';
+import { normalizeCloudInventoryItem, normalizeInventoryTombstone } from '../../../src/lib/inventorySync';
 
 export const onRequestGet: Handler = async ({ request, env }) => {
   if (!(await rateLimit(env, `syncpull:${clientIp(request)}`, 120, 60_000))) {
     return json({ ok: false, error: 'ดึงข้อมูลถี่เกินไป ลองใหม่สักครู่จ้า' }, 429);
   }
+  const pinError = await authorizeShopInventoryPin(env, request);
+  if (pinError) return pinError;
 
   const state = (await env.DB.prepare('SELECT * FROM sync_state WHERE id = ?').bind('main').first()) || {
     revision: 1,
@@ -18,7 +21,8 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   const url = new URL(request.url);
   const sinceRev = Number(url.searchParams.get('sinceRev') || 0);
   const force = url.searchParams.get('force') === '1';
-  if (!force && sinceRev > 0 && sinceRev >= Number(state.revision)) {
+  const includeInventory = url.searchParams.get('inventory') === '1';
+  if (!force && !includeInventory && sinceRev > 0 && sinceRev >= Number(state.revision)) {
     return json({ ok: true, unchanged: true, revision: Number(state.revision), syncHash: String(state.sync_hash || '') });
   }
 
@@ -26,6 +30,17 @@ export const onRequestGet: Handler = async ({ request, env }) => {
     'SELECT payload FROM symptom_cases ORDER BY updated_at DESC LIMIT 300'
   ).all();
   const symptomCases = (casesRows?.results || []).map((r: any) => safeParse(r.payload, null)).filter(Boolean);
+  const inventoryRows = await env.DB.prepare(
+    'SELECT id, payload, updated_at, is_deleted FROM cloud_inventory_items ORDER BY updated_at DESC'
+  ).all();
+  const inventoryItems = (inventoryRows?.results || [])
+    .filter((row: any) => Number(row.is_deleted) !== 1)
+    .map((row: any) => normalizeCloudInventoryItem(safeParse(row.payload, {}), String(row.updated_at || '')))
+    .filter(Boolean);
+  const inventoryTombstones = (inventoryRows?.results || [])
+    .filter((row: any) => Number(row.is_deleted) === 1)
+    .map((row: any) => normalizeInventoryTombstone({ id: row.id, deletedAt: row.updated_at }))
+    .filter(Boolean);
 
   return json({
     ok: true,
@@ -35,7 +50,9 @@ export const onRequestGet: Handler = async ({ request, env }) => {
     partEdits: safeParse(state.part_edits, {}),
     symptomCases,
     bikeModels: safeParse(state.bike_models, []),
-    // คงคีย์ไว้ให้ client รุ่นเก่าไม่พัง แต่ไม่ส่งข้อมูลลูกค้าออกจาก endpoint ที่ไม่มี auth (เหมือนฝั่ง Express)
+    inventoryItems,
+    inventoryTombstones,
+    // คงคีย์ไว้ให้ client รุ่นเก่าไม่พัง แต่ข้อมูลลูกค้า/บิลยังเป็น local-only
     pendingItems: [],
     customers: [],
   });

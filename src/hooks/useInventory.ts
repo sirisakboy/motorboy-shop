@@ -2,6 +2,7 @@ import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResu
 import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
+import { recordInventoryTombstone } from '../lib/inventorySync';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -54,16 +55,28 @@ export function useInventory() {
   };
 
   const addItem = (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => {
+    const now = new Date().toISOString();
+    const uniqueId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `inv-${crypto.randomUUID()}`
+      : `inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const newItem: InventoryItem = {
       ...item,
-      id: `inv-${Date.now()}`,
-      updatedAt: new Date().toISOString(),
+      id: uniqueId,
+      updatedAt: now,
     };
     setItems((prev) => [newItem, ...prev]);
   };
 
   const deleteItem = (id: string) => {
+    const deletedAt = new Date().toISOString();
+    recordInventoryTombstone(id, deletedAt);
     setItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  /** Restore is an intentional write, so restored records become newer than remote state. */
+  const restoreItems = (restored: InventoryItem[]) => {
+    const now = new Date().toISOString();
+    setItems((Array.isArray(restored) ? restored : []).map((item) => ({ ...item, updatedAt: now })));
   };
 
   const adjustStockBatch = (requests: StockDeltaRequest[]): StockAdjustmentResult => {
@@ -79,6 +92,7 @@ export function useInventory() {
     updateItem,
     addItem,
     deleteItem,
+    restoreItems,
     adjustStockBatch,
   };
 }

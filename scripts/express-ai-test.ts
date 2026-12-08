@@ -14,7 +14,10 @@
  * รัน: npm run test:express
  */
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { SHOP_INVENTORY_PIN_HEADER } from '../src/lib/shopInventoryPin.ts';
 
 // ---------- ตัวนับผ่าน/ไม่ผ่าน ----------
 let pass = 0;
@@ -138,6 +141,9 @@ async function main() {
   process.env.GEMINI_API_KEY = `AIzaSy${'T'.repeat(35)}`; // คีย์ปลอมรูปแบบถูก (dotenv ไม่เขียนทับ process.env)
   process.env.GEMINI_BASE_URL = geminiBase;     // ชี้ SDK ไปที่เซิร์ฟเวอร์จำลองในเครื่อง
   process.env.RATE_LIMIT_MAX = '500';           // เทสต์ยิงหลายครั้งติด อย่าติด rate limit ของตัวเอง
+  process.env.SHOP_INVENTORY_PIN = 'test-owner-pin-express-only'; // ค่าทดสอบ ไม่ใช่ secret จริง
+  const cloudSyncTestFile = path.join(process.cwd(), 'data', `express-sync-test-${process.pid}.json`);
+  process.env.CLOUD_SYNC_DATA_FILE = cloudSyncTestFile;
 
   const mod: any = await import('../server.ts');
   const app = mod.app;
@@ -223,10 +229,110 @@ async function main() {
     check('Express: ไม่มีข้อความ error ดิบหลุดให้ช่างเห็น', !/TypeError|is not a function|Cannot read/.test(r.text), r.text.slice(0, 120));
   }
 
+  // ===== 8) Cloud Sync ต้องใช้ SHOP_INVENTORY_PIN (fail closed + header) =====
+  {
+    const configuredPin = process.env.SHOP_INVENTORY_PIN;
+    delete process.env.SHOP_INVENTORY_PIN;
+    const unconfigured = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`);
+    check('Express Cloud Sync: ไม่มี env PIN → 503 fail closed', unconfigured.status === 503);
+
+    process.env.SHOP_INVENTORY_PIN = configuredPin;
+    const missing = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`);
+    check('Express Cloud Sync: ไม่มี header PIN → 401', missing.status === 401);
+
+    const wrong = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`, {
+      headers: { [SHOP_INVENTORY_PIN_HEADER]: 'wrong-pin' },
+    });
+    check('Express Cloud Sync: PIN ผิด → 401', wrong.status === 401);
+
+    const valid = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`, {
+      headers: { [SHOP_INVENTORY_PIN_HEADER]: configuredPin || '' },
+    });
+    check('Express Cloud Sync: PIN ถูก → อนุญาตให้อ่านข้อมูล', valid.status === 200);
+
+    const pinFailureHeaders = { [SHOP_INVENTORY_PIN_HEADER]: 'wrong-pin', 'x-forwarded-for': '198.51.100.77' };
+    const failedStatuses: number[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const response = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`, { headers: pinFailureHeaders });
+      failedStatuses.push(response.status);
+    }
+    const limited = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`, { headers: pinFailureHeaders });
+    const validAfterLimit = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991`, {
+      headers: { ...pinFailureHeaders, [SHOP_INVENTORY_PIN_HEADER]: configuredPin || '' },
+    });
+    check('Express Cloud Sync: จำกัดเฉพาะ PIN ผิด 10 ครั้ง/นาที; PIN ถูกยังผ่านได้',
+      failedStatuses.every((status) => status === 401) && limited.status === 429 && validAfterLimit.status === 200);
+
+    const healthRes = await realFetch(`${appBase}/api/health`);
+    const health = await healthRes.json() as any;
+    check('Express health: รายงานแค่สถานะ env PIN ไม่ส่งค่าลับกลับ',
+      health.auth?.cloudSyncOwnerPinConfigured === true && !JSON.stringify(health).includes(configuredPin || 'never-match'));
+
+    const inventoryId = `express-sync-stock-${Date.now()}`;
+    const sharedHeaders = {
+      'Content-Type': 'application/json',
+      [SHOP_INVENTORY_PIN_HEADER]: configuredPin || '',
+    };
+    const updatedAt = new Date(Date.now() - 10_000).toISOString();
+    const inventoryPush = await realFetch(`${appBase}/api/cloud-sync/push`, {
+      method: 'POST',
+      headers: sharedHeaders,
+      body: JSON.stringify({
+        syncHash: `inventory-${inventoryId}`,
+        inventoryItems: [{
+          id: inventoryId, name: 'ผ้าเบรกทดสอบ', partNo: 'BP-EXP-1', category: 'เบรก',
+          stock: 4, minThreshold: 1, costPrice: 100, sellPrice: 160, updatedAt,
+          imageDataUrl: 'LOCAL_IMAGE_SHOULD_NOT_SYNC', privateNote: 'PRIVATE_FIELD_SHOULD_NOT_SYNC',
+        }],
+        inventoryTombstones: [],
+      }),
+    });
+    check('Express Cloud Sync: authenticated push writes inventory row', inventoryPush.status === 200);
+
+    const stalePush = await realFetch(`${appBase}/api/cloud-sync/push`, {
+      method: 'POST',
+      headers: sharedHeaders,
+      body: JSON.stringify({
+        inventoryItems: [{
+          id: inventoryId, name: 'ผ้าเบรกทดสอบ', partNo: 'BP-EXP-1', category: 'เบรก',
+          stock: 99, minThreshold: 1, costPrice: 100, sellPrice: 160,
+          updatedAt: new Date(Date.now() - 60_000).toISOString(),
+        }],
+      }),
+    });
+    check('Express Cloud Sync: stale inventory write is accepted safely for LWW merge', stalePush.status === 200);
+
+    const cloudPull = await realFetch(`${appBase}/api/cloud-sync/pull?sinceRev=9007199254740991&inventory=1`, {
+      headers: { [SHOP_INVENTORY_PIN_HEADER]: configuredPin || '' },
+    });
+    const cloudData = await cloudPull.json() as any;
+    const sharedItem = cloudData.inventoryItems?.find((item: any) => item.id === inventoryId);
+    check('Express Cloud Sync: authenticated pull returns same inventory to another device',
+      cloudPull.status === 200 && sharedItem?.stock === 4);
+    check('Express Cloud Sync: image and unapproved fields are not stored or returned',
+      !JSON.stringify(sharedItem || {}).includes('LOCAL_IMAGE_SHOULD_NOT_SYNC')
+        && !JSON.stringify(sharedItem || {}).includes('PRIVATE_FIELD_SHOULD_NOT_SYNC'));
+
+    const deleteAt = new Date().toISOString();
+    const deletePush = await realFetch(`${appBase}/api/cloud-sync/push`, {
+      method: 'POST',
+      headers: sharedHeaders,
+      body: JSON.stringify({ inventoryItems: [], inventoryTombstones: [{ id: inventoryId, deletedAt: deleteAt }] }),
+    });
+    const afterDelete = await (await realFetch(`${appBase}/api/cloud-sync/pull?inventory=1`, {
+      headers: { [SHOP_INVENTORY_PIN_HEADER]: configuredPin || '' },
+    })).json() as any;
+    check('Express Cloud Sync: deleted stock is absent and its tombstone is shared',
+      deletePush.status === 200
+        && !afterDelete.inventoryItems?.some((item: any) => item.id === inventoryId)
+        && afterDelete.inventoryTombstones?.some((item: any) => item.id === inventoryId));
+  }
+
   // ---------- สรุป ----------
   restoreFetch();
   appServer.close();
   geminiServer.close();
+  try { fs.rmSync(cloudSyncTestFile, { force: true }); } catch { /* test cleanup */ }
   console.log(`\n🚚 สาย AI ฝั่ง Express (ยิง HTTP จริง): ${pass} passed, ${failures.length} failed\n`);
   if (failures.length) {
     for (const f of failures) console.log(`  ❌ ${f}`);

@@ -21,7 +21,7 @@ import {
   History
 } from 'lucide-react';
 import { aiMemoryService } from '../services/aiMemoryService';
-import { describeDeviceError, requestDeviceStream } from '../lib/devicePermissions';
+import { describeDeviceError, requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
 import type { Customer, ActiveJob } from '../types';
@@ -208,7 +208,7 @@ export const LiveCameraCaptureBox: React.FC<{
 
   const stopCameraStream = useCallback(() => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      stopDeviceStream(streamRef.current);
       streamRef.current = null;
     }
     setIsStreamActive(false);

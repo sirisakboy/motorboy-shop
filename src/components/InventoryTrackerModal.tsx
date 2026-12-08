@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Sparkles, Pencil, Trash2, Check, Camera, Eye } from 'lucide-react';
+import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Sparkles, Pencil, Trash2, Check, Camera, Eye, Cloud, CloudOff, RefreshCw, Boxes, CircleDollarSign, Filter } from 'lucide-react';
 import { InventoryItem } from '../types';
 import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/autoBillService';
 // ภาพอะไหล่: ฟิลด์ใส่ภาพ (ย่อเองก่อนเก็บ) + กล่องดูภาพขยาย + ตัวตรวจงบพื้นที่ในเครื่องร้าน
@@ -15,6 +15,11 @@ interface InventoryTrackerModalProps {
   onUpdateItem: (id: string, updates: Partial<InventoryItem>) => void;
   onDeleteItem?: (id: string) => void;
   onAddItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
+  onSyncInventory: () => Promise<void> | void;
+  onOpenCloudSync: () => void;
+  cloudSyncConnected: boolean;
+  isOnline: boolean;
+  lastSyncAt: string | null;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -26,9 +31,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onUpdateItem,
   onDeleteItem,
   onAddItem,
+  onSyncInventory,
+  onOpenCloudSync,
+  cloudSyncConnected,
+  isOnline,
+  lastSyncAt,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [isSyncing, setIsSyncing] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [name, setName] = useState('');
   const [partNo, setPartNo] = useState('');
@@ -110,13 +123,34 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   // ตรวจงบพื้นที่ก่อนโชว์รายการ: ภาพอะไหล่กิน localStorage จริง → เกินงบต้องเตือนตรง ๆ
   // (ของเดิม useLocalStorage กลืน error ตอนพื้นที่เต็มด้วย console.warn = บันทึกพลาดแบบเงียบ ซึ่งผิดกติการ้าน)
   const storageReport = inventoryStorageReport(items);
+  const lowStockCount = items.filter((item) => item.stock <= item.minThreshold).length;
+  const outOfStockCount = items.filter((item) => item.stock <= 0).length;
+  const totalUnits = items.reduce((sum, item) => sum + Math.max(0, Number(item.stock) || 0), 0);
+  const stockCostValue = items.reduce((sum, item) => sum + (Math.max(0, Number(item.stock) || 0) * Math.max(0, Number(item.costPrice) || 0)), 0);
+  const categories = Array.from(new Set(items.map((item) => item.category?.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
+  const query = search.trim().toLowerCase();
+  const filtered = items.filter((item) => {
+    const matchesQuery = !query || [item.name, item.partNo, item.category, item.location, item.supplier]
+      .some((value) => String(value || '').toLowerCase().includes(query));
+    const matchesStock = stockFilter === 'all'
+      || (stockFilter === 'low' && item.stock <= item.minThreshold)
+      || (stockFilter === 'out' && item.stock <= 0);
+    const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
+    return matchesQuery && matchesStock && matchesCategory;
+  });
 
-  const filtered = items.filter(
-    (i) =>
-      i.name.toLowerCase().includes(search.toLowerCase()) ||
-      i.partNo.toLowerCase().includes(search.toLowerCase()) ||
-      i.category.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleSyncInventory = async () => {
+    setIsSyncing(true);
+    try {
+      await onSyncInventory();
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const lastSyncLabel = lastSyncAt && Number.isFinite(Date.parse(lastSyncAt))
+    ? new Date(lastSyncAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
+    : 'ยังไม่มีข้อมูลซิงค์';
 
   const handleAddNew = (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,37 +175,96 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm">
+      <div className="bg-slate-950 border border-slate-700/80 rounded-2xl w-full max-w-5xl max-h-[min(94dvh,920px)] flex flex-col shadow-[0_24px_100px_rgba(0,0,0,0.65)] overflow-hidden">
         {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20">
+        <div className="px-4 py-3.5 sm:px-5 border-b border-slate-800 bg-gradient-to-r from-slate-900 via-slate-950 to-slate-900 flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-xl bg-sky-500/10 text-sky-300 border border-sky-400/20 shadow-inner shadow-sky-400/10">
               <Package className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-bold text-base text-white">คลังอะไหล่และสต็อกสินค้า</h3>
-              <p className="text-xs text-slate-400">ควบคุมสต็อก จุดสั่งซื้อขั้นต่ำ และคำนวณกำไร</p>
+            <div className="min-w-0">
+              <h3 className="font-bold text-base sm:text-lg text-white truncate">คลังอะไหล่และสต็อกสินค้า</h3>
+              <p className="text-[11px] sm:text-xs text-slate-400">ดูยอดคงเหลือ · ปรับราคา · สั่งซื้อ เติมสต็อก</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            aria-label="ปิดคลังอะไหล่"
+            className="p-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* Cloud connection status and sync action */}
+        <div className={`px-4 py-3 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b ${cloudSyncConnected && isOnline ? 'bg-emerald-950/30 border-emerald-900/50' : 'bg-slate-900/80 border-slate-800'}`}>
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className={`mt-0.5 p-2 rounded-xl border ${cloudSyncConnected && isOnline ? 'text-emerald-300 border-emerald-500/20 bg-emerald-500/10' : 'text-slate-400 border-slate-700 bg-slate-800/80'}`}>
+              {cloudSyncConnected && isOnline ? <Cloud className="w-4 h-4" /> : <CloudOff className="w-4 h-4" />}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-100">
+                {cloudSyncConnected && isOnline ? 'คลังนี้พร้อมซิงค์กับอุปกรณ์อื่น' : !isOnline ? 'ออฟไลน์ · บันทึกไว้ในเครื่องนี้ก่อน' : 'คลังนี้ยังไม่เชื่อมต่อ Cloud Sync'}
+              </div>
+              <p className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5">
+                {cloudSyncConnected && isOnline ? `ใช้ PIN ในแท็บนี้ · ซิงค์ล่าสุด ${lastSyncLabel} · ภาพยังเก็บเฉพาะเครื่อง` : 'เชื่อมต่อด้วย PIN เจ้าของร้านจากเมนูซิงค์ เพื่อแชร์สต็อกอย่างปลอดภัย'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => cloudSyncConnected ? void handleSyncInventory() : onOpenCloudSync()}
+              disabled={isSyncing || (cloudSyncConnected && !isOnline)}
+              className={`min-h-10 px-3.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${cloudSyncConnected ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/25' : 'bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-950/30'}`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'กำลังซิงค์…' : cloudSyncConnected ? 'ซิงค์คลังตอนนี้' : 'เชื่อมต่อด้วย PIN'}
+            </button>
+            {cloudSyncConnected && (
+              <button type="button" onClick={onOpenCloudSync} className="min-h-10 px-3 rounded-xl text-xs font-semibold text-slate-300 border border-slate-700 hover:bg-slate-800 transition cursor-pointer">
+                ตั้งค่า
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* At-a-glance inventory metrics */}
+        <div className="px-3 py-3 sm:px-5 grid grid-cols-3 gap-2 sm:gap-3 bg-slate-950">
+          <div className="p-2.5 sm:p-3 rounded-xl border border-slate-800 bg-slate-900/70 flex items-center gap-2.5 min-w-0">
+            <div className="hidden sm:flex p-2 rounded-lg bg-sky-500/10 text-sky-300"><Boxes className="w-4 h-4" /></div>
+            <div className="min-w-0">
+              <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-slate-500">รายการ / จำนวนชิ้น</div>
+              <div className="text-sm sm:text-base font-black text-white tabular-nums">{items.length.toLocaleString('th-TH')} <span className="text-[10px] sm:text-xs font-medium text-slate-400">/ {totalUnits.toLocaleString('th-TH')}</span></div>
+            </div>
+          </div>
+          <div className="p-2.5 sm:p-3 rounded-xl border border-amber-900/40 bg-amber-950/20 flex items-center gap-2.5 min-w-0">
+            <div className="hidden sm:flex p-2 rounded-lg bg-amber-500/10 text-amber-300"><AlertTriangle className="w-4 h-4" /></div>
+            <div className="min-w-0">
+              <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-300/70">ใกล้หมด / หมด</div>
+              <div className="text-sm sm:text-base font-black text-amber-200 tabular-nums">{lowStockCount} <span className="text-[10px] sm:text-xs font-medium text-rose-300">/ {outOfStockCount} หมด</span></div>
+            </div>
+          </div>
+          <div className="p-2.5 sm:p-3 rounded-xl border border-emerald-900/40 bg-emerald-950/20 flex items-center gap-2.5 min-w-0">
+            <div className="hidden sm:flex p-2 rounded-lg bg-emerald-500/10 text-emerald-300"><CircleDollarSign className="w-4 h-4" /></div>
+            <div className="min-w-0">
+              <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-300/70">มูลค่าทุนคงคลัง</div>
+              <div className="text-sm sm:text-base font-black text-emerald-200 tabular-nums truncate">฿{stockCostValue.toLocaleString('th-TH', { maximumFractionDigits: 0 })}</div>
+            </div>
+          </div>
+        </div>
+
         {/* Search & Action bar */}
-        <div className="p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">
-          <div className="flex-1 relative">
+        <div className="px-3 py-3 sm:px-5 border-b border-slate-800 bg-slate-900/50 flex flex-wrap gap-2">
+          <div className="flex-1 relative min-w-[180px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
-              type="text"
-              placeholder="ค้นหาชื่ออะไหล่, รหัสพาร์ท (Part No.), หมวดหมู่..."
+              type="search"
+              placeholder="ค้นหาชื่ออะไหล่, รหัสพาร์ท, หมวดหมู่…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+              className="w-full min-h-11 bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
             />
           </div>
           <button
@@ -189,7 +282,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
               );
               onClose();
             }}
-            className="px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shrink-0"
+            className="min-h-11 px-3 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 border border-amber-500/25 text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shrink-0"
             title="ให้ AI วิเคราะห์สต็อกและวางแผนสั่งของ"
           >
             <Sparkles className="w-4 h-4 text-amber-400" />
@@ -197,11 +290,41 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           </button>
           <button
             onClick={() => setIsAdding(!isAdding)}
-            className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-md shrink-0"
+            className="min-h-11 px-3.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-md shadow-sky-950/30 shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>{isAdding ? 'ยกเลิก' : 'เพิ่มอะไหล่'}</span>
           </button>
+          <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar py-0.5 basis-full">
+            <span className="flex items-center gap-1 text-[10px] font-bold text-slate-500 shrink-0"><Filter className="w-3.5 h-3.5" />กรอง</span>
+            {([
+              { id: 'all', label: 'ทั้งหมด', count: items.length },
+              { id: 'low', label: 'ใกล้หมด', count: lowStockCount },
+              { id: 'out', label: 'หมดสต็อก', count: outOfStockCount },
+            ] as const).map((filter) => (
+              <button
+                key={filter.id}
+                type="button"
+                aria-pressed={stockFilter === filter.id}
+                onClick={() => setStockFilter(filter.id)}
+                className={`min-h-8 px-3 rounded-full text-[11px] font-bold border whitespace-nowrap transition cursor-pointer ${stockFilter === filter.id ? 'bg-sky-500/15 text-sky-200 border-sky-400/35' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white hover:border-slate-600'}`}
+              >
+                {filter.label} <span className="ml-1 tabular-nums opacity-70">{filter.count}</span>
+              </button>
+            ))}
+            {categories.length > 0 && (
+              <select
+                value={selectedCategory}
+                onChange={(e) => setSelectedCategory(e.target.value)}
+                aria-label="กรองตามหมวดหมู่"
+                className="min-h-8 max-w-40 px-2.5 rounded-lg border border-slate-800 bg-slate-950 text-[11px] font-semibold text-slate-300 outline-none focus:border-sky-500"
+              >
+                <option value="all">ทุกหมวดหมู่</option>
+                {categories.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+            )}
+            <span className="ml-auto text-[10px] text-slate-500 whitespace-nowrap shrink-0">แสดง {filtered.length.toLocaleString('th-TH')} รายการ</span>
+          </div>
         </div>
 
         {/* Add form */}
@@ -226,6 +349,16 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   placeholder="เช่น 06455-KWB-601"
                   value={partNo}
                   onChange={(e) => setPartNo(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">หมวดหมู่</label>
+                <input
+                  type="text"
+                  placeholder="เช่น ระบบเบรก"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
@@ -298,7 +431,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
         )}
 
         {/* Item List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3 sm:p-4 space-y-2.5">
           {/* ใบสั่งซื้อค้าง — กดดู/สั่ง/ปิดงานได้ตรงนี้ */}
           <button
             type="button"
@@ -353,15 +486,28 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
               )}
             </div>
           )}
+          {filtered.length === 0 && (
+            <div className="min-h-44 rounded-2xl border border-dashed border-slate-700 bg-slate-900/40 flex flex-col items-center justify-center text-center px-5 py-8">
+              <div className="p-3 rounded-2xl bg-slate-800 text-slate-400 mb-3"><Package className="w-6 h-6" /></div>
+              <h4 className="text-sm font-bold text-slate-200">{items.length === 0 ? 'คลังอะไหล่ยังว่างอยู่' : 'ไม่พบรายการที่ตรงกับตัวกรอง'}</h4>
+              <p className="text-xs text-slate-500 mt-1 max-w-sm">{items.length === 0 ? 'เพิ่มรายการแรกเพื่อเริ่มติดตามยอดคงเหลือและจุดสั่งซื้อขั้นต่ำ' : 'ลองเปลี่ยนคำค้นหา หรือเลือกดูหมวดหมู่อื่น'}</p>
+              {items.length === 0 && (
+                <button type="button" onClick={() => setIsAdding(true)} className="mt-4 min-h-10 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer">
+                  <Plus className="w-4 h-4" />เพิ่มอะไหล่รายการแรก
+                </button>
+              )}
+            </div>
+          )}
           {filtered.map((item) => {
             const isLow = item.stock <= item.minThreshold;
+            const isOut = item.stock <= 0;
             const isEditing = editingId === item.id;
             const isConfirmingDelete = confirmDeleteId === item.id;
 
             return (
               <div
                 key={item.id}
-                className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2.5"
+                className="p-3.5 bg-slate-900/70 border border-slate-800 hover:border-slate-700 rounded-xl space-y-3 shadow-sm shadow-black/10 transition-colors"
               >
                 {isEditing ? (
                   <form onSubmit={(e) => handleSaveEditItem(e, item.id)} className="space-y-2.5">
@@ -498,15 +644,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-bold text-sm text-white">{item.name}</h4>
                         {isLow && (
-                          <span className="flex items-center gap-1 px-2 py-px rounded-full text-[10px] font-bold bg-yellow-400/15 text-yellow-400 border border-yellow-400/30">
-                            <AlertTriangle className="w-3 h-3" /> ใกล้หมด
+                          <span className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${isOut ? 'bg-rose-500/10 text-rose-300 border-rose-400/25' : 'bg-amber-400/10 text-amber-300 border-amber-400/25'}`}>
+                            <AlertTriangle className="w-3 h-3" /> {isOut ? 'หมดสต็อก' : 'ใกล้หมด'}
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
-                        <span>รหัส: <strong className="text-slate-200 font-mono">{item.partNo}</strong></span>
-                        {item.location && <span>ตำแหน่ง: {item.location}</span>}
-                        <span>ทุน ฿{item.costPrice.toLocaleString()} | ขาย ฿{item.sellPrice.toLocaleString()}</span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400 tabular-nums">
+                        {item.category && <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">{item.category}</span>}
+                        {item.partNo && <span>รหัส <strong className="text-slate-200 font-mono">{item.partNo}</strong></span>}
+                        {item.location && <span>เก็บที่ {item.location}</span>}
+                        <span>ขั้นต่ำ {item.minThreshold} ชิ้น</span>
+                        <span>ทุน ฿{item.costPrice.toLocaleString()} <span className="text-slate-600">·</span> ขาย ฿{item.sellPrice.toLocaleString()}</span>
                       </div>
                     </div>
                     </div>
@@ -515,18 +663,20 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                       <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-xl p-1">
                         <button
                           type="button"
+                          aria-label={`ลดสต็อก ${item.name} หนึ่งชิ้น`}
                           onClick={() => onUpdateStock(item.id, item.stock - 1)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-10 min-w-10 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer flex items-center justify-center"
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
-                        <span className="w-8 text-center font-bold text-sm text-amber-300 tabular-nums">
-                          {item.stock}
+                        <span className="min-w-12 text-center font-black text-sm text-amber-200 tabular-nums" aria-label={`คงเหลือ ${item.stock} ชิ้น`}>
+                          {item.stock}<span className="ml-0.5 text-[9px] font-medium text-slate-500">ชิ้น</span>
                         </span>
                         <button
                           type="button"
+                          aria-label={`เพิ่มสต็อก ${item.name} หนึ่งชิ้น`}
                           onClick={() => onUpdateStock(item.id, item.stock + 1)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-10 min-w-10 rounded-lg text-sky-300 hover:text-white hover:bg-slate-800 transition cursor-pointer flex items-center justify-center"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>

@@ -1,6 +1,6 @@
-// POST /api/voice-note/transcribe — ถอดเสียงเป็นข้อความด้วย Gemini (mirror สัญญาของฝั่ง Express)
+// POST /api/voice-note/transcribe — ถอดเสียงด้วย Gemini แล้ว Workers AI Whisper (mirror สัญญาของฝั่ง Express)
 // client (voiceNoteService.ts) ส่ง: { audioBase64: <raw base64>, mimeType: 'audio/webm'|..., provider }
-// ตอบ: { text, provider: 'gemini', model } — พัง/ไม่มีคีย์: 502 พร้อมข้อความเดียวกับฝั่ง Express
+// ตอบ: { text, provider: 'gemini'|'workers-ai', model } — ถ้าทุกชั้นล้ม: 502 พร้อมข้อความทางเลือกให้พิมพ์แทน
 // คีย์: ใช้คีย์ที่ร้านใส่ไว้ในเมนูตั้งค่า (หัวขอ x-gemini-key) ก่อน แล้วค่อยคีย์ GEMINI_API_KEY ของเซิร์ฟเวอร์
 import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Handler } from '../../_shared';
 // โมเดลถอดเสียงสายฟรีลองเรียงอัตโนมัติ — ที่เดียวกับ server.ts และหน้าตั้งค่า

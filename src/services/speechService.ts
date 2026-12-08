@@ -1,6 +1,11 @@
 import { DialectMode } from '../types';
 import { pickBestWorkshopTranscript } from './voiceTranslationBridge';
-import { speechErrorThai } from '../lib/devicePermissions';
+import {
+  acquireMicrophoneUse,
+  MICROPHONE_BUSY_MESSAGE,
+  queryPermissionState,
+  speechErrorThai,
+} from '../lib/devicePermissions';
 // สมองกลางงานเสียง (pure): เลือกเสียงไทย + หั่นท่อนอ่าน + ไวยากรณ์คำสั่งทางด่วน
 // ย้ายตรรกะออกมาที่นี่เพื่อให้เทสต์ออฟไลน์ได้ และให้ทุกจอใช้กติกาเดียวกัน (มติลูกพี่ รอบอัปเกรดเสียง)
 import { pickThaiVoice, chunkThaiForTts, hasThaiVoice, TTS_CHUNK_MAX } from '../lib/voiceEngine';
@@ -17,6 +22,10 @@ type DialectCallback = (dialect: DialectMode) => void;
 export class SpeechService {
   private recognition: any = null;
   private isListening: boolean = false;
+  private isStartPending: boolean = false;
+  private releaseMicrophoneLease: (() => void) | null = null;
+  private microphoneReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private microphoneOwner: string | null = null;
   private latestTranscript: string = '';
   private onResultCallback: SpeechResultCallback | null = null;
   private onStateChangeCallback: SpeechStateCallback | null = null;
@@ -82,21 +91,37 @@ export class SpeechService {
           this.recognition.lang = 'th-TH'; // Standard Thai and Isan accent recognized
 
           this.recognition.onstart = () => {
+            // A delayed start after abort must not reclaim the microphone behind a newer feature.
+            if (!this.isStartPending) {
+              try { this.recognition?.abort?.(); } catch { /* ignore stale start */ }
+              return;
+            }
+            this.isStartPending = false;
             this.isListening = true;
             this.onStateChangeCallback?.(true);
           };
 
           this.recognition.onend = () => {
+            this.isStartPending = false;
             this.isListening = false;
+            this.releaseMicrophoneUse();
             this.onStateChangeCallback?.(false);
           };
 
           this.recognition.onerror = (event: any) => {
             console.warn('Speech recognition error:', event.error);
+            this.isStartPending = false;
             this.isListening = false;
+            this.deferMicrophoneRelease();
             this.onStateChangeCallback?.(false);
-            const thai = speechErrorThai(String(event?.error ?? ''));
-            if (thai) this.onSpeechErrorCallback?.(thai);
+            const reportError = this.onSpeechErrorCallback;
+            if (reportError) {
+              const errorCode = String(event?.error ?? '');
+              void queryPermissionState('microphone').then((state) => {
+                const thai = speechErrorThai(errorCode, state);
+                if (thai) reportError(thai);
+              });
+            }
           };
 
           this.recognition.onresult = (event: any) => {
@@ -136,6 +161,22 @@ export class SpeechService {
         window.speechSynthesis.onvoiceschanged = () => this.initVoices();
       }
     }
+  }
+
+  private releaseMicrophoneUse() {
+    if (this.microphoneReleaseTimer) {
+      clearTimeout(this.microphoneReleaseTimer);
+      this.microphoneReleaseTimer = null;
+    }
+    this.releaseMicrophoneLease?.();
+    this.releaseMicrophoneLease = null;
+    this.microphoneOwner = null;
+  }
+
+  /** Release if a browser fails to dispatch `end` after abort/error; normal release is onend. */
+  private deferMicrophoneRelease() {
+    if (this.microphoneReleaseTimer) clearTimeout(this.microphoneReleaseTimer);
+    this.microphoneReleaseTimer = setTimeout(() => this.releaseMicrophoneUse(), 1500);
   }
 
   private initVoices() {
@@ -270,37 +311,75 @@ export class SpeechService {
   public startListening(
     onResult: SpeechResultCallback,
     onStateChange?: SpeechStateCallback,
-    options?: { continuous?: boolean; onError?: (message: string) => void }
+    options?: { continuous?: boolean; owner?: string; onError?: (message: string) => void }
   ) {
-    this.onResultCallback = onResult;
-    if (onStateChange) this.onStateChangeCallback = onStateChange;
-    this.onSpeechErrorCallback = options?.onError ?? null;
-
     if (!this.recognition) {
       console.warn('Web Speech API is not supported in this browser.');
       return false;
     }
+
+    const owner = options?.owner ?? 'default';
+    // One recognizer instance may be refreshed by its current UI owner, but a second feature
+    // must not hijack its callbacks or pretend it acquired the same microphone session.
+    if (this.isListening || this.isStartPending) {
+      if (this.microphoneOwner !== owner) {
+        onStateChange?.(false);
+        options?.onError?.(MICROPHONE_BUSY_MESSAGE);
+        return false;
+      }
+      this.onResultCallback = onResult;
+      if (onStateChange) this.onStateChangeCallback = onStateChange;
+      this.onSpeechErrorCallback = options?.onError ?? null;
+      return true;
+    }
+
+    this.onResultCallback = onResult;
+    if (onStateChange) this.onStateChangeCallback = onStateChange;
+    this.onSpeechErrorCallback = options?.onError ?? null;
+
+    // SpeechRecognition fires onstart asynchronously; reserve the same page-level lease used by
+    // audio getUserMedia before calling start(), so a second API cannot prompt/open the mic in parallel.
+    const releaseMicrophone = acquireMicrophoneUse('speech-recognition');
+    if (!releaseMicrophone) {
+      onStateChange?.(false);
+      options?.onError?.(MICROPHONE_BUSY_MESSAGE);
+      return false;
+    }
+    this.releaseMicrophoneLease = releaseMicrophone;
+    this.microphoneOwner = owner;
 
     try {
       // Cancel any ongoing speaking so it doesn't hear itself
       this.stopSpeaking();
       this.latestTranscript = '';
       this.recognition.continuous = options?.continuous ?? true;
+      this.isStartPending = true;
       this.recognition.start();
       return true;
     } catch (e) {
+      this.isStartPending = false;
+      this.releaseMicrophoneUse();
       console.warn('SpeechRecognition start error:', e);
       return false;
     }
   }
 
-  public stopListening() {
-    if (this.recognition && this.isListening) {
-      try {
-        this.recognition.stop();
-      } catch (e) {
-        // ignore
-      }
+  public stopListening(owner?: string) {
+    if (owner && this.microphoneOwner !== owner) return;
+    if (!this.recognition || (!this.isListening && !this.isStartPending)) return;
+    const wasActive = this.isListening || this.isStartPending;
+    try {
+      // abort() also cancels a start waiting on a permission prompt; shell wrapper maps it to stopSpeech().
+      if (typeof this.recognition.abort === 'function') this.recognition.abort();
+      else this.recognition.stop();
+    } catch {
+      // ignore
+    }
+    this.isStartPending = false;
+    this.isListening = false;
+    if (wasActive) {
+      this.onStateChangeCallback?.(false);
+      this.deferMicrophoneRelease();
     }
   }
 

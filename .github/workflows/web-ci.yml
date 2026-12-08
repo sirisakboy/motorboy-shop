@@ -1,8 +1,9 @@
 name: Web CI - Typecheck, Bill/Cloudflare Tests & Build
 
 on:
-  # push เข้า main ไม่รันซ้ำที่นี่ — deploy-pages รันเทสต์+บิลด์+health check ครบในตัวอยู่แล้ว
-  # (มติ 2026-11-12: ลดรันซ้ำซ้อน = ประหยัดนาที Actions + เน็ต/ดิสก์ตอนติดตั้งแพคเกจ)
+  # สาขา AI ทดลองต้องตรวจครบทุก push แต่ไม่ deploy; main ใช้ deploy-pages.yml ตรวจและ deploy ชุดเดียว
+  push:
+    branches: [rcmb-shop]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch: 
@@ -27,6 +28,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run test:bill
+      # Cloud inventory merge, LWW conflict handling, and deletion-tombstone behavior
+      - run: npm run test:inventory
       # เทสต์ Cloudflare Pages Functions (สาย AI 4 ชั้น, กฎซิงค์, rate limit) — รันออฟไลน์ ไม่ต้องมีคีย์/D1 จริง
       - run: npm run test:cf
       # เทสต์เชิงพฤติกรรมสาย AI ฝั่ง Express: ยิง HTTP จริงเข้า app จริง (Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL)

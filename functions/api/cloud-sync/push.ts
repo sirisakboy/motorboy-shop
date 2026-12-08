@@ -1,14 +1,73 @@
-// POST /api/cloud-sync/push — merge ข้อมูลร้านขึ้น D1 (mirror semantics ของ Express เป๊ะ:
-// LWW ตาม updatedAt, monotonic revision, เคสสูงสุด 300, รุ่นรถสูงสุด 2000, ไม่เก็บ pendingItems/customers)
-import { json, readJson, clientIp, rateLimit, safeParse, type Handler } from '../../_shared';
+// POST /api/cloud-sync/push — merge shared shop data into D1 (owner PIN required).
+// Inventory rows are independently versioned; customer records and pending bills remain local-only.
+import { authorizeShopInventoryPin, json, readJson, clientIp, rateLimit, safeParse, type Handler } from '../../_shared';
+import {
+  MAX_CLOUD_INVENTORY_ITEMS,
+  MAX_CLOUD_INVENTORY_TOMBSTONES,
+  mergeCloudInventory,
+  normalizeCloudInventoryItem,
+  normalizeInventoryTombstone,
+} from '../../../src/lib/inventorySync';
+
+const INVENTORY_BATCH_SIZE = 100;
 
 export const onRequestPost: Handler = async ({ request, env }) => {
   if (!(await rateLimit(env, `sync:${clientIp(request)}`, 60, 60_000))) {
     return json({ ok: false, error: 'คำขอซิงค์ถี่เกินไป (60 ครั้ง/นาที) ลองใหม่สักครู่จ้า' }, 429);
   }
+  const pinError = await authorizeShopInventoryPin(env, request);
+  if (pinError) return pinError;
 
   const body = await readJson(request);
+  if (body.inventoryItems !== undefined && !Array.isArray(body.inventoryItems)) {
+    return json({ ok: false, error: 'inventoryItems must be an array.' }, 400);
+  }
+  if (body.inventoryTombstones !== undefined && !Array.isArray(body.inventoryTombstones)) {
+    return json({ ok: false, error: 'inventoryTombstones must be an array.' }, 400);
+  }
+  if ((body.inventoryItems?.length || 0) > MAX_CLOUD_INVENTORY_ITEMS) {
+    return json({ ok: false, error: `คลังอะไหล่เกินขีดจำกัด ${MAX_CLOUD_INVENTORY_ITEMS} รายการ` }, 413);
+  }
+  if ((body.inventoryTombstones?.length || 0) > MAX_CLOUD_INVENTORY_TOMBSTONES) {
+    return json({ ok: false, error: 'รายการลบในคลังอะไหล่มากเกินไป กรุณาซิงค์อุปกรณ์ที่ใช้งานเป็นประจำ' }, 413);
+  }
+
   const now = new Date().toISOString();
+  let normalizedIncomingInventory: ReturnType<typeof mergeCloudInventory> | null = null;
+  if (Array.isArray(body.inventoryItems) || Array.isArray(body.inventoryTombstones)) {
+    normalizedIncomingInventory = mergeCloudInventory(
+      [],
+      [],
+      Array.isArray(body.inventoryItems) ? body.inventoryItems : [],
+      Array.isArray(body.inventoryTombstones) ? body.inventoryTombstones : [],
+      now,
+    );
+    const storedRows = await env.DB.prepare(
+      'SELECT id, payload, updated_at, is_deleted FROM cloud_inventory_items'
+    ).all();
+    const rows = storedRows?.results || [];
+    const currentItems = rows
+      .filter((row: any) => Number(row.is_deleted) !== 1)
+      .map((row: any) => normalizeCloudInventoryItem(safeParse(row.payload, {}), String(row.updated_at || '')))
+      .filter((item: ReturnType<typeof normalizeCloudInventoryItem>): item is NonNullable<typeof item> => Boolean(item));
+    const currentTombstones = rows
+      .filter((row: any) => Number(row.is_deleted) === 1)
+      .map((row: any) => normalizeInventoryTombstone({ id: row.id, deletedAt: row.updated_at }))
+      .filter((item: ReturnType<typeof normalizeInventoryTombstone>): item is NonNullable<typeof item> => Boolean(item));
+    const projected = mergeCloudInventory(
+      currentItems,
+      currentTombstones,
+      normalizedIncomingInventory.items,
+      normalizedIncomingInventory.tombstones,
+      now,
+    );
+    if (projected.items.length > MAX_CLOUD_INVENTORY_ITEMS) {
+      return json({ ok: false, error: `คลังอะไหล่รวมเกินขีดจำกัด ${MAX_CLOUD_INVENTORY_ITEMS} รายการ` }, 413);
+    }
+    if (projected.tombstones.length > MAX_CLOUD_INVENTORY_TOMBSTONES) {
+      return json({ ok: false, error: 'รายการลบในคลังอะไหล่มากเกินไป กรุณาซิงค์อุปกรณ์ที่ใช้งานเป็นประจำ' }, 413);
+    }
+  }
 
   const state = (await env.DB.prepare('SELECT * FROM sync_state WHERE id = ?').bind('main').first()) || {
     revision: 1,
@@ -78,17 +137,96 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     bikeModels = Array.from(map.values()).slice(0, 2000);
   }
 
-  // 4) pendingItems / customers: จงใจ "ไม่เก็บ" บนคลาวด์ (เหมือนฝั่ง Express)
-  //    endpoint นี้ไม่มีล็อกอิน — ข้อมูลชื่อ/เบอร์ลูกค้าต้องอยู่ในเครื่องร้านเท่านั้น
+  // 4) Inventory — upsert each item/deletion independently by timestamp. Deletions win ties;
+  // for same-time item edits, the lexicographically greater normalized JSON wins on every device.
+  let inventoryChanged = false;
+  if (normalizedIncomingInventory) {
+    const normalized = normalizedIncomingInventory;
+    const inventoryWrites = [
+      ...normalized.items.map((item) => ({
+        id: item.id,
+        payload: JSON.stringify({
+          id: item.id,
+          name: item.name,
+          partNo: item.partNo,
+          category: item.category,
+          stock: item.stock,
+          minThreshold: item.minThreshold,
+          costPrice: item.costPrice,
+          sellPrice: item.sellPrice,
+          ...(item.location ? { location: item.location } : {}),
+          ...(item.supplier ? { supplier: item.supplier } : {}),
+          updatedAt: item.updatedAt || now,
+        }),
+        updatedAt: item.updatedAt || now,
+        isDeleted: 0,
+      })),
+      ...normalized.tombstones.map((tombstone) => ({
+        id: tombstone.id,
+        payload: '{}',
+        updatedAt: tombstone.deletedAt,
+        isDeleted: 1,
+      })),
+    ];
 
-  const revision = Math.max((Number(state.revision) || 1) + 1, Number(body.revision) || 1);
+    const statements = inventoryWrites.map((record) => env.DB.prepare(
+      `INSERT INTO cloud_inventory_items (id, payload, updated_at, is_deleted)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         payload = excluded.payload,
+         updated_at = excluded.updated_at,
+         is_deleted = excluded.is_deleted
+       WHERE excluded.updated_at > cloud_inventory_items.updated_at
+          OR (excluded.updated_at = cloud_inventory_items.updated_at AND (
+            excluded.is_deleted > cloud_inventory_items.is_deleted
+            OR (excluded.is_deleted = cloud_inventory_items.is_deleted AND excluded.payload > cloud_inventory_items.payload)
+          ))`
+    ).bind(record.id, record.payload, record.updatedAt, record.isDeleted));
+
+    for (let offset = 0; offset < statements.length; offset += INVENTORY_BATCH_SIZE) {
+      let batchResult: any[];
+      try {
+        batchResult = await env.DB.batch(statements.slice(offset, offset + INVENTORY_BATCH_SIZE));
+      } catch (error: any) {
+        const message = String(error?.message || error);
+        if (message.includes('CLOUD_INVENTORY_ACTIVE_CAP')) {
+          return json({ ok: false, error: `คลังอะไหล่รวมเกินขีดจำกัด ${MAX_CLOUD_INVENTORY_ITEMS} รายการ` }, 413);
+        }
+        if (message.includes('CLOUD_INVENTORY_TOMBSTONE_CAP')) {
+          return json({ ok: false, error: 'รายการลบในคลังอะไหล่มากเกินไป กรุณาซิงค์อุปกรณ์ที่ใช้งานเป็นประจำ' }, 413);
+        }
+        throw error;
+      }
+      // D1 returns meta.changes per statement. If a compatible runtime omits metadata,
+      // conservatively advance revision; retries remain idempotent at the row level.
+      if (!Array.isArray(batchResult) || batchResult.some((result: any) => result?.meta?.changes === undefined || Number(result.meta.changes) > 0)) {
+        inventoryChanged = true;
+      }
+    }
+    dirty = dirty || inventoryChanged;
+  }
+
+  // 5) Customer records and pending bills deliberately remain local-only.
   const syncHash = String(body.syncHash || '');
+  const unchanged = !dirty && syncHash === String(state.sync_hash || '');
+  const revision = unchanged
+    ? Number(state.revision) || 1
+    : Math.max((Number(state.revision) || 1) + 1, Number(body.revision) || 1);
 
-  await env.DB.prepare(
-    'UPDATE sync_state SET revision = ?, sync_hash = ?, updated_at = ?, part_edits = ?, bike_models = ? WHERE id = ?'
-  )
-    .bind(revision, syncHash, now, JSON.stringify(partEdits), JSON.stringify(bikeModels), 'main')
-    .run();
+  if (!unchanged) {
+    await env.DB.prepare(
+      'UPDATE sync_state SET revision = ?, sync_hash = ?, updated_at = ?, part_edits = ?, bike_models = ? WHERE id = ?'
+    )
+      .bind(revision, syncHash || String(state.sync_hash || ''), now, JSON.stringify(partEdits), JSON.stringify(bikeModels), 'main')
+      .run();
+  }
 
-  return json({ ok: true, unchanged: !dirty && syncHash === String(state.sync_hash || ''), revision, syncHash, updatedAt: now });
+  return json({
+    ok: true,
+    unchanged,
+    revision,
+    syncHash: syncHash || String(state.sync_hash || ''),
+    updatedAt: unchanged ? String(state.updated_at || now) : now,
+    inventoryChanged,
+  });
 };

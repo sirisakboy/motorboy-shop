@@ -1,5 +1,11 @@
-// ตัวช่วยกลางของ Pages Functions — MotorBoy Shop (Cloudflare แผนฟรี, ไม่มีล็อกอิน)
+// ตัวช่วยกลางของ Pages Functions — MotorBoy Shop (Cloudflare แผนฟรี)
+// Cloud Sync ใช้ PIN เจ้าของร้านจาก SHOP_INVENTORY_PIN; API อื่นยังไม่มีบัญชีผู้ใช้
 // ประกาศ type เองแบบพอดีใช้ เพื่อไม่ต้องพึ่ง @cloudflare/workers-types ตอน bundle
+
+import {
+  checkShopInventoryPin,
+  SHOP_INVENTORY_PIN_HEADER,
+} from '../src/lib/shopInventoryPin';
 
 export interface D1Statement {
   bind(...args: unknown[]): D1Statement;
@@ -16,6 +22,8 @@ export interface D1DB {
 
 export interface Env {
   DB: D1DB;
+  /** PIN เจ้าของร้านสำหรับ /api/cloud-sync/* — ตั้งเป็น Cloudflare Pages secret, ห้ามใส่ใน wrangler.toml */
+  SHOP_INVENTORY_PIN?: string;
   /**
    * Workers AI binding — AI สำรองชั้นที่ 2 แบบไม่ต้องมีคีย์ (แผนฟรีคิดโควต้าเป็น Neurons รายวัน)
    * **Pages ไม่ผูกให้อัตโนมัติ**: ต้องประกาศ `[ai] binding = "AI"` ใน wrangler.toml เอง
@@ -154,24 +162,53 @@ export function bangkokDay(d = new Date()): string {
 /**
  * Rate limit ต่อ IP แบบนับหน้าต่างเวลาใน D1 — เขียน 1 ครั้ง/คำขอที่อนุญาต
  * แผนฟรี D1 เขียนได้ 100k ครั้ง/วัน ซึ่งเหลือเฟือสำหรับร้านเดียว
- * ถ้า D1 ล่มชั่วคราวจะยอมให้คำขอผ่าน เพราะร้านต้องไม่ติดเพราะตัวกันเอง
+ * ปกติ D1 ล่มชั่วคราวจะยอมให้คำขอผ่านเพื่อไม่ขวางระบบ; auth ของ PIN ส่ง failClosed=true เพื่อปิดคำขอเมื่อเช็ก rate limit ไม่ได้
  */
-export async function rateLimit(env: Env, key: string, limit: number, windowMs: number): Promise<boolean> {
+export async function rateLimit(env: Env, key: string, limit: number, windowMs: number, failClosed = false): Promise<boolean> {
   const now = Date.now();
   try {
-    const row = await env.DB.prepare('SELECT count, reset_at FROM rate_hits WHERE bucket = ?').bind(key).first();
-    if (!row || Number(row.reset_at) <= now) {
-      await env.DB.prepare(
-        'INSERT INTO rate_hits (bucket, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET count = 1, reset_at = excluded.reset_at'
-      ).bind(key, now + windowMs).run();
-      return true;
-    }
-    if (Number(row.count) >= limit) return false;
-    await env.DB.prepare('UPDATE rate_hits SET count = count + 1 WHERE bucket = ?').bind(key).run();
-    return true;
+    // One atomic upsert avoids concurrent requests all passing a stale SELECT count.
+    // Clamp blocked buckets at `limit`, and reset the count/window together after expiry.
+    const row = await env.DB.prepare(
+      `INSERT INTO rate_hits (bucket, count, reset_at) VALUES (?, 1, ?)
+       ON CONFLICT(bucket) DO UPDATE SET
+         count = CASE
+           WHEN rate_hits.reset_at <= ? THEN 1
+           WHEN rate_hits.count < ? THEN rate_hits.count + 1
+           ELSE rate_hits.count
+         END,
+         reset_at = CASE
+           WHEN rate_hits.reset_at <= ? THEN excluded.reset_at
+           ELSE rate_hits.reset_at
+         END
+       WHERE rate_hits.reset_at <= ? OR rate_hits.count < ?
+       RETURNING count`
+    ).bind(key, now + windowMs, now, limit, now, now, limit).first();
+    return Number(row?.count) > 0 && Number(row?.count) <= limit;
   } catch {
-    return true;
+    return !failClosed;
   }
+}
+
+/**
+ * Protect the shared cloud-sync data with the shop-owner PIN. The PIN is read
+ * only from the server environment and is never echoed in a response.
+ */
+export async function authorizeShopInventoryPin(env: Env, request: Request): Promise<Response | null> {
+  const expectedPin = typeof env?.SHOP_INVENTORY_PIN === 'string' ? env.SHOP_INVENTORY_PIN.trim() : '';
+  if (!expectedPin) {
+    return json({ ok: false, error: 'SHOP_INVENTORY_PIN is not configured on the server.' }, 503);
+  }
+
+  const suppliedPin = request.headers.get(SHOP_INVENTORY_PIN_HEADER) || '';
+  if ((await checkShopInventoryPin(expectedPin, suppliedPin)) === 'valid') return null;
+
+  // Count failed PIN checks only: successful sync requests must not consume the
+  // brute-force budget and lock out a shop that syncs frequently.
+  if (!(await rateLimit(env, `sync-pin-fail:${clientIp(request)}`, 10, 60_000, true))) {
+    return json({ ok: false, error: 'PIN ตรวจสอบถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' }, 429);
+  }
+  return json({ ok: false, error: 'PIN เจ้าของร้านไม่ถูกต้องหรือไม่ได้ระบุ' }, 401);
 }
 
 /** นับโควตา Gemini รายวัน (ไว้ดูใน /api/health — ตัวนับเพื่อวางแผน ดูของจริงที่ AI Studio dashboard) */

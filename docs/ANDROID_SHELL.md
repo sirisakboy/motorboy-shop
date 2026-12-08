@@ -23,27 +23,38 @@
 ตรวจจากโค้ดเว็บแอปทีละตัว ไม่ใช่ใส่เผื่อไว้ก่อน (การขอสิทธิ์เกินจำเป็นทำให้ช่างกลัวตอนติดตั้ง
 และเสี่ยงถูกปฏิเสธจากนโยบายของร้านค้าแอป)
 
-| สิทธิ์ | ฟีเจอร์ในแอปที่ใช้ | หลักฐานในโค้ด |
+| สิทธิ์ใน manifest | ฟีเจอร์ในแอปที่ใช้ | ขอเมื่อใด |
 |---|---|---|
-| `INTERNET` | โหลดเว็บแอปของร้าน, เรียก AI ทุกชั้น, ซิงค์ข้อมูล | ทั้งแอป |
-| `ACCESS_NETWORK_STATE` | ป้าย Online/Offline, คิวซิงค์ออฟไลน์, ตัดสินใจตอบด้วย Local-0.1 | `navigator.onLine` 6 จุด |
-| `RECORD_AUDIO` | โหมดมือเลอะ (สั่งงานด้วยเสียง), โทรคุยกับน้องบอย, บันทึกเสียงโน๊ตช่าง, วิเคราะห์เสียงเครื่อง, ถอดเสียงเป็นข้อความ | `MediaRecorder` 7 จุด, `getUserMedia` 3 จุด, `SpeechRecognition` 11 จุด |
-| `CAMERA` | ถ่ายรูปวินิจฉัยอาการ, ตรวจสอบสภาพอะไหล่, ถ่ายบันทึกอาการหน้างานประจำชิ้นส่วน, วิเคราะห์เฟรมวิดีโอ | `input capture="environment"` 3 จุด + `getUserMedia` วิดีโอ |
-| `WRITE_EXTERNAL_STORAGE` **(เฉพาะ Android 9 ลงไป)** | บันทึกไฟล์ส่งออก (รูปบิล PNG, JSON ความจำ AI) ลงโฟลเดอร์ Downloads | `a[download]` / `URL.createObjectURL` 6 จุด |
-| `MODIFY_AUDIO_SETTINGS` *(เพิ่มรอบนี้)* | โหมดมือเลอะ/สั่งงานด้วยเสียงต้องตั้งโหมดเสียงให้เป็นการสื่อสาร (ลด echo, ใช้ไมค์ใกล้ปาก) และปิดลำโพงอื่นระหว่างฟัง — ไม่มีสิทธิ์นี้ `SpeechRecognizer` บางเครื่องฟังแล้วตัดเอง | `SpeechRecognizer` ใน `MainActivity.kt` |
-| `VIBRATE` *(เพิ่มรอบนี้)* | สั่นยืนยันจังหวะกดปุ่ม ยืนยัน/ยกเลิก (มือเปียกหรือใส่ถุงมือ มองจอไม่ชัดก็ยังรู้ว่ากดโดน) | `src/lib/haptics.ts` → `navigator.vibrate` |
+| `INTERNET` | โหลดเว็บร้าน, เรียก AI ทุกชั้น, ซิงค์ข้อมูล | สิทธิ์ปกติ ไม่มีกล่องถาม |
+| `ACCESS_NETWORK_STATE` | สถานะ Online/Offline และคิวซิงค์ | สิทธิ์ปกติ ไม่มีกล่องถาม |
+| `RECORD_AUDIO` | สั่งงานด้วยเสียง, คุยเสียงกับน้องบอย, โน้ตเสียง, วิเคราะห์เสียงเครื่อง | เฉพาะตอนผู้ใช้เริ่มฟัง/อัดเสียง — ไม่ขอตอนเปิดแอป |
+| `CAMERA` | กล้องสดและถ่ายรูป/วิดีโอวินิจฉัย | เฉพาะตอนผู้ใช้เลือกถ่าย — เลือกไฟล์จากเครื่องไม่ขอสิทธิ์กล้อง |
+| `WRITE_EXTERNAL_STORAGE` **(สูงสุด API 28)** | บันทึกไฟล์ลง `Downloads/MotorBoy` บน Android 8–9 | เฉพาะตอนกดบันทึกบน Android รุ่นเก่า |
+| `VIBRATE` | haptics ยืนยันการกด/ยืนยัน/ยกเลิก | สิทธิ์ปกติ ไม่มีกล่องถาม |
+
+APK ขอ `CAMERA` และ `RECORD_AUDIO` แบบ **on-demand** เท่านั้น: ไม่มีป๊อปอัปตอนติดตั้งหรือเปิดแอปครั้งแรก, SpeechRecognizer ขอเฉพาะไมค์, การถ่ายรูปขอเฉพาะกล้อง WebView `getUserMedia` กับ SpeechRecognizer ใช้ Android runtime permission `RECORD_AUDIO` ตัวเดียวกันและต่อเข้าตัวประสานกลาง (ขณะ dialog เปิด คำขอที่ซ้ำจะรอผลเดิม ไม่เปิด dialog ชนกัน) หลังอนุญาตแล้ว Android จะแสดงสถานะตามปกติใน Settings และผู้ใช้ปิดสิทธิ์ได้ทุกเมื่อ
+
+#### สิทธิ์ไมค์สามชั้น (ไม่ใช่การประกาศ permission ซ้ำ)
+
+- **เว็บ/PWA ใน Chrome:** สิทธิ์ของเว็บไซต์ (`motorboy-shop.pages.dev`) + สิทธิ์ Android ของแอป Chrome + สวิตช์ **Microphone access** ใน Android 12+; การอนุญาตชั้นหนึ่งไม่แทนอีกชั้น
+- **APK:** มี `RECORD_AUDIO` ใน manifest เพียงหนึ่งรายการ; Android runtime permission เดียวนี้ถูกใช้ร่วมกันทั้ง WebView และ SpeechRecognizer ส่วน WebView `PermissionRequest` เป็นการยืนยันว่า origin ร้านจะใช้ resource ไมค์ได้ ไม่ใช่ permission Android ตัวใหม่
+- ฝั่งเว็บมี microphone lease ให้ SpeechRecognition กับ audio `getUserMedia` ใช้ไมค์ทีละเจ้าก่อนเปิด API/permission prompt; สมุดโน้ตใช้ MediaRecorder อย่างเดียวระหว่างอัด แล้วค่อยส่งเสียงไปถอดหลังปล่อยไมค์
+- โหมดมือเลอะ/สายเสียงเริ่มฟังจากการแตะปุ่มไมค์โดยตรง ไม่เริ่มหลังเสียงต้อนรับหรือการเชื่อมต่อแบบ async; ถ้าปฏิเสธจะแสดงทางแก้และหยุด auto-retry จนผู้ใช้แตะลองใหม่
+- ถ้าเบราว์เซอร์รายงานสิทธิ์ว่าอนุญาตแล้วแต่ยังเปิดไมค์ไม่ได้ ให้เปิดเว็บร้านตรงใน Chrome (ไม่ผ่าน iframe/หน้า preview) และตรวจสิทธิ์ Chrome/MotorBoy กับสวิตช์ privacy ของเครื่อง
 
 ### สิทธิ์ที่จงใจ **ไม่ขอ**
 
 | สิทธิ์ | เหตุผล |
 |---|---|
-| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | นโยบายร้าน: **ปิดฟีเจอร์ตำแหน่งที่ตั้งถาวร** ข้อมูลรถ/ลูกค้าเก็บในเครื่องร้าน ไม่ส่งพิกัดออกไปไหน — manifest ไม่ขอสิทธิ์นี้ และ WebView ยังปฏิเสธทันทีถ้าหน้าเว็บเอ่ยขอ (`onGeolocationPermissionsShowPrompt` → `allow=false`) ตรงกับ `Permissions-Policy: geolocation=()` ใน `public/_headers` |
-| `READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` | การเลือกรูปผ่าน system picker (`ACTION_GET_CONTENT` / `OPEN_DOCUMENT`) **ไม่ต้องมีสิทธิ์อ่านสื่อ** เพราะระบบอนุญาตเป็นรายไฟล์ให้เอง |
-| `POST_NOTIFICATIONS` | ยังไม่มีฟีเจอร์แจ้งเตือน (ตรวจแล้วไม่พบ `new Notification` / `requestPermission` ในโค้ด) |
-| `BLUETOOTH` / `ACCESS_BACKGROUND_LOCATION` | ไม่มีฟีเจอร์เกี่ยวเนื่อง |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` / `ACCESS_BACKGROUND_LOCATION` | เว็บปิดตำแหน่งตามนโยบายร้าน (`Permissions-Policy: geolocation=()`); WebView ปฏิเสธคำขอเสมอ |
+| `READ_MEDIA_*` / `READ_EXTERNAL_STORAGE` | system picker อนุญาตอ่านเฉพาะไฟล์ที่ผู้ใช้เลือก ไม่ต้องขอเข้าถึงคลังทั้งหมด |
+| `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` | ไม่มีฟีเจอร์อ่านหรือส่ง SMS |
+| `READ_CONTACTS` / `WRITE_CONTACTS` / `READ_CALENDAR` / `WRITE_CALENDAR` | สมุดลูกค้าและปฏิทินนัดหมายเป็นข้อมูลภายในเว็บแอป ไม่แตะ Contacts/Calendar ของ Android |
+| `CALL_PHONE` / `READ_PHONE_STATE` | ลิงก์โทรเปิด dialer ผ่าน `tel:` ให้ผู้ใช้กดยืนยันเอง — ไม่โทรออกจากแอปโดยตรง |
+| `BLUETOOTH*` / `NFC` / `POST_NOTIFICATIONS` | ไม่มีฟีเจอร์จับคู่อุปกรณ์, NFC หรือ push notification |
+| `MODIFY_AUDIO_SETTINGS` / `WAKE_LOCK` | โค้ดไม่ได้ตั้ง AudioManager/เปลี่ยนการตั้งค่าเสียง; กันจอดับใช้ `FLAG_KEEP_SCREEN_ON` โดยไม่ต้องขอ WAKE_LOCK |
 
-Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Downloads/MotorBoy` ผ่าน **MediaStore** ได้เลยโดยไม่ต้องขอสิทธิ์ใด ๆ
-เครื่องเก่ากว่านั้น (Android 8–9) จะเด้งขอสิทธิ์เก็บไฟล์ครั้งแรกที่กดบันทึก — ครั้งเดียว
+Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Downloads/MotorBoy` ผ่าน **MediaStore** โดยไม่ขอสิทธิ์ storage; Android 8–9 ขอ `WRITE_EXTERNAL_STORAGE` เฉพาะเมื่อผู้ใช้กดบันทึก
 
 ### เครือข่ายในร้าน (NAS)
 
@@ -93,7 +104,7 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 1. CI (`.github/workflows/build-apk.yml`) บิลด์ APK ให้เองเมื่อ **push เข้า main** หรือ **เปิด/อัปเดต PR** ที่แตะ
    `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` (มี paths filter จึงไม่บิลด์ตอนแก้ฝั่งเว็บอย่างเดียว
    — งานฝั่งเว็บก็ไม่ต้องออก APK ใหม่ด้วย) และสั่งเองได้ทุกเมื่อที่ **Actions → Build Android APK → Run workflow**
-   > เคยปิด trigger อัตโนมัติไว้ชั่วคราวเพื่อประหยัดโควตา Actions — **เปิดคืนแล้ว**ตามมติเจ้าของร้านรอบตรวจ shell versionCode 5
+   > trigger อัตโนมัติและ `workflow_dispatch` เปิดใช้งานอยู่; APK จะ build บน PR ที่แตะไฟล์ Android, push เข้า `main` หรือสั่งจาก Actions ได้
    > และลบ `android-ci.yml` (เวิร์กโฟลว์ Android ซ้ำซ้อนที่พังทุกครั้งที่ step ติดตั้ง SDK และไม่อัปโหลด artifact) ทิ้ง
    > เทสต์ล็อกไว้ว่าห้ามมีเวิร์กโฟลว์ Android สองตัวอีก
 2. **โหลด APK (ทางที่สะดวกสุด — ลิงก์เดียว เปิดในมือถือได้เลย ไม่ต้องล็อกอิน GitHub):**
@@ -108,10 +119,10 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
    และหน้านั้นตรวจให้ก่อนเสมอว่าไฟล์ที่มีเป็น APK จริง (ไม่ใช่หน้าเว็บที่ SPA fallback ส่งมา) แล้วค่อยโชว์ปุ่มโหลด
 
    > ทางสำรอง (ต้องล็อกอิน GitHub เพราะ repo เป็น private): แท็บ **Actions** → run ล่าสุดของ
-   > `Build Android APK` → เลื่อนลง **Artifacts** → โหลด `motorboy-shell-debug-apk` (เก็บไว้ 30 วัน)
+   > `Build Android APK` → เลื่อนลง **Artifacts** → โหลด `motorboy-shell-debug-apk` (เก็บไว้ 7 วัน)
 3. ย้ายไฟล์เข้ามือถือแล้วแตะติดตั้ง (ต้องอนุญาต "ติดตั้งแอปจากแหล่งที่ไม่รู้จัก" ครั้งแรก)
 4. `versionCode` ต้องเพิ่มทุกครั้งที่แก้ shell — ไม่งั้นเครื่องจะติดตั้งทับรุ่นเดิมไม่ได้
-   (ปัจจุบัน `5` / `5.0-shell-hardening`)
+   (ปัจจุบัน `7` / `7.0-microphone-permission-gate`)
 5. เปิดแอปครั้งแรก: ถ้า build มาด้วย `SHOP_WEB_URL` (CI ตั้งเป็นเว็บ production ของร้านไว้แล้ว) แอปจะเข้าเว็บให้ทันที
    ถ้าไม่ตั้ง จะมีหน้าให้พิมพ์ที่อยู่เว็บเองครั้งเดียว (บันทึกไว้ในเครื่อง)
 

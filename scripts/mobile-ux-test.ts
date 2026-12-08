@@ -25,6 +25,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PartImageField } from '../src/components/parts/PartImageField';
 import { PartImageViewer } from '../src/components/parts/PartImageViewer';
 import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
+import { SyncNotification } from '../src/components/SyncNotification';
 import {
   INVENTORY_STORAGE_BUDGET_CHARS,
   PART_IMAGE_MAX_BASE64_CHARS,
@@ -562,6 +563,11 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onUpdateStock: () => {},
       onUpdateItem: () => {},
       onAddItem: () => {},
+      onSyncInventory: () => {},
+      onOpenCloudSync: () => {},
+      cloudSyncConnected: true,
+      isOnline: true,
+      lastSyncAt: '2026-11-12T00:00:00.000Z',
       onSendToChat: () => {},
       onDeleteItem: () => {},
     })
@@ -569,6 +575,10 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
     modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
     && modalHtml.includes('ผ้าเบรกหน้า Wave 110i') && modalHtml.includes('โซ่ราวลิ้น'));
+  check('Q10b คลังอะไหล่แสดงสถานะ/เวลาซิงค์ ปุ่มซิงค์คลาวด์ และตัวกรองสต็อก/หมวดหมู่',
+    modalHtml.includes('ซิงค์คลังตอนนี้') && modalHtml.includes('ซิงค์ล่าสุด')
+    && modalHtml.includes('ใกล้หมด') && modalHtml.includes('หมดสต็อก')
+    && modalHtml.includes('กรองตามหมวดหมู่') && modalHtml.includes('มูลค่าทุนคงคลัง'));
 
   // --- Q11-Q13 การต่อสายจริงในไฟล์ (กันคนถอดออกเงียบ ๆ) ---
   const invSrc = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
@@ -578,10 +588,14 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && invSrc.includes('<PartImageViewer') && invSrc.includes('inventoryStorageReport(items)')
     && invSrc.includes('storageReport.overBudget') && invSrc.includes('storageReport.warning'));
   const syncSrc = fs.readFileSync('src/lib/syncManager.ts', 'utf8');
-  check('Q12 ภาพไม่เข้า snapshot/ไม่ขึ้นคลาวด์ (withoutPartImages) และตอน merge ภาพในเครื่องต้องไม่หาย',
-    (syncSrc.match(/withoutPartImages\(/g) || []).length === 2
+  check('Q12 ภาพไม่เข้า snapshot/ไม่ขึ้นคลาวด์ และตอน merge ภาพในเครื่องต้องไม่หาย',
+    (syncSrc.match(/withoutPartImages\(/g) || []).length === 1
     && syncSrc.includes('stripImagesForSync(payload.inventoryItems)')
-    && syncSrc.includes('resolvedItem.imageDataUrl = li.imageDataUrl'));
+    && syncSrc.includes('mergeCloudInventory(')
+    && syncSrc.includes('normalizeCloudInventoryItem(item, now)')
+    && fs.readFileSync('src/lib/inventorySync.ts', 'utf8').includes('const localImage = localImageById.get(id)')
+    && syncSrc.includes('partEdits: payload.partEdits || {}')
+    && !syncSrc.includes('...withoutPartImages(payload)'));
   check('Q13 ฟิลด์ภาพถูกประกาศใน type ของคลังอะไหล่จริง (ไม่ใช่ยัด field นอกแบบ)',
     fs.readFileSync('src/types/index.ts', 'utf8').includes('imageDataUrl?: string;')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ภาพอะไหล่ในคลัง'));
@@ -1052,6 +1066,26 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && aca2.includes('AI เข้าใจว่า') && aca2.includes('dictOpen')
     && app2.includes('onInsertText={(text) => {') && app2.includes('setInput((prev) =>')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('พจนานุกรมร้าน (ช่าง = AI)'));
+}
+
+// ===== X. Cloud Sync toast ต้องรายงานเฉพาะคลังที่ส่งสำเร็จ ไม่ปนจำนวนบิล local-only =====
+{
+  const success = renderToStaticMarkup(React.createElement(SyncNotification, {
+    count: 3, cloudConnected: true, revision: 9,
+  }));
+  const failed = renderToStaticMarkup(React.createElement(SyncNotification, {
+    count: 99, cloudConnected: false, requiresAuth: true, revision: 9,
+  }));
+  check('X1 Toast ซิงค์สำเร็จแสดงจำนวนรายการคลังและสถานะ PIN ตามผลจริง',
+    success.includes('คลังอะไหล่') && success.includes('>3</strong>') && success.includes('PIN ผ่าน') && success.includes('Rev.9'));
+  check('X2 Toast ซิงค์ไม่สำเร็จไม่แสดงจำนวน/Rev/PIN ผ่านที่อาจทำให้เข้าใจว่าขึ้นคลาวด์แล้ว',
+    failed.includes('Cloud Sync ยังไม่สำเร็จ') && !failed.includes('รายการในคลัง') && !failed.includes('PIN ผ่าน') && !failed.includes('Rev.9'));
+  const offlineSyncSrc = fs.readFileSync('src/components/OfflineSyncModal.tsx', 'utf8');
+  check('X3 การ์ดซิงค์ไม่อ้างว่า Cloud พร้อมก่อนยืนยัน PIN และแยกข้อความออฟไลน์ชัดเจน',
+    offlineSyncSrc.includes('cloudSyncReady = shopInventoryConnected && isOnline')
+      && offlineSyncSrc.includes('PIN ผ่าน · Cloud Sync พร้อมใช้')
+      && offlineSyncSrc.includes('ยังไม่เชื่อม Cloud Sync')
+      && !offlineSyncSrc.includes('ซิงค์ผ่านคลาวด์ของร้าน (Cloudflare D1)'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

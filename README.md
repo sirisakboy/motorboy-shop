@@ -41,7 +41,8 @@ npm ci
 npm run dev          # Express + เว็บ ที่ http://localhost:3000 (PORT=... เปลี่ยนพอร์ตได้)
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
-npm run test:cf      # เทสต์ Cloudflare Functions ออฟไลน์ 591 ข้อ (สาย AI 4 ชั้น + กฎซิงค์ + ด่าน deploy + ด่าน shell Android + สายเสียง STT/TTS/ทางด่วนคำสั่ง + หมวด 36 คลังความรู้ชิ้นส่วน + หมวด 37 ผังชนิดเครื่องยนต์/ตัวแปลกลาง)
+npm run test:inventory # เทสต์ merge สต็อกข้ามอุปกรณ์และ tombstones
+npm run test:cf        # เทสต์ Cloudflare Functions ออฟไลน์ 648 ข้อ (สาย AI 4 ชั้น + PIN/D1 sync + ด่าน deploy + ด่าน shell Android + สายเสียง + คลังความรู้)
 npm run test:dept    # เทสต์ "แผนก AI ของร้าน" ออฟไลน์ 82 ข้อ (งานไหนให้ AI ตัวไหนตอบ)
 npm run cf:ai:check  # ตรวจสาย AI + สายเสียงบน production จริง (Workers AI binding / คีย์ Gemini / ชั้นถอดเสียงที่พร้อม / TTS) — ไทยล้วน
 npm run cf:fiche:check  # ตรวจ "ผังอะไหล่แท้ OEM" ทั้งสายกับเซิร์ฟเวอร์จริง (พังขั้นไหน เพราะอะไร แก้ยังไง)
@@ -54,7 +55,7 @@ npm run test:ux      # เทสต์ต้นแบบ UI/UX มือถื�
 npm run build        # ได้ dist/ สำหรับ deploy
 ```
 
-## Deploy ขึ้น Cloudflare (แผนฟรี ไม่ต้องล็อกอิน)
+## Deploy ขึ้น Cloudflare (แผนฟรี · แอปไม่มีบัญชีผู้ใช้)
 
 เว็บ + API + ฐานข้อมูลคลาวด์ + AI รันบนแผนฟรีของ Cloudflare ได้ทั้งหมด:
 **Pages** (เว็บ) + **Pages Functions** (API `/api/*` เส้นทางเดิม ไม่ต้องแก้โค้ดฝั่งหน้าเว็บ) + **D1** (ฐานข้อมูลซิงค์ของร้าน)
@@ -112,7 +113,7 @@ npm run cf:secret:gemini               # ถ้าจะให้ทุกเค
 npm run cf:deploy                      # อีกรอบเพื่อให้คีย์มีผล
 ```
 
-ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รันเทสต์ 8 ชุด → build → deploy):
+ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รันเทสต์ 9 ชุด รวมคลังซิงค์ → build → deploy):
 
 ```bash
 npm run cf:release
@@ -126,15 +127,20 @@ npm run cf:release
 npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อน -> ตรวจสิทธิ์ Pages/D1 จริง -> เก็บเป็น GitHub secret
 ```
 
-หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 8 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
+หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 9 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
 (เวิร์กโฟลว์ `.github/workflows/deploy-pages.yml` — ยังไม่มีโทเคนจะข้ามการ deploy อย่างสุภาพพร้อมบอกวิธีตั้ง)
+
+### สาขาทดลอง AI สำหรับโค้ด
+
+เมื่อมีสาขา `rcmb-shop` ทุก push จะรัน Web CI ครบชุด แต่ไม่ deploy; production deploy จำกัด `main` เท่านั้น แม้กด `workflow_dispatch` จากสาขาอื่นก็จะข้ามงาน deploy (`.github/workflows/web-ci.yml`, `deploy-pages.yml`). Cloudflare Preview ของ `rcmb-shop` ปิดไว้ใน Dashboard เพราะตอนนี้ D1 ID ซ้ำกับ production; จนกว่าจะมี D1 ทดสอบแยก ให้ตรวจ branch นี้ผ่าน GitHub CI เท่านั้น
+ผู้ช่วย AI ในเว็บปัจจุบันไม่มีสิทธิ์อ่าน/เขียน Git หรือไฟล์ source code โดยตรง; การให้แก้โค้ดอัตโนมัติต้องใช้ code agent แยกใน sandbox และ GitHub App ที่จำกัดเขียนได้เฉพาะ branch พร้อมเก็บ credential เป็น secret — ห้ามฝัง token ใน browser หรือ API สาธารณะ และคงการ merge เข้า `main` ให้คนตรวจเอง
 
 ### ติดตั้งเป็นแอปบนมือถือ (PWA — ไม่ต้องออก APK ใหม่)
 
 ตัว "แอป" ของร้านคือเว็บนี้เอง: เปิด https://motorboy-shop.pages.dev/ ใน Chrome → เมนู (⋮) → **"ติดตั้งแอป"/"เพิ่มลงในหน้าจอหลัก"**
 ไอคอนบนหน้าจอ = **โลโก้ AI Chat** ตัวเดียวกัน เปิดแล้วเต็มจอแบบ standalone และ **อัปเดทเองทุกครั้งที่เว็บ deploy** (service worker เป็น network-first)
 ฝั่ง iPhone: Safari → แชร์ → เพิ่มไปยังหน้าจอหน้าแรก · คู่มือ: [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 16
-สิทธิ์ไมค์/กล้องถูกขอแบบแอปแท้ตอนใช้ครั้งแรก (ปฏิเสธแล้วเปิดใหม่ได้จากข้อมูลแอป) · UI เว้น safe-area ไม่ให้แถบนำทาง/gesture bar ทับ
+เว็บ/PWA ใช้สิทธิ์เว็บไซต์ ส่วน Android ยังต้องเปิดสิทธิ์แอป Chrome/MotorBoy และสวิตช์ความเป็นส่วนตัวไมค์ด้วย; APK รวมคำขอ RECORD_AUDIO จาก WebView/SpeechRecognizer ไม่ให้ Android dialog ซ้อนกัน · หน้าเว็บให้ SpeechRecognition กับ audio getUserMedia ใช้ไมค์ทีละตัว; สมุดโน้ตใช้ MediaRecorder อย่างเดียวและถอดเสียงหลังหยุดอัด · โหมดมือเลอะ/สายเสียงรอให้แตะไมค์เองก่อน ไม่เปิดหลังเสียงต้อนรับแบบ async · UI เว้น safe-area ไม่ให้แถบนำทาง/gesture bar ทับ
 
 ### สร้าง APK อัตโนมัติ (CI/CD)
 
@@ -166,7 +172,7 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
   **ยืนยัน / ยกเลิก** ขึ้นมาให้กดก่อนเสมอ — ปุ่มจริงจะ**กินช่องคำถามด่วนเท่าจำนวนปุ่มที่มีตอนนั้น** (งานทั่วไป 2 ปุ่ม ·
   งานออกบิล/ปิดงาน 3 ปุ่ม) คำถามด่วนที่เหลือคงไว้เหมือนเดิม และ**พอกดแล้วแถวคืนสถานะเป็นคำถามด่วนชุดเดิม** ·
   ปุ่มสูง ≥48px เว้นระยะชัด มีไอคอน+ข้อความกำกับ ไม่พึ่งสีเดียว — ออกแบบสำหรับ**มือเปียก/เลอะน้ำมันหน้างาน**
-  ตรรกะอยู่ที่ `src/lib/approvalQuickRow.ts` ล็อกด้วย `npm run test:ux` (183 ข้อ — รวมกติกาฟอนต์ไทย แผงเคส และกติกาหนึ่งการกระทำ=ปุ่มเดียวต่อจอ) · ดูแนวทางเต็มใน `docs/MOBILE_UX_GUIDELINE.md`
+  ตรรกะอยู่ที่ `src/lib/approvalQuickRow.ts` ล็อกด้วย `npm run test:ux` (187 ข้อ — รวมกติกาฟอนต์ไทย แผงเคส และกติกาหนึ่งการกระทำ=ปุ่มเดียวต่อจอ) · ดูแนวทางเต็มใน `docs/MOBILE_UX_GUIDELINE.md`
 - **ป้าย "เคสที่กำลังตรวจเช็ค" = แผงควบคุมเคส (ไม่ใช่ป้ายโชว์สถานะเฉย ๆ)**: เห็นอยู่ทุกจอด้านบนสุด —
   ปุ่มเปิดเคส**ปุ่มเดียวต่อสถานะ** (ไม่มีเคส = ปุ่มประเชิญเปิดเคส · มีเคส = **เปิดเคส · เลือกรุ่นรถ**) ·
   ปุ่มเปิดบิล**ปุ่มเดียว** = แถบสรุปงานจริง "อะไหล่ N · ค่าแรง M · รวม ฿X · ดูบิล ›" (บิลว่างก็ยังโชว์ ชวนเพิ่มรายการ) ·
@@ -181,8 +187,8 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 
 คู่มือฉบับเต็ม (โควต้า, การทดสอบ, โดเมน, ตารางแก้ปัญหา): **[docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)**
 
-> deploy แบบนี้ **ไม่มีระบบล็อกอิน** ตามนโยบายร้าน — ป้องกันด้วย rate limit ต่อ IP
-> และข้อมูลชื่อ/เบอร์ลูกค้ากับบิลที่ค้างจะไม่ถูกส่งขึ้นคลาวด์ (ข้อมูลหลักยังอยู่ในเครื่องร้านเสมอ)
+> deploy แบบนี้ **ไม่มีบัญชีผู้ใช้** — `/api/cloud-sync/*` ใช้ PIN เจ้าของร้านจาก secret `SHOP_INVENTORY_PIN` (กรอกในเมนูซิงค์; เก็บเฉพาะ session ของแท็บ)
+> คลังอะไหล่ซิงค์ข้ามอุปกรณ์เมื่อเชื่อมต่อ PIN และกดซิงค์ (D1 เก็บข้อมูลรายการ/สต็อก พร้อมกันแก้ชนด้วยเวลา); รูปอะไหล่ ลูกค้า และบิลค้างยังอยู่เฉพาะเครื่อง
 
 ### โปรเจกต์นี้ไม่ผูกกับ Google Cloud แล้ว
 

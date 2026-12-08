@@ -11,10 +11,20 @@ import { onRequestPost as chat } from '../functions/api/chat';
 import { onRequestGet as health } from '../functions/api/health';
 import { onRequestPost as push } from '../functions/api/cloud-sync/push';
 import { onRequestGet as pull } from '../functions/api/cloud-sync/pull';
+import { SHOP_INVENTORY_PIN_HEADER, checkShopInventoryPin } from '../src/lib/shopInventoryPin';
+import { MAX_CLOUD_INVENTORY_ITEMS } from '../src/lib/inventorySync';
+import { SyncManager } from '../src/lib/syncManager';
+import {
+  acquireMicrophoneUse,
+  MICROPHONE_BUSY_MESSAGE,
+  requestDeviceStream,
+  stopDeviceStream,
+} from '../src/lib/devicePermissions';
 import { onRequestGet as restock } from '../functions/api/predict-restock';
 import { onRequestGet as publicAiStatus } from '../functions/api/public-ai/status';
 import { onRequestGet as voiceStatus } from '../functions/api/voice-note/status';
 import { onRequestPost as transcribe } from '../functions/api/voice-note/transcribe';
+import { transcribeVoiceNote } from '../src/services/voiceNoteService';
 import { onRequestGet as biggo } from '../functions/api/parts/biggo';
 import { onRequestGet as ficheModels } from '../functions/api/parts/fiche/models';
 import { onRequest as apiCatchAll } from '../functions/api/[[path]]';
@@ -82,6 +92,22 @@ class FakeStatement {
   }
   async first(): Promise<Row | null> {
     const rows = this.db.tables[this.table] || [];
+    if (this.table === 'rate_hits' && this.sql.includes('RETURNING count')) {
+      const [bucket, resetAt, now, limit] = this.args;
+      let row = rows.find((item) => item.bucket === bucket);
+      if (!row) {
+        row = { bucket, count: 1, reset_at: resetAt };
+        rows.push(row);
+      } else if (Number(row.reset_at) <= Number(now)) {
+        Object.assign(row, { count: 1, reset_at: resetAt });
+      } else if (Number(row.count) < Number(limit)) {
+        row.count = Number(row.count) + 1;
+      } else {
+        return null;
+      }
+      return { count: row.count, reset_at: row.reset_at };
+    }
+    if (this.table === 'rate_hits') return rows.find((row) => row.bucket === this.args[0]) ?? null;
     return rows[0] ?? null;
   }
   async all(): Promise<{ results: Row[] }> {
@@ -89,8 +115,46 @@ class FakeStatement {
   }
   async run(): Promise<{ success: boolean; meta: any }> {
     this.db.executed.push(this.sql);
-    // เทสต์นี้สนใจแค่ "ไม่พัง" — พฤติกรรม merge จริงถูกตรวจผ่าน D1 จริงใน wrangler pages dev แล้ว
-    return { success: true, meta: {} };
+    this.db.executedValues.push(JSON.stringify(this.args));
+    if (this.table === 'rate_hits') {
+      const rows = this.db.tables.rate_hits;
+      const bucket = this.args[0];
+      const existing = rows.find((row) => row.bucket === bucket);
+      if (this.sql.includes('INSERT INTO rate_hits')) {
+        if (existing) Object.assign(existing, { count: 1, reset_at: this.args[1] });
+        else rows.push({ bucket, count: 1, reset_at: this.args[1] });
+      } else if (this.sql.includes('UPDATE rate_hits SET count = count + 1') && existing) {
+        existing.count = Number(existing.count) + 1;
+      }
+      return { success: true, meta: { changes: 1 } };
+    }
+    if (this.table === 'cloud_inventory_items') {
+      const [id, payload, updatedAt, isDeleted] = this.args;
+      const rows = this.db.tables.cloud_inventory_items;
+      const existing = rows.find((row) => row.id === id);
+      let changed = 0;
+      const wins = !existing
+        || String(updatedAt) > String(existing.updated_at)
+        || (String(updatedAt) === String(existing.updated_at) && (
+          Number(isDeleted) > Number(existing.is_deleted)
+            || (Number(isDeleted) === Number(existing.is_deleted)
+              && Buffer.compare(Buffer.from(String(payload), 'utf8'), Buffer.from(String(existing.payload), 'utf8')) > 0)
+        ));
+      if (wins) {
+        if (existing) Object.assign(existing, { payload, updated_at: updatedAt, is_deleted: isDeleted });
+        else rows.push({ id, payload, updated_at: updatedAt, is_deleted: isDeleted });
+        changed = 1;
+      }
+      return { success: true, meta: { changes: changed } };
+    }
+    if (this.table === 'sync_state' && this.sql.startsWith('UPDATE sync_state')) {
+      const [revision, syncHash, updatedAt, partEdits, bikeModels, id] = this.args;
+      const row = this.db.tables.sync_state.find((item) => item.id === id);
+      if (row) Object.assign(row, { revision, sync_hash: syncHash, updated_at: updatedAt, part_edits: partEdits, bike_models: bikeModels });
+      return { success: true, meta: { changes: row ? 1 : 0 } };
+    }
+    // Tests focus on API behavior; other prepared statements are intentionally lightweight.
+    return { success: true, meta: { changes: 1 } };
   }
 }
 
@@ -111,18 +175,22 @@ class FakeD1 {
     ],
     quota_usage: [{ day: '2026-11-26', chat: 3, transcribe: 1 }],
     rate_hits: [],
+    cloud_inventory_items: [],
   };
   executed: string[] = [];
+  executedValues: string[] = [];
   failNext = false;
+  failRateHits = false;
 
   prepare(sql: string) {
     // จำลอง D1 ล่ม: throw ตั้งแต่ prepare() เหมือน binding จริงที่ reject คำสั่ง
-    if (this.failNext) throw new Error('D1 down (จำลอง)');
+    if (this.failNext || (this.failRateHits && /rate_hits/i.test(sql))) throw new Error('D1 down (จำลอง)');
     return new FakeStatement(sql, [], this);
   }
   async batch(stmts: any[]) {
-    for (const s of stmts) await s.run();
-    return [];
+    const results = [];
+    for (const statement of stmts) results.push(await statement.run());
+    return results;
   }
   async exec() {
     return { success: true };
@@ -162,11 +230,11 @@ function stripKotlinComments(src: string): string {
   return out;
 }
 
-function makeCtx(env: any, { method = 'GET', url = 'https://shop.example.com/api/x', body }: any = {}) {
+function makeCtx(env: any, { method = 'GET', url = 'https://shop.example.com/api/x', body, headers = {} }: any = {}) {
   return {
     request: new Request(url, {
       method,
-      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.7' },
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.7', ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
     env,
@@ -215,6 +283,9 @@ function check(name: string, cond: boolean, detail = '') {
 async function main() {
   const db = new FakeD1();
   const envNoAi = { DB: db, APP_NAME: 'MotorBoy', GEMINI_MODEL: 'gemini-2.5-flash' };
+  const ownerPinForTest = 'test-owner-pin-2026-safe';
+  const envWithOwnerPin = { ...envNoAi, SHOP_INVENTORY_PIN: ownerPinForTest };
+  const ownerPinHeaders = { [SHOP_INVENTORY_PIN_HEADER]: ownerPinForTest };
 
   // ===== 1) สายสำรองในเครื่อง: ไม่มี Gemini ไม่มี Workers AI ก็ต้องตอบภาษาไทยได้เสมอ =====
   // ต้อง "ปิดเน็ตในเทสต์เอง" กติกาเดียวกับหมวด 5/6 — รันเนอร์ CI มีเน็ตออกจริง ชั้น public-ai
@@ -430,7 +501,9 @@ async function main() {
     const res: any = await health(makeCtx(envNoAi));
     const d = await res.json();
     check('health: status ok', d.status === 'ok');
-    check('health: ประกาศชัดว่าไม่ต้องล็อกอิน', d.auth?.required === false);
+    check('health: ไม่บังคับบัญชีผู้ใช้', d.auth?.required === false);
+    check('health: ประกาศว่าคลังกลางต้องใช้ owner PIN และรายงานว่า env ยังไม่ตั้งในเทสต์',
+      d.auth?.cloudSyncOwnerPinRequired === true && d.auth?.cloudSyncOwnerPinConfigured === false);
     check('health: บอก runtime ว่าเป็น Cloudflare', d.runtime === 'cloudflare-pages-functions');
     check('health: รายงานโควต้ารายวัน', typeof d.quota?.geminiChat === 'number');
   }
@@ -451,6 +524,7 @@ async function main() {
     const d = await (await voiceStatus(makeCtx(envNoAi)) as any).json();
     check('voice-note/status: primary คือ gemini', d.primary === 'gemini');
     check('voice-note/status: ไม่มีคีย์ต้อง geminiReady=false', d.geminiReady === false);
+    check('voice-note/status: ระบุว่าไม่มี Workers AI Whisper binding ด้วย', d.whisperReady === false);
     check('voice-note/status: บอกทางแก้เป็นภาษาไทย (ใส่คีย์ในแอปได้)', String(d.note).includes('เชื่อมต่อ AI'));
     check('voice-note/status: บอกแคสเคดโมเดลถอดเสียงสายฟรี', Array.isArray(d.models) && d.models[0] === GEMINI_FREE_MODELS.transcribe[0]);
   }
@@ -458,6 +532,29 @@ async function main() {
     const res: any = await voiceStatus(makeCtx({ ...envNoAi, GEMINI_API_KEY: 'x' }));
     const d = await res.json();
     check('voice-note/status: มีคีย์ต้อง geminiReady=true', d.geminiReady === true);
+  }
+  {
+    const res: any = await voiceStatus(makeCtx({ ...envNoAi, AI: { run: async () => ({}) } }));
+    const d = await res.json();
+    check('voice-note/status: แยกสถานะ Workers AI Whisper ได้โดยไม่มีกุญแจ Gemini', d.geminiReady === false && d.whisperReady === true && !d.note);
+  }
+  {
+    const originalFetch = globalThis.fetch;
+    let endpointProvider: 'gemini' | 'workers-ai' = 'workers-ai';
+    globalThis.fetch = (async () => new Response(JSON.stringify({ text: 'เปลี่ยนผ้าเบรก', provider: endpointProvider }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch;
+    try {
+      const audio = new Blob(['mock voice note'], { type: 'audio/webm' });
+      const whisper = await transcribeVoiceNote(audio, 'audio/webm');
+      endpointProvider = 'gemini';
+      const gemini = await transcribeVoiceNote(audio, 'audio/webm');
+      check('voice-note client: แสดง provider ที่ endpoint ใช้จริงทั้ง Gemini และ Workers AI Whisper',
+        whisper.provider === 'workers-ai' && gemini.provider === 'gemini');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   }
 
   // ===== 9) ถอดเสียง: ไม่มีคีย์ต้อง 502 แบบสุภาพ (ไม่ใช่ 500/หน้าขาว) =====
@@ -477,10 +574,232 @@ async function main() {
     check('transcribe: คลิปใหญ่เกิน 15MB ได้ 413 (กันโควต้า/เวลา CPU ฟรีหมด)', res.status === 413, `status=${res.status}`);
   }
 
-  // ===== 10) sync: ไม่เก็บชื่อ/เบอร์ลูกค้าขึ้นคลาวด์ (endpoint นี้ไม่มีล็อกอิน) =====
+  // ===== 10) Cloud Sync: ต้องยืนยัน SHOP_INVENTORY_PIN; สต็อกข้ามอุปกรณ์ได้แต่ข้อมูลส่วนตัวยัง local =====
+  check('PIN: ปฏิเสธเมื่อ SHOP_INVENTORY_PIN ยังไม่ตั้ง',
+    await checkShopInventoryPin('', ownerPinForTest) === 'not_configured');
+  check('PIN: เปรียบเทียบค่าที่ถูกต้องผ่าน Web Crypto',
+    await checkShopInventoryPin(ownerPinForTest, ownerPinForTest) === 'valid');
+  check('PIN: ปฏิเสธค่าที่ไม่ตรง',
+    await checkShopInventoryPin(ownerPinForTest, 'wrong-owner-pin') === 'invalid');
   {
-    const res: any = await push(makeCtx(envNoAi, {
+    const syncSource = fs.readFileSync('src/lib/syncManager.ts', 'utf8');
+    const pinSource = fs.readFileSync('src/lib/shopInventoryPin.ts', 'utf8');
+    check('client: syncManager แนบ PIN ผ่าน header ให้ Cloud Sync ทุกเส้นทาง',
+      syncSource.includes('SHOP_INVENTORY_PIN_HEADER') && syncSource.includes('this.shopInventoryPinHeaders()'));
+    check('client: เก็บ PIN เฉพาะ sessionStorage ไม่ใช้ localStorage',
+      pinSource.includes('window.sessionStorage') && !pinSource.includes('localStorage'));
+    check('client: ไม่ฝังค่า env SHOP_INVENTORY_PIN หรือ VITE_ secret ใน source',
+      !syncSource.includes('import.meta.env.SHOP_INVENTORY_PIN') && !pinSource.includes('import.meta.env'));
+  }
+  {
+    const globals = globalThis as any;
+    const priorWindow = globals.window;
+    const priorLocalStorage = globals.localStorage;
+    const priorFetch = globalThis.fetch;
+    const sessionValues = new Map<string, string>();
+    const localValues = new Map<string, string>();
+    const storage = (values: Map<string, string>) => ({
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, String(value)); },
+      removeItem: (key: string) => { values.delete(key); },
+    });
+    let sentHeaders: Record<string, string> = {};
+    let sentBody: any = {};
+    globals.window = { sessionStorage: storage(sessionValues) };
+    globals.localStorage = storage(localValues);
+    globalThis.fetch = (async (_input: any, init?: any) => {
+      sentHeaders = init?.headers || {};
+      sentBody = JSON.parse(init?.body || '{}');
+      return new Response('{"ok":true,"revision":2}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const sync = new SyncManager();
+      sync.saveShopInventoryPin(ownerPinForTest);
+      await sync.pushToCloud({
+        partEdits: {}, symptomCases: [], bikeModels: [], centralKnowledge: [],
+        inventoryItems: [{ id: 'private-stock', name: 'private-stock' }],
+        customers: [{ name: 'private-customer' }], pendingItems: [{ title: 'private-bill' }],
+      } as any);
+      check('client: Cloud Sync แนบ owner PIN ใน header', sentHeaders[SHOP_INVENTORY_PIN_HEADER] === ownerPinForTest);
+      check('client: content-only pushToCloud ไม่รับ inventory/customers/bills จาก caller',
+        !('inventoryItems' in sentBody) && !('customers' in sentBody) && !('pendingItems' in sentBody)
+          && !JSON.stringify(sentBody).includes('private-stock')
+          && !JSON.stringify(sentBody).includes('private-customer')
+          && !JSON.stringify(sentBody).includes('private-bill'));
+    } finally {
+      globalThis.fetch = priorFetch;
+      if (typeof priorWindow === 'undefined') delete globals.window;
+      else globals.window = priorWindow;
+      if (typeof priorLocalStorage === 'undefined') delete globals.localStorage;
+      else globals.localStorage = priorLocalStorage;
+    }
+  }
+  {
+    const globals = globalThis as any;
+    const priorWindow = globals.window;
+    const priorLocalStorage = globals.localStorage;
+    const priorFetch = globalThis.fetch;
+    const localValues = new Map<string, string>([
+      ['motorboy:weekly_hygiene_last_at', new Date().toISOString()],
+      ['motorboy:last_pull_revision', '4'],
+    ]);
+    const sessionValues = new Map<string, string>();
+    const storage = (values: Map<string, string>) => ({
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, String(value)); },
+      removeItem: (key: string) => { values.delete(key); },
+    });
+    const localImage = 'data:image/webp;base64,DEVICE_ONLY_PHOTO';
+    const localPrivateCustomer = { id: 'local-private-customer', name: 'LOCAL_CUSTOMER_PRIVATE', phone: 'LOCAL_PHONE_PRIVATE' } as any;
+    const localPrivateBill = {
+      id: 'local-private-bill', type: 'invoice', title: 'LOCAL_BILL_PRIVATE',
+      details: 'LOCAL_BILL_DETAILS_PRIVATE', customerName: 'LOCAL_CUSTOMER_PRIVATE',
+      createdAt: new Date().toISOString(), status: 'sync_pending',
+    } as any;
+    const localEdit = {
+      id: 'sync-part-1', name: 'ผ้าเบรกหน้า', partNo: 'BP-01', category: 'เบรก',
+      stock: 4, minThreshold: 2, costPrice: 120, sellPrice: 190,
+      updatedAt: '2026-11-03T00:00:00.000Z', imageDataUrl: localImage,
+    };
+    let pullUrl = '';
+    let pushBody: any = null;
+    let pushHeaders: any = null;
+    globals.window = { sessionStorage: storage(sessionValues) };
+    globals.localStorage = storage(localValues);
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes('/api/cloud-sync/pull')) {
+        pullUrl = url;
+        return new Response(JSON.stringify({
+          ok: true, revision: 4, partEdits: {}, symptomCases: [], bikeModels: [], centralKnowledge: [],
+          inventoryItems: [{ ...localEdit, stock: 8, updatedAt: '2026-11-01T00:00:00.000Z', imageDataUrl: undefined }],
+          inventoryTombstones: [],
+          customers: [{ id: 'remote-private-customer', name: 'REMOTE_CUSTOMER_MUST_STAY_LOCAL' }],
+          pendingItems: [{ id: 'remote-private-bill', title: 'REMOTE_BILL_MUST_STAY_LOCAL', customerName: 'REMOTE_CUSTOMER_MUST_STAY_LOCAL', status: 'synced' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      pushHeaders = init?.headers || {};
+      pushBody = JSON.parse(init?.body || '{}');
+      return new Response(JSON.stringify({ ok: true, revision: 5 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const sync = new SyncManager();
+      sync.saveShopInventoryPin(ownerPinForTest);
+      const result = await sync.syncAllWithCloud({
+        customers: [localPrivateCustomer], inventoryItems: [localEdit], pendingItems: [localPrivateBill], isOnline: true,
+      });
+      check('client inventory sync: full pull requests inventory even at the current shared revision', pullUrl.includes('inventory=1'));
+      check('client inventory sync: includes owner PIN on the write request', pushHeaders?.[SHOP_INVENTORY_PIN_HEADER] === ownerPinForTest);
+      check('client inventory sync: changed item is sent to cloud with LWW timestamp',
+        pushBody?.inventoryItems?.length === 1 && pushBody.inventoryItems[0].id === 'sync-part-1' && pushBody.inventoryItems[0].stock === 4);
+      check('client inventory sync: local photo is never included in cloud payload',
+        !JSON.stringify(pushBody).includes('DEVICE_ONLY_PHOTO') && !('imageDataUrl' in (pushBody?.inventoryItems?.[0] || {})));
+      check('client inventory sync: merge returns shared inventory to app state', result.cloudConnected && result.mergedInventory[0]?.stock === 4);
+      check('client inventory sync: customer records from cloud are ignored and local customer stays local',
+        result.mergedCustomers.length === 1 && result.mergedCustomers[0]?.id === 'local-private-customer'
+          && !JSON.stringify(pushBody).includes('LOCAL_CUSTOMER_PRIVATE')
+          && !JSON.stringify(pushBody).includes('REMOTE_CUSTOMER_MUST_STAY_LOCAL'));
+      check('client inventory sync: pending bill from cloud is ignored; local bill remains pending and local-only',
+        result.mergedPendingItems.length === 1 && result.mergedPendingItems[0]?.id === 'local-private-bill'
+          && result.mergedPendingItems[0]?.status === 'sync_pending'
+          && !JSON.stringify(pushBody).includes('LOCAL_BILL_PRIVATE')
+          && !JSON.stringify(pushBody).includes('REMOTE_BILL_MUST_STAY_LOCAL'));
+      check('client inventory sync: success count represents cloud inventory rows, not local bills', result.syncedCount === 1);
+      check('client inventory sync: inventory-specific last-sync time updates only on successful full sync',
+        Boolean(localValues.get('motorboy:inventory_last_synced_at_v1')));
+      const sharedHash = pushBody?.syncHash;
+      await sync.syncAllWithCloud({ customers: [], inventoryItems: [localEdit], pendingItems: [], isOnline: true });
+      check('client inventory sync: cloud hash does not encode local-only customer or pending-bill counts',
+        Boolean(sharedHash) && pushBody?.syncHash === sharedHash);
+    } catch (error: any) {
+      check('client inventory sync: manager completes round-trip', false, error?.message || String(error));
+    } finally {
+      globalThis.fetch = priorFetch;
+      if (typeof priorWindow === 'undefined') delete globals.window;
+      else globals.window = priorWindow;
+      if (typeof priorLocalStorage === 'undefined') delete globals.localStorage;
+      else globals.localStorage = priorLocalStorage;
+    }
+  }
+  {
+    const res: any = await pull(makeCtx(envNoAi, {
+      url: 'https://x/api/cloud-sync/pull',
+      headers: ownerPinHeaders,
+    }));
+    check('pull: fail closed เป็น 503 ถ้า server ยังไม่ตั้ง SHOP_INVENTORY_PIN', res.status === 503);
+  }
+  {
+    const res: any = await pull(makeCtx(envWithOwnerPin, { url: 'https://x/api/cloud-sync/pull' }));
+    check('pull: ปฏิเสธคำขอที่ไม่มี PIN (401)', res.status === 401);
+  }
+  {
+    const res: any = await push(makeCtx(envWithOwnerPin, {
       method: 'POST',
+      headers: { [SHOP_INVENTORY_PIN_HEADER]: 'wrong-owner-pin' },
+      body: {
+        syncHash: 'must-not-write',
+        partEdits: { 'P-X': { name: 'must-not-write' } },
+        inventoryItems: [{ id: 'unauthorized-stock', name: 'must-not-write' }],
+      },
+    }));
+    check('push: ปฏิเสธ PIN ผิดก่อนแก้ข้อมูล', res.status === 401);
+    check('push: PIN ผิดต้องไม่เขียน inventory ลง D1', !db.tables.cloud_inventory_items.some((row) => row.id === 'unauthorized-stock'));
+  }
+  {
+    const tooMany = await push(makeCtx(envWithOwnerPin, {
+      method: 'POST',
+      headers: ownerPinHeaders,
+      body: { inventoryItems: Array.from({ length: 5_001 }, (_, index) => ({ id: `cap-${index}`, name: 'cap' })) },
+    }));
+    check('push: ปฏิเสธ inventory เกินเพดานชัดเจน แทนการตัดข้อมูลเงียบๆ', tooMany.status === 413);
+
+    const savedInventoryRows = db.tables.cloud_inventory_items;
+    db.tables.cloud_inventory_items = Array.from({ length: MAX_CLOUD_INVENTORY_ITEMS }, (_, index) => ({
+      id: `existing-cap-${index}`,
+      payload: JSON.stringify({ id: `existing-cap-${index}`, name: 'existing', stock: 1, updatedAt: '2026-11-01T00:00:00.000Z' }),
+      updated_at: '2026-11-01T00:00:00.000Z',
+      is_deleted: 0,
+    }));
+    const overTotal = await push(makeCtx(envWithOwnerPin, {
+      method: 'POST', headers: ownerPinHeaders,
+      body: { inventoryItems: [{ id: 'new-over-total-cap', name: 'new', updatedAt: new Date().toISOString() }] },
+    }));
+    check('push: เพดาน 5,000 นับจำนวนรวมใน D1 ไม่ใช่แค่จำนวนต่อคำขอ',
+      overTotal.status === 413 && !db.tables.cloud_inventory_items.some((row) => row.id === 'new-over-total-cap'));
+    const updateAtCapacity = await push(makeCtx(envWithOwnerPin, {
+      method: 'POST', headers: ownerPinHeaders,
+      body: { inventoryItems: [{ id: 'existing-cap-0', name: 'existing updated', stock: 2, updatedAt: new Date(Date.now() + 1_000).toISOString() }] },
+    }));
+    check('push: อนุญาตแก้ไขรายการเดิมได้แม้คลังเต็มเพดาน', updateAtCapacity.status === 200);
+    db.tables.cloud_inventory_items = savedInventoryRows;
+  }
+  {
+    db.failRateHits = true;
+    const res: any = await pull(makeCtx(envWithOwnerPin, {
+      url: 'https://x/api/cloud-sync/pull',
+      headers: { [SHOP_INVENTORY_PIN_HEADER]: 'wrong-owner-pin', 'CF-Connecting-IP': '198.51.100.20' },
+    }));
+    db.failRateHits = false;
+    check('pull: PIN ผิดแล้ว fail closed เป็น 429 เมื่อ D1 rate limiter ใช้งานไม่ได้', res.status === 429);
+  }
+  {
+    const pinFailureHeaders = { [SHOP_INVENTORY_PIN_HEADER]: 'wrong-owner-pin', 'CF-Connecting-IP': '198.51.100.21' };
+    const failedStatuses = await Promise.all(Array.from({ length: 10 }, async () => {
+      const res: any = await pull(makeCtx(envWithOwnerPin, { url: 'https://x/api/cloud-sync/pull', headers: pinFailureHeaders }));
+      return res.status;
+    }));
+    const limited: any = await pull(makeCtx(envWithOwnerPin, { url: 'https://x/api/cloud-sync/pull', headers: pinFailureHeaders }));
+    const validAfterLimit: any = await pull(makeCtx(envWithOwnerPin, {
+      url: 'https://x/api/cloud-sync/pull',
+      headers: { ...pinFailureHeaders, [SHOP_INVENTORY_PIN_HEADER]: ownerPinForTest },
+    }));
+    check('PIN: 10 ค่าผิด/นาทีต่อ IP ถูกปฏิเสธหลังจากนั้น แต่ PIN ถูกยังเชื่อมต่อได้',
+      failedStatuses.every((status) => status === 401) && limited.status === 429 && validAfterLimit.status === 200);
+  }
+  {
+    const res: any = await push(makeCtx(envWithOwnerPin, {
+      method: 'POST',
+      headers: ownerPinHeaders,
       body: {
         revision: 9,
         syncHash: 'h9',
@@ -488,35 +807,83 @@ async function main() {
         symptomCases: [{ id: 'c2', symptomTitle: 'สตาร์ทยาก', parts: [{ name: 'หัวเทียน' }], updatedAt: '2026-11-26T01:00:00.000Z' }],
         customers: [{ name: 'สมชาย ใจดี', phone: '0812345678' }],
         pendingItems: [{ customerName: 'สมชาย ใจดี' }],
+        inventoryItems: [{
+          id: 'shared-stock', name: 'ผ้าเบรกหน้า', partNo: 'BP-01', category: 'เบรก',
+          stock: 3, minThreshold: 1, costPrice: 120, sellPrice: 190,
+          updatedAt: '2026-11-03T01:00:00.000Z', imageDataUrl: 'PRIVATE_IMAGE_BASE64', privateNote: 'PRIVATE_FIELD',
+        }],
+        inventoryTombstones: [{ id: 'deleted-stock', deletedAt: '2026-11-26T01:00:00.000Z' }],
         bikeModels: [{ name: 'Honda Wave 110i' }, { name: 'honda wave 110i' }],
       },
     }));
     const d = await res.json();
-    check('push: ตอบ ok', d.ok === true && res.status === 200);
+    check('push: PIN ถูกต้องแล้วตอบ ok', d.ok === true && res.status === 200);
     check('push: revision เดินหน้า (monotonic กันซิงค์วนลูป)', Number(d.revision) >= 9, `rev=${d.revision}`);
     const allSql = db.executed.join('\n');
     check('push: ไม่เขียนชื่อ/เบอร์ลูกค้าลง D1', !allSql.includes('สมชาย') && !allSql.includes('0812345678'));
-    check('push: ไม่เขียน pendingItems (บิลค้าง) ลง D1', !allSql.includes('pendingItems'));
+    check('push: ไม่เขียน pendingItems (บิลค้าง) ลง D1', !allSql.includes('pendingItems') && !db.executedValues.join('').includes('สมชาย'));
+    const storedInventory = db.tables.cloud_inventory_items.find((row) => row.id === 'shared-stock');
+    const storedTombstone = db.tables.cloud_inventory_items.find((row) => row.id === 'deleted-stock');
+    check('push: เขียน inventory item ที่ normalize แล้วลงตาราง D1 แยกต่อ ID',
+      Boolean(storedInventory) && JSON.parse(storedInventory?.payload || '{}').stock === 3 && d.inventoryChanged === true);
+    check('push: กรองภาพและ field ที่ไม่อยู่ใน allowlist ออกจากข้อมูลคลัง',
+      !String(storedInventory?.payload || '').includes('PRIVATE_IMAGE_BASE64') && !String(storedInventory?.payload || '').includes('PRIVATE_FIELD'));
+    check('push: บันทึก tombstone สำหรับการลบสินค้า', Boolean(storedTombstone) && Number(storedTombstone?.is_deleted) === 1);
+    check('push: ไม่เขียนชื่อลูกค้าหรือเบอร์โทรลง D1', !db.executedValues.join('').includes('สมชาย') && !db.executedValues.join('').includes('0812345678'));
+
+    const staleWrite: any = await push(makeCtx(envWithOwnerPin, {
+      method: 'POST',
+      headers: ownerPinHeaders,
+      body: { inventoryItems: [{
+        id: 'shared-stock', name: 'ผ้าเบรกหน้า', partNo: 'BP-01', category: 'เบรก',
+        stock: 99, minThreshold: 1, costPrice: 120, sellPrice: 190,
+        updatedAt: '2026-11-02T00:00:00.000Z',
+      }] },
+    }));
+    const afterStale = db.tables.cloud_inventory_items.find((row) => row.id === 'shared-stock');
+    check('push: timestamp เก่าต้องไม่ย้อนสต็อก D1 กลับไปค่าเดิม',
+      staleWrite.status === 200 && JSON.parse(afterStale?.payload || '{}').stock === 3);
   }
   {
-    const res: any = await pull(makeCtx(envNoAi, { url: 'https://x/api/cloud-sync/pull' }));
+    const res: any = await pull(makeCtx(envWithOwnerPin, {
+      url: 'https://x/api/cloud-sync/pull',
+      headers: ownerPinHeaders,
+    }));
     const d = await res.json();
-    check('pull: ได้ partEdits กลับ', d.partEdits && d.partEdits['P-1']);
+    check('pull: PIN ถูกต้องแล้วได้ partEdits กลับ', d.partEdits && d.partEdits['P-1']);
     check('pull: ได้ symptomCases กลับเป็น array', Array.isArray(d.symptomCases) && d.symptomCases.length === 1);
     check('pull: ไม่ส่ง customers ออก (ความเป็นส่วนตัว)', Array.isArray(d.customers) && d.customers.length === 0);
     check('pull: ไม่ส่ง pendingItems ออก', Array.isArray(d.pendingItems) && d.pendingItems.length === 0);
     check('pull: ได้ bikeModels กลับ', Array.isArray(d.bikeModels) && d.bikeModels.length >= 1);
+    check('pull: ส่ง inventory ข้ามอุปกรณ์จาก D1 เป็น array', Array.isArray(d.inventoryItems) && d.inventoryItems.some((item: any) => item.id === 'shared-stock'));
+    check('pull: ส่ง tombstone เพื่อกันข้อมูลที่ลบแล้วกลับมา', Array.isArray(d.inventoryTombstones) && d.inventoryTombstones.some((item: any) => item.id === 'deleted-stock'));
+    check('pull: inventory response ไม่รวมภาพ local-only', !JSON.stringify(d.inventoryItems).includes('PRIVATE_IMAGE_BASE64'));
   }
   {
     // semantics เดียวกับ Express: เครื่องเห็นถึง revision นี้แล้ว → ตอบสั้นๆ unchanged (ประหยัด quota อ่าน D1 ฟรี)
-    const res: any = await pull(makeCtx(envNoAi, { url: 'https://x/api/cloud-sync/pull?sinceRev=9999' }));
+    const res: any = await pull(makeCtx(envWithOwnerPin, {
+      url: 'https://x/api/cloud-sync/pull?sinceRev=9999',
+      headers: ownerPinHeaders,
+    }));
     const d = await res.json();
     check('pull: sinceRev >= revision ได้ unchanged=true', d.unchanged === true, JSON.stringify(d).slice(0, 120));
   }
   {
-    const res: any = await pull(makeCtx(envNoAi, { url: 'https://x/api/cloud-sync/pull?sinceRev=9999&force=1' }));
+    const res: any = await pull(makeCtx(envWithOwnerPin, {
+      url: 'https://x/api/cloud-sync/pull?sinceRev=9999&force=1',
+      headers: ownerPinHeaders,
+    }));
     const d = await res.json();
     check('pull: force=1 ต้องดึงข้อมูลเต็มแม้ sinceRev ใหม่กว่า', d.unchanged !== true && d.partEdits['P-1']);
+  }
+  {
+    const res: any = await pull(makeCtx(envWithOwnerPin, {
+      url: 'https://x/api/cloud-sync/pull?sinceRev=9999&inventory=1',
+      headers: ownerPinHeaders,
+    }));
+    const d = await res.json();
+    check('pull: inventory=1 ต้องอ่าน inventory เต็มแม้ shared revision เดิม',
+      d.unchanged !== true && Array.isArray(d.inventoryItems) && Array.isArray(d.inventoryTombstones));
   }
 
   // ===== 11) D1 ล่ม → ซิงค์ต้องไม่พังทั้งร้าน (rate limit fail-open) =====
@@ -742,7 +1109,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 8 ชุด (รวม BigGo Open API + ต้นแบบ UI/UX มือถือ + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 9 ชุด (รวม inventory sync + BigGo + UI/UX + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:inventory', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
@@ -930,8 +1297,10 @@ async function main() {
   {
     const wf = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ deploy ทำงานตอน push เข้า main เท่านั้น (ไม่ deploy จาก branch อื่น)', /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(wf));
+    check('เวิร์กโฟลว์ CI รันครบทุก push เข้า rcmb-shop โดยไม่ deploy', /push:\s*\n\s*branches: \[rcmb-shop\]/.test(fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8')));
+    check('workflow_dispatch จากสาขาอื่นต้อง skip งาน production; deploy job จำกัด refs/heads/main', wf.includes("if: github.ref == 'refs/heads/main'"));
     check('เวิร์กโฟลว์กัน deploy ซ้อนกัน (concurrency group)', wf.includes('concurrency:') && wf.includes('group: deploy-pages-main'));
-    check('เวิร์กโฟลว์รันเทสต์ครบ 5 ชุดก่อน deploy', ['test:bill', 'test:cf', 'test:cal', 'test:ev', 'test:key'].every((s) => wf.includes(`npm run ${s}`)));
+    check('เวิร์กโฟลว์รันเทสต์ครบ 9 ชุดก่อน deploy', ['test:bill', 'test:inventory', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept'].every((s) => wf.includes(`npm run ${s}`)));
     check('เวิร์กโฟลว์รัน lint ก่อน deploy', wf.includes('npm run lint'));
     check('เวิร์กโฟลว์มิกเรต D1 แบบ idempotent ก่อน deploy', wf.includes('wrangler d1 migrations apply motorboy-db --remote'));
     check('เวิร์กโฟลว์ deploy ขึ้น production ของโปรเจกต์จริง', wf.includes('wrangler pages deploy dist --project-name motorboy-shop'));
@@ -991,7 +1360,7 @@ async function main() {
   // ===== 22) สิทธิ์อุปกรณ์ (ไมค์/กล้อง/เสียงพูด) + ขอบจอ safe-area ในโหมดเว็บแอป =====
   {
     const perm = fs.readFileSync(new URL('../src/lib/devicePermissions.ts', import.meta.url), 'utf-8');
-    check('ตัวกลางสิทธิ์บอกวิธีเปิดใหม่ครบ 3 โหมด (PWA/แท็บ Chrome/WebView)', perm.includes('ข้อมูลแอป') && perm.includes('การตั้งค่าเว็บไซต์') && perm.includes('WebView'));
+    check('ตัวกลางสิทธิ์บอกวิธีเปิดใหม่ครบทั้งเว็บ/Android app และแจ้งว่า APK ขอเฉพาะตอนเริ่มใช้ฟีเจอร์', perm.includes('ข้อมูลแอป') && perm.includes('การตั้งค่าเว็บไซต์') && perm.includes('WebView') && perm.includes('เริ่มฟีเจอร์เพื่อขอสิทธิ์ครั้งแรก') && perm.includes('แผงตั้งค่าด่วน') && !perm.includes('ครั้งเดียวตอนติดตั้ง'));
     check('describeDeviceError: เมินสิทธิ์ = ไทย + ทางแก้, ไม่มีอุปกรณ์/ถูกยึด/HTTPS แยกชนิด', perm.includes('NotAllowedError') && perm.includes('NotFoundError') && perm.includes('NotReadableError') && perm.includes('SecurityError') && perm.includes('UnsupportedError'));
     check('requestDeviceStream: จุดเปิดไมค์/กล้องเดียว แปลง error เป็น Error ไทย', perm.includes('export async function requestDeviceStream') && perm.includes('navigator.mediaDevices.getUserMedia'));
     check('speechErrorThai: not-allowed/no-speech/network มีข้อความไทย', perm.includes("case 'not-allowed'") && perm.includes("case 'no-speech'") && perm.includes("case 'network'"));
@@ -1002,12 +1371,117 @@ async function main() {
     }));
     const speech = fs.readFileSync(new URL('../src/services/speechService.ts', import.meta.url), 'utf-8');
     check('speechService ส่งต่อ error ฟังเสียงพูดเป็นไทยผ่าน options.onError', speech.includes('speechErrorThai') && speech.includes('onSpeechErrorCallback') && speech.includes('onError?: (message: string) => void'));
+    check('speechService จองไมค์ก่อน SpeechRecognition.start และคืนสิทธิ์เมื่อจบ/abort', speech.includes("acquireMicrophoneUse('speech-recognition')") && speech.includes('releaseMicrophoneUse()') && speech.includes('deferMicrophoneRelease()'));
+    const handsFreeMic = fs.readFileSync(new URL('../src/components/HandsFreeDashboardModal.tsx', import.meta.url), 'utf-8');
+    const voiceCallMic = fs.readFileSync(new URL('../src/components/VoiceCallModal.tsx', import.meta.url), 'utf-8');
     const walkie = fs.readFileSync(new URL('../src/components/chat/WalkieTalkieButton.tsx', import.meta.url), 'utf-8');
+    check('SpeechService แยก owner ของ Hands-Free/Voice Call/Walkie-Talkie และป้องกัน stop คนละ feature', speech.includes('owner?: string') && speech.includes('this.microphoneOwner !== owner') && handsFreeMic.includes("stopListening('hands-free')") && voiceCallMic.includes("stopListening('voice-call')") && walkie.includes("stopListening('walkie-talkie')"));
+    check('ทุก MediaStream ที่เปิดในแอปปล่อย lease ผ่าน stopDeviceStream แทนหยุด track ตรง', micCamFiles.every((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf-8').includes('stopDeviceStream(')));
+    const voiceNote = fs.readFileSync(new URL('../src/services/voiceNoteService.ts', import.meta.url), 'utf-8');
+    check('สมุดโน้ตไม่เปิด SpeechRecognition ซ้อนกับ MediaRecorder/getUserMedia', voiceNote.includes('requestDeviceStream') && voiceNote.includes('new MediaRecorder') && !voiceNote.includes('speechService.startListening') && !voiceNote.includes('startListening('));
+    const notebook = fs.readFileSync(new URL('../src/components/NotebookModal.tsx', import.meta.url), 'utf-8');
+    check('UI สมุดโน้ตไม่บอกให้ใช้คำหยุดที่ต้องเปิด SpeechRecognition ระหว่างอัด', !notebook.includes('หุบปากค่ะ') && notebook.includes('ระบบถอดเสียงหลังอัดเสร็จ'));
     check('ปุ่มวอล์คกี้-talkie โชว์ toast ไทยเมื่อสิทธิ์ไมค์ถูกบล็อก', walkie.includes('onError: (msg) => showToast(msg, \'error\')'));
+    check('Walkie-Talkie ใช้ Pointer events ชุดเดียว ไม่ผูก touch+mouse ซ้ำจน start ไมค์สองครั้ง', walkie.includes('onPointerDown={handlePointerDown}') && walkie.includes('onPointerUp=') && !walkie.includes('onTouchStart=') && !walkie.includes('onMouseDown='));
+    check('SpeechService กัน start() ซ้ำระหว่าง onstart, ปฏิเสธ feature owner คนละตัว และ abort คำขอที่รอ permission ได้', speech.includes('isStartPending') && speech.includes('if (this.isListening || this.isStartPending) {') && speech.includes('this.microphoneOwner !== owner') && speech.includes('this.recognition.abort()'));
     const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf-8');
     check('#root เว้น safe-area ทั้ง 4 ด้าน กัน UI ทับแถบนำทาง/gesture bar/รอยบาก', css.includes('#root') && css.includes('env(safe-area-inset-bottom, 0px)') && css.includes('env(safe-area-inset-top, 0px)'));
     const html2 = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
     check('viewport ตั้ง viewport-fit=cover เพื่อให้ env() มีผลในโหมด standalone', html2.includes('viewport-fit=cover'));
+
+    // พิสูจน์ behavior ของ page-level mic lease โดย mock getUserMedia; ไม่ต้องเปิดไมค์จริง/ขอ permission จริง
+    const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let getUserMediaCalls = 0;
+    let getUserMediaImpl: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+    const makeTrack = (kind: 'audio' | 'video'): MediaStreamTrack => {
+      let readyState: MediaStreamTrackState = 'live';
+      const listeners = new Set<(event: Event) => void>();
+      return {
+        kind,
+        get readyState() { return readyState; },
+        stop() {
+          readyState = 'ended';
+          listeners.forEach((listener) => listener(new Event('ended')));
+        },
+        addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+          if (type === 'ended' && typeof listener === 'function') listeners.add(listener as (event: Event) => void);
+        },
+        removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+          if (type === 'ended' && typeof listener === 'function') listeners.delete(listener as (event: Event) => void);
+        },
+      } as unknown as MediaStreamTrack;
+    };
+    const audioTrack = makeTrack('audio');
+    const videoTrack = makeTrack('video');
+    const audioStream = {
+      getTracks: () => [audioTrack],
+      getAudioTracks: () => [audioTrack],
+    } as unknown as MediaStream;
+    const videoStream = {
+      getTracks: () => [videoTrack],
+      getAudioTracks: () => [],
+    } as unknown as MediaStream;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: (constraints: MediaStreamConstraints) => {
+            getUserMediaCalls++;
+            return getUserMediaImpl(constraints);
+          },
+        },
+        permissions: { query: async () => ({ state: 'prompt' }) },
+      },
+    });
+    let activeRelease: (() => void) | null = null;
+    try {
+      getUserMediaImpl = async () => audioStream;
+      activeRelease = acquireMicrophoneUse('speech-recognition');
+      let busyError = '';
+      try {
+        await requestDeviceStream({ audio: true }, 'microphone');
+      } catch (error: any) {
+        busyError = String(error?.message || error);
+      }
+      check('mic lease: active SpeechRecognition blocks getUserMedia before a second permission request',
+        busyError.includes(MICROPHONE_BUSY_MESSAGE) && getUserMediaCalls === 0);
+      activeRelease?.();
+      activeRelease = null;
+
+      let resolveCapture: ((stream: MediaStream) => void) | null = null;
+      getUserMediaImpl = () => new Promise((resolve) => { resolveCapture = resolve; });
+      const capturePending = requestDeviceStream({ audio: true }, 'microphone');
+      const speechDuringPrompt = acquireMicrophoneUse('speech-recognition');
+      check('mic lease: pending browser/WebView permission prompt reserves the microphone', getUserMediaCalls === 1 && speechDuringPrompt === null);
+      resolveCapture?.(audioStream);
+      const capturedStream = await capturePending;
+      const speechDuringCapture = acquireMicrophoneUse('speech-recognition');
+      check('mic lease: active MediaRecorder stream blocks SpeechRecognition', speechDuringCapture === null);
+      stopDeviceStream(capturedStream);
+      activeRelease = acquireMicrophoneUse('speech-recognition');
+      check('mic lease: stopping the stream releases the microphone for speech', activeRelease !== null);
+      activeRelease?.();
+      activeRelease = null;
+
+      getUserMediaImpl = async () => { throw Object.assign(new Error('denied'), { name: 'NotAllowedError' }); };
+      try { await requestDeviceStream({ audio: true }, 'microphone'); } catch { /* expected */ }
+      activeRelease = acquireMicrophoneUse('speech-recognition');
+      check('mic lease: denied getUserMedia request releases its pending lock for retry', activeRelease !== null);
+      activeRelease?.();
+      activeRelease = null;
+
+      getUserMediaImpl = async () => videoStream;
+      const cameraStream = await requestDeviceStream({ audio: false, video: true }, 'camera');
+      activeRelease = acquireMicrophoneUse('speech-recognition');
+      check('mic lease: camera-only getUserMedia does not reserve microphone permission', activeRelease !== null);
+      activeRelease?.();
+      activeRelease = null;
+      stopDeviceStream(cameraStream);
+    } finally {
+      activeRelease?.();
+      if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+      else delete (globalThis as any).navigator;
+    }
   }
 
   // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
@@ -1358,16 +1832,18 @@ async function main() {
       'android.permission.RECORD_AUDIO',
       'android.permission.CAMERA',
     ].every((perm) => manifest.includes(perm)));
+    const declaredPermissions = [...manifestCode.matchAll(/<uses-permission(?:-sdk-\d+)?\s+[^>]*android:name="android\.permission\.([A-Z_]+)"/g)].map((match) => match[1]);
+    check('manifest ไม่ประกาศ permission ซ้ำ — WebView/SpeechRecognizer แชร์ RECORD_AUDIO รายการเดียว', new Set(declaredPermissions).size === declaredPermissions.length && declaredPermissions.filter((permission) => permission === 'RECORD_AUDIO').length === 1);
     check('สิทธิ์เขียนไฟล์จำกัดไว้ที่ Android 9 ลงไป (API 29+ ใช้ MediaStore ได้โดยไม่ต้องขอ)', /WRITE_EXTERNAL_STORAGE[\s\S]{0,140}maxSdkVersion="28"/.test(manifest));
     check('ไม่ขอสิทธิ์ตำแหน่งที่ตั้งตามนโยบายร้าน และ WebView ปฏิเสธเองเมื่อหน้าเว็บขอ', !manifestCode.includes('ACCESS_FINE_LOCATION') && !manifestCode.includes('ACCESS_COARSE_LOCATION') && activity.includes('onGeolocationPermissionsShowPrompt') && activity.includes('invoke(origin, false, false)'));
-    check('ไม่ขอสิทธิ์ที่ไม่มีฟีเจอร์ใช้ (READ_MEDIA_* / POST_NOTIFICATIONS) — ขอเกินจำเป็นทำให้ผู้ใช้กลัวและเสี่ยงถูกร้านค้าแอปปฏิเสธ', !manifestCode.includes('READ_MEDIA_IMAGES') && !manifestCode.includes('POST_NOTIFICATIONS') && !manifestCode.includes('ACCESS_BACKGROUND_LOCATION'));
+    check('ไม่ขอสิทธิ์ระบบที่เว็บไม่มีฟีเจอร์ใช้ (ตำแหน่ง/SMS/รายชื่อ/ปฏิทิน/โทร/Bluetooth/NFC/สื่อ/แจ้งเตือน/ตั้งค่าเสียง)', !['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'BLUETOOTH', 'BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'BLUETOOTH_ADVERTISE', 'NFC', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE', 'POST_NOTIFICATIONS', 'MODIFY_AUDIO_SETTINGS'].some((permission) => manifestCode.includes(permission)));
     check('ประกาศ <queries> ให้เห็นแอปกล้อง/ตัวแชร์/บริการรู้จำเสียง (Android 11+ กรอง package visibility จน resolveActivity ได้ null)', manifest.includes('<queries>') && manifest.includes('android.media.action.IMAGE_CAPTURE') && manifest.includes('android.speech.RecognitionService') && manifest.includes('android.intent.action.SEND'));
 
     // ---------- ความสามารถที่ WebView ไม่มี ต้องมีใน shell ----------
     check('มี FileProvider เขียนเอง (framework ล้วน ไม่เพิ่ม dependency) สำหรับถ่ายรูปและแชร์ไฟล์ข้ามแอป', manifest.includes('android:name=".ShellFileProvider"') && manifest.includes('grantUriPermissions="true"') && provider.includes('override fun openFile') && provider.includes('MODE_CREATE'));
     check('FileProvider กัน path traversal และจำกัดไฟล์ไว้ในโฟลเดอร์ captures ของแคช', provider.includes('canonicalPath') && provider.includes('".."'));
     check('เว็บสั่ง capture="environment" แล้วเปิดกล้องจริง (ของเดิม createIntent() มองข้าม capture เสมอ ช่างต้องออกไปถ่ายนอกแอป)', activity.includes('isCaptureEnabled') && activity.includes('MediaStore.ACTION_IMAGE_CAPTURE') && activity.includes('MediaStore.EXTRA_OUTPUT') && activity.includes('ShellFileProvider.newCaptureUri'));
-    check('เลือกรูปได้ทั้งถ่ายใหม่และหยิบจากคลังในหน้าเดียว + รับผลหลายไฟล์', activity.includes('Intent.ACTION_CHOOSER') && activity.includes('EXTRA_INITIAL_INTENTS') && activity.includes('clipData'));
+    check('เลือกรูปได้ทั้งถ่ายใหม่และหยิบจากคลังโดยขอ CAMERA เมื่อแตะถ่ายเท่านั้น + รับผลหลายไฟล์', activity.includes('showCaptureSourceChooser') && activity.includes('เลือกไฟล์จากเครื่อง') && activity.includes('launchCaptureWithPermission') && activity.includes('clipData'));
     check('บันทึกรูปบิล/JSON ความจำ AI ลง Download/MotorBoy ได้จริง (WebView ไม่มี download listener สำหรับ blob:)', ['saveBase64File', 'shareBase64File', 'copyImageBase64', 'copyText', 'startSpeech', 'stopSpeech'].every((m) => activity.includes(`fun ${m}(`)) && activity.includes('MediaStore.Downloads') && activity.includes('sanitizeFileName'));
     check('แชร์ไฟล์เข้า LINE/Messenger ผ่าน ACTION_SEND + content:// (Web Share API ไม่มีใน WebView)', activity.includes('Intent.ACTION_SEND') && activity.includes('Intent.EXTRA_STREAM') && activity.includes('FLAG_GRANT_READ_URI_PERMISSION') && activity.includes('createChooser'));
     check('คำสั่งเสียง/โหมดมือเลอะใช้ SpeechRecognizer ของเครื่อง แล้วส่ง event กลับหน้าตาเหมือน Web Speech API', activity.includes('SpeechRecognizer.createSpeechRecognizer') && activity.includes('EXTRA_PARTIAL_RESULTS') && activity.includes('EXTRA_MAX_RESULTS') && activity.includes('onSpeechEvent') && activity.includes('RESULTS_RECOGNITION'));
@@ -1410,7 +1886,8 @@ async function main() {
     // เช็กแบบ "ต้องไม่มี" ของ Kotlin ต้องตัดคอมเมนต์ออกก่อน (คำอธิบายมักมีคำที่เราห้ามใช้)
     const activityCode = stripKotlinComments(activity);
 
-    check('shell ขอสิทธิ์เสียงครบ: MODIFY_AUDIO_SETTINGS (ตัวรู้จำเสียงสลับโหมดเสียง) + VIBRATE (สั่นยืนยันจังหวะกดตอนมือเปียก) — ทั้งคู่เป็นสิทธิ์ normal ไม่เด้งถามผู้ใช้', manifestCode.includes('MODIFY_AUDIO_SETTINGS') && manifestCode.includes('android.permission.VIBRATE'));
+    check('สิทธิ์แบบ least privilege: ไม่ถามตอนเปิดแอป, SpeechRecognizer ขอเฉพาะไมค์, กล้องขอเมื่อเลือกถ่าย, whitelist origin/resource และใช้ VIBRATE เท่าที่จำเป็น', !activityCode.includes('ensureRuntimePermissions()') && activityCode.includes('requestMicrophonePermission { microphoneGranted ->') && activityCode.includes('requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)') && activityCode.includes('pendingCaptureIntent = intent') && activityCode.includes('isTrustedPermissionOrigin(request.origin)') && activityCode.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') && activityCode.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') && manifestCode.includes('android.permission.VIBRATE') && !manifestCode.includes('MODIFY_AUDIO_SETTINGS'));
+    check('RECORD_AUDIO มีคำขอ Android กลางหนึ่งชุดสำหรับ WebView + SpeechRecognizer และ coalesce คำขอที่เกิดระหว่าง dialog เปิดอยู่', activityCode.includes('private fun requestMicrophonePermission(') && activityCode.includes('pendingMicrophonePermissionCallbacks.add(onResult)') && activityCode.includes('if (microphonePermissionRequestInFlight) return') && activityCode.includes('REQ_MIC_PERMISSION') && !activityCode.includes('REQ_SPEECH_PERMISSION'));
     check('ปิด auto-backup ของแอป (allowBackup=false) — ใน WebView มีชื่อ/เบอร์ลูกค้าและบิล ห้ามถูกดูดขึ้น Google Drive หรือ adb backup', manifestCode.includes('android:allowBackup="false"'));
     check('สะพาน JS ทำงานได้เฉพาะหน้าเว็บของร้าน (isTrustedShellPage) — หน้านอกสั่งบันทึกไฟล์/แชร์/เปิดไมค์ในชื่อแอปไม่ได้', activityCode.includes('private fun isTrustedShellPage()') && activityCode.includes('private fun isAllowedHost(') && ['saveBase64File', 'shareBase64File', 'shareText', 'copyImageBase64', 'copyText', 'keepScreenOn', 'startSpeech'].every((m) => new RegExp(`fun ${m}\\([\\s\\S]{0,320}?isTrustedShellPage`).test(activityCode)));
     check('หน้านอกขอเปิดไมค์ผ่านแอป → บอกเหตุผลตรง ๆ ว่าไม่อนุญาต (ไม่เงียบหายไปเฉย ๆ)', activityCode.includes('"not-allowed"') && activityCode.includes('หน้านี้ไม่ใช่เว็บของร้าน'));
@@ -1423,7 +1900,7 @@ async function main() {
     check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
     check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
     check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
-    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (5 = รุ่นตรวจซ้ำเชิงลึก) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 5') && appGradle.includes('5.0-shell-hardening'));
+    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (7 = รวมคำขอไมค์จาก WebView/SpeechRecognizer ไม่ให้ prompt ซ้อน) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 7') && appGradle.includes('7.0-microphone-permission-gate'));
     check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 
