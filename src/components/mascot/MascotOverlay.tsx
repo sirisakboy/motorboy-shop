@@ -12,11 +12,11 @@ interface Pos {
 
 const EDGE = 8;
 const GAP = 8;
-/** อยู่เหนือ OEM workspace (z-90); โมดัลอื่นยังซ่อนมาสคอตผ่าน VEIL_SELECTOR */
+/** อยู่เหนือ OEM workspace (z-90); ซ่อนเมื่อมีโมดัลเต็มจอ เว้นแต่หน้าต่างจะอนุญาตให้ใช้มาสคอต */
 const Z = 95;
-/* ซ่อนมาสคอตเมื่อมีโมดัลที่ต้องการโฟกัสฟอร์มเต็มจอ
+/* ซ่อนมาสคอตเมื่อมีโมดัล/แผงเต็มจอ เพื่อไม่ให้บังฟอร์มและปุ่มท้ายหน้าต่าง
    ยกเว้น OEM workspace ซึ่งอนุญาตให้มาสคอตช่วยตอบคำถามระหว่างดูผังได้ */
-const VEIL_SELECTOR = 'div.fixed.inset-0.z-90:not([data-mascot-may-show="true"]), div.fixed.inset-0.z-95, div.fixed.inset-0.z-\\[80\\]';
+const VEIL_SELECTOR = 'div.fixed.inset-0:not([data-mascot-may-show="true"])';
 let liveInstances = 0;
 
 const isSmUp = (w: number) => w >= 640;

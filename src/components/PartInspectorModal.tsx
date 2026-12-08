@@ -143,28 +143,28 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-90 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[calc(100dvh-1.5rem)] min-h-0 flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
               <Camera className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-bold text-base text-white">วิเคราะห์ชิ้นส่วนอะไหล่ด้วย AI Vision</h3>
-              <p className="text-xs text-slate-400">ถ่ายรูป อัปโหลดภาพ หรือคลิปวิดีโอเพื่อตรวจสภาพและประเมินราคาเบื้องต้น</p>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-bold text-base text-white break-words">วิเคราะห์ชิ้นส่วนอะไหล่ด้วย AI Vision</h3>
+              <p className="text-xs text-slate-400 break-words">ถ่ายรูป อัปโหลดภาพ หรือคลิปวิดีโอเพื่อตรวจสภาพและประเมินราคาเบื้องต้น</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="shrink-0 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-5 space-y-4">
           <input
             type="file"
             accept="image/*"

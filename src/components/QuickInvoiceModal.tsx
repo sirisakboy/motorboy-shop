@@ -39,6 +39,7 @@ import { checkStockAndSuggestOrder, createPurchaseOrdersForBill, createAutoBill 
 import {
   calculateInvoiceTotals,
   enrichInvoiceItemsWithInventoryCost,
+  inventoryInvoicePrice,
   PAYMENT_METHOD_LABELS,
   type StockAdjustmentResult,
 } from '../services/invoiceMath';
@@ -77,8 +78,8 @@ interface QuickInvoiceModalProps {
       nextBillMode: BillMode;
     },
   ) => StockAdjustmentResult | void;
-  initialItem?: { name: string; price: number; cost?: number; type?: 'part' | 'labor' } | null;
-  initialCustomer?: { name?: string; phone?: string; licensePlate?: string; bikeModel?: string; laborFee?: number; partsTotal?: number; lineItems?: Array<{ name: string; price: number; quantity?: number; cost?: number; type: 'part' | 'labor'; note?: string; partNo?: string }>; symptoms?: string; diagnosis?: string; workDone?: string[]; packageName?: string; warranty?: string; toolsToPrepare?: string[]; invoiceTitle?: string; invoiceDetails?: string; billMode?: BillMode } | null;
+  initialItem?: { name: string; price: number; cost?: number; type?: 'part' | 'labor'; partId?: string; partNo?: string; note?: string } | null;
+  initialCustomer?: { name?: string; phone?: string; licensePlate?: string; bikeModel?: string; laborFee?: number; partsTotal?: number; lineItems?: Array<{ name: string; price: number; quantity?: number; cost?: number; type: 'part' | 'labor'; note?: string; partNo?: string; partId?: string }>; symptoms?: string; diagnosis?: string; workDone?: string[]; packageName?: string; warranty?: string; toolsToPrepare?: string[]; invoiceTitle?: string; invoiceDetails?: string; billMode?: BillMode } | null;
   initialJob?: ActiveJob | null;
   repairSummary?: RepairSummary | null;
   customers?: Customer[];
@@ -342,6 +343,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               cost: Number(item.cost) || 0,
               price: Number(item.price) || 0,
               type: item.type === 'labor' ? 'labor' : 'part',
+              partId: item.partId,
               partNo: item.partNo,
               note: item.note,
             })),
@@ -378,11 +380,25 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
 
       if (initialItem) {
         setItems((prev) => {
-          // กันแปะซ้ำถ้ารายการนี้มาจาก summary แล้ว
-          const dup = prev.some(
-            (i) => i.name.trim().toLowerCase() === initialItem.name.trim().toLowerCase()
-          );
-          if (dup) return prev;
+          // กันรายการซ้ำจริง แต่ให้ part/ราคา/หมายเหตุคนละโหมด (เช่น พร้อมบริการ) อยู่แยกบรรทัดได้
+          const sameIdentity = (item: InvoiceItem) => {
+            if ((item.type || 'part') !== (initialItem.type || 'part')) return false;
+            if (item.partId || initialItem.partId) {
+              if (!item.partId || !initialItem.partId || item.partId !== initialItem.partId) return false;
+            } else if (item.partNo || initialItem.partNo) {
+              if (!item.partNo || !initialItem.partNo || item.partNo.trim().toLowerCase() !== initialItem.partNo.trim().toLowerCase()) return false;
+            } else if (item.name.trim().toLowerCase() !== initialItem.name.trim().toLowerCase()) {
+              return false;
+            }
+            return Number(item.price) === Number(initialItem.price)
+              && String(item.note || '') === String(initialItem.note || '');
+          };
+          const duplicateIndex = prev.findIndex(sameIdentity);
+          if (duplicateIndex >= 0) {
+            return prev.map((item, index) => index === duplicateIndex
+              ? { ...item, quantity: item.quantity + 1 }
+              : item);
+          }
           return [
             ...prev,
             {
@@ -392,6 +408,9 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
               cost: initialItem.cost || 0,
               price: initialItem.price,
               type: initialItem.type || 'part',
+              partId: initialItem.partId,
+              partNo: initialItem.partNo,
+              note: initialItem.note,
             },
           ];
         });
@@ -515,7 +534,8 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
     ]);
   };
 
-  const handleAddFromInventory = (inv: InventoryItem) => {
+  const handleAddFromInventory = (inv: InventoryItem, includeService = false) => {
+    const pricing = inventoryInvoicePrice(inv, includeService ? 'service' : 'regular');
     setItems((prev) => [
       ...prev,
       {
@@ -523,10 +543,11 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         name: inv.name,
         quantity: 1,
         cost: inv.costPrice,
-        price: inv.sellPrice,
+        price: pricing.price,
         type: 'part',
         partId: inv.id,
         partNo: inv.partNo,
+        note: pricing.note,
       },
     ]);
     setIsInventoryPickerOpen(false);
@@ -651,7 +672,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
     // กันกดซ้ำ: เดิมกด "บันทึกฐานข้อมูล" 2 ครั้ง = บิลซ้ำ 2 ใบ + ยอดลูกค้าบวกซ้ำ + ตัดสต็อกซ้ำ
     if (savedSuccess) return;
     const partLines = repairParts.length
-      ? repairParts.map((i) => `- ${i.name} (จำนวน ${i.quantity}) ฿${(i.price * i.quantity).toLocaleString()}`).join('\n')
+      ? repairParts.map((i) => `- ${i.name}${i.note ? ` (${i.note})` : ''} (จำนวน ${i.quantity}) ฿${(i.price * i.quantity).toLocaleString()}`).join('\n')
       : '- (ไม่มีรายการอะไหล่)';
     const laborLines = repairLabors.length
       ? repairLabors.map((i) => `- ${i.name} (จำนวน ${i.quantity}) ฿${(i.price * i.quantity).toLocaleString()}`).join('\n')
@@ -1087,9 +1108,9 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         />
       </div>
 
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl h-[min(92dvh,900px)] max-h-[92dvh] min-h-0 flex flex-col shadow-2xl overflow-x-hidden overflow-y-auto sm:overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
+        <div className="sticky top-0 z-10 sm:static p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/95 backdrop-blur-md shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <img
               src={MOTORBOY_LOGO}
@@ -1178,7 +1199,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
 
         {/* Tab 1: Editor Mode */}
         {activeTab === 'editor' && (
-          <>
+          <div className="shrink-0 sm:flex-1 sm:min-h-0 sm:overflow-y-auto custom-scrollbar">
             {/* Customer & Vehicle Info Section */}
             <div className="p-3.5 sm:p-4 bg-slate-950/60 border-b border-slate-800 space-y-3">
               <div className="flex items-center justify-between">
@@ -1348,7 +1369,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
             )}
 
             {/* Line Items List */}
-            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 custom-scrollbar">
+            <div className="p-3.5 sm:p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-300">
                   รายการอะไหล่และค่าแรง ({items.length} รายการ)
@@ -1450,26 +1471,40 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                     {filteredInventory.length === 0 ? (
                       <div className="text-center py-4 text-slate-500 text-xs">ไม่พบอะไหล่ที่ค้นหา</div>
                     ) : (
-                      filteredInventory.map((inv) => (
-                        <div
-                          key={inv.id}
-                          onClick={() => handleAddFromInventory(inv)}
-                          className="p-2 rounded-lg bg-slate-900 hover:bg-sky-950/40 border border-slate-800 hover:border-sky-500/40 cursor-pointer flex items-center justify-between text-xs transition"
-                        >
-                          <div>
-                            <div className="font-bold text-white">{inv.name}</div>
-                            <div className="text-[10px] text-slate-400">
-                              รหัส: {inv.partNo} • คงเหลือ {inv.stock} ชิ้น • ทุน ฿{inv.costPrice}
+                      filteredInventory.map((inv) => {
+                        const hasServicePrice = Number(inv.servicePrice) > 0;
+                        return (
+                          <div key={inv.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-bold text-white">{inv.name}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  รหัส: {inv.partNo} • คงเหลือ {inv.stock} ชิ้น • ทุน ฿{inv.costPrice.toLocaleString()}
+                                </div>
+                              </div>
+                            </div>
+                            <div className={`grid gap-1.5 ${hasServicePrice ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                              <button
+                                type="button"
+                                onClick={() => handleAddFromInventory(inv)}
+                                className="min-h-10 px-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold transition"
+                              >
+                                + อะไหล่ ฿{inv.sellPrice.toLocaleString()}
+                              </button>
+                              {hasServicePrice && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddFromInventory(inv, true)}
+                                  className="min-h-10 px-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-200 text-[10px] font-bold transition"
+                                  title="ราคานี้รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว"
+                                >
+                                  + พร้อมบริการ ฿{Number(inv.servicePrice).toLocaleString()}
+                                </button>
+                              )}
                             </div>
                           </div>
-                          <div className="text-right">
-                            <div className="font-bold text-emerald-400">฿{inv.sellPrice.toLocaleString()}</div>
-                            <span className="text-[9px] text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded">
-                              + เพิ่มลงบิล
-                            </span>
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -1499,6 +1534,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                           onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
                           className="w-full bg-transparent border-b border-transparent hover:border-slate-700 focus:border-emerald-500 focus:outline-none text-white font-medium px-1 py-0.5"
                         />
+                        {item.note && <div className="px-1 mt-0.5 text-[10px] text-amber-300">{item.note}</div>}
                         {item.type === 'part' && billMode === 'shop' && stockNotes[item.id] && !stockNotes[item.id].inShop && (
                           <div className="mt-1 flex items-center gap-1.5 text-[10px] px-1">
                             <span className="text-amber-300 font-bold">
@@ -1577,12 +1613,12 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 ))}
               </div>
             </div>
-          </>
+          </div>
         )}
 
         {/* Tab 2: Live Customer Slip Preview */}
         {activeTab === 'slip' && (
-          <div className="flex-1 overflow-y-auto p-4 bg-slate-950/70 flex flex-col items-center custom-scrollbar">
+          <div className="shrink-0 sm:flex-1 sm:min-h-0 sm:overflow-y-auto p-4 bg-slate-950/70 flex flex-col items-center custom-scrollbar">
             {/* Theme Selector Toolbar */}
             <div className="w-full max-w-[440px] mb-3 flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
               <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
@@ -1692,7 +1728,7 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         )}
 
         {/* Totals and Action Footer */}
-        <div className="p-3.5 sm:p-4 bg-slate-950 border-t border-slate-800 space-y-3">
+        <div className="p-3.5 sm:p-4 bg-slate-950 border-t border-slate-800 space-y-3 shrink-0">
           {/* โหมดราคา: อะไหล่ร้าน vs ลูกค้านำมาเอง — คิดเงินเร็ว ไม่ต้องแก้ทีละบรรทัด */}
           <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800">
             <span className="text-[11px] font-bold text-slate-400 shrink-0">โหมดราคา:</span>

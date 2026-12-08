@@ -25,6 +25,7 @@ export interface CustomerInvoiceSlipProps {
     quantity: number;
     price: number;
     type: 'part' | 'labor';
+    note?: string;
   }[];
   totalPrice: number;
   subtotal?: number;
@@ -251,6 +252,7 @@ export const CustomerInvoiceSlip = React.forwardRef<HTMLDivElement, CustomerInvo
                   <div className="text-[10px] text-slate-400 pl-7 mt-0.5">
                     จำนวน {item.quantity} x ฿{item.price.toLocaleString()}
                   </div>
+                  {item.note && <div className="text-[10px] font-semibold text-amber-700 pl-7 mt-0.5">{item.note}</div>}
                 </div>
 
                 <div className="font-bold text-slate-900 text-right shrink-0 pt-0.5">

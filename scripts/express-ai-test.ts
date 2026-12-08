@@ -281,7 +281,7 @@ async function main() {
         syncHash: `inventory-${inventoryId}`,
         inventoryItems: [{
           id: inventoryId, name: 'ผ้าเบรกทดสอบ', partNo: 'BP-EXP-1', category: 'เบรก',
-          stock: 4, minThreshold: 1, costPrice: 100, sellPrice: 160, updatedAt,
+          stock: 4, minThreshold: 1, costPrice: 100, sellPrice: 160, servicePrice: 260, updatedAt,
           imageDataUrl: 'LOCAL_IMAGE_SHOULD_NOT_SYNC', privateNote: 'PRIVATE_FIELD_SHOULD_NOT_SYNC',
         }],
         inventoryTombstones: [],
@@ -307,8 +307,8 @@ async function main() {
     });
     const cloudData = await cloudPull.json() as any;
     const sharedItem = cloudData.inventoryItems?.find((item: any) => item.id === inventoryId);
-    check('Express Cloud Sync: authenticated pull returns same inventory to another device',
-      cloudPull.status === 200 && sharedItem?.stock === 4);
+    check('Express Cloud Sync: authenticated pull preserves stock and optional service-inclusive price',
+      cloudPull.status === 200 && sharedItem?.stock === 4 && sharedItem?.servicePrice === 260);
     check('Express Cloud Sync: image and unapproved fields are not stored or returned',
       !JSON.stringify(sharedItem || {}).includes('LOCAL_IMAGE_SHOULD_NOT_SYNC')
         && !JSON.stringify(sharedItem || {}).includes('PRIVATE_FIELD_SHOULD_NOT_SYNC'));

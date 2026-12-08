@@ -12,7 +12,7 @@ The app uses the local-first Cloud Sync architecture. The active shared inventor
 ## Inventory behavior
 
 - The shop's inventory remains usable locally and offline. A user-initiated sync merges items per ID using last-write-wins timestamps; a delete tombstone prevents a stale offline device from resurrecting a removed item.
-- Shared fields include stock, threshold, prices, verified-cost metadata, fitment labels, and supplier/location details. Part images remain on the device that captured them.
+- Shared fields include stock, threshold, regular selling price, optional service-inclusive price, verified-cost metadata, fitment labels, and supplier/location details. Part images remain on the device that captured them.
 - Customers, invoices, and pending repair bills are not sent as part of inventory sync.
 - The inventory page's sync action runs the local-first Cloud Sync flow; it does not enqueue per-record D1 writes or expose an inventory outbox.
 

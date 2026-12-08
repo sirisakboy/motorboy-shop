@@ -406,9 +406,9 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-90 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl h-[min(92dvh,900px)] max-h-[92dvh] min-h-0 flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
+        <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/30 shadow-inner">
               <RotateCw className={`w-5 h-5 ${isSyncing || isCheckingDiagnostics ? 'animate-spin' : ''}`} />
@@ -435,7 +435,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         </div>
 
         {/* Global Connection & Quick Action Strip */}
-        <div className="px-4 sm:px-5 py-3 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="px-4 sm:px-5 py-3 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
           <div className="flex items-center gap-3">
             {/* Connection Status */}
             <div className="flex items-center gap-2">
@@ -526,7 +526,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         )}
 
         {/* Navigation Tabs */}
-        <div className="px-4 sm:px-5 pt-3 flex border-b border-slate-800 gap-2 overflow-x-auto">
+        <div className="px-4 sm:px-5 pt-3 flex border-b border-slate-800 gap-2 overflow-x-auto shrink-0">
           <button
             onClick={() => setActiveTab('diagnostics')}
             className={`pb-2.5 px-3 font-bold text-xs sm:text-sm flex items-center gap-2 border-b-2 transition cursor-pointer shrink-0 ${
@@ -587,7 +587,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
         </div>
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-4">
           {/* TAB 1: DIAGNOSTICS */}
           {activeTab === 'diagnostics' && (
             <div className="space-y-4">

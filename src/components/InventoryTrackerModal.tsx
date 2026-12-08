@@ -56,6 +56,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [costSource, setCostSource] = useState<'' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed'>('');
   const [costReference, setCostReference] = useState('');
   const [sellPrice, setSellPrice] = useState(150);
+  const [servicePrice, setServicePrice] = useState(0);
   const [location, setLocation] = useState('');
   const [compatibleModels, setCompatibleModels] = useState('');
 
@@ -71,6 +72,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     costSource: '' as '' | 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed',
     costReference: '',
     sellPrice: 0,
+    servicePrice: 0,
     location: '',
     compatibleModels: '',
     imageDataUrl: '',
@@ -104,6 +106,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costSource: item.costSource || '',
       costReference: item.costReference || '',
       sellPrice: item.sellPrice,
+      servicePrice: item.servicePrice ?? 0,
       location: item.location || '',
       compatibleModels: (item.compatibleModels || []).join(', '),
       imageDataUrl: item.imageDataUrl || '',
@@ -124,6 +127,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costSource: editForm.costPriceKnown && editForm.costSource && editForm.costReference.trim() ? editForm.costSource : undefined,
       costReference: editForm.costPriceKnown && editForm.costSource && editForm.costReference.trim() ? editForm.costReference.trim() : undefined,
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
+      servicePrice: Math.max(0, Number(editForm.servicePrice) || 0),
       location: editForm.location.trim(),
       compatibleModels: normalizeCompatibleModels(editForm.compatibleModels),
       // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
@@ -186,6 +190,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costSource: costPrice > 0 && costSource && costReference.trim() ? costSource : undefined,
       costReference: costPrice > 0 && costSource && costReference.trim() ? costReference.trim() : undefined,
       sellPrice,
+      servicePrice: Math.max(0, Number(servicePrice) || 0),
       location,
       compatibleModels: normalizeCompatibleModels(compatibleModels),
       imageDataUrl: newImage || undefined,
@@ -383,6 +388,18 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   onChange={(e) => setSellPrice(parseFloat(e.target.value) || 0)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">ราคาพร้อมบริการ (ติดตั้ง/เปลี่ยนถ่าย)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={servicePrice}
+                  onChange={(e) => setServicePrice(parseFloat(e.target.value) || 0)}
+                  placeholder="ใส่ 0 หากไม่มีราคาชุดบริการ"
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                />
+                <p className="mt-1 text-[10px] text-slate-500">ราคาแยกจากราคาขายปกติ และรวมค่าบริการไว้แล้ว</p>
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">ตำแหน่งจัดเก็บ</label>
@@ -630,6 +647,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
                         />
                       </div>
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-0.5">ราคาพร้อมบริการ (ติดตั้ง/เปลี่ยนถ่าย) (฿)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={editForm.servicePrice}
+                          onChange={(e) => setEditForm((f) => ({ ...f, servicePrice: parseFloat(e.target.value) || 0 }))}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-500">ยอดนี้รวมค่าบริการแล้ว; 0 = ไม่มีราคาชุดบริการ</p>
+                      </div>
                     </div>
                     <PartImageField
                       value={editForm.imageDataUrl}
@@ -690,7 +718,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
                         <span>รหัส: <strong className="text-slate-200 font-mono">{item.partNo}</strong></span>
                         {item.location && <span>ตำแหน่ง: {item.location}</span>}
-                        <span>{item.costPriceKnown === true ? `ทุน ฿${item.costPrice.toLocaleString()}` : 'ทุนยังไม่ยืนยัน'} | ขาย ฿{item.sellPrice.toLocaleString()}</span>
+                        <span>
+                          {item.costPriceKnown === true ? `ทุน ฿${item.costPrice.toLocaleString()}` : 'ทุนยังไม่ยืนยัน'}
+                          {' | ขาย ฿'}{item.sellPrice.toLocaleString()}
+                          {Number(item.servicePrice) > 0 && <>{' | พร้อมบริการ ฿'}{Number(item.servicePrice).toLocaleString()}</>}
+                        </span>
                       </div>
                     </div>
                     </div>
@@ -783,7 +815,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         type="button"
                         onClick={() => {
                           onSendToChat(
-                            `ขอข้อมูลเจาะจงสำหรับอะไหล่ในสต็อกร้าน: "${item.name}"\n- รหัสพาร์ท OEM: ${item.partNo || 'ไม่มีรหัส'}\n- หมวดหมู่: ${item.category || 'ทั่วไป'}\n- สต็อกคงเหลือ: ${item.stock} ชิ้น (จุดสั่งซื้อขั้นต่ำ: ${item.minThreshold})\n- ราคาต้นทุน: ${item.costPriceKnown === true ? '฿' + item.costPrice : 'ยังไม่ยืนยัน ห้ามสรุปกำไร'} | ราคาขายหน้าร้าน: ฿${item.sellPrice || 0}\n\nกรุณาช่วยวิเคราะห์:\n1) รถรุ่นที่สามารถนำชิ้นส่วนนี้ไปใช้ร่วมกันได้ (Cross-reference models)\n2) ราคาตลาดเปรียบเทียบในไทย (แท้ศูนย์ vs เทียบเกรด A) และกำไรของร้านเหมาะสมหรือไม่\n3) จุดระวังพิเศษในการติดตั้งและสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n4) หากต้องการเปิดดูผังหรือสร้างบิล แนะนำ action card \`\`\`garage_action ให้ด้วยครับ`
+                            `ขอข้อมูลเจาะจงสำหรับอะไหล่ในสต็อกร้าน: "${item.name}"\n- รหัสพาร์ท OEM: ${item.partNo || 'ไม่มีรหัส'}\n- หมวดหมู่: ${item.category || 'ทั่วไป'}\n- สต็อกคงเหลือ: ${item.stock} ชิ้น (จุดสั่งซื้อขั้นต่ำ: ${item.minThreshold})\n- ราคาต้นทุน: ${item.costPriceKnown === true ? '฿' + item.costPrice : 'ยังไม่ยืนยัน ห้ามสรุปกำไร'} | ราคาขายหน้าร้าน: ฿${item.sellPrice || 0} | ราคาพร้อมบริการ: ${Number(item.servicePrice) > 0 ? '฿' + item.servicePrice : 'ยังไม่กำหนด'}\n\nกรุณาช่วยวิเคราะห์:\n1) รถรุ่นที่สามารถนำชิ้นส่วนนี้ไปใช้ร่วมกันได้ (Cross-reference models)\n2) ราคาตลาดเปรียบเทียบในไทย (แท้ศูนย์ vs เทียบเกรด A) และกำไรของร้านเหมาะสมหรือไม่\n3) จุดระวังพิเศษในการติดตั้งและสเปกแรงขันปอนด์ที่เกี่ยวข้อง\n4) หากต้องการเปิดดูผังหรือสร้างบิล แนะนำ action card \`\`\`garage_action ให้ด้วยครับ`
                           );
                           onClose();
                         }}

@@ -54,6 +54,45 @@ export interface RepairSummaryExtra {
   billMode?: BillMode;
 }
 
+export type ActiveJobPartInput = Pick<JobPartItem, 'name' | 'partNo' | 'partId' | 'price' | 'cost' | 'note' | 'source'> & {
+  quantity?: number;
+};
+
+/** Add selected invoice lines to the active job, merging only identical part, price, and note modes. */
+export function addPartsToActiveJob(job: ActiveJob, incoming: ActiveJobPartInput[]): ActiveJob {
+  const partsUsed = [...(job.partsUsed || [])];
+  for (const part of incoming) {
+    const quantity = Math.max(1, Math.floor(Number(part.quantity) || 1));
+    const existingIndex = partsUsed.findIndex((item) =>
+      item.name.trim().toLowerCase() === part.name.trim().toLowerCase()
+        && String(item.partId || '') === String(part.partId || '')
+        && Number(item.price) === Number(part.price)
+        && String(item.note || '') === String(part.note || '')
+    );
+    if (existingIndex >= 0) {
+      const existing = partsUsed[existingIndex];
+      partsUsed[existingIndex] = { ...existing, quantity: (existing.quantity || 1) + quantity };
+    } else {
+      partsUsed.push({
+        id: `part-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: part.name,
+        partNo: part.partNo,
+        partId: part.partId,
+        quantity,
+        price: part.price,
+        cost: part.cost || 0,
+        note: part.note,
+        source: part.source,
+      });
+    }
+  }
+  return {
+    ...job,
+    partsUsed,
+    totalPartsCost: partsUsed.reduce((sum, part) => sum + part.price * (part.quantity || 1), 0),
+  };
+}
+
 function toNumber(v: unknown, fallback = 0): number {
   const n = typeof v === 'string' ? parseFloat(v) : (v as number);
   if (typeof n !== 'number' || Number.isNaN(n) || n < 0) return fallback;
@@ -72,24 +111,38 @@ function cleanText(s: unknown, max = 220): string {
     .slice(0, max);
 }
 
+function samePartLine(
+  left: { name?: string; note?: string; partId?: string; partNo?: string },
+  right: { name?: string; note?: string; partId?: string; partNo?: string },
+): boolean {
+  if ((left.name || '').trim().toLowerCase() !== (right.name || '').trim().toLowerCase()) return false;
+  if (cleanText(left.note, 180).toLowerCase() !== cleanText(right.note, 180).toLowerCase()) return false;
+  if (left.partId && right.partId && left.partId !== right.partId) return false;
+  const leftPartNo = left.partNo?.trim().toLowerCase();
+  const rightPartNo = right.partNo?.trim().toLowerCase();
+  if (leftPartNo && rightPartNo && leftPartNo !== rightPartNo) return false;
+  return true;
+}
+
 function normalizeParts(parts: JobPartItem[] = []): RepairInvoiceLine[] {
-  const map = new Map<string, RepairInvoiceLine>();
+  const normalized: RepairInvoiceLine[] = [];
   for (const p of parts) {
     const name = (p.name || '').trim();
     if (!name) continue;
-    const key = name.toLowerCase();
+    const note = cleanText(p.note, 180);
     const qty = Math.max(1, Math.round(toNumber((p as { quantity?: unknown }).quantity, 1)) || 1);
     const price = toNumber(p.price, 0);
     const cost = toNumber(p.cost, 0);
-    const existing = map.get(key);
+    const existing = normalized.find((item) => samePartLine(item, { ...p, name, note }));
     if (existing) {
       existing.quantity += qty;
       // keep the highest sell price seen, keep lowest cost seen
       if (price > existing.price) existing.price = price;
       if (cost > 0 && (existing.cost === 0 || cost < existing.cost)) existing.cost = cost;
       if (p.partNo && !existing.partNo) existing.partNo = p.partNo;
+      if (p.partId && !existing.partId) existing.partId = p.partId;
     } else {
-      map.set(key, {
+      normalized.push({
         id: p.id || `part-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name,
         quantity: qty,
@@ -97,11 +150,13 @@ function normalizeParts(parts: JobPartItem[] = []): RepairInvoiceLine[] {
         price,
         type: 'part',
         partNo: p.partNo,
+        partId: p.partId,
+        note: note || undefined,
         source: p.source || 'manual',
       });
     }
   }
-  return [...map.values()].filter((i) => i.price > 0 || i.quantity > 0);
+  return normalized.filter((i) => i.price > 0 || i.quantity > 0);
 }
 
 function normalizeLabors(labors: JobLaborItem[] = []): RepairInvoiceLine[] {
@@ -143,6 +198,7 @@ export interface LooseLineItem {
   cost?: number | string;
   note?: string;
   partNo?: string;
+  partId?: string;
 }
 
 /** แกะ string เพี้ยนๆ ให้เป็น object เช่น "หัวเทียน NGK 85฿" -> {name, price} */
@@ -216,6 +272,7 @@ function normalizeAiLineItems(
       type,
       note: typeof raw.note === 'string' ? raw.note.slice(0, 120) : undefined,
       partNo: typeof raw.partNo === 'string' ? raw.partNo : undefined,
+      partId: typeof raw.partId === 'string' ? raw.partId : undefined,
       source: 'ai',
     };
     if (type === 'labor') labors.push(line);
@@ -280,13 +337,12 @@ export function generateRepairSummary(
     aiLabors = norm.labors;
   }
 
-  // ผสาน: ใช้ tracked เป็นหลัก, เติมของ AI ที่ชื่อยังไม่มีเท่านั้น (กันเบิ้ล)
+  // ผสาน: ใช้ tracked เป็นหลัก, กันรายการ AI ซ้ำ แต่คงบรรทัดชื่อเดียวกันที่มีหมายเหตุ/โหมดราคาไม่เหมือนกัน
   const partNames = new Set(trackedParts.map((p) => p.name.toLowerCase()));
   const laborNames = new Set(trackedLabors.map((l) => l.name.toLowerCase()));
   for (const p of aiParts) {
-    if (!partNames.has(p.name.toLowerCase())) {
+    if (!trackedParts.some((tracked) => samePartLine(tracked, p))) {
       trackedParts.push(p);
-      partNames.add(p.name.toLowerCase());
     }
   }
   for (const l of aiLabors) {
@@ -465,7 +521,7 @@ export function repairSummaryToInvoiceCustomer(summary: RepairSummary): {
   laborFee?: number;
   partsTotal?: number;
   billMode?: BillMode;
-  lineItems: Array<{ name: string; price: number; quantity: number; cost: number; type: 'part' | 'labor'; note?: string; partNo?: string }>;
+  lineItems: Array<{ name: string; price: number; quantity: number; cost: number; type: 'part' | 'labor'; note?: string; partNo?: string; partId?: string }>;
   symptoms?: string;
   diagnosis?: string;
   workDone?: string[];
@@ -492,6 +548,7 @@ export function repairSummaryToInvoiceCustomer(summary: RepairSummary): {
         type: 'part' as const,
         note: p.note,
         partNo: p.partNo,
+        partId: p.partId,
       })),
       ...summary.labors.map((l) => ({
         name: l.name,

@@ -7,6 +7,10 @@ export interface BigGoPart {
   compatibleModels: string[];
   price: number | null;
   originalPrice?: number | null;
+  /** Optional in-shop bundle price when installation/oil-change service is included. */
+  servicePrice?: number;
+  /** The source inventory item for in-shop matches, used to keep invoice stock deduction linked. */
+  inventoryId?: string;
   merchant: string;
   rating?: number;
   imageUrl?: string;

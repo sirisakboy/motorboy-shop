@@ -39,8 +39,8 @@ interface AIChatAnalyzerProps {
   messages: ChatMessage[];
   loading: boolean;
   onSpeak: (text: string, messageId?: string) => void;
-  onAddToInvoice?: (part: BigGoPart) => void;
-  onAddAllToInvoice?: (parts: BigGoPart[]) => void;
+  onAddToInvoice?: (part: BigGoPart, includeService?: boolean) => void;
+  onAddAllToInvoice?: (parts: BigGoPart[], includeService?: boolean) => void;
   /**
    * ตัวเลือกอะไหล่แบบทีละรายการ (มติลูกพี่ 2026-11-30):
    * ช่างกดเลือกร้าน/รายการจริง 1 ใบ → เข้าบิล แล้วแชทค่อยเปิดรายการอะไหล่ถัดไป
@@ -482,17 +482,30 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                   <ShoppingBag className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                   <span>อะไหล่แนะนำตรงรุ่นและราคาเปรียบเทียบจาก BigGo TH:</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
                   {onAddAllToInvoice && (
-                    <button
-                      type="button"
-                      onClick={() => onAddAllToInvoice(msg.parts!)}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[10px] sm:text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs"
-                      title="เพิ่มอะไหล่ทั้งหมดนี้ลงในบิลคิดเงินทันที"
-                    >
-                      <Plus className="w-3 h-3 text-emerald-400" />
-                      <span>⚡ ดึงลงบิลทั้งหมด ({msg.parts.length})</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onAddAllToInvoice(msg.parts!)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[10px] sm:text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs"
+                        title="เพิ่มอะไหล่ทั้งหมดนี้ลงในบิลคิดเงินทันที"
+                      >
+                        <Plus className="w-3 h-3 text-emerald-400" />
+                        <span>⚡ ดึงลงบิลทั้งหมด ({msg.parts.length})</span>
+                      </button>
+                      {msg.parts.some((part) => Number(part.servicePrice) > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => onAddAllToInvoice(msg.parts!, true)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 border border-amber-500/30 text-[10px] sm:text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-xs"
+                          title="ใช้ราคาพร้อมบริการกับรายการคลังที่มีราคาชุด รายการอื่นใช้ราคาปกติ"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>⚡ ทั้งหมดพร้อมบริการ</span>
+                        </button>
+                      )}
+                    </>
                   )}
                   {onOpenInvoice && (
                     <button

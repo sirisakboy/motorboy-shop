@@ -154,12 +154,65 @@ export async function biggoUploadImage(c: BigGoCredentials, bytes: Uint8Array, m
   return imageId;
 }
 
+const BIGGO_IMAGE_FIELDS = [
+  'origimage', 'image', 'original_image', 'originalImage', 'image_url', 'imageUrl',
+  'img_url', 'imgUrl', 'thumbnail_url', 'thumbnailUrl', 'thumbnail', 'thumb', 'img', 'images',
+];
+const NESTED_IMAGE_FIELDS = ['url', 'src', 'original', 'origimage', 'image', 'large', 'medium', 'thumbnail', 'thumb'];
+
+/** Accept only web image URLs; BigGo/CDN responses can use HTTP or protocol-relative links. */
+function normalizeBigGoImageUrl(value: unknown, depth = 0): string {
+  if (depth > 4) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    const upgraded = trimmed.startsWith('//')
+      ? `https:${trimmed}`
+      : /^http:\/\//i.test(trimmed)
+        ? trimmed.replace(/^http:\/\//i, 'https://')
+        : trimmed;
+    if (!/^https:\/\//i.test(upgraded)) return '';
+    try {
+      const parsed = new URL(upgraded);
+      if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return '';
+      return parsed.href;
+    } catch {
+      return '';
+    }
+  }
+  if (Array.isArray(value)) {
+    for (const candidate of value) {
+      const url = normalizeBigGoImageUrl(candidate, depth + 1);
+      if (url) return url;
+    }
+    return '';
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of NESTED_IMAGE_FIELDS) {
+      if (record[key] === undefined) continue;
+      const url = normalizeBigGoImageUrl(record[key], depth + 1);
+      if (url) return url;
+    }
+  }
+  return '';
+}
+
+function biggoProductImage(raw: Record<string, unknown>): string {
+  for (const field of BIGGO_IMAGE_FIELDS) {
+    if (raw[field] === undefined || raw[field] === null) continue;
+    const image = normalizeBigGoImageUrl(raw[field]);
+    if (image) return image;
+  }
+  return '';
+}
+
 /** แปลงสินค้าดิบ (struct ของ BigGo) → การ์ดภาษากลาง · ข้ามรายการที่ไม่มีราคา/รูป/ชื่อ */
 export function normalizeBigGoProduct(raw: any): BigGoMarketPart | null {
   if (!raw || typeof raw !== 'object') return null;
   const title = String(raw.title || '').trim();
   const price = Number(raw.price);
-  const image = String(raw.image || raw.origimage || '').trim();
+  const image = biggoProductImage(raw as Record<string, unknown>);
   if (!title || !Number.isFinite(price) || price <= 0 || !image) return null;
   return {
     provider: String(raw.provide || 'biggo'),

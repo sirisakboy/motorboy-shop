@@ -40,6 +40,7 @@ import { syncManager } from '../lib/syncManager';
 // ผังอะไหล่แท้ = แหล่งชื่อทางการ+รหัสชิ้นส่วนที่จริงที่สุด → จำไว้เป็นฐานความรู้ตอนออฟไลน์
 import { rememberFicheItems, rememberFicheDiagramItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
 import { DiagramZoomViewer, type DiagramZoomViewerHandle } from './parts/DiagramZoomViewer';
+import { ExternalProductImage } from './parts/ExternalProductImage';
 import type { CustomBikeModelRecord } from '../lib/db';
 import type { BigGoPart } from '../types/chat';
 import type { Customer } from '../types';
@@ -536,7 +537,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-xs sm:text-base text-white truncate">คลังผังอะไหล่ OEM</h3>
-              <div className="hidden sm:flex items-center gap-2 mt-1">
+              <div className="hidden md:flex items-center gap-2 mt-1">
                 <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
                   ระบบผังระเบิดตรงรุ่น
                 </span>
@@ -544,7 +545,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
                   Cloud Sync v{cloudRevision} · รุ่นรถ +{customBikeModels.length}
                 </span>
               </div>
-              <p className="hidden sm:block text-xs text-slate-400 mt-1">
+              <p className="hidden md:block text-xs text-slate-400 mt-1">
                 ดูผังแยกชิ้นส่วน บันทึกอาการ และซิงค์ข้อมูลร้าน
               </p>
             </div>
@@ -573,7 +574,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               type="button"
               onClick={() => void handlePushToCloud()}
               disabled={isPushing || isPulling}
-              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
               title="Push ข้อมูลที่แก้ไขขึ้น Cloud"
               aria-label="Push ข้อมูลขึ้น Cloud"
             >
@@ -584,7 +585,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               type="button"
               onClick={() => void handlePullFromCloud()}
               disabled={isPushing || isPulling}
-              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
               title="Pull ข้อมูลล่าสุดจาก Cloud"
               aria-label="Pull ข้อมูลจาก Cloud"
             >
@@ -596,7 +597,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               onClick={() => setShowMobileTools((value) => !value)}
               aria-expanded={showMobileTools}
               aria-controls="oem-mobile-tools"
-              className="sm:hidden inline-flex items-center gap-1 min-h-10 px-2.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 text-[11px] font-semibold"
+              className="md:hidden inline-flex items-center gap-1 min-h-10 px-2.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 text-[11px] font-semibold"
             >
               <span>เครื่องมือ</span>
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMobileTools ? 'rotate-180' : ''}`} />
@@ -661,7 +662,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
         </div>
 
         {showMobileTools && (
-          <div id="oem-mobile-tools" className="sm:hidden px-3 py-2 border-b border-slate-800 bg-slate-950/80 grid grid-cols-2 gap-2">
+          <div id="oem-mobile-tools" className="md:hidden px-3 py-2 border-b border-slate-800 bg-slate-950/80 grid grid-cols-2 gap-2">
             <div className="col-span-2 flex items-center justify-between text-[10px] text-slate-400">
               <span>เครื่องมือเพิ่มเติม</span>
               <span className="font-mono">Cloud v{cloudRevision}</span>
@@ -768,7 +769,13 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
                 {marketItems.map((m) => (
                   <div key={`${m.index}-${m.id}-${m.title.slice(0, 12)}`} className="bg-slate-900/80 border border-slate-800 rounded-lg overflow-hidden flex flex-col">
                     <div className="aspect-square bg-slate-950 flex items-center justify-center overflow-hidden">
-                      <img src={m.image} alt={m.title} loading="lazy" className="w-full h-full object-cover" />
+                      <ExternalProductImage
+                        src={m.image}
+                        alt={m.title}
+                        className="w-full h-full bg-slate-950"
+                        imageClassName="object-cover"
+                        fallbackLabel={m.image ? 'โหลดรูปสินค้าไม่ได้' : 'BigGo ไม่ส่งรูปสินค้า'}
+                      />
                     </div>
                     <div className="p-2 space-y-1 flex-1 flex flex-col">
                       <div className="text-[10px] text-slate-200 line-clamp-2 leading-tight">{m.title}</div>

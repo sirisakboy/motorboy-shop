@@ -21,9 +21,11 @@ export interface JobPartItem {
   id: string;
   name: string;
   partNo?: string;
+  partId?: string;
   quantity: number;
   price: number;
   cost?: number;
+  note?: string;
   source: 'biggo' | 'inventory' | 'manual';
 }
 
