@@ -18,6 +18,8 @@ export interface InventoryItem {
   sellPrice: number;
   location?: string;
   supplier?: string;
+  /** Shop-confirmed vehicle fitment labels; never inferred from part-name text. */
+  compatibleModels?: string[];
   updatedAt?: string;
   /**
    * ภาพอะไหล่ที่ช่างถ่าย/เลือกเอง (data URL ของรูปที่ย่อแล้ว) — เก็บในเครื่องร้านเท่านั้น

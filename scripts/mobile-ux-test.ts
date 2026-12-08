@@ -26,6 +26,7 @@ import { PartImageField } from '../src/components/parts/PartImageField';
 import { PartImageViewer } from '../src/components/parts/PartImageViewer';
 import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
 import { classifyInventoryCategory } from '../src/lib/inventoryTaxonomy';
+import { matchesInventoryModel, normalizeCompatibleModels } from '../src/lib/inventoryFitment';
 import {
   INVENTORY_STORAGE_BUDGET_CHARS,
   PART_IMAGE_MAX_BASE64_CHARS,
@@ -596,6 +597,9 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onDeleteItem: () => {},
     })
   );
+  const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  check('Q10b Inventory: ช่องค้นหารองรับรุ่นรถและมีฟอร์มบันทึก fitment',
+    modalHtml.includes('หรือรุ่นรถ') && inventorySource.includes('รุ่นรถที่ยืนยันว่าใช้ร่วมกันได้'));
   check('Q10a Inventory: มีตัวกรองกลุ่มอะไหล่และตัวเลขสรุปของใกล้หมด/หมด',
     modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
@@ -635,6 +639,19 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && classifyInventoryCategory({ name: 'เพลาข้อเหวี่ยง', category: 'เครื่องยนต์' }) === 'hard-parts');
   check('INV-TAX4 อะไหล่ที่จำแนกไม่ได้อยู่กลุ่มอื่น ๆ',
     classifyInventoryCategory({ name: 'อะไหล่พิเศษ', category: 'ทั่วไป' }) === 'other');
+}
+
+// Vehicle fitment is searched only from technician-confirmed metadata.
+{
+  const models = normalizeCompatibleModels('Wave 110i, Wave 125i; Click 160');
+  check('INV-FIT1 fitment labels are normalized and deduplicated',
+    models.length === 3 && normalizeCompatibleModels(['Wave 110i', 'wave 110I']).length === 1);
+  check('INV-FIT2 search matches a confirmed compatible model',
+    matchesInventoryModel({ compatibleModels: models }, 'wave 125i'));
+  check('INV-FIT3 search never infers model fitment from an empty metadata field',
+    !matchesInventoryModel({ compatibleModels: [] }, 'Wave 110i'));
+  check('INV-FIT4 blank model query keeps all inventory visible',
+    matchesInventoryModel({ compatibleModels: [] }, ''));
 }
 
 // ─── หมวด R: การ์ดและหัวโมดัลบนจอแคบ — ล็อกจากรีวิวจอจริง (X10Think 2026-11-29) ───

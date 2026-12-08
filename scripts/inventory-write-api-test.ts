@@ -106,15 +106,29 @@ const noIdempotency = await onRequestPost(context(new FakeD1(), {
 }));
 check('all inventory writes require a stable idempotency key', noIdempotency.status === 400);
 
+const invalidFitment = await onRequestPost(context(new FakeD1(), {
+  ...base, compatibleModels: Array.from({ length: 31 }, (_, index) => `Model ${index}`),
+  idempotencyKey: 'invalid-fitment-models-001',
+}));
+check('fitment API rejects more than 30 model labels', invalidFitment.status === 400);
+
+const invalidFitmentLength = await onRequestPost(context(new FakeD1(), {
+  ...base, compatibleModels: ['X'.repeat(81)],
+  idempotencyKey: 'invalid-fitment-length-001',
+}));
+check('fitment API rejects model labels longer than 80 characters', invalidFitmentLength.status === 400);
+
 const createDb = new FakeD1();
 const created = await onRequestPost(context(createDb, {
   ...base, costPrice: 80, costSource: 'purchase_invoice',
   costReference: 'INV-2026-001', stockDelta: 3,
+  compatibleModels: ['Wave 110i', 'Wave 125i'],
   idempotencyKey: 'motorboy-test-receipt-001',
 }));
 const createdBody = await created.json() as any;
 check('valid item and receipt are created', created.status === 201 && createdBody.ok && createdBody.stock === 3);
 check('idempotency claim, create, movement, audit and result are batched together', createDb.batches[0]?.length === 5);
+check('confirmed vehicle fitment labels are persisted as JSON', createDb.batches[0]?.[1]?.args.includes('["Wave 110i","Wave 125i"]'));
 check('movement carries stable idempotency key', createDb.batches[0]?.[2]?.args.includes('motorboy-test-receipt-001'));
 
 const existing = {

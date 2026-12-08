@@ -10,6 +10,7 @@ import type { CloudInventoryRow } from '../services/inventoryCloud';
 import { listInventoryOutbox } from '../lib/inventoryOutbox';
 import { INVENTORY_TAXONOMY, classifyInventoryCategory } from '../lib/inventoryTaxonomy';
 import type { InventoryOutboxRecord } from '../lib/db';
+import { matchesInventoryModel, normalizeCompatibleModels } from '../lib/inventoryFitment';
 
 function readOutboxPayload(entry: InventoryOutboxRecord): Record<string, unknown> | null {
   try {
@@ -96,6 +97,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const [costReference, setCostReference] = useState('');
   const [sellPrice, setSellPrice] = useState(150);
   const [location, setLocation] = useState('');
+  const [compatibleModels, setCompatibleModels] = useState('');
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({
@@ -110,6 +112,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
     costReference: '',
     sellPrice: 0,
     location: '',
+    compatibleModels: '',
     imageDataUrl: '',
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -151,6 +154,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costReference: item.costReference || '',
       sellPrice: item.sellPrice,
       location: item.location || '',
+      compatibleModels: (item.compatibleModels || []).join(', '),
       imageDataUrl: item.imageDataUrl || '',
     });
   };
@@ -170,6 +174,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costReference: editForm.costPriceKnown ? editForm.costReference.trim() : undefined,
       sellPrice: Math.max(0, Number(editForm.sellPrice) || 0),
       location: editForm.location.trim(),
+      compatibleModels: normalizeCompatibleModels(editForm.compatibleModels),
       // ค่าว่าง = ช่างกดลบภาพ (ต้องลบได้จริง ไม่ใช่ค้างภาพเดิมไว้)
       imageDataUrl: editForm.imageDataUrl || '',
     });
@@ -215,7 +220,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       item.category,
       item.location || '',
       item.supplier || '',
-    ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
+    ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch))
+      || matchesInventoryModel(item, search);
     const matchesTaxonomy = taxonomyFilter === 'all' || classifyInventoryCategory(item) === taxonomyFilter;
     const matchesStock = stockFilter === 'all'
       || (stockFilter === 'low' && item.stock <= item.minThreshold)
@@ -239,12 +245,14 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
       costReference: costPrice > 0 ? costReference.trim() : undefined,
       sellPrice,
       location,
+      compatibleModels: normalizeCompatibleModels(compatibleModels),
       imageDataUrl: newImage || undefined,
     });
 
     setIsAdding(false);
     setName('');
     setPartNo('');
+    setCompatibleModels('');
     setNewImage('');
   };
 
@@ -472,7 +480,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="ค้นหาชื่ออะไหล่, รหัสพาร์ท (Part No.), หมวดหมู่..."
+              placeholder="ค้นหาชื่ออะไหล่, Part No., หมวดหมู่ หรือรุ่นรถ..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500"
@@ -532,6 +540,13 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   onChange={(e) => setPartNo(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
                 />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">รุ่นรถที่ยืนยันว่าใช้ร่วมกันได้</label>
+                <input type="text" value={compatibleModels} onChange={(e) => setCompatibleModels(e.target.value)}
+                  placeholder="เช่น Wave 110i, Wave 125i (คั่นด้วย ,)"
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                <p className="mt-1 text-[10px] text-slate-500">บันทึกเฉพาะรุ่นที่ช่างตรวจสอบแล้ว ไม่เดาจากชื่ออะไหล่</p>
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">จำนวนคงเหลือ</label>
@@ -771,6 +786,13 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                         />
                       </div>
+                      <div className="sm:col-span-2">
+                        <label className="text-[10px] text-slate-400 block mb-0.5">รุ่นรถที่ยืนยันว่าใช้ร่วมกันได้</label>
+                        <input type="text" value={editForm.compatibleModels}
+                          onChange={(e) => setEditForm((f) => ({ ...f, compatibleModels: e.target.value }))}
+                          placeholder="Wave 110i, Wave 125i"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                      </div>
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-0.5">คงเหลือ</label>
                         <input
@@ -883,6 +905,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           </span>
                         )}
                       </div>
+                      {!!item.compatibleModels?.length && <div className="text-[10px] text-sky-300/80">ใช้กับ: {item.compatibleModels.join(' · ')}</div>}
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
                         <span>รหัส: <strong className="text-slate-200 font-mono">{item.partNo}</strong></span>
                         {item.location && <span>ตำแหน่ง: {item.location}</span>}
