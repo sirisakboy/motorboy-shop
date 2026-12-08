@@ -23,7 +23,7 @@ const sampleData: MascotLiveData = {
   isOnline: true,
 };
 
-assert.equal(screenIds.length, 22, 'ทะเบียนต้องครอบคลุมหน้าจอ RCMB ทั้ง 23 หน้า');
+assert.equal(screenIds.length, 22, 'ทะเบียนต้องครอบคลุมหน้าจอ RCMB ทั้ง 22 หน้า');
 assert.ok(screenIds.every((id) => getMascotScreenCapabilities(id).length > 0), 'ทุกหน้าต้องมีความสามารถอย่างน้อยหนึ่งรายการ');
 
 const groupedScreens = MASCOT_WORKSPACE_AREAS.flatMap((area) => area.screens);
