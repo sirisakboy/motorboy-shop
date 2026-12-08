@@ -1,51 +1,25 @@
-# Inventory Cloud API
+# Shared Inventory Cloud Sync
 
-This API is the first server-side step toward one shared stock ledger across shop devices.
+The app uses the local-first Cloud Sync architecture. The active shared inventory table is `cloud_inventory_items`; the app does **not** use the separate authoritative `inventory_items` API or a durable D1 inventory outbox.
 
-## Authentication (fail closed)
+## Endpoints and authorization
 
-Configure these Cloudflare Pages secrets before enabling the client integration:
+- `GET /api/cloud-sync/pull` — pull shared data and, when requested, the shared inventory snapshot/tombstones.
+- `POST /api/cloud-sync/push` — push changed shared data and per-item inventory records/tombstones.
+- Both endpoints require the shop-owner PIN in the `x-shop-inventory-pin` request header. The server-side expected PIN is the `SHOP_INVENTORY_PIN` Pages secret. Missing configuration fails closed; the PIN is never compiled into the browser or APK.
+- The browser keeps the PIN in the current tab's `sessionStorage`, not localStorage. The shop owner can verify, clear, or re-enter it from **Offline Sync → System Status**.
 
-- `SHOP_INVENTORY_PIN`: owner PIN, at least 8 characters.
-- `SHOP_INVENTORY_SESSION_SECRET`: random secret, at least 32 characters.
+## Inventory behavior
 
-The PIN is sent only to `POST /api/inventory/login`. A successful login issues a 12-hour HttpOnly, Secure, SameSite=Lax cookie scoped to `/api/inventory`. Login attempts are rate-limited atomically in D1 and fail closed if the limiter cannot be enforced. The PIN and session signing secret must never be included in Vite variables, browser code, APK assets, or Git.
+- The shop's inventory remains usable locally and offline. A user-initiated sync merges items per ID using last-write-wins timestamps; a delete tombstone prevents a stale offline device from resurrecting a removed item.
+- Shared fields include stock, threshold, prices, verified-cost metadata, fitment labels, and supplier/location details. Part images remain on the device that captured them.
+- Customers, invoices, and pending repair bills are not sent as part of inventory sync.
+- The inventory page's sync action runs the local-first Cloud Sync flow; it does not enqueue per-record D1 writes or expose an inventory outbox.
 
-Without both secrets, login and inventory routes fail closed. No production secret is configured by this change.
+## Legacy D1 inventory schema
 
-## Routes
+`0003_inventory_d1.sql` and `0007`–`0012` retain their migration names for installations that may already have applied those main-branch migrations. They are no-ops on fresh D1 databases. Previously created legacy tables are intentionally left untouched by this integration; no active endpoint or client path reads or writes them, and existing shop data is not dropped. The active shared inventory schema is created by `0013_cloud_inventory_sync.sql`. Dexie v7 also keeps the former local outbox table registered solely so existing browser databases are not silently upgraded by deleting that data; the app has no outbox sender, API, or UI.
 
-- `POST /api/inventory/login` — owner PIN login.
-- `DELETE /api/inventory/login` — clear the session cookie.
-- `GET /api/inventory?limit=100&cursor=<updatedAt>` — authenticated inventory read.
-- `POST /api/inventory/items` — authenticated create/update with optimistic `expectedVersion`.
-- `DELETE /api/inventory/items/:id` — authenticated soft-deactivation with `expectedVersion` and a durable idempotency key.
+## Deploy notes
 
-POST body uses THB values in the same whole-baht unit currently used by the inventory UI. A known purchase cost is required before positive stock receipt. A non-null cost must include `costSource` (`purchase_invoice`, `supplier_receipt`, or `owner_confirmed`) and a non-empty `costReference`. Changing a verified cost requires new source and reference evidence. An existing verified cost cannot be cleared by a normal edit. Selling price must be greater than or equal to known cost. Unknown costs remain NULL; no derived 70% cost is accepted.
-
-A stock delta requires a stable `idempotencyKey` reused across retries. The item update records a unique `last_operation_id`; movement and audit inserts are conditional on that exact operation having updated the item row. This closes the stale-version race where another request could otherwise satisfy a version-only guard. Item, movement, and audit statements are sent in one D1 batch. Clients must handle HTTP 409 by reloading the latest item.
-
-## Explicit Outbox transport (not wired to UI)
-
-The client now has single-operation transport helpers, `pushInventoryUpsert` and `pushInventoryDeactivation`, for durable outbox records that have already been explicitly moved to `sending`. They are invoked only by explicit confirmed UI actions, never by startup recovery or polling.
-
-The upsert payload must contain the item fields expected by `POST /api/inventory/items`: `name`, `sellPrice`, optional `partNo`, `category`, `minThreshold`, `location`, `supplier`, `costPrice`, `costSource`, `costReference`, and integer `stockDelta` (omitted means zero). For a stock receipt, include positive `stockDelta` plus verified cost provenance. The transport supplies the outbox `entityId`, stable `idempotencyKey`, and `expectedVersion`; local image data is rejected. The API response is validated before it is returned to the caller.
-
-HTTP 409, including a duplicate movement key, is a manual-review outcome. The client must refresh and reconcile; it must not silently mark the operation complete or generate a new idempotency key.
-
-Local-only items with exactly zero stock can be explicitly published as metadata-only records. The action sends `stockDelta: 0`; it never imports a positive local stock balance or assumes a purchase cost. Items with nonzero stock require a separate reconciliation and verified-cost workflow.
-
-## Retry-safe soft deactivation
-
-The DELETE route requires `expectedVersion` and a stable `idempotencyKey` (or the same value in `X-Request-ID`) on every retry. Migration `0008_inventory_idempotency.sql` adds a durable key table containing the request hash, item identity, operation type and original response. A unique key claim token guards the item update; the audit row and stored response are committed in the same D1 batch. Repeating the same key with the same item and expected version returns the original success with `replayed: true`. Reusing the key for a different item or payload returns HTTP 409. Version races return 409 and release the unused key claim. Physical deletion remains forbidden.
-
-The client transport helper `pushInventoryDeactivation` sends one confirmed `sending` outbox record using DELETE, forwards the stable key in both body and `X-Request-ID`, and validates the exact resulting version. A failed ambiguous request remains in the outbox with the same key so a user-confirmed retry can replay the original result. The UI action is separate from local deletion and never removes the LocalStorage item.
-
-## Rollout gates
-
-- This PR adds protected APIs only. It does not yet switch `useInventory` from localStorage to D1.
-- Cloud refresh stores a separate read-only snapshot; it never replaces or merges LocalStorage records. Conflicts and imports require a later explicit reconciliation flow.
-- Existing localStorage and Dexie records are preserved and are not auto-imported.
-- Do not enable client writes or import legacy stock until owner sign-in UI, reconciliation, and multi-device tests are complete.
-- Preview deployment must use the isolated `motorboy-db-preview` binding. Never point Preview at Production D1.
-- No Production migration, secret, deployment, or merge is performed by this change.
+Set `SHOP_INVENTORY_PIN` as a Cloudflare Pages secret before enabling shared inventory sync. See [Cloudflare deployment](DEPLOY_CLOUDFLARE.md#pin-เจ้าของร้านสำหรับเชื่อมต่อข้อมูลกลาง-cloud-sync) for setup and verification steps. No inventory-specific migration or dashboard edit is part of local development or CI validation.

@@ -39,6 +39,7 @@ function makeEnv() {
           bind(...values: any[]) { args = values; return this; },
           async first() {
             if (sql.includes('COUNT(*)')) return { total: filtered(sql, args).length };
+            if (sql.includes('INSERT INTO rate_hits')) return { count: 1 };
             return null;
           },
           async all() {
@@ -91,7 +92,7 @@ async function main() {
   assert(pageBody.items.length === 1 && pageBody.pagination.hasMore, 'pagination works');
 
   const rateEnv = makeEnv();
-  rateEnv.DB.prepare = () => ({ bind() { return this; }, async first() { return { count: 120, reset_at: Date.now() + 60000 }; }, async run() { return {}; }, async all() { return { results: [] }; } });
+  rateEnv.DB.prepare = () => ({ bind() { return this; }, async first() { return { count: 121, reset_at: Date.now() + 60000 }; }, async run() { return {}; }, async all() { return { results: [] }; } });
   const limited = await onRequestGet(ctx('https://shop.test/api/catalog/prices', rateEnv));
   assert(limited.status === 429, 'rate limit rejects excess requests');
 

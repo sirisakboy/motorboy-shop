@@ -36,6 +36,9 @@ export interface CustomBikeModelRecord {
   revision: number;
 }
 
+// Legacy local record shape retained only so Dexie v7 databases created by the former main-branch
+// outbox can still open without dropping pending local records. The active Cloud Sync path never reads,
+// writes, or drains this table; remove it only in a separately approved data-migration release.
 export interface InventoryOutboxRecord {
   id: string;
   idempotencyKey: string;
@@ -234,8 +237,8 @@ export class MotorBoyDatabase extends Dexie {
       aiMemories: 'id, category, bikeModel, customerName, updatedAt, createdAt',
       repairAppointments: 'id, date, time, customerName, status, kind, createdAt',
     });
-    // v7: isolated durable outbox for explicitly approved inventory cloud operations.
-    // Existing inventory/jobs/customer records are left untouched.
+    // v7 is retained for backward compatibility with existing local databases.
+    // inventoryOutbox is a dormant legacy store; active inventory sync uses the shared Cloud Sync flow.
     this.version(7).stores({
       inventoryOutbox: 'id, idempotencyKey, entityId, operation, status, createdAt, updatedAt, [status+createdAt]',
     });

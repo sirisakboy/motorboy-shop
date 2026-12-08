@@ -69,6 +69,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
 
   const processingLockRef = useRef(false);
   const listeningActiveRef = useRef(false);
+  const isAiSpeakingRef = useRef(isAiSpeaking);
+  isAiSpeakingRef.current = isAiSpeaking;
   const dialectRef = useRef(dialect);
   dialectRef.current = dialect;
   const micModeRef = useRef(micMode);
@@ -154,7 +156,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     // 2. Pure AI Autonomous Mechanics Analysis with hidden voicePhoneticContext
     processingLockRef.current = true;
     setIsAiProcessing(true);
-    speechService.stopListening();
+    speechService.stopListening('hands-free');
 
     try {
       const bikeContext = activeJob?.bikeModel
@@ -225,13 +227,14 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       !isOpen ||
       !listeningActiveRef.current ||
       processingLockRef.current ||
-      isAiSpeaking ||
+      isAiSpeakingRef.current ||
       speechService.isSpeakingOrQueued()
     ) {
       return;
     }
 
     if (!speechService.isSupported()) {
+      listeningActiveRef.current = false;
       setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
       setIsListening(false);
       return;
@@ -247,14 +250,27 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       },
       (active) => {
         setIsListening(active);
+      },
+      {
+        continuous: true,
+        owner: 'hands-free',
+        onError: (message) => {
+          // หยุด auto-resume หลังสิทธิ์ถูกปฏิเสธ; แตะไมค์ใหม่ได้หลังแก้การตั้งค่า
+          listeningActiveRef.current = false;
+          pttActiveRef.current = false;
+          setIsPttHolding(false);
+          setIsListening(false);
+          setMicError(message);
+        },
       }
     );
 
     if (!started) {
-      setMicError('ไม่สามารถเปิดไมโครโฟนได้');
+      listeningActiveRef.current = false;
+      setMicError('เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองใหม่');
       setIsListening(false);
     }
-  }, [isOpen, isAiSpeaking, handleProcessCommand]);
+  }, [isOpen, handleProcessCommand]);
 
   // เก็บ resumeListening ตัวล่าสุดไว้ใน ref — ตัวฟังก์ชันเปลี่ยนทุกครั้งที่ App เรนเดอร์ (props ไม่คงที่)
   const resumeListeningRef = useRef(resumeListening);
@@ -298,13 +314,23 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       (active) => {
         setIsListening(active);
       },
-      { continuous: true }
+      {
+        continuous: true,
+        owner: 'hands-free',
+        onError: (message) => {
+          pttActiveRef.current = false;
+          setIsPttHolding(false);
+          setIsListening(false);
+          setMicError(message);
+        },
+      }
     );
 
     if (!started) {
       pttActiveRef.current = false;
       setIsPttHolding(false);
-      setMicError('ไม่สามารถเปิดไมโครโฟนได้');
+      setIsListening(false);
+      setMicError('เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองอีกครั้ง');
     }
   }, [isOpen, handleProcessCommand]);
 
@@ -312,7 +338,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     if (!pttActiveRef.current) return;
     pttActiveRef.current = false;
     setIsPttHolding(false);
-    speechService.stopListening();
+    speechService.stopListening('hands-free');
 
     if (pttFlushTimerRef.current) clearTimeout(pttFlushTimerRef.current);
     pttFlushTimerRef.current = setTimeout(() => {
@@ -342,18 +368,20 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       listeningActiveRef.current = false;
       pttActiveRef.current = false;
       setIsPttHolding(false);
-      speechService.stopListening();
+      speechService.stopListening('hands-free');
       setIsListening(false);
       const msg = dialect === 'isan'
         ? 'เปลี่ยนเป็นโหมดกดค้างเพื่อพูดแล้วเด้อครับ เวลากดปุ่มใหญ่แล้วค่อยเว้า'
         : 'เปลี่ยนเป็นโหมดกดค้างเพื่อพูดแล้วค่ะ กดค้างแล้วค่อยพูดได้เลย';
       speechService.speak(msg, `hf-mode-${Date.now()}`);
     } else {
+      // เริ่ม SpeechRecognition จากการแตะนี้เลย; อย่ารอเสียงยืนยันจบแล้วค่อยขอไมค์แบบ async
       listeningActiveRef.current = true;
-      const msg = dialect === 'isan'
-        ? 'เปลี่ยนเป็นโหมดฟังต่อเนื่องแล้วเด้อครับ'
-        : 'เปลี่ยนเป็นโหมดฟังต่อเนื่องแล้วค่ะ';
-      speechService.speak(msg, `hf-mode-${Date.now()}`);
+      setMicError(null);
+      speechService.stopSpeaking();
+      isAiSpeakingRef.current = false;
+      setIsAiSpeaking(false);
+      resumeListeningRef.current();
     }
   };
 
@@ -365,17 +393,18 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       return;
     }
     speechService.primeSpeech();
-    if (isListening) {
+    if (listeningActiveRef.current) {
       listeningActiveRef.current = false;
-      speechService.stopListening();
+      speechService.stopListening('hands-free');
       setIsListening(false);
     } else {
+      // ขอใช้ไมค์ใน click handler โดยตรง เพื่อให้ Chrome/PWA ใช้ user gesture ได้
       listeningActiveRef.current = true;
       setMicError(null);
-      const promptText = dialect === 'isan'
-        ? 'โหมดช่างมือเลอะเปิดแล้วเด้อ สั่งงานด้วยเสียงได้เลยครับ'
-        : 'โหมดมือเลอะเปิดแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
-      speechService.speak(promptText, `hf-mic-${Date.now()}`);
+      speechService.stopSpeaking();
+      isAiSpeakingRef.current = false;
+      setIsAiSpeaking(false);
+      resumeListeningRef.current();
     }
   };
 
@@ -396,6 +425,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     if (!isOpen) return;
     const unsubDialect = speechService.subscribeDialect((d) => setDialect(d));
     const unsubSpeaking = speechService.subscribeSpeaking((speaking) => {
+      isAiSpeakingRef.current = speaking;
       setIsAiSpeaking(speaking);
       // Automatically resume continuous listening ONLY in continuous mode
       if (
@@ -445,7 +475,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       wasOpenRef.current = true;
-      listeningActiveRef.current = micModeRef.current === 'continuous';
+      // ไม่เปิดไมค์เองหลัง modal/TTS async — ให้ผู้ใช้แตะปุ่มเพื่อเริ่มใน user gesture โดยตรง
+      listeningActiveRef.current = false;
       pttActiveRef.current = false;
       setIsPttHolding(false);
       setMicError(null);
@@ -458,8 +489,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
             ? 'โหมดช่างมือเลอะแบบกดค้างพร้อมแล้วเด้อ กดปุ่มค้างไว้แล้วค่อยเว้าครับ'
             : 'โหมดช่างมือเลอะแบบกดค้างพร้อมแล้วค่ะ กดปุ่มค้างไว้แล้วค่อยพูดนะคะ'
           : dialectRef.current === 'isan'
-          ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ เว้าสั่งงานได้เลยครับ'
-          : 'โหมดช่างมือเลอะพร้อมแล้วจ้า สั่งงานด้วยเสียงได้เลยนะคะ';
+          ? 'โหมดช่างมือเลอะพร้อมแล้วเด้อ แตะปุ่มไมค์เพื่อเริ่มฟังครับ'
+          : 'โหมดช่างมือเลอะพร้อมแล้วจ้า แตะปุ่มไมค์เพื่อเริ่มฟังนะคะ';
       speechService.speak(initialGreeting, `hf-init-${Date.now()}`);
     } else if (!isOpen && wasOpenRef.current) {
       // เพิ่งปิดหน้าต่างนี้เท่านั้นถึงหยุดไมค์/เสียง — ไม่ไปยุ่งกับเสียงของหน้าอื่นตอนที่ไม่เคยเปิด
@@ -471,14 +502,14 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         clearTimeout(pttFlushTimerRef.current);
         pttFlushTimerRef.current = null;
       }
-      speechService.stopListening();
+      speechService.stopListening('hands-free');
       speechService.stopSpeaking();
       setIsListening(false);
       setAiAnswer('');
       setPendingAction(null);
     }
     return () => {
-      if (wasOpenRef.current) speechService.stopListening();
+      if (wasOpenRef.current) speechService.stopListening('hands-free');
       if (pttFlushTimerRef.current) {
         clearTimeout(pttFlushTimerRef.current);
         pttFlushTimerRef.current = null;

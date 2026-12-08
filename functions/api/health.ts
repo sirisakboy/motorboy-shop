@@ -74,7 +74,9 @@ export const onRequestGet: Handler = async ({ env, request }) => {
     },
     auth: {
       required: false,
-      note: 'deploy นี้ไม่มีระบบล็อกอินตามนโยบายร้าน — ปกป้องด้วย rate limit ต่อ IP แทน',
+      cloudSyncOwnerPinRequired: true,
+      cloudSyncOwnerPinConfigured: Boolean((env.SHOP_INVENTORY_PIN || '').trim()),
+      note: 'ไม่มีบัญชีผู้ใช้; /api/cloud-sync/* ต้องใช้ PIN เจ้าของร้านจาก SHOP_INVENTORY_PIN และมี rate limit ต่อ IP',
     },
   });
 };

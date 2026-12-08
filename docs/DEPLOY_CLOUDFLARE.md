@@ -1,7 +1,7 @@
 # คู่มือ Deploy MotorBoy Shop ขึ้น Cloudflare (แผนฟรีทั้งหมด)
 
 > เป้าหมายของเอกสารนี้: ร้านมีเว็บ + ฐานข้อมูลคลาวด์ + AI ใช้ได้ **โดยไม่เสียเงินสักบาท**
-> และ **ไม่ต้องมีระบบล็อกอิน** ตามนโยบายร้าน
+> และไม่ต้องมีบัญชีผู้ใช้ — แต่การอ่าน/เขียนข้อมูลกลางบน Cloud Sync ต้องใช้ PIN เจ้าของร้าน
 >
 > ใช้เวลาทำครั้งแรกประมาณ 15–20 นาที ทำครั้งเดียวจบ หลังจากนั้นอัปเดตเว็บด้วยคำสั่งเดียว
 
@@ -27,11 +27,11 @@
 
 ## 2. หลักการออกแบบ (อ่านก่อน จะได้ไม่งงตอนมีปัญหา)
 
-1. **ข้อมูลจริงของร้านอยู่ที่เครื่องร้าน** (IndexedDB/Dexie + localStorage) — Cloudflare D1 เป็นแค่ "ชั้นซิงค์"
-   ทำให้เน็ตหลุดก็ยังออกบิล เช็คสต็อก เปิดผัง จดโน๊ต ได้ตามปกติ
-2. **ไม่มีล็อกอิน** — ทุก `/api/*` เปิดให้เรียกได้ ป้องกันด้วย **rate limit ต่อ IP** ที่เก็บใน D1
-   (`chat` 30 ครั้ง/10 นาที, `transcribe` 10 ครั้ง/10 นาที, `push` 60 ครั้ง/นาที, `pull` 120 ครั้ง/นาที)
-   และ **ข้อมูลชื่อ/เบอร์ลูกค้า + บิลที่ค้าง ไม่ถูกส่งขึ้นคลาวด์** (endpoint `push` ทิ้งให้เอง)
+1. **Local-first พร้อมซิงค์คลังอะไหล่** — แอปยังทำงานออฟไลน์จาก IndexedDB/Dexie + localStorage; เมื่อเชื่อมต่อ PIN และสั่งซิงค์ รายการ/จำนวนคงเหลือ/ราคา/ตำแหน่งคลังจะ merge ข้ามอุปกรณ์ผ่าน Cloudflare D1
+   แบบ per-item Last-Write-Wins พร้อม tombstone กันรายการที่ลบแล้วคืนกลับมา รูปอะไหล่ยังอยู่เฉพาะเครื่อง
+2. **ไม่มีบัญชีผู้ใช้** — API ทั่วไปใช้ rate limit ต่อ IP; `/api/cloud-sync/push` และ `/pull` ต้องผ่าน PIN เจ้าของร้าน `SHOP_INVENTORY_PIN`
+   (PIN ผิดได้สูงสุด 10 ครั้ง/นาทีต่อ IP; คำขอที่ PIN ถูกไม่กินโควตานี้) และยังมี rate limit ทั่วไป (`push` 60 ครั้ง/นาที, `pull` 120 ครั้ง/นาที)
+   **ข้อมูลลูกค้าและบิลค้างยังไม่ถูกส่งขึ้นคลาวด์**; ข้อมูลคลังที่แชร์ถูก allowlist เฉพาะฟิลด์สต็อกและไม่รวมรูป
 3. **ทุก action ของ AI ต้องให้ช่างกดยืนยัน** — Functions ไม่ได้เปลี่ยนกฎนี้ action block ที่ AI แนบมา
    จะถูกการ์ดในแอปจับไปขึ้นให้กดยืนยันเสมอ (ไม่มีการรันอัตโนมัติ)
 4. **AI ล่มได้ แต่ร้านต้องไม่ล่ม** — สายคำตอบเป็น `Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) → สำรองในเครื่อง` (4 ชั้น)
@@ -133,8 +133,8 @@ npm run cf:d1:apply     # เขียน id ที่บันทึกไว�
 npm run cf:db:migrate:remote
 ```
 
-ถามยืนยันให้กด **y** — เห็น `0001_init.sql ✅` คือผ่าน
-(ตารางที่ได้: `sync_state`, `symptom_cases`, `quota_usage`, `rate_hits`)
+ถามยืนยันให้กด **y** — เห็น migration ตั้งแต่ `0001_init.sql` ถึง `0013_cloud_inventory_sync.sql ✅` คือผ่าน
+(ตารางที่ได้รวมถึง `cloud_inventory_items` สำหรับ Cloud Sync; migrations `0003` และ `0007`–`0012` เป็น no-op สำหรับฐานใหม่เพื่อรักษาชื่อ migration เดิม โดยระบบ authoritative inventory/outbox ของ main ไม่ได้เป็นเส้นทางใช้งานแล้ว)
 
 ### ขั้นที่ 5 — Pages project (ปกติข้ามได้เลย — `cf:deploy` สร้างให้เอง)
 
@@ -221,6 +221,25 @@ npm run cf:secret:list            # ดูว่าตั้ง secret อะไ
 5. ตรวจผลหลัง deploy: `curl https://motorboy-shop.pages.dev/api/public-ai/status` (Gemini ต้องเขียว)
 6. ถ้าใส่คีย์ผ่านแอป (ทางที่ 1) บนเครื่องที่**ไม่ใช่เครื่องส่วนตัว** → กด **ล้างคีย์ออกจากเครื่อง** ก่อนส่งเครื่องให้คนอื่นใช้
    และจำไว้ว่าคีย์ในเครื่องนั้นจะ**ชนะ**คีย์ของเซิร์ฟเวอร์ (ถ้าโควตาของคีย์ในเครื่องหมด คำตอบจะตกไปสายสำรองทั้งที่เซิร์ฟเวอร์ยังมีคีย์ดีอยู่)
+
+#### PIN เจ้าของร้านสำหรับเชื่อมต่อข้อมูลกลาง (Cloud Sync)
+
+- Backend อ่านค่าจาก environment/secret ชื่อ **`SHOP_INVENTORY_PIN`** เท่านั้น; ไม่มีค่าเริ่มต้น และ fail-closed หากยังไม่ได้ตั้ง (ตอบ HTTP 503)
+- ตั้งบน Cloudflare Pages production ด้วย Wrangler (กรอกค่าที่ prompt; ห้ามใส่ค่า PIN ต่อท้ายคำสั่ง):
+
+  ```bash
+  npx wrangler pages secret put SHOP_INVENTORY_PIN --project-name motorboy-shop
+  ```
+
+- ตั้งหรือเปลี่ยน secret บน Cloudflare แล้วต้อง deploy ใหม่ให้ Functions รับค่า: `npm run cf:deploy`
+- Express ในเครื่องอ่านจาก `.env` (คัดลอกจาก `.env.example`); `wrangler pages dev` อ่านจาก `.dev.vars` (คัดลอกจาก `.dev.vars.example`). ทั้งสองไฟล์ถูก ignore และห้าม commit ค่าจริง
+- ใช้ PIN/รหัสแบบสุ่มและคาดเดายาก (แนะนำอย่างน้อย 8 ตัวอักษร ไม่ใช้เลขเรียงง่าย; ระบบรับได้ไม่เกิน 256 ตัว); เมื่อเปลี่ยนให้กรอกใหม่ในแอป (Express ต้อง restart)
+- ตรวจว่าตัวแปรมีใน runtime โดยดู `/api/health` → `auth.cloudSyncOwnerPinConfigured: true` (รายงานแค่สถานะ ไม่เปิดเผยค่า PIN)
+- ในแอปเปิด **เมนู → ซิงค์ออฟไลน์ → สถานะระบบ** แล้วกรอก PIN ในการ์ด **PIN เจ้าของร้าน · Cloud Sync**; หลังเชื่อมต่อ แอปจะซิงค์ทันที
+- PIN ส่งเฉพาะใน header `x-shop-inventory-pin` ไปยัง `/api/cloud-sync/*`; ไม่อยู่ใน URL/body, ไม่ถูกส่งไป AI, และเก็บใน `sessionStorage` ของแท็บปัจจุบันเท่านั้น (ตัดการเชื่อมต่อได้จากการ์ดเดียวกัน)
+- PIN ป้องกันทั้งข้อมูลกลางและคลังอะไหล่ที่แชร์ (รายการ/สต็อก/ราคา/ตำแหน่ง); รูปอะไหล่ยัง local-only ส่วนลูกค้าและบิลค้างไม่ซิงค์
+- หน้า **คลังอะไหล่** มีปุ่ม **ซิงค์คลังตอนนี้** และแสดงเวลาซิงค์ล่าสุด; การแก้สต็อกในเครื่องจะขึ้น D1 เมื่อสั่งซิงค์ โดยทุกอุปกรณ์ pull/merge ตอนซิงค์
+- หากยังไม่ได้ตั้ง secret จะซิงค์ในเครื่องต่อได้ แต่ Cloud Sync จะไม่อ่าน/เขียนข้อมูล จนกว่าจะตั้ง `SHOP_INVENTORY_PIN` ฝั่งเซิร์ฟเวอร์และใส่ PIN ในแอป
 
 #### ใบรับรอง BigGo Open API (ค้นราคาตลาดด้วยรูปถ่าย — ทางเลือก เพิ่มทีหลังได้)
 
@@ -419,20 +438,21 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 591 ข้อ: สาย AI 4 ชั้น (Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → สำรองในเครื่อง), สายเสียง (ถอดเสียง/พูดตอบ/ทางด่วนคำสั่ง), คลังความรู้ชิ้นส่วน, กฎซิงค์, rate limit, ข้อมูลลูกค้าไม่หลุดขึ้นคลาวด์
+npm run test:cf      # Cloudflare Functions, PIN-protected Cloud Sync, rate limit, deploy config, AI และข้อมูลที่แชร์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
+npm run test:inventory # merge สต็อกข้ามเครื่อง, LWW, tombstone, รูปเฉพาะเครื่อง (19 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
 npm run test:key     # คีย์ AI ที่ใส่เองในเมนูตั้งค่า: ลำดับคีย์เครื่อง→เซิร์ฟเวอร์, คีย์ไม่รั่วเข้า log/response/URL/cloud-sync, สายสำรองฟรีไม่ใช้คีย์ + โมเดลอัตโนมัติตามฟังก์ชัน (194 ข้อ)
-npm run test:express # 22 ข้อ: ยิง HTTP จริงเข้า Express (server.ts) — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL — Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL
+npm run test:express # ยิง HTTP จริงเข้า Express (server.ts): AI cascade, PIN-protected inventory push/pull, LWW, tombstones
                      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา, สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ, เคารพ provider ที่ร้านเลือก,
                      # ทุกชั้นล่มได้ Local-0.1 ภาษาอีสาน + mediaAnalyzed=false ตอนแนบสื่อ
-npm run test:ux      # 183 ข้อ: ต้นแบบ UI/UX มือถือ + กติกาฟอนต์ไทย + แผงเคสด้านบน — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
+npm run test:ux      # 187 ข้อ: ต้นแบบ UI/UX มือถือ + กติกาฟอนต์ไทย + แผงเคสด้านบน — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
                      # คำถามด่วนที่เหลือคงเดิม, กดแล้วคืนแถวเหมือนก่อนกด, กันกดซ้ำ/กด id มั่ว,
                      # ปุ่มอนุมัติสูง ≥48px + gap-2 + ไอคอน/ข้อความกำกับ (มือเปียก เลอะน้ำมัน ก็กดไม่พลาด),
                      # สั่นยืนยันจังหวะกด (ยืนยัน/ยกเลิกคนละจังหวะ) และ **กติกาฟอนต์ไทย 16 ข้อ** — ต้องโฮสต์เอง
                      # (ห้าม Google Fonts CDN), ห้ามอ้างชื่อฟอนต์ที่ไม่ได้โหลด, ทุกสแตก mono/display ต้องมีฟอนต์ไทย
-npm run test:dept    # 81 ข้อ: "แผนก AI ของร้าน" — แยกงานให้ AI ตัวที่เก่งจริงทำ: ตาราง 7 แผนกไม่ขัดแย้งกันเอง,
+npm run test:dept    # 82 ข้อ: "แผนก AI ของร้าน" — แยกงานให้ AI ตัวที่เก่งจริงทำ: ตาราง 7 แผนกไม่ขัดแย้งกันเอง,
                      # แยกแผนกจากคำถามช่างจริง (รวมเคสหลอก "โซ่ตึงเท่าไหร่" ที่ต้องไม่กลายเป็นงานราคา),
                      # แผนกงานเงิน/ราคา/EV/รูป/ข้อมูลร้าน ต้องไม่มีแชทสาธารณะในแผนแม้ความสามารถครบ,
                      # "ถามเครื่องก่อน" ยอมรับเฉพาะคำตอบที่อิงของจริง (grounded) ไม่งั้นยกให้คลาวด์,
@@ -443,7 +463,7 @@ npm run test:biggo   # 133 ข้อ: สาย BigGo Open API ใบรับ�
 npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
-CI (`.github/workflows/web-ci.yml`) รันทั้ง 8 ชุดนี้ให้ทุกครั้งที่ push/PR
+CI (`.github/workflows/web-ci.yml`) รันทั้ง 10 ชุดนี้ให้ทุกครั้งที่ push/PR
 พร้อม compile Functions bundle ตรวจว่า deploy ขึ้น Cloudflare ได้จริง
 
 ### 5.2 เทสต์บน production จริง (ทำครั้งแรกและทุกครั้งที่ deploy ใหม่)
@@ -475,13 +495,15 @@ curl -N -X POST https://motorboy-shop.pages.dev/api/chat \
 
 ต้องได้ `data: {...}` ตามด้วย `data: [DONE]`
 
-ทดสอบซิงค์:
+ทดสอบซิงค์: แนะนำให้เชื่อมต่อผ่านการ์ด PIN ในแอปก่อน (ไม่ต้องใส่ PIN ลง shell history)
+หากทดสอบด้วย `curl` ให้แนบ `x-shop-inventory-pin` ทั้ง push และ pull และอย่าใส่ค่า PIN จริงในคำสั่งที่บันทึกประวัติ:
 
 ```bash
 curl -X POST https://motorboy-shop.pages.dev/api/cloud-sync/push \
   -H 'Content-Type: application/json' \
+  -H 'x-shop-inventory-pin: <PIN>' \
   -d '{"revision":1,"syncHash":"test","partEdits":{}}'
-curl https://motorboy-shop.pages.dev/api/cloud-sync/pull
+curl -H 'x-shop-inventory-pin: <PIN>' https://motorboy-shop.pages.dev/api/cloud-sync/pull
 ```
 
 ---
@@ -508,7 +530,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 8 ชุด → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 10 ชุดรวม inventory sync → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -569,8 +591,9 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 | Git integration | Cloudflare (จาก repo) | merge/push ขึ้น `main` แล้วปล่อยให้ deploy เอง — สะดวกที่สุด ไม่ต้องเปิดเทอร์มินัล |
 | Direct Upload (`npm run cf:deploy`) | เครื่องร้าน | อยาก deploy ของที่ยังไม่ push, หรือเน็ตฝั่ง Cloudflare มีปัญหา, หรืออยากคุมจังหวะเอง |
 
-ทั้งสองโหมดสร้าง deployment ใน project เดียวกัน — deployment ของ branch production (`main`) จะได้ URL
-`https://motorboy-shop.pages.dev` ส่วน branch อื่นจะได้ URL แบบ preview (`https://<hash>.motorboy-shop.pages.dev`)
+Production branch ยังคงเป็น `main` และได้ URL `https://motorboy-shop.pages.dev` ตามเดิม โดยปกติ Cloudflare Git integration จะสร้าง Preview URL ให้ branch อื่น (`https://<hash>.motorboy-shop.pages.dev`) แต่ตั้งค่าใน Cloudflare Dashboard ให้ยกเว้น `rcmb-shop` แล้ว เพราะ `wrangler.toml` ผูก D1 ID เดียวกับ production — branch นี้จึงใช้ GitHub Web CI ตรวจโค้ดเท่านั้น ไม่สร้าง Cloudflare Preview Deployment อัตโนมัติ
+
+ข้อยกเว้นนี้เป็นการตั้งค่าภายนอก repo; อย่าเปิด Preview ให้ branch ทดสอบอีกจนกว่าจะเตรียม D1 แยกจาก production และผูก environment ให้ถูกต้อง
 
 **ถ้า check "Cloudflare Pages" ขึ้น failure:** กดลิงก์ *View logs* ใน check นั้น (พาไป dashboard) แล้วไล่ตามนี้
 
@@ -584,7 +607,7 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 8 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ระบบ → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -667,12 +690,12 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | ไฟล์ | ทำอะไร |
 |---|---|
 | `wrangler.toml` | ตั้งชื่อ project, `dist/`, binding D1 (`DB`) + **Workers AI (`AI`)**, ตัวแปร `APP_NAME` / `GEMINI_MODEL` — ไฟล์นี้เป็นเจ้าของ binding ทั้งหมด (แดชบอร์ดถูกล็อก) |
-| `migrations/0001_init.sql` | ตารางทั้งหมดใน D1 |
+| `migrations/*.sql` | `0001_init.sql` core tables, `0002` catalog, `0004`–`0006` pricing, `0013_cloud_inventory_sync.sql` active Cloud Sync inventory; retired authoritative-inventory migration slots remain no-op for fresh D1 databases and preserve applied migration history |
 | `functions/_shared.ts` | ตัวช่วยกลาง: ตอบ JSON, อ่าน body, IP, ทำความสะอาดข้อความ, rate limit, โควต้ารายวัน |
 | `functions/_fiche.ts` | ตัวช่วยเรียกผังอะไหล่แท้ (suparat.net) + แกะ HTML แบบเบา (แทน cheerio เพื่อไม่ให้ bundle บวม) |
 | `functions/api/chat.ts` | แชท SSE — พอร์ต `SYSTEM_INSTRUCTION` + กฎ action block + รองรับรูป/เสียง/วิดีโอ/โหมดประเมินราคา |
 | `functions/api/voice-note/{status,transcribe}.ts` | สถานะ + ถอดเสียงด้วย Gemini |
-| `functions/api/cloud-sync/{push,pull}.ts` | ซิงค์ข้อมูลร้านขึ้น/ลง D1 (LWW, monotonic revision, เคสสูงสุด 300, รุ่นรถสูงสุด 2000) |
+| `functions/api/cloud-sync/{push,pull}.ts` | ซิงค์ข้อมูลกลาง + คลังอะไหล่ขึ้น/ลง D1 หลังยืนยัน PIN `SHOP_INVENTORY_PIN` (inventory per-item LWW + deletion tombstones, เคสสูงสุด 300, รุ่นรถสูงสุด 2000; ไม่ซิงค์รูป/ลูกค้า/บิล) |
 | `functions/api/parts/biggo.ts` | ค้นแคตตาล็อกอะไหล่ยอดนิยม (กฎกรองคำรบกวนเหมือนฝั่ง Express) |
 | `functions/api/parts/fiche/*.ts` | 6 endpoint ผังอะไหล่แท้: models / search / matches / variants / pages / diagram |
 | `functions/api/predict-restock.ts` | คาดการณ์ของที่ควรสั่งเพิ่มจากข้อมูลจริงใน D1 (ไม่มีข้อมูล → 503 บอกตรงๆ ไม่แต่งตัวเลข) |
@@ -683,18 +706,18 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 8 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 10 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) — รวมถึงด่าน `dist/` เก่า, ฟอนต์ไทย, และ **โค้ดใช้ `env.AI` แต่ไม่ประกาศ binding `AI` = error** |
 | `scripts/live-ai-check.mjs` | ตัวรัน `npm run cf:ai:check` — ถาม `/api/health` + `/api/public-ai/status` ของเว็บจริงแล้วแปลสถานะสาย AI เป็นภาษาไทย (แทนการเปิดแดชบอร์ดที่ล็อกอยู่) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
 | `src/lib/aiDepartments.ts` | **ตารางแบ่งแผนก AI ของร้าน (แหล่งเดียว)** — งานเงิน/ราคา/EV/รูป/เรื่องร้าน/ถอดเสียง/คุยทั่วไป ใช้ลำดับชั้นคนละชุดกัน พร้อมเหตุผลภาษาไทยของชั้นที่ถูกข้าม · pure module ใช้ร่วมกันทั้ง Functions/Express/เบราว์เซอร์ |
-| `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 81 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 591 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์ + แยก HTTP 0 ของเครื่องตรวจจาก network 502 ของ API, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด พร้อมเทสต์พฤติกรรม 6 เคสของหน้านั้น, หมวด 35 สายเสียง: การเลือกเสียงไทย/การหั่นท่อนอ่าน/ทางด่วนคำสั่งเสียง/เพดาน whisper 300KB + แคชผลถอดเสียง, หมวด 36 คลังความรู้ชิ้นส่วน: คำปากตลาด→ชิ้นที่ใช่/การบันทึกผังแท้กับความเข้าใจออนไลน์เป็นฐานออฟไลน์/กันคำกำกวมและคำสั่งโดนแย่งตอบ, หมวด 37 ผังชิ้นส่วนแยกชนิดเครื่องยนต์ 2 จังหวะ/4 จังหวะ/AT (รวมชิ้นที่รถชนิดนั้นไม่มี) + ข้อเท็จจริงที่แนบเข้าพรอมต์ออนไลน์ + ด่านตรวจผลจากตลาด + ลำดับแหล่งความจริง + ตัวแปลกลาง/Custom Terminology) |
-| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 183 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`, หมวด Q ภาพอะไหล่ในคลัง: ย่อรูปก่อนเก็บ/เพดานต่อรูป/งบพื้นที่+ป้ายเตือน/การ์ดภาพ+ปุ่มดูภาพ≥48px/กล่องขยายปิดได้ 3 ทาง/ภาพไม่ขึ้นคลาวด์และไม่หายตอน merge, หมวด R การ์ดจอแคบจากรีวิวจอจริง: pill หัวโมดัลหักทั้งเม็ด/ปุ่มคุมเหลือไอคอน+aria-label/แถวแท็บสูงเท่ากัน/chip สรุปงาน clamp 60 ตัว/คำวินิจฉัยห้ามซ้ำหัวเรื่อง/มาสคอตซ่อนตอนโมดัลเต็มจอเปิด, หมวด S ช่องทางรับเงิน TrueMoney: QR ออฟไลน์บนสลิป+quiet zone/ปุ่มพับได้ในโมดัลบิล/ลิงก์แก้ได้ที่ตั้งค่า/เซฟในเครื่องไม่ขึ้นคลาวด์/เหตุผลไทยเมื่อเซฟพลาด, หมวด T Thai QR พร้อมเพย์ฝังยอด: แปลงเบอร์/เช็คซัม 13 หลัก/TLV+CRC16 ตามมาตรฐานไทย/fallback ทรูมันนี่/ไม่ฝังเลขใครเป็นค่าเริ่มต้น, หมวด U ดัชนีค่าแรงอิงรายได้: ตารางเงินเดือนราชการ append-only/ดัชนีคูณเฉพาะราคาแนะนำใหม่/บิลเก่าไม่ย้อนแก้/ปัด 5 บาท/ไม่อิงรายจ่าย, หมวด V ลำดับแชทกลับด้าน: ค่าเริ่มต้นท้ายขึ้นบน/auto-scroll ตามลำดับ/ปุ่มสลับ ≥48px/ห้าม mutate state, หมวด W พจนานุกรมร้าน ช่าง = AI: รหัสไบนารี 12 บิต append-only/ไทย-อังกฤษตรงคำ/กฎทอง 4 ข้อ/แตะไม่ต้องพิมพ์) |
+| `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 82 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 650 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์ + แยก HTTP 0 ของเครื่องตรวจจาก network 502 ของ API, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด พร้อมเทสต์พฤติกรรม 6 เคสของหน้านั้น, หมวด 35 สายเสียง: การเลือกเสียงไทย/การหั่นท่อนอ่าน/ทางด่วนคำสั่งเสียง/เพดาน whisper 300KB + แคชผลถอดเสียง, หมวด 36 คลังความรู้ชิ้นส่วน: คำปากตลาด→ชิ้นที่ใช่/การบันทึกผังแท้กับความเข้าใจออนไลน์เป็นฐานออฟไลน์/กันคำกำกวมและคำสั่งโดนแย่งตอบ, หมวด 37 ผังชิ้นส่วนแยกชนิดเครื่องยนต์ 2 จังหวะ/4 จังหวะ/AT (รวมชิ้นที่รถชนิดนั้นไม่มี) + ข้อเท็จจริงที่แนบเข้าพรอมต์ออนไลน์ + ด่านตรวจผลจากตลาด + ลำดับแหล่งความจริง + ตัวแปลกลาง/Custom Terminology) |
+| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 187 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`, หมวด Q ภาพอะไหล่ในคลัง: ย่อรูปก่อนเก็บ/เพดานต่อรูป/งบพื้นที่+ป้ายเตือน/การ์ดภาพ+ปุ่มดูภาพ≥48px/กล่องขยายปิดได้ 3 ทาง/ภาพไม่ขึ้นคลาวด์และไม่หายตอน merge, หมวด R การ์ดจอแคบจากรีวิวจอจริง: pill หัวโมดัลหักทั้งเม็ด/ปุ่มคุมเหลือไอคอน+aria-label/แถวแท็บสูงเท่ากัน/chip สรุปงาน clamp 60 ตัว/คำวินิจฉัยห้ามซ้ำหัวเรื่อง/มาสคอตซ่อนตอนโมดัลเต็มจอเปิด, หมวด S ช่องทางรับเงิน TrueMoney: QR ออฟไลน์บนสลิป+quiet zone/ปุ่มพับได้ในโมดัลบิล/ลิงก์แก้ได้ที่ตั้งค่า/เซฟในเครื่องไม่ขึ้นคลาวด์/เหตุผลไทยเมื่อเซฟพลาด, หมวด T Thai QR พร้อมเพย์ฝังยอด: แปลงเบอร์/เช็คซัม 13 หลัก/TLV+CRC16 ตามมาตรฐานไทย/fallback ทรูมันนี่/ไม่ฝังเลขใครเป็นค่าเริ่มต้น, หมวด U ดัชนีค่าแรงอิงรายได้: ตารางเงินเดือนราชการ append-only/ดัชนีคูณเฉพาะราคาแนะนำใหม่/บิลเก่าไม่ย้อนแก้/ปัด 5 บาท/ไม่อิงรายจ่าย, หมวด V ลำดับแชทกลับด้าน: ค่าเริ่มต้นท้ายขึ้นบน/auto-scroll ตามลำดับ/ปุ่มสลับ ≥48px/ห้าม mutate state, หมวด W พจนานุกรมร้าน ช่าง = AI: รหัสไบนารี 12 บิต append-only/ไทย-อังกฤษตรงคำ/กฎทอง 4 ข้อ/แตะไม่ต้องพิมพ์) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
-| `docs/REPORT_ANDROID_FONTS.md` | รายงานตรวจงานรอบฟอนต์ + shell Android versionCode 5: สาเหตุฟอนต์พัง, หลักฐานหลัง build, สิทธิ์ที่ขอ/ไม่ขอ, สิ่งที่ยังขาดใน shell, คิวงานต่อ |
+| `docs/REPORT_ANDROID_FONTS.md` | รายงานตรวจฟอนต์ + สิทธิ์ Android และ shell ปัจจุบัน (versionCode 7): หลักฐาน build, สิทธิ์ที่ขอ/ไม่ขอ และคิวงานต่อ |
 | `.github/workflows/build-apk.yml` | CI บิลด์ APK (Gradle + JDK21) — trigger อัตโนมัติเมื่อแตะ `app/**` + สั่งเองได้ผ่าน workflow_dispatch |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
@@ -721,7 +744,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 8 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 10 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
@@ -739,8 +762,9 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + สคริปต์ deploy + คีย์ปลอดภัย + config ฝั่งคลาวด์ + deploy อัตโนมัติ + สายเสียง + คลังความรู้ชิ้นส่วน 591 ข้อ (ออฟไลน์)
-npm run test:dept                            # เทสต์แผนก AI ของร้าน 81 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
+npm run test:inventory                       # เทสต์ inventory sync/LWW/tombstone 19 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + PIN-protected Cloud Sync + scripts/deploy + AI/voice + knowledge base (ออฟไลน์)
+npm run test:dept                            # เทสต์แผนก AI ของร้าน 82 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
 npm run cf:ai:check                            # ตรวจสาย AI บน production จริง (Workers AI / คีย์ Gemini / แคสเคด) — ไทยล้วน
@@ -852,14 +876,14 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 **ไฟล์ที่เกี่ยวข้อง:** `public/manifest.webmanifest` (ชื่อ/standalone/ไอคอน 192+512+maskable), `public/sw.js`,
 `public/icons/*` (เจนจาก `public/logo.webp`), ลงทะเบียนใน `src/main.tsx` เฉพาะ build จริง, เกณฑ์ทั้งหมดล็อกด้วยเทสต์หัวข้อ 21
 
-**Android WebView shell (`app/`)** ลดบทบาทเป็นทางเลือกเสริมสำหรับเครื่องที่ต้องการอนุมัติไมค์/กล้องครั้งเดียวยกระดับสิทธิ์ระดับแอป —
+**Android WebView shell (`app/`)** เป็นทางเลือกเสริม; กล้อง/ไมค์ขอสิทธิ์ระดับ Android เฉพาะตอนผู้ใช้เริ่มฟีเจอร์นั้น —
 ทางหลักคือ PWA · shell โหลดเว็บจาก URL อยู่แล้ว (`SHOP_WEB_URL` หรือพิมพ์ครั้งแรกรับค่า) จึงไม่ต้องออก APK ใหม่เมื่อเว็บเปลี่ยนเหมือนกัน
 
 ### สิทธิ์ไมค์/กล้อง/เสียงพูดในโหมดเว็บแอป (และแถบนำทางไม่ทับ UI)
 
-- **ครั้งแรกที่ใช้ฟีเจอร์ไมค์/กล้อง** Chrome จะเด้งขอสิทธิ์เอง (เหมือนแอปแท้) — ปฏิเสธไปแล้วเปิดใหม่ได้ 3 ทางตามโหมดที่รัน:
-  เว็บแอปที่ติดตั้งไว้ → แตะค้างไอคอน → *ข้อมูลแอป → สิทธิ์* · แท็บ Chrome → ไอคอนล็อกซ้ายช่องที่อยู่ → *การตั้งค่าเว็บไซต์* ·
-  แอป WebView (`app/`) → ขอสิทธิ์ Android ครั้งเดียวแล้วส่งต่อให้เว็บอัตโนมัติ
+- **ครั้งแรกที่ผู้ใช้เริ่มฟีเจอร์ไมค์/กล้อง** Chrome จะเด้งขอสิทธิ์เว็บไซต์เอง — APK จะขอ Android runtime permission แยกเป็นไมค์หรือกล้องตามฟีเจอร์ที่แตะ; ไม่มีป๊อปอัปตอนติดตั้ง/เปิดแอป และไม่ขอสิทธิ์อ่านคลังเมื่อเลือกไฟล์
+  ถ้าเคยปฏิเสธ ให้เปิดใหม่ตามโหมด: เว็บแอปที่ติดตั้งไว้ → แตะค้างไอคอน → *ข้อมูลแอป → สิทธิ์* · แท็บ Chrome → ไอคอนล็อกซ้ายช่องที่อยู่ → *การตั้งค่าเว็บไซต์* ·
+  APK → *ตั้งค่า Android → แอป → MotorBoy → สิทธิ์*
 - ข้อความปฏิเสธสิทธิ์ทุกจุด (อัดเสียงวิเคราะห์เครื่องยนต์, กล้องวินิจฉัยภาคสนาม, โน๊ตเสียง, วอล์คกี้-talkie)
   เป็น**ภาษาไทยบอกทางเปิดสิทธิ์ครบทุกโหมด** ผ่านตัวกลาง `src/lib/devicePermissions.ts` (ล็อกด้วยเทสต์หัวข้อ 22)
 - **แถบนำทาง/gesture bar/รอยบากไม่ทับ UI:** `index.html` ตั้ง `viewport-fit=cover` และ `#root` เว้น padding ตาม
@@ -871,14 +895,14 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
 
 shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI สร้าง APK ให้เอง — ไม่ต้องบิลด์มือบนเครื่องไหนอีก:
 
-- **ทริกเกอร์ (เปิดอัตโนมัติคืนแล้ว รอบตรวจ shell versionCode 5):** บิลด์เมื่อ push เข้า `main` หรือเปิด/อัปเดต PR ที่แตะ `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` · สั่งเองได้ทุกเมื่อที่ Actions → *Build Android APK* → Run workflow
+- **ทริกเกอร์:** เวิร์กโฟลว์ APK เปิดใช้งานอยู่; บิลด์เมื่อ push เข้า `main` หรือเปิด/อัปเดต PR ที่แตะ `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` · สั่งเองได้ทุกเมื่อผ่าน `workflow_dispatch` ใน Actions → *Build Android APK* → Run workflow
   (มี paths filter จึงไม่กินโควตาตอนแก้ฝั่งเว็บอย่างเดียว — และงานฝั่งเว็บก็ไม่ต้องออก APK ใหม่อยู่แล้ว เพราะ shell ไม่มีเว็บฝังไว้)
   ลบ `android-ci.yml` ซึ่งเป็นเวิร์กโฟลว์ Android ซ้ำซ้อน (พังทุกครั้งที่ step ติดตั้ง SDK · รันทุก PR โดยไม่กรอง path · ไม่อัปโหลด artifact) ทิ้งแล้ว และล็อกด้วยเทสต์ว่าห้ามกลับมาซ้ำอีก
 - **สิ่งที่รัน:** JDK 21 → Android SDK ที่ติดมากับ runner ubuntu-latest (license รับไว้แล้ว) → Gradle 8.11.1 → `gradle :app:assembleDebug`
   โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
-- **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 30 วัน — โหลดจากแท็บ Artifacts ของ run
+- **ผลลัพธ์:** artifact **motorboy-shell-debug-apk** (`app-debug.apk`) เก็บ 7 วัน — โหลดจากแท็บ Artifacts ของ run
   แล้ว sideload ได้เลย (debug build เซ็นอัตโนมัติ) · ขึ้นข้อความสรุปวิธีติดตั้งไว้ใน job summary
-- **เวอร์ชัน:** `versionCode 5 / 5.0-shell-hardening` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
+- **เวอร์ชัน:** `versionCode 7 / 7.0-microphone-permission-gate` — bump ทุกครั้งที่แตะโค้ด Android เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท
 
 ### 17.1 โหลด APK จากมือถือโดยไม่ต้องแตะ GitHub (ลิงก์เดียวจบ)
 
@@ -919,7 +943,7 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
 | ทาง | ทำอย่างไร |
 | --- | --- |
 | **ผ่าน GitHub (ไม่ต้องมีเครื่อง)** | แท็บ **Actions** → เวิร์กโฟลว์ *"Deploy to Cloudflare Pages (push เข้า main)"* → **Run workflow** → branch `main` → Run (เปิด `workflow_dispatch` ไว้แล้ว) |
-| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ 9 ชุด + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
+| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ระบบ + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
 | **อัตโนมัติ** | push เข้า `main` → เวิร์กโฟลว์เดียวกันรันเองทุกครั้ง |
 
 ทุกทางใช้ด่านชุดเดียวกัน: **ตกเทสต์ข้อเดียว = ไม่ deploy** และจบด้วย health check `/api/health` บน production
@@ -958,7 +982,7 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   ✘ [ERROR] Running configuration file validation for Pages:
       - Configuration file for Pages projects does not support "build"
   ```
-  เคยใส่จริง (หวังให้ทางแดชบอร์ด build เองได้) → **ขั้น deploy พังทั้งรอบ** ทั้งที่ checkout/npm ci/lint/เทสต์ 9 ชุด/build/migrate D1
+  เคยใส่จริง (หวังให้ทางแดชบอร์ด build เองได้) → **ขั้น deploy พังทั้งรอบ** ทั้งที่ checkout/npm ci/lint/เทสต์/build/migrate D1
   ผ่านหมด (deploy run `46362700835` บน `main@1040e47` — production ยังเป็นตัวเก่าเพราะรอบนั้นไม่ได้อัปโหลดอะไรเลย)
   ตอนนี้มีด่าน 2 ชั้นกันพลาดซ้ำ: `npm run cf:check` (รวมอยู่ใน `cf:deploy`/`cf:release`) + เทสต์ cf หมวด 34b
   และขั้น deploy ใน CI จะแปล error ของ wrangler เป็นคำบอกภาษาไทยใน annotation ให้อ่านได้จากหน้า run
@@ -981,4 +1005,4 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   (คู่เวอร์ชันล็อกที่เดียวในแคตตาล็อก: AGP 8.8.2 + Kotlin 2.1.10 จับคู่ Gradle 8.11.1 ในเวิร์กโฟลว์) · สัญญาทั้งหมดล็อกด้วยเทสต์หัวข้อ 23
 
 > หลักการใช้จริง: PWA คือทางหลัก (อัปเดทเองทุก deploy) — APK มีไว้สำหรับเครื่องที่ต้องการ
-> สิทธิ์ไมค์/กล้องระดับแอปครั้งเดียวหรือทางลัดบนหน้าจอเท่านั้น นานๆ จะแตะทีและ CI ออกให้เอง
+> runtime permission ระดับแอปหรือทางลัดบนหน้าจอ; ไมค์/กล้องจะถามเฉพาะตอนใช้ฟีเจอร์นั้น และ CI ออก APK ให้เอง

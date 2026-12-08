@@ -81,7 +81,12 @@ class MemStorage {
 class FakeStatement {
   constructor(private sql: string, private args: any[]) {}
   bind(...args: any[]) { return new FakeStatement(this.sql, [...this.args, ...args]); }
-  async first() { return null; }
+  async first() {
+    // Allow chat handler requests through its atomic D1 rate-limit check.
+    return this.sql.includes('INSERT INTO rate_hits') && this.sql.includes('RETURNING count')
+      ? { count: 1 }
+      : null;
+  }
   async all() { return { results: [] }; }
   async run() { return { success: true }; }
 }

@@ -25,6 +25,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PartImageField } from '../src/components/parts/PartImageField';
 import { PartImageViewer } from '../src/components/parts/PartImageViewer';
 import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
+import { SyncNotification } from '../src/components/SyncNotification';
 import { classifyInventoryCategory } from '../src/lib/inventoryTaxonomy';
 import { matchesInventoryModel, normalizeCompatibleModels } from '../src/lib/inventoryFitment';
 import {
@@ -120,22 +121,26 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
   const onCreate = native.slice(native.indexOf('override fun onCreate('), native.indexOf('private fun applySystemBarInsets'));
   check('VOICE1 เปิดสายมาเริ่มแบบปิดไมค์ และต้องแตะปุ่มเพื่อเปิดเอง',
     voice.includes('const [isMuted, setIsMuted] = useState(true)')
-    && voice.includes('onClick={handleToggleMic}') && voice.includes('resumeListening(true)'));
+    && voice.includes('onClick={handleToggleMic}')
+    && voice.includes('isMutedRef.current = false;')
+    && voice.includes('resumeListening();'));
   check('VOICE2 ปุ่มเปิดไมค์ถูกปิดระหว่าง AI กำลังตอบ และแสดงคำแนะนำให้รอ',
     voice.includes('const handleToggleMic = () =>')
     && voice.includes('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
-    && voice.includes('disabled={isMuted && (isAiSpeaking || isAiProcessing)}'));
+    && voice.includes('isMuted && (isAiSpeaking || isAiProcessing)'));
   check('VOICE3 SpeechRecognition กัน start ซ้อนและ reset สถานะเริ่มฟัง',
-    speech.includes('private isStarting: boolean = false;')
-    && speech.includes('if (this.isListening || this.isStarting) return true;'));
+    speech.includes('private isStartPending: boolean = false;')
+    && speech.includes('if (this.isListening || this.isStartPending)'));
   check('VOICE4 Android ไม่ขอสิทธิ์ไมค์/กล้องตั้งแต่ onCreate',
     onCreate.length > 0 && !onCreate.includes('requestPermissions('));
-  check('VOICE5 SpeechRecognizer ขอเฉพาะ RECORD_AUDIO',
-    native.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_SPEECH_PERMISSION)'));
+  check('VOICE5 SpeechRecognizer ขอผ่าน coordinator ไมค์กลาง โดยใช้เฉพาะ RECORD_AUDIO',
+    native.includes('requestMicrophonePermission { microphoneGranted ->')
+    && native.includes('requestPermissions(arrayOf(permission), REQ_MIC_PERMISSION)')
+    && !native.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)'));
   check('VOICE6 WebView ตรวจ trusted origin และ grant เฉพาะ AUDIO/VIDEO ที่ร้องขอ',
-    native.includes('isTrustedWebPermissionOrigin(origin)')
-    && native.includes('allowed.size != requested.size')
-    && native.includes('request.grant(allowed.toTypedArray())')
+    native.includes('isTrustedWebPermissionOrigin(request.origin)')
+    && native.includes('requested.any { androidPermissionForWebResource(it) == null }')
+    && native.includes('request.grant(granted.toTypedArray())')
     && !native.includes('request.grant(request.resources)'));
   check('VOICE7 UI ไม่โฆษณาว่าเป็น WebRTC/Realtime duplex เมื่อใช้ browser speech',
     voice.includes('Browser Speech + AI Chat') && !voice.includes('Turbo Live Voice'));
@@ -599,6 +604,11 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onUpdateStock: () => {},
       onUpdateItem: () => {},
       onAddItem: () => {},
+      onSyncInventory: () => {},
+      onOpenCloudSync: () => {},
+      cloudSyncConnected: true,
+      isOnline: true,
+      lastSyncAt: '2026-11-12T00:00:00.000Z',
       onSendToChat: () => {},
       onDeleteItem: () => {},
     })
@@ -625,6 +635,11 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
     modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
     && modalHtml.includes('ผ้าเบรกหน้า Wave 110i') && modalHtml.includes('โซ่ราวลิ้น'));
+  check('Q10f คลังอะไหล่เชื่อม PR Cloud Sync พร้อมสถานะ/เวลาซิงค์ โดยไม่ผูกกับ D1 outbox',
+    modalHtml.includes('ซิงค์คลังตอนนี้') && modalHtml.includes('ซิงค์ล่าสุด')
+    && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
+    && modalHtml.includes('กรองประเภทอะไหล่') && modalHtml.includes('ทุนยังไม่ยืนยัน')
+    && inventorySource.includes('onSyncInventory') && !inventorySource.includes('inventoryOutbox'));
 
   // --- Q11-Q13 การต่อสายจริงในไฟล์ (กันคนถอดออกเงียบ ๆ) ---
   const invSrc = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
@@ -634,10 +649,14 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && invSrc.includes('<PartImageViewer') && invSrc.includes('inventoryStorageReport(items)')
     && invSrc.includes('storageReport.overBudget') && invSrc.includes('storageReport.warning'));
   const syncSrc = fs.readFileSync('src/lib/syncManager.ts', 'utf8');
-  check('Q12 ภาพไม่เข้า snapshot/ไม่ขึ้นคลาวด์ (withoutPartImages) และตอน merge ภาพในเครื่องต้องไม่หาย',
-    (syncSrc.match(/withoutPartImages\(/g) || []).length === 2
+  check('Q12 ภาพไม่เข้า snapshot/ไม่ขึ้นคลาวด์ และตอน merge ภาพในเครื่องต้องไม่หาย',
+    (syncSrc.match(/withoutPartImages\(/g) || []).length === 1
     && syncSrc.includes('stripImagesForSync(payload.inventoryItems)')
-    && syncSrc.includes('resolvedItem.imageDataUrl = li.imageDataUrl'));
+    && syncSrc.includes('mergeCloudInventory(')
+    && syncSrc.includes('normalizeCloudInventoryItem(item, now)')
+    && fs.readFileSync('src/lib/inventorySync.ts', 'utf8').includes('const localImage = localImageById.get(id)')
+    && syncSrc.includes('partEdits: payload.partEdits || {}')
+    && !syncSrc.includes('...withoutPartImages(payload)'));
   check('Q13 ฟิลด์ภาพถูกประกาศใน type ของคลังอะไหล่จริง (ไม่ใช่ยัด field นอกแบบ)',
     fs.readFileSync('src/types/index.ts', 'utf8').includes('imageDataUrl?: string;')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ภาพอะไหล่ในคลัง'));
@@ -1144,6 +1163,27 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('พจนานุกรมร้าน (ช่าง = AI)'));
 }
 
+// ===== X. Cloud Sync toast ต้องรายงานเฉพาะคลังที่ส่งสำเร็จ ไม่ปนจำนวนบิล local-only =====
+{
+  const success = renderToStaticMarkup(React.createElement(SyncNotification, {
+    count: 3, cloudConnected: true, revision: 9,
+  }));
+  const failed = renderToStaticMarkup(React.createElement(SyncNotification, {
+    count: 99, cloudConnected: false, requiresAuth: true, revision: 9,
+  }));
+  check('SYNC1 Toast ซิงค์สำเร็จแสดงจำนวนรายการคลังและสถานะ PIN ตามผลจริง',
+    success.includes('คลังอะไหล่') && success.includes('>3</strong>') && success.includes('PIN ผ่าน') && success.includes('Rev.9'));
+  check('SYNC2 Toast ซิงค์ไม่สำเร็จไม่แสดงจำนวน/Rev/PIN ผ่านที่อาจทำให้เข้าใจว่าขึ้นคลาวด์แล้ว',
+    failed.includes('Cloud Sync ยังไม่สำเร็จ') && !failed.includes('รายการในคลัง') && !failed.includes('PIN ผ่าน') && !failed.includes('Rev.9'));
+  const offlineSyncSrc = fs.readFileSync('src/components/OfflineSyncModal.tsx', 'utf8');
+  check('SYNC3 การ์ดซิงค์ไม่อ้างว่า Cloud พร้อมก่อนยืนยัน PIN และแยกข้อความออฟไลน์ชัดเจน',
+    offlineSyncSrc.includes('cloudSyncReady = shopInventoryConnected && isOnline')
+      && offlineSyncSrc.includes('PIN ผ่าน · Cloud Sync พร้อมใช้')
+      && offlineSyncSrc.includes('ยังไม่เชื่อม Cloud Sync')
+      && !offlineSyncSrc.includes('ซิงค์ผ่านคลาวด์ของร้าน (Cloudflare D1)'));
+}
+
+
 // =====================================================================
  // X. Voice call mobile dialog contract (static source guard; browser E2E still required)
  // =====================================================================
@@ -1182,6 +1222,11 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onUpdateStock: () => {},
       onUpdateItem: () => {},
       onAddItem: () => {},
+      onSyncInventory: async () => {},
+      onOpenCloudSync: () => {},
+      cloudSyncConnected: false,
+      isOnline: true,
+      lastSyncAt: null,
       onSendToChat: () => {},
     }),
   );
@@ -1194,9 +1239,10 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && inventoryHtml.includes('aria-controls="inventory-cloud-tools"')
     && inventorySource.includes("showCloudTools ? 'flex' : 'hidden sm:flex'")
     && inventorySource.includes('id="inventory-cloud-tools"'));
-  check('Y3 Inventory: เครื่องมือคลาวด์ยังแสดงบน Desktop และการเชื่อมต่อ/รีเฟรช/ออกจากระบบไม่ถูกลบ',
-    inventorySource.includes('onCloudLogin') && inventorySource.includes('onCloudRefresh')
-    && inventorySource.includes('onCloudLogout') && inventorySource.includes('sm:flex'));
+  check('Y3 Inventory: Desktop ยังเชื่อมกับ PR Cloud Sync และพาผู้ใช้ไปยืนยัน PIN ได้',
+    inventorySource.includes('onSyncInventory') && inventorySource.includes('onOpenCloudSync')
+    && inventorySource.includes('cloudSyncConnected') && inventorySource.includes('lastSyncAt')
+    && inventorySource.includes('sm:flex') && !inventorySource.includes('onCloudLogin'));
   check('Y4 RCMB page menu: มีปุ่มเมนูหน้านี้ อ่าน control ที่มองเห็นจริง และจับ Focus ปัจจุบัน',
     mascotBubble.includes('onOpenPageMenu') && mascotBubble.includes('เมนูหน้านี้')
     && appSource.includes('document.activeElement')
@@ -1230,7 +1276,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && appSource.includes('control.click()')
     && appSource.includes('setMascotPageMenuActions([])'));
 }
- 
+
 
  // ─── Z: Sidebar menu inventory + callback wiring regression ───
 {
@@ -1264,7 +1310,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && sidebar.includes('title="ตั้งค่าระบบ"') && sidebar.includes('onClick={onOpenSettings}')
     && app.includes('onOpenSyncModal=') && app.includes('onOpenSettings='));
 }
- 
+
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  ✗ ${f}`));

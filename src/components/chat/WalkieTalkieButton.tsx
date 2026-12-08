@@ -17,13 +17,22 @@ export const WalkieTalkieButton: React.FC<WalkieTalkieButtonProps> = ({
   const [isSupported, setIsSupported] = useState(true);
   const [dialect, setDialect] = useState<DialectMode>(speechService.getDialect());
   const { showToast } = useToast();
-  const holdTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const holdTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressClickResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerIdRef = useRef<number | null>(null);
   const isHoldingRef = useRef(false);
+  const holdStartedRef = useRef(false);
+  const suppressClickRef = useRef(false);
 
   useEffect(() => {
     setIsSupported(speechService.isSupported());
     const unsub = speechService.subscribeDialect((d) => setDialect(d));
-    return () => unsub();
+    return () => {
+      unsub();
+      if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
+      if (suppressClickResetRef.current) clearTimeout(suppressClickResetRef.current);
+      if (holdStartedRef.current) speechService.stopListening('walkie-talkie');
+    };
   }, []);
 
   const handleStartListening = () => {
@@ -34,50 +43,76 @@ export const WalkieTalkieButton: React.FC<WalkieTalkieButtonProps> = ({
       (listening) => {
         setIsListening(listening);
       },
-      { onError: (msg) => showToast(msg, 'error') }
+      { owner: 'walkie-talkie', onError: (msg) => showToast(msg, 'error') }
     );
 
-    if (started) {
-      setIsListening(true);
-    }
+    if (started) setIsListening(true);
+    else setIsListening(false);
   };
 
   const handleStopListening = () => {
-    speechService.stopListening();
+    speechService.stopListening('walkie-talkie');
     setIsListening(false);
   };
 
-  // Toggle mode (Click)
+  // Tap toggles; long press sends on release. Pointer events avoid touch+mouse double-starts on Android.
   const handleClickToggle = () => {
-    if (isListening) {
-      handleStopListening();
-    } else {
-      handleStartListening();
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      if (suppressClickResetRef.current) clearTimeout(suppressClickResetRef.current);
+      suppressClickResetRef.current = null;
+      return;
     }
+    if (isListening) handleStopListening();
+    else handleStartListening();
   };
 
-  // Hold to talk handlers (Touch / Mouse)
-  const handleTouchStart = () => {
+  const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (pointerIdRef.current !== null) return;
+
+    pointerIdRef.current = event.pointerId;
     isHoldingRef.current = true;
+    holdStartedRef.current = false;
     holdTimeoutRef.current = setTimeout(() => {
+      holdTimeoutRef.current = null;
+      if (!isHoldingRef.current) return;
+      holdStartedRef.current = true;
       handleStartListening();
-    }, 100);
+    }, 250);
   };
 
-  const handleTouchEnd = () => {
+  const handlePointerEnd = (event: React.PointerEvent<HTMLButtonElement>, canceled = false) => {
+    if (pointerIdRef.current !== event.pointerId) return;
+    pointerIdRef.current = null;
     if (holdTimeoutRef.current) {
       clearTimeout(holdTimeoutRef.current);
+      holdTimeoutRef.current = null;
     }
-    if (isHoldingRef.current && isListening) {
-      // Rapid response: flush transcript with minimal 120ms debounce
-      setTimeout(() => {
-        handleStopListening();
-        if (onSendVoiceMessage) {
-          onSendVoiceMessage();
-        }
-      }, 120);
-    }
+
+    const wasLongPress = holdStartedRef.current;
     isHoldingRef.current = false;
+    holdStartedRef.current = false;
+    if (!wasLongPress) return; // short tap is handled once by click
+
+    if (canceled) {
+      handleStopListening();
+      return;
+    }
+
+    suppressClickRef.current = true;
+    if (suppressClickResetRef.current) clearTimeout(suppressClickResetRef.current);
+    // The browser dispatches click before this timer; if it suppresses click, do not eat the next tap.
+    suppressClickResetRef.current = setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressClickResetRef.current = null;
+    }, 0);
+
+    // Briefly wait for the recognizer to flush its final result, then stop and submit once.
+    setTimeout(() => {
+      handleStopListening();
+      onSendVoiceMessage?.();
+    }, 120);
   };
 
   if (!isSupported) {
@@ -100,16 +135,18 @@ export const WalkieTalkieButton: React.FC<WalkieTalkieButtonProps> = ({
       <button
         type="button"
         onClick={handleClickToggle}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        onMouseDown={handleTouchStart}
-        onMouseUp={handleTouchEnd}
-        className={`relative p-2.5 rounded-xl font-bold transition flex items-center justify-center cursor-pointer select-none shrink-0 ${
+        onPointerDown={handlePointerDown}
+        onPointerUp={(event) => handlePointerEnd(event)}
+        onPointerCancel={(event) => handlePointerEnd(event, true)}
+        onPointerLeave={(event) => handlePointerEnd(event, true)}
+        onContextMenu={(event) => event.preventDefault()}
+        className={`relative p-2.5 rounded-xl font-bold transition flex items-center justify-center cursor-pointer select-none shrink-0 touch-none ${
           isListening
             ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/40 ring-2 ring-rose-400 scale-105'
             : 'bg-[var(--color-surface-2)] text-[var(--color-text-secondary)] hover:text-[var(--color-warning)] hover:bg-[var(--color-surface-3)] border border-[var(--color-border)]'
         }`}
-        title="กดเพื่อพูด หรือ กดค้างแล้วพูด (Walkie-Talkie Mode สำหรับช่างมือเปื้อนน้ำมัน)"
+        title="แตะเพื่อสลับไมค์ หรือกดค้างแล้วปล่อยเพื่อส่งเสียง (Walkie-Talkie)"
+        aria-label={isListening ? 'หยุดฟังเสียง' : 'เริ่มฟังเสียง'}
       >
         {isListening ? (
           <>

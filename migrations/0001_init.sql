@@ -1,6 +1,6 @@
--- MotorBoy Shop — D1 schema (Cloudflare แผนฟรี)
--- เก็บข้อมูล sync ของร้านแทน Firestore: สถานะซิงค์ + เคสอาการ + โควต้า + rate limit
--- ตัวข้อมูลจริงของร้าน (ลูกค้า/บิล/สต็อกเต็ม) ยังอยู่ที่เครื่องร้าน (Dexie/localStorage) เหมือนเดิม — D1 เป็นชั้น sync
+-- MotorBoy Shop — base D1 schema (Cloudflare แผนฟรี)
+-- เก็บสถานะซิงค์ + เคสอาการ + โควต้า + rate limit; shared inventory ถูกเพิ่มใน 0013_cloud_inventory_sync.sql
+-- ข้อมูลลูกค้า/บิลและรูปอะไหล่ยังอยู่เฉพาะเครื่อง (Dexie/localStorage) — inventory fields sync ผ่าน D1 หลัง PIN
 
 CREATE TABLE IF NOT EXISTS sync_state (
   id TEXT PRIMARY KEY,                        -- 'main' เสมอ (แถวเดียว)

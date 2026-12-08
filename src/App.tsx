@@ -282,21 +282,8 @@ export default function App() {
     updateItem,
     addItem: handleAddInventoryItem,
     deleteItem: handleDeleteInventoryItem,
+    restoreItems: restoreInventoryItems,
     adjustStockBatch,
-    cloudStatus,
-    cloudError,
-    cloudItemCount,
-    cloudItems,
-    cloudConflictCount,
-    cloudOnlyCount,
-    localOnlyCount,
-    connectCloud,
-    disconnectCloud,
-    refreshCloud,
-    publishCloudItem,
-    deactivateCloudItem,
-    retryFailedInventoryOperation,
-    resolveInventoryConflict,
   } = useInventory();
 
   const lowStockCount = useMemo(() => {
@@ -333,7 +320,6 @@ export default function App() {
       <SyncNotification
         count={result.syncedCount}
         syncedBy={result.authEmail || activeAccount.email}
-        isOwner={activeAccount.role === 'owner' && !result.requiresAuth}
         cloudConnected={result.cloudConnected}
         requiresAuth={result.requiresAuth}
         conflictsResolved={result.conflictsResolved}
@@ -840,7 +826,7 @@ export default function App() {
             setActiveCase(prevCase);
           },
         });
-        
+
         // Add pending sync item
         await handleAddPendingItem({
           type: 'repair_note',
@@ -1044,8 +1030,8 @@ export default function App() {
           const prevStock = targetItem.stock;
           const targetId = targetItem.id;
           const targetName = targetItem.name;
-          const newStock = operation === 'deduct' 
-            ? Math.max(0, targetItem.stock - quantity) 
+          const newStock = operation === 'deduct'
+            ? Math.max(0, targetItem.stock - quantity)
             : targetItem.stock + quantity;
           handleUpdateStock(targetItem.id, newStock);
           setLastActionUndo({
@@ -1159,6 +1145,14 @@ export default function App() {
       }
 
       case 'sync_store': {
+        const ownerPin = syncManager.getShopInventoryPin();
+        const ownerPinStatus = ownerPin ? await syncManager.verifyShopInventoryPin(ownerPin) : 'invalid';
+        if (ownerPinStatus !== 'connected') {
+          if (ownerPinStatus === 'invalid') syncManager.clearShopInventoryPin();
+          setIsSyncModalOpen(true);
+          showToast('🔐 เชื่อมต่อ Cloud Sync ด้วย PIN เจ้าของร้านในหน้าซิงค์ก่อน แล้วจึงซิงค์ข้อมูลกลางได้', 'info');
+          break;
+        }
         await handleSyncAll();
         break;
       }
@@ -1973,8 +1967,8 @@ export default function App() {
       {/* Main Chat / Dashboard Container */}
       <div className="flex-1 flex flex-col min-h-0 bg-[var(--color-bg)] overflow-y-auto custom-scrollbar">
           <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-slate-400">กำลังโหลดแดชบอร์ด...</div>}>
-          <Dashboard 
-            inventoryItems={inventoryItems} 
+          <Dashboard
+            inventoryItems={inventoryItems}
             pendingItems={pendingItems}
             onOpenInvoice={() => {
               openInvoiceFromActiveJob();
@@ -2199,7 +2193,7 @@ export default function App() {
           await syncManager.replacePendingItems(items);
         }}
         onRestoreCustomers={(restored) => setCustomers(restored)}
-        onRestoreInventory={(restored) => setInventoryItems(restored)}
+        onRestoreInventory={restoreInventoryItems}
         onRunWeeklyHygiene={handleRunWeeklyHygiene}
         onSendToChat={(prompt) => {
           setIsSyncModalOpen(false);
@@ -2215,20 +2209,14 @@ export default function App() {
         onUpdateItem={updateItem}
         onDeleteItem={handleDeleteInventoryItem}
         onAddItem={handleAddInventoryItem}
-        cloudStatus={cloudStatus}
-        cloudError={cloudError}
-        cloudItemCount={cloudItemCount}
-        cloudItems={cloudItems}
-        cloudConflictCount={cloudConflictCount}
-        cloudOnlyCount={cloudOnlyCount}
-        localOnlyCount={localOnlyCount}
-        onCloudLogin={connectCloud}
-        onCloudLogout={disconnectCloud}
-        onCloudRefresh={refreshCloud}
-        onCloudDeactivate={deactivateCloudItem}
-        onCloudPublish={publishCloudItem}
-        onCloudRetry={retryFailedInventoryOperation}
-        onCloudResolveConflict={resolveInventoryConflict}
+        onSyncInventory={handleSyncAll}
+        onOpenCloudSync={() => {
+          setIsInventoryOpen(false);
+          setIsSyncModalOpen(true);
+        }}
+        cloudSyncConnected={Boolean(syncManager.getShopInventoryPin())}
+        isOnline={isOnline}
+        lastSyncAt={syncManager.getInventoryLastSyncedAt()}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);
@@ -2441,7 +2429,7 @@ export default function App() {
             'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
             `หน้าปัจจุบัน: ${mascotScreen.title} (screenId: ${mascotScreenId})`,
             `บริบท: ${mascotScreen.hint}`,
-            `ความสามารถและแผนที่ระบบที่ RCMB รู้จัก:\n${mascotScreen.facts.join('\n')}`, 
+            `ความสามารถและแผนที่ระบบที่ RCMB รู้จัก:\n${mascotScreen.facts.join('\n')}`,
             focusedLabel ? `ส่วนที่กำลังโฟกัส: ${focusedLabel}` : 'ยังไม่มี control ที่กำลังโฟกัสเป็นพิเศษ',
             'รายการด้านล่างอ่านจาก control ที่มองเห็นจริงในหน้าปัจจุบัน ณ เวลาที่กดปุ่ม',
             uniqueControls.length ? uniqueControls.join('\n') : 'ไม่พบ control ที่มองเห็นในพื้นที่หน้าปัจจุบัน',

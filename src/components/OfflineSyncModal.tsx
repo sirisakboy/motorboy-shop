@@ -20,7 +20,8 @@ import {
   History,
   AlertTriangle,
   BookOpen,
-  RotateCcw
+  RotateCcw,
+  KeyRound
 } from 'lucide-react';
 import { Customer, InventoryItem } from '../types';
 import { PendingSyncItem } from '../types/job';
@@ -82,9 +83,14 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [strategy, setStrategy] = useState<SyncStrategy>(syncManager.getStrategy());
   const [filterType, setFilterType] = useState<'all' | 'pending' | 'synced'>('all');
+  const [shopInventoryPin, setShopInventoryPin] = useState(() => syncManager.getShopInventoryPin());
+  const [isVerifyingShopPin, setIsVerifyingShopPin] = useState(false);
+  const [shopInventoryConnected, setShopInventoryConnected] = useState(false);
+  const [shopInventoryPinMessage, setShopInventoryPinMessage] = useState('');
 
   const pendingCount = pendingItems.filter((i) => i.status === 'sync_pending').length;
   const syncedCount = pendingItems.filter((i) => i.status === 'synced').length;
+  const cloudSyncReady = shopInventoryConnected && isOnline;
 
   // Run diagnostics on modal open
   useEffect(() => {
@@ -92,6 +98,37 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
       handleRunDiagnostics();
     }
   }, [isOpen, pendingItems.length, isOnline]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const savedPin = syncManager.getShopInventoryPin();
+    setShopInventoryPin(savedPin);
+    setShopInventoryConnected(false);
+    setShopInventoryPinMessage(savedPin ? 'กำลังตรวจสอบ PIN ในแท็บนี้…' : 'ยังไม่ได้เชื่อมต่อ Cloud Sync');
+    if (!savedPin) return;
+
+    let active = true;
+    void syncManager.verifyShopInventoryPin(savedPin).then((result) => {
+      if (!active) return;
+      if (result === 'connected') {
+        setShopInventoryConnected(true);
+        setShopInventoryPinMessage('ตรวจสอบ PIN ผ่านแล้ว · ใช้ได้จนกว่าจะปิดแท็บนี้');
+      } else if (result === 'invalid') {
+        syncManager.clearShopInventoryPin();
+        setShopInventoryPin('');
+        setShopInventoryPinMessage('PIN ที่บันทึกไว้ไม่ถูกต้องแล้ว กรุณาใส่ใหม่');
+      } else if (result === 'not_configured') {
+        setShopInventoryPinMessage('เซิร์ฟเวอร์ยังไม่ได้ตั้ง SHOP_INVENTORY_PIN');
+      } else if (result === 'rate_limited') {
+        setShopInventoryPinMessage('ตรวจสอบ PIN ถี่เกินไป กรุณารอสักครู่');
+      } else if (result === 'offline') {
+        setShopInventoryPinMessage('ยังตรวจสอบไม่ได้เพราะออฟไลน์ · PIN เดิมยังอยู่ในแท็บนี้');
+      } else {
+        setShopInventoryPinMessage('ตรวจสอบ Cloud Sync ไม่สำเร็จ กรุณาลองใหม่');
+      }
+    });
+    return () => { active = false; };
+  }, [isOpen]);
 
   const handleRunDiagnostics = async () => {
     setIsCheckingDiagnostics(true);
@@ -111,6 +148,50 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
     } finally {
       setIsCheckingDiagnostics(false);
     }
+  };
+
+  const handleConnectShopInventory = async () => {
+    const pin = shopInventoryPin.trim();
+    if (!pin) {
+      setShopInventoryPinMessage('กรุณาใส่ PIN เจ้าของร้านก่อนเชื่อมต่อ');
+      return;
+    }
+
+    setIsVerifyingShopPin(true);
+    setShopInventoryConnected(false);
+    setShopInventoryPinMessage('กำลังตรวจสอบ PIN กับเซิร์ฟเวอร์…');
+    try {
+      const result = await syncManager.verifyShopInventoryPin(pin);
+      if (result === 'connected') {
+        if (!syncManager.saveShopInventoryPin(pin)) {
+          setShopInventoryPinMessage('บันทึก PIN ใน session ของแท็บนี้ไม่ได้ กรุณาอนุญาต session storage');
+          return;
+        }
+        setShopInventoryConnected(true);
+        setShopInventoryPinMessage('PIN ถูกต้อง · เชื่อมต่อแล้วและเก็บไว้เฉพาะแท็บนี้');
+        await handleSyncNow();
+      } else if (result === 'invalid') {
+        syncManager.clearShopInventoryPin();
+        setShopInventoryPinMessage('PIN ไม่ถูกต้อง กรุณาตรวจแล้วลองใหม่');
+      } else if (result === 'not_configured') {
+        setShopInventoryPinMessage('เซิร์ฟเวอร์ยังไม่ได้ตั้ง SHOP_INVENTORY_PIN');
+      } else if (result === 'rate_limited') {
+        setShopInventoryPinMessage('ตรวจสอบ PIN ถี่เกินไป กรุณารอสักครู่แล้วลองใหม่');
+      } else if (result === 'offline') {
+        setShopInventoryPinMessage('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
+      } else {
+        setShopInventoryPinMessage('ตรวจสอบ PIN ไม่สำเร็จ เซิร์ฟเวอร์ไม่พร้อมใช้งาน');
+      }
+    } finally {
+      setIsVerifyingShopPin(false);
+    }
+  };
+
+  const handleDisconnectShopInventory = () => {
+    syncManager.clearShopInventoryPin();
+    setShopInventoryPin('');
+    setShopInventoryConnected(false);
+    setShopInventoryPinMessage('ยกเลิกการเชื่อมต่อ Cloud Sync แล้ว');
   };
 
   const handleCreateManualSnapshot = async () => {
@@ -184,9 +265,11 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
       await onSyncAll();
       await handleRunDiagnostics();
       setSyncStatusMsg(
-        isOnline
-          ? '✅ ซิงค์ข้อมูลเครื่อง ↔ Cloud ตรวจข้อมูลชนกัน และอัปเดตฐานข้อมูลสำเร็จแล้ว'
-          : '✅ บันทึกข้อมูลลง IndexedDB ในเครื่องเรียบร้อย (โหมดออฟไลน์ — พร้อมซิงค์ขึ้น Cloud ทันทีเมื่อมีเน็ต)'
+        !isOnline
+          ? '✅ บันทึกข้อมูลในเครื่องแล้ว (ออฟไลน์ — รอเชื่อมต่อเน็ตและ PIN เจ้าของร้านเพื่อซิงค์ข้อมูลกลาง)'
+          : syncManager.getShopInventoryPin()
+          ? 'ℹ️ ซิงค์ข้อมูลในเครื่องเสร็จแล้ว; หากข้อมูลกลางไม่อัปเดต ให้ตรวจ PIN/สถานะเซิร์ฟเวอร์ในการ์ดด้านบน'
+          : 'ℹ️ ข้อมูลในเครื่องพร้อมแล้ว; ยังไม่ได้เชื่อมต่อ Cloud Sync — ใส่ PIN เจ้าของร้านในการ์ดด้านบนก่อน'
       );
     } catch (err: any) {
       setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาดในการซิงค์: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
@@ -201,7 +284,11 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
     try {
       await onSyncAll();
       await handleRunDiagnostics();
-      setSyncStatusMsg('ℹ️ บันทึกและซิงค์ข้อมูลร้านเรียบร้อย (ข้อมูลหลักอยู่ในเครื่องนี้เสมอ)');
+      setSyncStatusMsg(
+        syncManager.getShopInventoryPin()
+          ? 'ℹ️ บันทึกข้อมูลในเครื่องเรียบร้อย; หาก Cloud Sync ไม่อัปเดต ให้ตรวจ PIN/สถานะเซิร์ฟเวอร์ในการ์ดด้านบน'
+          : 'ℹ️ บันทึกข้อมูลในเครื่องเรียบร้อย; ยังไม่ได้เชื่อมต่อ Cloud Sync ด้วย PIN เจ้าของร้าน'
+      );
     } catch (err: any) {
       setSyncStatusMsg(`⚠️ เกิดข้อผิดพลาด: ${err?.message || 'โปรดตรวจสอบการเชื่อมต่อ'}`);
     } finally {
@@ -504,6 +591,75 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
           {/* TAB 1: DIAGNOSTICS */}
           {activeTab === 'diagnostics' && (
             <div className="space-y-4">
+              {/* Owner PIN for shared cloud data — the expected value stays on the server. */}
+              <div className="p-4 rounded-xl bg-sky-950/30 border border-sky-500/30 space-y-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-300">
+                      <KeyRound className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-bold text-sm text-white">PIN เจ้าของร้าน · Cloud Sync</h4>
+                        {shopInventoryConnected && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold">
+                            เชื่อมต่อแล้ว
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        สต็อกอะไหล่ซิงค์ข้ามอุปกรณ์หลังยืนยัน PIN · ลูกค้า บิลค้าง และภาพอะไหล่ยังอยู่เฉพาะเครื่อง
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="password"
+                    value={shopInventoryPin}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setShopInventoryPin(next);
+                      setShopInventoryConnected(false);
+                      if (next.trim() !== syncManager.getShopInventoryPin()) syncManager.clearShopInventoryPin();
+                    }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void handleConnectShopInventory(); }}
+                    maxLength={256}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label="PIN เจ้าของร้านสำหรับ Cloud Sync"
+                    placeholder="ใส่ PIN เจ้าของร้าน"
+                    className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectShopInventory()}
+                    disabled={isVerifyingShopPin || !shopInventoryPin.trim()}
+                    className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isVerifyingShopPin ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                    <span>{isVerifyingShopPin ? 'กำลังตรวจสอบ…' : 'เชื่อมต่อ Cloud Sync'}</span>
+                  </button>
+                  {shopInventoryConnected && (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectShopInventory}
+                      className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold border border-slate-700 transition"
+                    >
+                      ตัดการเชื่อมต่อ
+                    </button>
+                  )}
+                </div>
+                {shopInventoryPinMessage && (
+                  <p className={`text-[11px] ${shopInventoryConnected ? 'text-emerald-300' : 'text-slate-400'}`} role="status">
+                    {shopInventoryPinMessage}
+                  </p>
+                )}
+                <p className="text-[10px] text-slate-500">
+                  PIN แนบใน header (ไม่ใส่ URL) และเก็บใน session ของแท็บนี้เท่านั้น; เว็บ production ใช้ HTTPS ไม่บันทึกใน localStorage, IndexedDB หรือไฟล์ซิงค์
+                </p>
+              </div>
+
               {/* Shop Owner Account Sync Card */}
               <div className="p-4 rounded-xl bg-gradient-to-r from-amber-950/40 via-slate-900 to-slate-900 border border-amber-500/30 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
@@ -524,7 +680,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                         {diagnostics?.syncedByAccount?.name || 'ช่างบอย (บอย อะไหล่ยนต์)'}
                       </h4>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30 flex items-center gap-1">
-                        <span>🏪 บัญชีเครื่องนี้ (ไม่ต้องล็อกอิน)</span>
+                        <span>🏪 บัญชีเครื่องนี้ (ไม่มีบัญชีผู้ใช้)</span>
                       </span>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5 flex-wrap">
@@ -532,9 +688,13 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                         {diagnostics?.syncedByAccount?.email || 'local-device'}
                       </span>
                       <span className="text-slate-500">•</span>
-                      <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
-                        <CheckCircle2 className="w-3 h-3" />
-                        ซิงค์ผ่านคลาวด์ของร้าน (Cloudflare D1) — ข้อมูลลูกค้า/บิลค้างอยู่ในเครื่องนี้เท่านั้น
+                      <span className={`flex items-center gap-1 text-[11px] ${cloudSyncReady ? 'text-emerald-400' : 'text-amber-300'}`}>
+                        {cloudSyncReady ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
+                        {!isOnline
+                          ? 'ออฟไลน์ · ข้อมูลคลังจะรอซิงค์เมื่อมีอินเทอร์เน็ต'
+                          : cloudSyncReady
+                            ? 'PIN ผ่าน · Cloud Sync พร้อมใช้; ลูกค้า/บิลค้าง/ภาพอะไหล่ยังอยู่ในเครื่อง'
+                            : 'ยังไม่เชื่อม Cloud Sync · ข้อมูลคลังยังอยู่ในเครื่องจนกว่าจะยืนยัน PIN'}
                       </span>
                     </div>
                   </div>
@@ -545,11 +705,11 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                     onClick={handleSyncNow}
                     disabled={isSyncing}
                     className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-md"
-                    title="บันทึกและซิงค์ข้อมูลร้านทันที (ไม่ต้องล็อกอิน)"
+                    title={cloudSyncReady ? 'ซิงค์คลังอะไหล่ด้วย PIN ที่ตรวจสอบแล้ว' : 'บันทึกข้อมูลในเครื่อง; เชื่อมต่อด้วย PIN เจ้าของร้านจากการ์ดด้านบนเพื่อซิงค์คลัง'}
                   >
                     <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                     <span>
-                      ซิงค์ข้อมูลร้านเดี๋ยวนี้
+                      {isSyncing ? 'กำลังบันทึก…' : cloudSyncReady ? 'ซิงค์คลังอะไหล่เดี๋ยวนี้' : 'บันทึกข้อมูลในเครื่อง'}
                     </span>
                   </button>
                 </div>
@@ -558,17 +718,21 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
               {/* Summary Health Card */}
               <div className="p-4 rounded-xl bg-gradient-to-br from-slate-800/80 to-slate-900/90 border border-slate-700/70 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
-                  <div className={`p-3 rounded-2xl ${diagnostics?.overallHealth === 'offline' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : diagnostics?.pendingCount ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'}`}>
+                  <div className={`p-3 rounded-2xl ${!isOnline || diagnostics?.overallHealth === 'offline' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : !shopInventoryConnected || diagnostics?.pendingCount ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'}`}>
                     <Database className="w-6 h-6" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
                       <h4 className="font-bold text-sm sm:text-base text-white">
-                        {diagnostics?.overallHealth === 'offline'
-                          ? 'ระบบทำงานในโหมดออฟไลน์ (Local Safe)'
-                          : diagnostics?.pendingCount
-                          ? `มีรายการรอซิงค์ ${diagnostics.pendingCount} รายการ`
-                          : 'ฐานข้อมูลและระบบซิงค์สมบูรณ์ 100%'}
+                        {!isOnline
+                          ? 'ข้อมูลในเครื่องพร้อม · รออินเทอร์เน็ต'
+                          : !shopInventoryConnected
+                            ? 'ข้อมูลในเครื่องพร้อม · รอ PIN สำหรับ Cloud Sync'
+                            : diagnostics?.overallHealth === 'offline'
+                              ? 'ระบบทำงานในโหมดออฟไลน์ (Local Safe)'
+                              : diagnostics?.pendingCount
+                                ? `มีรายการรอซิงค์ ${diagnostics.pendingCount} รายการ`
+                                : 'ฐานข้อมูลและ Cloud Sync พร้อมใช้งาน'}
                       </h4>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
                         {diagnostics?.indexedDbReady ? 'IndexedDB: ออนไลน์' : 'LocalStorage Mode'}

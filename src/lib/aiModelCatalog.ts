@@ -7,7 +7,7 @@
  *
  *   งานแชท/วินิจฉัย   -> Gemini ฟรีแคสเคด -> Workers AI (llama-3.1-8b) -> ชุดสำรองไม่ใช้คีย์ -> สำรองในเครื่อง
  *   งานวิเคราะห์รูป   -> Gemini ฟรีแคสเคด -> Workers AI (llama-3.2-11b-vision) -> (ชุดสำรองอ่านรูปไม่ได้ จะบอกตรงๆ)
- *   งานถอดเสียงโน๊ต   -> Gemini ฟรีแคสเคด -> (Workers AI ไม่มีสายถอดเสียงที่ตรวจจริงแล้ว) -> ไมค์เบราว์เซอร์ (Web Speech)
+ *   งานถอดเสียงโน๊ต   -> Gemini ฟรีแคสเคด -> Workers AI Whisper (route เฉพาะ) -> แจ้งให้พิมพ์แทนเมื่อทุกชั้นล้ม
  *
  * ไฟล์นี้ "ห้าม" import อะไรอื่น และห้ามใช้ window/document — เพราะทั้งฝั่ง Node (server.ts),
  * Cloudflare Functions และฝั่งเบราว์เซอร์ต้องใช้ร่วมกันได้หมด (มีเทสต์ล็อกไว้ใน scripts/ai-key-test.ts)
@@ -38,8 +38,8 @@ export const GEMINI_FREE_MODELS: Record<AiTask, string[]> = {
 export const WORKERS_AI_MODELS: Record<AiTask, string[]> = {
   chat: ['@cf/meta/llama-3.1-8b-instruct'],
   vision: ['@cf/meta/llama-3.2-11b-vision-instruct'],
-  // สายถอดเสียง: Workers AI มี whisper แต่รูปแบบอินพุตต่างกันตามโมเดลและตรวจจาก repo นี้ไม่ได้จริง
-  // จึงประกาศตรงๆ ว่า "ไม่มี" — โน๊ตเสียงจึงพึ่ง Gemini (ฟรี) แล้วตกไปไมค์เบราว์เซอร์ (Web Speech) แทน
+  // whisper สำหรับเสียงอยู่ใน voice-note/transcribe.ts เป็น route เฉพาะ ไม่ใช่โมเดล chat/transcribe ทั่วไป
+  // จึงไม่ใส่ใน cascade catalog กลาง; route นั้นมี regression tests สำหรับ base64/bytes input และเพดานขนาดแยกต่างหาก
   transcribe: [],
 };
 

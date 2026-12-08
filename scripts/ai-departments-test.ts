@@ -47,13 +47,20 @@ const DEPT_IDS: DepartmentId[] = AI_DEPARTMENTS.map((d) => d.id);
 
 // ---------- D1 จำลองแบบบาง (rate limit/โควต้าต้องการแค่ first()/run()) ----------
 class MiniStmt {
+  constructor(private sql: string) {}
   bind() { return this; }
-  async first() { return null; }
+  async first() {
+    // The chat handler rate-limits before running the department plan.
+    // Permit these offline behavior tests without modeling a full D1 database.
+    return this.sql.includes('INSERT INTO rate_hits') && this.sql.includes('RETURNING count')
+      ? { count: 1 }
+      : null;
+  }
   async all() { return { results: [] }; }
   async run() { return { success: true, meta: {} }; }
 }
 class MiniD1 {
-  prepare() { return new MiniStmt(); }
+  prepare(sql: string) { return new MiniStmt(sql); }
   async batch(stmts: any[]) { for (const s of stmts) await s.run(); return []; }
   async exec() { return { success: true }; }
 }
@@ -111,7 +118,9 @@ async function main() {
   check('ทุกแผนกมีชื่อสั้นสำหรับป้ายบนจอ 360dp (เห็นจริงไม่เกิน 8 ตัวอักษร)',
     DEPT_IDS.every((id) => DEPARTMENT_SHORT_NAME[id] && visualLen(DEPARTMENT_SHORT_NAME[id]) <= 8),
     DEPT_IDS.map((id) => `${id}:${visualLen(DEPARTMENT_SHORT_NAME[id] || '')}`).join(' '));
-  check('แผนกถอดเสียงบอกทางสำรองฝั่งเครื่องลูกค้าไว้ตรง ๆ (ไมค์เบราว์เซอร์)', departmentSpec('transcribe').clientFallback?.includes('Web Speech') === true);
+  check('แผนกถอดเสียงบอกทางสำรองแบบพิมพ์เอง และไม่เปิดไมค์ซ้อน/ซ้ำอัตโนมัติ',
+    departmentSpec('transcribe').clientFallback?.includes('พิมพ์โน้ตเอง') === true
+      && departmentSpec('transcribe').clientFallback?.includes('ไม่เปิด SpeechRecognition ซ้อน') === true);
   check('ตารางแผนกไม่มีอักขระต่างภาษาปน (จีน/ญี่ปุ่น/เกาหลี/ซีริลลิก)', !FOREIGN.test(read('../src/lib/aiDepartments.ts')));
   check('aiDepartments เป็น pure module: import แค่แคตตาล็อกกลาง ไม่แตะ window/document/fetch', (() => {
     const src = read('../src/lib/aiDepartments.ts');

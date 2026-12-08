@@ -255,11 +255,97 @@ export function checkAll(root = process.cwd()) {
     }
 
     const ktAll = ktFiles.map((f) => fs.readFileSync(f, 'utf-8')).join('\n');
-    const missing = missingPermissions(ktAll, manifest);
+    const manifestCode = manifest.replace(/<!--[\s\S]*?-->/g, '');
+    const missing = missingPermissions(ktAll, manifestCode);
     if (missing.length) {
       errors.push(`โค้ดใช้สิทธิ์ที่ยังไม่ได้ประกาศใน manifest: ${missing.map((p) => `android.permission.${p}`).join(', ')} → ฟีเจอร์นั้นจะพังเงียบตอนรัน`);
     } else {
       oks.push('สิทธิ์ที่โค้ดใช้จริงประกาศไว้ใน manifest ครบ');
+    }
+
+    const declared = [...manifestCode.matchAll(/<uses-permission(?:-sdk-\d+)?\s+[^>]*android:name="android\.permission\.([A-Z_]+)"/g)].map((m) => m[1]);
+    const duplicateDeclarations = declared.filter((name, index) => declared.indexOf(name) !== index);
+    if (duplicateDeclarations.length) {
+      errors.push(`manifest ประกาศ permission ซ้ำ: ${[...new Set(duplicateDeclarations)].join(', ')} — คงรายการเดียว แล้วตรวจว่าเป็น permission เดียวกันหรือคนละชั้น`);
+    } else {
+      oks.push('manifest ไม่มี uses-permission ซ้ำ — app-level RECORD_AUDIO มีรายการเดียว');
+    }
+    const permissionAllowlist = new Set(['INTERNET', 'ACCESS_NETWORK_STATE', 'RECORD_AUDIO', 'CAMERA', 'WRITE_EXTERNAL_STORAGE', 'VIBRATE']);
+    const unnecessary = [...new Set(declared)].filter((name) => !permissionAllowlist.has(name));
+    if (unnecessary.length) {
+      errors.push(`manifest ขอสิทธิ์นอก allowlist ที่ฟีเจอร์ร้านใช้จริง: ${unnecessary.join(', ')} — ตรวจความจำเป็นก่อนเพิ่มสิทธิ์`);
+    } else {
+      oks.push('manifest ใช้ allowlist 6 สิทธิ์เท่านั้น (เครือข่าย, ไมค์, กล้อง, ดาวน์โหลด Android เก่า, สั่น)');
+    }
+    if (declared.includes('WRITE_EXTERNAL_STORAGE') && !/android:name="android\.permission\.WRITE_EXTERNAL_STORAGE"[\s\S]{0,140}maxSdkVersion="28"/.test(manifestCode)) {
+      errors.push('WRITE_EXTERNAL_STORAGE ต้องจำกัด maxSdkVersion="28" — Android 10+ ใช้ MediaStore โดยไม่ต้องขอสิทธิ์กว้าง');
+    }
+
+    const activitySource = ktAll;
+    const onCreateStart = activitySource.indexOf('override fun onCreate(savedInstanceState: Bundle?)');
+    const onCreateEnd = activitySource.indexOf('private fun applySystemBarInsets()', onCreateStart);
+    const onCreateBlock = onCreateStart >= 0 && onCreateEnd > onCreateStart ? activitySource.slice(onCreateStart, onCreateEnd) : '';
+    const speechBlock = activitySource.match(/private fun startSpeechInternal[\s\S]*?(?=\n    private fun restartSpeech)/)?.[0] || '';
+    const webPermissionBlock = activitySource.match(/private fun handleWebPermissionRequest[\s\S]*?(?=\n    private fun requestRemainingWebPermissions)/)?.[0] || '';
+    const webPermissionCoordinator = activitySource.match(/private fun requestRemainingWebPermissions[\s\S]*?(?=\n    private fun handleWebPermissionRequest|\n    override fun onRequestPermissionsResult)/)?.[0] || '';
+    const lazyPermissionFlow = Boolean(onCreateBlock) && !/requestPermissions\s*\(/.test(onCreateBlock) &&
+      speechBlock.includes('Manifest.permission.RECORD_AUDIO') && speechBlock.includes('requestMicrophonePermission') && !speechBlock.includes('Manifest.permission.CAMERA') &&
+      activitySource.includes('params.isCaptureEnabled') && activitySource.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') &&
+      !activitySource.includes('requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)');
+    if (!lazyPermissionFlow) {
+      errors.push('CAMERA/RECORD_AUDIO ต้องขอเมื่อใช้ฟีเจอร์เท่านั้น: ไม่เด้งตอนเปิดแอป, SpeechRecognizer ใช้ไมค์อย่างเดียว, กล้อง WebView ขอเฉพาะ resource ที่เรียก');
+    } else {
+      oks.push('CAMERA/RECORD_AUDIO ขอเมื่อใช้ฟีเจอร์ — ไม่มี prompt ตอนเปิดแอป; แอปกล้องภายนอกจัดการสิทธิ์ capture ของตัวเอง');
+    }
+
+    const sharedMicrophoneGate = activitySource.includes('private fun requestMicrophonePermission(') &&
+      activitySource.includes('pendingMicrophonePermissionCallbacks.add(onResult)') && activitySource.includes('microphonePermissionRequestInFlight') &&
+      activitySource.includes('REQ_MIC_PERMISSION') && speechBlock.includes('requestMicrophonePermission') &&
+      webPermissionCoordinator.includes('requestMicrophonePermission') && !speechBlock.includes('requestPermissions(');
+    if (!sharedMicrophoneGate) {
+      errors.push('WebView getUserMedia และ SpeechRecognizer ต้องใช้ coordinator RECORD_AUDIO เดียวกันเพื่อกัน prompt ซ้อน/ชน callback');
+    } else {
+      oks.push('WebView getUserMedia และ SpeechRecognizer ใช้ Android RECORD_AUDIO prompt กลางร่วมกัน (มี in-flight guard)');
+    }
+
+    const webPermissionFlow = activitySource.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') &&
+      activitySource.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') &&
+      activitySource.includes('requested.any { androidPermissionForWebResource(it) == null }') &&
+      activitySource.includes('isTrustedWebPermissionOrigin(request.origin)') &&
+      activitySource.includes('request.grant(granted.toTypedArray())') && !activitySource.includes('request.grant(request.resources)');
+    if (!webPermissionFlow) {
+      errors.push('WebView ต้อง whitelist เฉพาะ audio/video ของ origin ร้าน และห้าม grant request.resources แบบกว้าง');
+    } else {
+      oks.push('WebView ให้สิทธิ์เฉพาะ AUDIO/VIDEO ที่ร้องขอจาก origin ร้านที่เชื่อถือได้');
+    }
+
+    const trustedOriginBlock = activitySource.match(/private fun isTrustedWebPermissionOrigin\([\s\S]*?\n    }/)?.[0] || '';
+    if (!trustedOriginBlock.includes('host !in allowedHosts()') || !trustedOriginBlock.includes('"https"') || !trustedOriginBlock.includes('"http"')) {
+      errors.push('WebView permission: origin ต้องตรงกับ host ที่ตั้งไว้ และจำกัด scheme เป็น HTTPS หรือ private LAN ที่อนุญาต');
+    } else {
+      oks.push('WebView permission: origin ใช้ exact configured host และ scheme ที่อนุญาต');
+    }
+
+    if (!activitySource.includes('override fun onPermissionRequestCanceled') ||
+        !activitySource.includes('pendingWebPermissionResources = null') ||
+        !activitySource.includes('pendingPermissionRequest?.deny()')) {
+      errors.push('WebView permission ต้องเคลียร์ pending request เมื่อเว็บยกเลิกหรือ WebView ถูกทำลาย');
+    } else {
+      oks.push('WebView permission มี cleanup เมื่อ request ถูกยกเลิกหรือ WebView ถูกทำลาย');
+    }
+
+    const webHeaders = read('public/_headers');
+    if (!webHeaders || !/Permissions-Policy:\s*camera=\(self\),\s*microphone=\(self\),\s*geolocation=\(\)/.test(webHeaders)) {
+      errors.push('เว็บต้องอนุญาตเฉพาะกล้อง/ไมค์ของ origin ตัวเอง และปิด geolocation ตามนโยบายร้าน');
+    } else {
+      oks.push('Permissions-Policy ของเว็บตรงกับฟีเจอร์: camera/microphone self, geolocation ปิด');
+    }
+
+    const permissionHelp = read('src/lib/devicePermissions.ts') || '';
+    if (permissionHelp.includes('ครั้งเดียวตอนติดตั้ง') || !permissionHelp.includes('เริ่มฟีเจอร์เพื่อขอสิทธิ์ครั้งแรก')) {
+      errors.push('ข้อความช่วยเหลือเว็บต้องบอกว่า APK ขอ CAMERA/RECORD_AUDIO ตอนใช้ฟีเจอร์ ไม่ใช่ตอนติดตั้ง');
+    } else {
+      oks.push('ข้อความช่วยเหลือสิทธิ์ในเว็บตรงกับการขอ Android permission แบบ on-demand');
     }
 
     if (!/<queries>/.test(manifest)) {
@@ -270,53 +356,6 @@ export function checkAll(root = process.cwd()) {
       errors.push(`manifest อ้าง @xml/${nsc[1]} แต่ไม่มีไฟล์ app/src/main/res/xml/${nsc[1]}.xml → บิลด์พัง`);
     } else if (nsc) {
       oks.push(`มีไฟล์ network security config (@xml/${nsc[1]}) ครบ`);
-    }
-  }
-
-  const mainActivity = read('app/src/main/java/com/example/motorboy/MainActivity.kt');
-  if (!mainActivity) {
-    errors.push('ไม่พบ MainActivity.kt — ไม่สามารถตรวจสิทธิ์ WebView ได้');
-  } else {
-    const onCreate = mainActivity.match(/override fun onCreate\([\s\S]*?\n    }/)?.[0] || '';
-    if (onCreate.includes('requestPermissions') || onCreate.includes('ensureRuntimePermissions')) {
-      errors.push('MainActivity: ห้ามขอ CAMERA/RECORD_AUDIO ตอนเปิดแอป ต้องขอเมื่อเรียกฟีเจอร์เท่านั้น');
-    } else {
-      oks.push('ไม่มีการขอสิทธิ์ไมค์/กล้องตอนเริ่มแอป');
-    }
-
-    const webPermission = mainActivity.match(/private fun handleWebPermissionRequest\([\s\S]*?\n    }/)?.[0] || '';
-    const hasAllowlist =
-      webPermission.includes('isTrustedWebPermissionOrigin(origin)') &&
-      webPermission.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') &&
-      webPermission.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') &&
-      webPermission.includes('allowed.size != requested.size') &&
-      webPermission.includes('request.grant(allowed.toTypedArray())') &&
-      !webPermission.includes('request.grant(request.resources)');
-    if (!hasAllowlist) {
-      errors.push('WebView permission: ต้องตรวจ trusted origin + allowlist AUDIO/VIDEO และ grant เฉพาะ resource ที่อนุญาต');
-    } else {
-      oks.push('WebView permission: ตรวจ origin และอนุมัติเฉพาะไมค์/กล้องตามที่ร้องขอ');
-    }
-
-    const trustedOrigin = mainActivity.match(/private fun isTrustedWebPermissionOrigin\([\s\S]*?\n    }/)?.[0] || '';
-    if (!trustedOrigin.includes('host !in allowedHosts()') || !trustedOrigin.includes('"https"') || !trustedOrigin.includes('"http"')) {
-      errors.push('WebView permission: origin ต้องตรงกับ host ที่ตั้งไว้ และจำกัด scheme เป็น HTTPS หรือ private LAN ที่อนุญาต');
-    } else {
-      oks.push('WebView permission: origin ใช้ exact configured host และ scheme ที่อนุญาต');
-    }
-
-    if (!mainActivity.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_SPEECH_PERMISSION)') ||
-        !mainActivity.includes('if (!ensureAudioPermission())')) {
-      errors.push('SpeechRecognizer ต้องขอ RECORD_AUDIO อย่างเดียว ไม่ขอ CAMERA พ่วง');
-    } else {
-      oks.push('SpeechRecognizer ขอเฉพาะ RECORD_AUDIO');
-    }
-
-    if (!mainActivity.includes('override fun onPermissionRequestCanceled') ||
-        !mainActivity.includes('pendingWebPermissionResources = null')) {
-      errors.push('WebView permission ต้องเคลียร์ pending request เมื่อเว็บยกเลิกหรือ WebView ถูกทำลาย');
-    } else {
-      oks.push('WebView permission มี cleanup เมื่อ request ถูกยกเลิก');
     }
   }
 

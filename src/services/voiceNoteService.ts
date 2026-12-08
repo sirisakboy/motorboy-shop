@@ -1,15 +1,13 @@
 /**
  * MotorBoy Pro - Voice Notebook service (สมุดโน๊ตเสียงช่างมือเลอะ)
  *
- * โฟลว์: กด "จดงาน" (หรือพิมพ์สั่ง) -> อัดเสียงทันทีแบบ toggle (ไม่ต้องกดค้าง)
- *  -> หยุดด้วยปุ่มสต็อป หรือพูดคำหยุด ("หุบปากค่ะ" ฯลฯ)
- *  -> ส่งเสียงไปถอดเป็นข้อความที่เซิร์ฟเวอร์ด้วย Gemini AI
- *  -> ตกกลับเป็น Web Speech ฟรีถ้าเซิร์ฟเวอร์ล้มเหลว
+ * โฟลว์: กด "จดงาน" (หรือพิมพ์สั่ง) -> อัดเสียงด้วย MediaRecorder เพียงตัวเดียว
+ *  -> หยุดด้วยปุ่มสต็อป -> ส่งเสียงไปถอดเป็นข้อความที่เซิร์ฟเวอร์ด้วย Gemini AI
+ * ไม่เปิด SpeechRecognition ซ้อนกับ MediaRecorder เพื่อไม่ให้ระบบแย่งไมค์/สิทธิ์กัน
  */
 
-import { speechService } from './speechService';
 import { localKeyHeaders } from '../lib/apiKeyStore';
-import { requestDeviceStream } from '../lib/devicePermissions';
+import { requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions';
 
 export type NoteCategory = 'general' | 'broken-tool' | 'need-tool' | 'parts';
 export type NoteSource = 'voice-server' | 'voice-browser' | 'typed';
@@ -33,7 +31,7 @@ export const NOTE_CATEGORY_LABEL: Record<NoteCategory, string> = {
   parts: '⚙️ อะไหล่',
 };
 
-/** คำหยุดอัด — สั้น ไม่ล้น UI (หลัก: "หุบปากค่ะ") */
+/** วลีหยุดเดิมที่อาจถูกถอดติดท้ายโน้ต; ไม่ได้หยุด MediaRecorder ระหว่างอัด */
 export const STOP_PHRASES = [
   'หุบปากค่ะ',
   'หุบปากครับ',
@@ -51,7 +49,7 @@ export function containsStopPhrase(text: string): boolean {
   return STOP_PHRASES.some((p) => t.includes(p.replace(/\s+/g, '')));
 }
 
-/** ตัดคำหยุด (และข้อความสั้นๆ ต่อท้าย) ออกจากโน้ตก่อนบันทึก */
+/** ตัดวลีหยุดเดิม (และข้อความสั้น ๆ ต่อท้าย) หากติดมาในผลถอดเสียง — ไม่ควบคุมการอัด */
 export function stripStopPhrase(text: string): string {
   let out = text || '';
   for (const p of STOP_PHRASES) {
@@ -96,112 +94,71 @@ function pickMimeType(): string {
 }
 
 /**
- * เริ่มอัดเสียงแบบ toggle — ไม่ต้องกดค้าง
- * ระหว่างอัดจะเปิด Web Speech แบบ interim ควบคู่ (ถ้าเบราว์เซอร์รองรับ) เพื่อ
- *  1) โชว์ข้อความสด
- *  2) จับคำหยุด ("หุบปากค่ะ") แล้วหยุดอัตโนมัติ
+ * เริ่มอัดเสียงแบบ toggle — ใช้ MediaRecorder เพียงตัวเดียวตลอดการอัด
+ * ห้ามเปิด SpeechRecognition ซ้อนกับ getUserMedia เพราะ Android/WebView อาจแย่ง input ไมค์กัน
+ * และการเปิด SpeechRecognition ระหว่าง dialog/สตรีมไมค์ยังทำงานเพิ่มโอกาสโดนปฏิเสธสิทธิ์
  */
-export async function startVoiceNoteRecording(opts: {
-  onInterimText?: (text: string, isFinal: boolean) => void;
-  onStopPhrase?: (interimText: string) => void;
-  onError?: (message: string) => void;
-} = {}): Promise<RecordingController> {
-  // ผ่านตัวกลางสิทธิ์: ข้อความบอกช่างเป็นไทยทุกกรณี (เมินสิทธิ์/ไม่มีไมค์/HTTPS)
+export async function startVoiceNoteRecording(): Promise<RecordingController> {
   const stream = await requestDeviceStream({ audio: true }, 'microphone');
   const mimeType = pickMimeType();
-  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-  const chunks: Blob[] = [];
-  let stopped = false;
-  let stopPhraseFired = false;
-  let interimText = '';
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  } catch (err) {
+    stopDeviceStream(stream);
+    throw err;
+  }
 
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size > 0) chunks.push(e.data);
+  const chunks: Blob[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) chunks.push(event.data);
   };
 
-  const finishRecording = (): Promise<{ blob: Blob; mimeType: string }> =>
-    new Promise((resolve) => {
-      const done = () => {
+  let finishPromise: Promise<{ blob: Blob; mimeType: string }> | null = null;
+  let finishResolved = false;
+  const finishRecording = (): Promise<{ blob: Blob; mimeType: string }> => {
+    if (finishPromise) return finishPromise;
+    finishPromise = new Promise((resolve) => {
+      const resolveRecording = () => {
+        if (finishResolved) return;
+        finishResolved = true;
         const type = recorder.mimeType || mimeType || 'audio/webm';
         resolve({ blob: new Blob(chunks, { type }), mimeType: type });
       };
-      recorder.onstop = done;
-      // กันค้าง: ถ้า onstop ไม่มาใน 1.5 วิ ตัดจบเอง
-      setTimeout(() => {
-        try {
-          resolve({ blob: new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }), mimeType: recorder.mimeType || 'audio/webm' });
-        } catch {
-          // ignore
-        }
-      }, 1500);
+      // Register before recorder.stop() so even a fast stop event cannot be missed.
+      recorder.onstop = resolveRecording;
+      // A broken WebView must not leave the notebook spinner waiting forever.
+      setTimeout(resolveRecording, 1500);
     });
-
-  const cleanup = () => {
-    stopped = true;
-    try {
-      speechService.stopListening();
-    } catch {
-      // ignore
-    }
-    try {
-      stream.getTracks().forEach((t) => t.stop());
-    } catch {
-      // ignore
-    }
+    return finishPromise;
   };
 
-  recorder.start(250);
-
-  // ผู้ช่วยฟังคำหยุดแบบ interim (best-effort — ไม่มีก็อัดต่อจนกดสต็อปเอง)
   try {
-    speechService.startListening(
-      (text, isFinal) => {
-        if (stopped) return;
-        if (isFinal) {
-          interimText = text;
-        } else if (!interimText) {
-          // เก็บ interim ไว้โชว์สดเฉพาะตอนยังไม่มี final
-          opts.onInterimText?.(text, false);
-          interimText = text;
-          if (!stopPhraseFired && containsStopPhrase(text)) {
-            stopPhraseFired = true;
-            opts.onStopPhrase?.(text);
-          }
-          return;
-        }
-        opts.onInterimText?.(text, isFinal);
-        if (!stopPhraseFired && containsStopPhrase(text)) {
-          stopPhraseFired = true;
-          opts.onStopPhrase?.(text);
-        }
-      },
-      () => {
-        // state change — ไม่ต้องทำอะไร (ปุ่มสต็อปคุมเอง)
-      }
-    );
+    recorder.start(250);
   } catch (err) {
-    opts.onError?.('เปิดตัวช่วยฟังไม่ได้ — อัดต่อได้ กดสต็อปเองนะจ๊ะ');
+    stopDeviceStream(stream);
+    throw err;
   }
 
-  let finishPromise: Promise<{ blob: Blob; mimeType: string }> | null = null;
   return {
     stop: () => {
-      if (stopped && finishPromise) return finishPromise;
-      cleanup();
+      const result = finishRecording();
       try {
-        recorder.stop();
+        if (recorder.state !== 'inactive') recorder.stop();
       } catch {
-        // ignore
+        // finishRecording() has a timeout fallback.
+      } finally {
+        stopDeviceStream(stream);
       }
-      finishPromise = finishRecording();
-      return finishPromise;
+      return result;
     },
     cancel: () => {
-      cleanup();
       try {
-        recorder.stop();
+        if (recorder.state !== 'inactive') recorder.stop();
       } catch {
-        // ignore
+        // Ignore teardown errors.
+      } finally {
+        stopDeviceStream(stream);
       }
     },
   };
@@ -209,10 +166,10 @@ export async function startVoiceNoteRecording(opts: {
 
 export interface TranscribeResult {
   text: string;
-  provider: 'gemini';
+  provider: 'gemini' | 'workers-ai';
 }
 
-/** ส่งเสียงไปถอดข้อความที่เซิร์ฟเวอร์ (ล้ม -> โยน error ให้ UI ตกกลับไปใช้ข้อความ interim) */
+/** ส่งเสียงไปถอดข้อความที่เซิร์ฟเวอร์; หากล้ม UI แจ้งให้ลองใหม่หรือพิมพ์บันทึกแทน */
 export async function transcribeVoiceNote(
   blob: Blob,
   mimeType: string,
@@ -235,7 +192,8 @@ export async function transcribeVoiceNote(
   if (!res.ok || !data?.text) {
     throw new Error(data?.error || 'ถอดเสียงไม่ได้');
   }
-  return { text: stripStopPhrase(String(data.text)), provider: 'gemini' };
+  const actualProvider: TranscribeResult['provider'] = data.provider === 'workers-ai' ? 'workers-ai' : 'gemini';
+  return { text: stripStopPhrase(String(data.text)), provider: actualProvider };
 }
 
 const NOTEBOOK_KEY = 'motorboy:notebook:v1';

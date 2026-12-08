@@ -74,13 +74,15 @@ function installFakeLocalStorage() {
 
 // ---------- D1 จำลองแบบย่อที่สุด (ไม่มีตารางก็ได้ — แค่ไม่ให้ฟังก์ชันพัง) ----------
 function fakeDb() {
-  const stmt = {
-    bind: () => stmt,
-    first: async () => null,
+  const makeStmt = (sql: string): any => ({
+    bind: () => makeStmt(sql),
+    first: async () => sql.includes('INSERT INTO rate_hits') && sql.includes('RETURNING count')
+      ? { count: 1 }
+      : null,
     all: async () => ({ results: [] }),
     run: async () => ({ meta: {}, success: true }),
-  };
-  return { prepare: () => stmt };
+  });
+  return { prepare: (sql: string) => makeStmt(sql) };
 }
 
 function makeCtx(env: any, body: any, url = 'https://shop.example.com/api/chat') {

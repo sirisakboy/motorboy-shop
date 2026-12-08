@@ -12,9 +12,9 @@
 # หมายเหตุ: เป็น debug build (เซ็นด้วย debug keystore อัตโนมัติ) ติดตั้ง sideload ได้เลย —
 #           ถ้าวันหนึ่งต้องการขึ้น store ค่อยเพิ่ม signing config ของ release ทีหลัง
 #
-# ประวัติ: เคยปิด trigger อัตโนมัติไว้ชั่วคราวเพื่อประหยัดโควตา Actions (มติ 2026-11-29 รอบเช้า)
-#          และเปิดคืนในรอบตรวจ shell Android (versionCode 5) ตามมติเจ้าของร้าน
-#          "รายงานก่อน แล้วค่อย merge เข้า main และเปิด CI/CD ให้บิลด์แอป APK"
+# ประวัติ: เปิด trigger อัตโนมัติคืนในรอบตรวจ shell Android (versionCode 6, 2026-11-12)
+#          และคง manual dispatch ไว้สำหรับ build/test APK บน branch ที่กำลังทำงาน
+#          รุ่น 7 รวม permission dialog ของไมค์จาก WebView/SpeechRecognizer ไม่ให้ซ้อนกัน
 #          (workflow เดิมชื่อ android-ci.yml ถูกลบทิ้ง — เป็นงานซ้ำที่พังทุกครั้งที่ step setup-android)
 name: Build Android APK (WebView shell)
 

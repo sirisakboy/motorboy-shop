@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, Activity, Mic, Square, Play, Pause, Sparkles, Send, Volume2, AlertCircle, AlertTriangle, RefreshCw, Upload } from 'lucide-react';
 import { prepareAudioFile } from '../lib/mediaExtractor';
-import { requestDeviceStream } from '../lib/devicePermissions';
+import { requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions';
 
 interface EngineSoundAnalyzerModalProps {
   isOpen: boolean;
@@ -29,6 +29,9 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
   const timerRef = useRef<any>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
+  const startPendingRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   const stopRecording = useCallback(() => {
     if (timerRef.current) {
@@ -102,6 +105,8 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
   if (!isOpen) return null;
 
   const startRecording = async () => {
+    if (startPendingRef.current || isRecording) return;
+    startPendingRef.current = true;
     setMicError(null);
     if (audioUrl) {
       URL.revokeObjectURL(audioUrl);
@@ -110,10 +115,16 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
     setAudioBase64(null);
     setAudioFileName(null);
     audioChunksRef.current = [];
+    let recordingStream: MediaStream | null = null;
 
     try {
-      // ผ่านตัวกลางสิทธิ์: error ทุกชนิด (เมินสิทธิ์/ไม่มีไมค์/ถูกแอปอื่นยึด) เป็นภาษาไทยบอกทางแก้ครบ
-      const stream = await requestDeviceStream({ audio: true }, 'microphone');
+      // ผ่านตัวกลางสิทธิ์และ microphone lease: ไม่ให้ SpeechRecognition หรือ recorder อีกตัวเปิดซ้อน
+      recordingStream = await requestDeviceStream({ audio: true }, 'microphone');
+      if (!isOpenRef.current) {
+        stopDeviceStream(recordingStream);
+        return;
+      }
+      const stream = recordingStream;
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
         : MediaRecorder.isTypeSupported('audio/mp4')
@@ -130,7 +141,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       };
 
       recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
+        stopDeviceStream(stream);
         const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         const url = URL.createObjectURL(blob);
         setAudioUrl(url);
@@ -160,9 +171,12 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
         });
       }, 1000);
     } catch (err: any) {
+      if (recordingStream) stopDeviceStream(recordingStream);
       console.warn('Microphone error:', err);
       setMicError(err?.message || 'ไม่สามารถเข้าถึงไมโครโฟนได้ กรุณาอนุญาตสิทธิ์ไมค์');
       setIsRecording(false);
+    } finally {
+      startPendingRef.current = false;
     }
   };
 

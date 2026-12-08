@@ -4,7 +4,6 @@ import { CheckCircle2, ShieldCheck, Cloud, GitMerge, Sparkles } from 'lucide-rea
 interface SyncNotificationProps {
   count: number;
   syncedBy?: string;
-  isOwner?: boolean;
   cloudConnected?: boolean;
   requiresAuth?: boolean;
   conflictsResolved?: number;
@@ -24,8 +23,7 @@ const STRATEGY_LABEL_TH: Record<string, string> = {
 
 export const SyncNotification: React.FC<SyncNotificationProps> = ({
   count,
-  syncedBy = 'sirisakkhacha@gmail.com',
-  isOwner = true,
+  syncedBy = 'อุปกรณ์นี้',
   cloudConnected = true,
   requiresAuth = false,
   conflictsResolved = 0,
@@ -36,10 +34,8 @@ export const SyncNotification: React.FC<SyncNotificationProps> = ({
   revision,
 }) => {
   const headline = cloudConnected
-    ? requiresAuth
-      ? 'ซิงค์ความรู้กลาง & บันทึกลงเครื่องแล้ว'
-      : 'ซิงค์ข้ามเครื่อง (ผูกบัญชี Google แล้ว) สำเร็จ'
-    : 'บันทึกลง IndexedDB ในเครื่องแล้ว';
+    ? 'ซิงค์คลังอะไหล่และข้อมูลกลางข้ามอุปกรณ์สำเร็จ'
+    : 'บันทึกในเครื่องแล้ว · Cloud Sync ยังไม่สำเร็จ';
 
   return (
     <div className="flex flex-col gap-1.5 text-xs">
@@ -51,8 +47,12 @@ export const SyncNotification: React.FC<SyncNotificationProps> = ({
         )}
         <span className="font-semibold text-white">
           {headline}{' '}
-          <strong className="text-amber-400 tabular-nums">{count}</strong> รายการ
-          {revision ? (
+          {cloudConnected && (
+            <span className="ml-1.5 text-slate-200">
+              คลังอะไหล่ <strong className="text-amber-400 tabular-nums">{count}</strong> รายการ
+            </span>
+          )}
+          {cloudConnected && revision ? (
             <span className="ml-1.5 text-[10px] text-slate-400 font-mono tabular-nums">
               (Rev.{revision})
             </span>
@@ -62,7 +62,7 @@ export const SyncNotification: React.FC<SyncNotificationProps> = ({
 
       {requiresAuth && (
         <div className="text-[11px] text-amber-300/90 pl-6">
-          กรุณาล็อกอิน Google เพื่อซิงค์ข้อมูลลูกค้า/สต็อก/บิลข้ามเครื่อง
+          กรุณาเชื่อมต่อด้วย PIN เจ้าของร้าน เพื่ออ่านและเขียนคลังอะไหล่บน Cloud Sync
         </div>
       )}
 
@@ -88,11 +88,11 @@ export const SyncNotification: React.FC<SyncNotificationProps> = ({
       <div className="flex items-center gap-1.5 text-[11px] text-slate-300 pl-6 flex-wrap">
         <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${requiresAuth ? 'text-slate-400' : 'text-sky-400'}`} />
         <span>
-          บัญชี: <span className="text-sky-300 font-mono font-semibold">{syncedBy}</span>
+          อุปกรณ์: <span className="text-sky-300 font-semibold">{syncedBy}</span>
         </span>
-        {isOwner && !requiresAuth && (
-          <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-            👑 Owner (Verified)
+        {cloudConnected && (
+          <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+            PIN ผ่าน
           </span>
         )}
       </div>

@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         private const val KEY_URL = "shop_web_url"
         private const val REQ_FILE_PICKER = 1001
         private const val REQ_WEB_PERMISSIONS = 1002
-        private const val REQ_SPEECH_PERMISSION = 1004
+        private const val REQ_MIC_PERMISSION = 1004
         private const val REQ_STORAGE = 1003
         private const val BG_DARK = "#050507"
         private const val CARD_DARK = "#151B24"
@@ -97,6 +97,8 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private var pendingWebPermissionResources: Array<String>? = null
+    private val pendingMicrophonePermissionCallbacks = mutableListOf<(Boolean) -> Unit>()
+    private var microphonePermissionRequestInFlight = false
     private val captureUris = mutableListOf<Uri>()
 
     // เมนูของ shell (กดปุ่มย้อนกลับค้าง / ปุ่มเมนูของเครื่อง) + ตัวกันกดค้างซ้ำ
@@ -502,54 +504,113 @@ class MainActivity : Activity() {
 
     // ---------- สิทธิ์ Android (ไมค์/กล้อง/พื้นที่เก็บไฟล์สำหรับเครื่องเก่า) ----------
 
+    private fun hasRuntimePermissions(required: Collection<String>): Boolean =
+        required.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
     /**
-     * WebView permissions are granted per trusted origin and per requested capability.
-     * Never pass request.resources wholesale: future WebView resource types must default-deny.
+     * WebView getUserMedia และ SpeechRecognizer ใช้ Android RECORD_AUDIO dialog กลางชุดเดียว
+     * รวม callbacks ที่มาระหว่าง dialog เปิดอยู่ ไม่เปิด prompt ซ้อนหรือทำให้ฝั่งหนึ่งค้าง
      */
-    private fun handleWebPermissionRequest(request: PermissionRequest) {
-        val origin = request.origin
-        if (!isTrustedWebPermissionOrigin(origin)) {
-            request.deny()
+    private fun requestMicrophonePermission(onResult: (Boolean) -> Unit) {
+        val permission = Manifest.permission.RECORD_AUDIO
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            onResult(true)
             return
         }
 
-        val requested = request.resources.toSet()
-        val allowed = requested.filter { resource ->
-            resource == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                resource == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+        pendingMicrophonePermissionCallbacks.add(onResult)
+        if (microphonePermissionRequestInFlight) return
+
+        microphonePermissionRequestInFlight = true
+        try {
+            requestPermissions(arrayOf(permission), REQ_MIC_PERMISSION)
+        } catch (_: Exception) {
+            microphonePermissionRequestInFlight = false
+            val callbacks = pendingMicrophonePermissionCallbacks.toList()
+            pendingMicrophonePermissionCallbacks.clear()
+            callbacks.forEach { it(false) }
         }
-        if (allowed.isEmpty() || allowed.size != requested.size) {
+    }
+
+    private fun androidPermissionForWebResource(resource: String): String? = when (resource) {
+        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+        else -> null
+    }
+
+    private fun grantAllowedWebResources(request: PermissionRequest, resources: Array<String>) {
+        if (!isTrustedWebPermissionOrigin(request.origin)) {
             request.deny()
             return
         }
+        val granted = resources.filter { resource ->
+            androidPermissionForWebResource(resource)?.let { hasRuntimePermissions(listOf(it)) } == true
+        }
+        if (granted.size != resources.size || granted.isEmpty()) request.deny()
+        else request.grant(granted.toTypedArray())
+    }
 
-        val needed = buildList {
-            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in allowed) {
-                add(Manifest.permission.RECORD_AUDIO)
-            }
-            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in allowed) {
-                add(Manifest.permission.CAMERA)
-            }
-        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    private fun clearPendingWebPermission(request: PermissionRequest, deny: Boolean) {
+        if (pendingPermissionRequest !== request) return
+        pendingPermissionRequest = null
+        pendingWebPermissionResources = null
+        if (deny) request.deny()
+    }
 
+    private fun finishWebPermissionRequest(request: PermissionRequest) {
+        if (pendingPermissionRequest !== request) return
+        val resources = pendingWebPermissionResources
+        pendingPermissionRequest = null
+        pendingWebPermissionResources = null
+        if (resources == null) request.deny() else grantAllowedWebResources(request, resources)
+    }
+
+    private fun requestRemainingWebPermissions(request: PermissionRequest) {
+        if (pendingPermissionRequest !== request) return
+        val resources = pendingWebPermissionResources ?: run {
+            clearPendingWebPermission(request, deny = true)
+            return
+        }
+        if (!isTrustedWebPermissionOrigin(request.origin)) {
+            clearPendingWebPermission(request, deny = true)
+            return
+        }
+
+        val needed = resources.mapNotNull(::androidPermissionForWebResource)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            .distinct()
         if (needed.isEmpty()) {
-            request.grant(allowed.toTypedArray())
+            finishWebPermissionRequest(request)
+        } else if (Manifest.permission.RECORD_AUDIO in needed) {
+            requestMicrophonePermission { microphoneGranted ->
+                if (pendingPermissionRequest !== request) return@requestMicrophonePermission
+                if (!microphoneGranted) clearPendingWebPermission(request, deny = true)
+                else requestRemainingWebPermissions(request)
+            }
+        } else {
+            // For this allowlist, the only remaining non-microphone capability is CAMERA.
+            try {
+                requestPermissions(needed.toTypedArray(), REQ_WEB_PERMISSIONS)
+            } catch (_: Exception) {
+                clearPendingWebPermission(request, deny = true)
+            }
+        }
+    }
+
+    /** WebView requests are default-deny and are scoped to the exact trusted shop origin. */
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val requested = request.resources.distinct()
+        if (requested.isEmpty() || requested.any { androidPermissionForWebResource(it) == null } ||
+            !isTrustedWebPermissionOrigin(request.origin)
+        ) {
+            request.deny()
             return
         }
 
         pendingPermissionRequest?.deny()
         pendingPermissionRequest = request
-        pendingWebPermissionResources = allowed.toTypedArray()
-        requestPermissions(needed.toTypedArray(), REQ_WEB_PERMISSIONS)
-    }
-
-    /** Native SpeechRecognizer ต้องใช้ไมค์อย่างเดียว ไม่ควรขอกล้องพ่วงมาด้วย */
-    private fun ensureAudioPermission(): Boolean {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            return true
-        }
-        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_SPEECH_PERMISSION)
-        return false
+        pendingWebPermissionResources = requested.toTypedArray()
+        requestRemainingWebPermissions(request)
     }
 
     override fun onRequestPermissionsResult(
@@ -564,23 +625,15 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQ_WEB_PERMISSIONS -> {
                 val request = pendingPermissionRequest
-                val resources = pendingWebPermissionResources
-                pendingPermissionRequest = null
-                pendingWebPermissionResources = null
-                if (request != null && resources != null) {
-                    if (granted) request.grant(resources) else request.deny()
-                }
+                if (request != null) finishWebPermissionRequest(request)
             }
 
-            REQ_SPEECH_PERMISSION -> {
-                val pendingSpeech = pendingSpeechStart
-                pendingSpeechStart = null
-                if (pendingSpeech != null && granted) {
-                    startSpeechInternal(pendingSpeech)
-                } else if (pendingSpeech != null) {
-                    emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", "ยังไม่ได้ให้สิทธิ์ไมโครโฟน"))
-                    emitSpeech("end")
-                }
+            REQ_MIC_PERMISSION -> {
+                microphonePermissionRequestInFlight = false
+                val microphoneGranted = hasRuntimePermissions(listOf(Manifest.permission.RECORD_AUDIO))
+                val callbacks = pendingMicrophonePermissionCallbacks.toList()
+                pendingMicrophonePermissionCallbacks.clear()
+                callbacks.forEach { callback -> callback(microphoneGranted) }
             }
 
             REQ_STORAGE -> {
@@ -785,8 +838,19 @@ class MainActivity : Activity() {
     }
 
     private fun startSpeechInternal(options: JSONObject) {
-        if (!ensureAudioPermission()) {
+        if (!hasRuntimePermissions(listOf(Manifest.permission.RECORD_AUDIO))) {
             pendingSpeechStart = options
+            requestMicrophonePermission { microphoneGranted ->
+                val pendingSpeech = pendingSpeechStart
+                pendingSpeechStart = null
+                if (pendingSpeech == null) return@requestMicrophonePermission
+                if (microphoneGranted) {
+                    startSpeechInternal(pendingSpeech)
+                } else {
+                    emitSpeech("error", JSONObject().put("error", "not-allowed").put("message", "ยังไม่ได้ให้สิทธิ์ไมโครโฟน"))
+                    emitSpeech("end")
+                }
+            }
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -841,6 +905,7 @@ class MainActivity : Activity() {
     }
 
     private fun stopSpeechInternal() {
+        pendingSpeechStart = null
         speechActive = false
         try {
             speechRecognizer?.stopListening()
@@ -1221,6 +1286,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingSpeechStart = null
+        pendingMicrophonePermissionCallbacks.clear()
+        microphonePermissionRequestInFlight = false
         destroySpeech()
         destroyWebView()
         super.onDestroy()

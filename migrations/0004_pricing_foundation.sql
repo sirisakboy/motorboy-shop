@@ -2,11 +2,6 @@
 -- All money in this module is stored as integer satang. No guessed costs are seeded.
 -- Country references and shop-observed bills are separate sources with effective dates.
 
-ALTER TABLE inventory_items ADD COLUMN cost_price_satang INTEGER
-  CHECK (cost_price_satang IS NULL OR cost_price_satang >= 0);
-ALTER TABLE inventory_items ADD COLUMN sell_price_satang INTEGER
-  CHECK (sell_price_satang IS NULL OR sell_price_satang >= 0);
-
 CREATE TABLE IF NOT EXISTS pricing_policy_versions (
   id TEXT PRIMARY KEY,
   country_code TEXT NOT NULL DEFAULT 'TH' CHECK (country_code = 'TH'),

@@ -17,13 +17,15 @@
 |---|---|
 | ฟอนต์พังในผังอะไหล่แท้ | **แก้ที่ต้นเหตุแล้ว** — ฟอนต์ทุกตัวโฮสต์เองมากับเว็บ (ไม่พึ่ง Google Fonts CDN) และใส่ฟอนต์ไทยไว้ใน **ทุก** สแตก รวมทั้งสแตกโมโน |
 | ฟอนต์อังกฤษ | ใช้ `Inter Variable` (เนื้อหา) + `Rajdhani`/`Kanit` (หัวข้อ) + `JetBrains Mono Variable` (ตัวเลข/รหัส) |
-| แอป Android — สิทธิ์ | **ครบสำหรับฟีเจอร์ที่มีอยู่จริง** เพิ่ม `MODIFY_AUDIO_SETTINGS` (สั่งงานด้วยเสียงใน WebView) และ `VIBRATE` (สั่นยืนยัน) |
+| แอป Android — สิทธิ์ | **ตรวจแบบ least privilege แล้ว**: กล้อง/ไมค์ขอเฉพาะตอนเริ่มใช้ฟีเจอร์, ไม่เด้งตอนเปิดแอป; ไม่ขอ SMS/รายชื่อ/ปฏิทิน/ตำแหน่ง/โทร/Bluetooth/NFC/แจ้งเตือน; ใช้ `VIBRATE` สำหรับ haptics |
 | แอป Android — ความทนทาน | เพิ่ม 7 อย่าง: bridge กันหน้าเว็บอื่นสวมรอย · ลิงก์นอกแอปเปิดด้วยเบราว์เซอร์จริง · WebView crash แล้วฟื้นเอง · ระบบฆ่าแอปเบื้องหลังแล้วข้อมูลไม่หาย · เมนู shell (รีเฟรช/ล้างแคช/แก้ที่อยู่เว็บ/ปิดแอป) · ไม่ backup ข้อมูลลูกค้าขึ้นคลาวด์ · ปลด bridge ตอน WebView ตาย |
 | "ต้องบิลด์ APK ใหม่ทุกครั้งไหม" | **ไม่** — APK เป็นแค่เปลือก ไม่มีไฟล์เว็บฝังไว้ข้างใน (ล็อกด้วยเทสต์ว่าโฟลเดอร์ `app/src/main/assets` ต้องไม่มีจริง) แก้เว็บ → deploy → ปิดแอปเปิดใหม่ได้ของใหม่ทันที |
-| เทสต์ | **1,292 รายการ ผ่านครบทั้ง 8 ชุด · 0 ล้มเหลว** · `tsc --noEmit` สะอาด · build สำเร็จ 6.8 วิ |
-| CI ที่บิลด์ APK | เปิด trigger อัตโนมัติคืนในโค้ดแล้ว + ลบเวิร์กโฟลว์ตัวซ้ำ (`android-ci.yml`) ที่พังทุกครั้งทิ้ง · **แต่ตัวเวิร์กโฟลว์ถูกปิด manual ไว้ใน Settings ของ repo และ agent เปิดให้ไม่ได้ (403)** → ลูกพี่ต้องกด Enable หนึ่งครั้ง (หัวข้อ 3.5) |
-| Kotlin คอมไพล์ผ่านไหม | **ยังไม่ได้รับการยืนยันด้วยการคอมไพล์จริง** (เครื่อง dev ไม่มี JDK และ CI ถูกปิดไว้) — ตรวจ static 3 ชั้นแทนไว้แล้ว รอ CI รันหลังเปิดเวิร์กโฟลว์ (หัวข้อ 3.5) |
-| ยังเหลืออะไร | ดูหัวข้อ 3.4 (ฝั่ง shell 8 ข้อ) · หัวข้อ 4 (ฝั่งเว็บ/เลย์เอาต์ 5 จอ) · หัวข้อ 5 (งานค้างเชิงระบบ 4 ข้อ) |
+| ตรวจ merge candidate PR #89 (`2cb8429`) | `test:inventory` **19**, `test:cf` **650**, `test:dept` **82**, `test:ux` **225** ผ่าน · lint, full Web CI, Android shell check, Gradle APK build และ Cloudflare Pages PR check ผ่าน; build เว็บมีเพียงคำเตือน chunk size/dynamic import |
+| CI ที่บิลด์ APK | `Build Android APK (WebView shell)` รันบน commit `2cb8429` ผ่าน `assembleDebug + upload artifact`; ดู run [48156235907](https://github.com/sirisakboy/motorboy-shop/actions/runs/48156235907) |
+| Kotlin คอมไพล์ผ่านไหม | sandbox ไม่มี JDK/Gradle แต่ GitHub Actions คอมไพล์ APK รุ่น 7 (`versionCode 7`) สำเร็จบน commit `2cb8429`; artifact `motorboy-shell-debug-apk` ถูกสร้างแล้ว |
+| ยังเหลืออะไร | ดูหัวข้อ 3.4 (ฝั่ง shell 7 ข้อ) · หัวข้อ 4 (ฝั่งเว็บ/เลย์เอาต์ 5 จอ) · หัวข้อ 5 (งานค้างเชิงระบบ 4 ข้อ) |
+
+> Cloudflare Pages status was for the PR preview, not production. No production deployment or D1 migration was run.
 
 ---
 
@@ -97,26 +99,28 @@
 
 ### 3.1 สิทธิ์ — ครบหรือยัง
 
-**ที่ขอ (6 สิทธิ์) — ทุกตัวมีฟีเจอร์รองรับจริงในโค้ดเว็บ ไม่ใช่ใส่เผื่อ:**
+**ที่ขอ (6 สิทธิ์) — ทุกตัวมีฟีเจอร์รองรับจริง และ runtime permissions ขอเมื่อผู้ใช้เริ่มใช้ฟีเจอร์เท่านั้น:**
 
-| สิทธิ์ | ใช้ทำอะไร | เพิ่มรอบนี้? |
+| สิทธิ์ | ใช้ทำอะไร | พฤติกรรมตอนขอ |
 |---|---|---|
-| `INTERNET` | โหลดเว็บร้าน + เรียก AI ทุกชั้น + ซิงค์ข้อมูล | — |
-| `ACCESS_NETWORK_STATE` | ป้าย Online/Offline · คิวซิงค์ออฟไลน์ · ตัดสินใจตอบด้วย Local-0.1 | — |
-| `RECORD_AUDIO` | โหมดมือเลอะ (สั่งด้วยเสียง) · โทรคุยกับน้องบอย · โน๊ตเสียงช่าง · วิเคราะห์เสียงเครื่อง · ถอดเสียงเป็นข้อความ | — |
-| `CAMERA` | ถ่ายรูปวินิจฉัยอาการ · ตรวจสภาพอะไหล่ · บันทึกอาการหน้างานประจำชิ้นส่วน | — |
-| `WRITE_EXTERNAL_STORAGE` (≤ Android 9 เท่านั้น) | บันทึกไฟล์ส่งออก (รูปบิล PNG, JSON ความจำ AI) | — |
-| **`MODIFY_AUDIO_SETTINGS`** | ให้ `SpeechRecognizer` ตั้งโหมดเสียงเป็น "การสื่อสาร" ได้ (ลด echo, เลือกไมค์ใกล้ปาก) — บางเครื่องถ้าไม่มีสิทธิ์นี้ การฟังจะตัดเองกลางคัน | ✅ เพิ่ม |
-| **`VIBRATE`** | สั่นยืนยันจังหวะกด ยืนยัน/ยกเลิก (มือเปียก/ใส่ถุงมือ มองจอไม่ชัดก็ยังรู้ว่ากดโดน) | ✅ เพิ่ม |
+| `INTERNET` | โหลดเว็บร้าน + เรียก AI ทุกชั้น + ซิงค์ข้อมูล | สิทธิ์ปกติ ไม่มีกล่องถาม |
+| `ACCESS_NETWORK_STATE` | ป้าย Online/Offline · คิวซิงค์ออฟไลน์ | สิทธิ์ปกติ ไม่มีกล่องถาม |
+| `RECORD_AUDIO` | สั่งงานด้วยเสียง · คุยเสียงกับน้องบอย · โน้ตเสียง · วิเคราะห์เสียงเครื่อง | ขอเฉพาะตอนเริ่มฟัง/อัดเสียง |
+| `CAMERA` | กล้องสด · ถ่ายรูป/วิดีโอเพื่อวินิจฉัย | ขอเฉพาะเมื่อเริ่มกล้อง/แตะตัวเลือกถ่าย |
+| `WRITE_EXTERNAL_STORAGE` (≤ Android 9) | บันทึกไฟล์ลง Downloads บนเครื่องเก่า | ขอเฉพาะตอนกดบันทึก (Android 10+ ใช้ MediaStore) |
+| `VIBRATE` | สั่นยืนยันจังหวะกด ยืนยัน/ยกเลิก | สิทธิ์ปกติ ไม่มีกล่องถาม |
 
-**ที่จงใจไม่ขอ (มีเหตุผลทุกตัว):**
+ไม่มีป๊อปอัปขอไมค์/กล้องตอนติดตั้งหรือเปิดแอปครั้งแรก; เลือกรูปจาก file picker ไม่ขอสิทธิ์อ่านคลังทั้งหมด
 
-- `ACCESS_FINE/COARSE_LOCATION` — **นโยบายร้าน: ปิดฟีเจอร์ตำแหน่งที่ตั้งถาวร** manifest ไม่ขอ
-  และ WebView ยังปฏิเสธทันทีถ้าหน้าเว็บเอ่ยขอ (`onGeolocationPermissionsShowPrompt` → `allow=false`)
-  ตรงกับ `Permissions-Policy: geolocation=()` ใน `public/_headers`
-- `READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE` — เลือกรูปผ่าน system picker ไม่ต้องมีสิทธิ์อ่านสื่อ (ระบบอนุญาตเป็นรายไฟล์)
-- `POST_NOTIFICATIONS` — ยังไม่มีฟีเจอร์แจ้งเตือน (ตรวจแล้วไม่พบ `new Notification` ในโค้ด)
-- `BLUETOOTH` / `ACCESS_BACKGROUND_LOCATION` — ไม่มีฟีเจอร์เกี่ยวเนื่อง
+**ที่จงใจไม่ขอ:**
+
+- `ACCESS_FINE/COARSE_LOCATION` — นโยบายร้านปิดตำแหน่งถาวร; WebView ปฏิเสธคำขอและเว็บใช้ `Permissions-Policy: geolocation=()`
+- `READ_MEDIA_*` / `READ_EXTERNAL_STORAGE` — system picker ให้สิทธิ์เฉพาะไฟล์ที่ผู้ใช้เลือก
+- `READ_SMS` / `SEND_SMS` / `RECEIVE_SMS` — ไม่มีการอ่าน/ส่ง SMS
+- `READ_CONTACTS` / `WRITE_CONTACTS` / `READ_CALENDAR` / `WRITE_CALENDAR` — สมุดลูกค้าและคิวนัดเป็นข้อมูลในเว็บ ไม่แตะฐานข้อมูลระบบ
+- `CALL_PHONE` / `READ_PHONE_STATE` — ลิงก์ `tel:` เปิด dialer ให้ผู้ใช้ยืนยันเอง
+- `BLUETOOTH*` / `NFC` / `POST_NOTIFICATIONS` — ไม่มีฟีเจอร์ที่ใช้
+- `MODIFY_AUDIO_SETTINGS` / `WAKE_LOCK` — โค้ดไม่ได้ตั้ง AudioManager; กันจอดับใช้ `FLAG_KEEP_SCREEN_ON` โดยไม่ต้องขอ WAKE_LOCK
 
 **เพิ่มความปลอดภัยของข้อมูลลูกค้า:** `android:allowBackup="false"` —
 ข้อมูลลูกค้า/บิล/ความจำ AI ที่เก็บในเครื่องจะไม่ถูกสำรองขึ้น Google Drive หรือดึงออกด้วย `adb backup`
@@ -150,7 +154,7 @@
 
 **และเพราะรอบนี้เราเติมสิทธิ์ + ความทนทานที่คาดว่าจะเป็นต้องใช้ไว้แล้ว** งานส่วนใหญ่ที่จะทำต่อจากนี้
 (จัดเลย์เอาต์ คอลัมน์ ขนาดตัวอักษร หน้าจอใหม่ ๆ ฟีเจอร์ใหม่ฝั่งเว็บ) **จะไม่ต้องออก APK อีก**
-`versionCode` ปัจจุบัน = **5** (`5.0-shell-hardening`) — กฎที่ CI ล็อกไว้: แตะไฟล์ใต้ `app/` เมื่อไหร่ต้องเพิ่ม `versionCode`
+`versionCode` ปัจจุบัน = **7** (`7.0-microphone-permission-gate`) — เพิ่ม shared gate ของ RECORD_AUDIO ระหว่าง WebView/SpeechRecognizer และเปลี่ยนเริ่มฟังจากปุ่มแตะโดยตรง
 
 ### 3.4 สิ่งที่ยัง **ไม่ครบ** ในฝั่ง shell (พูดตรง ๆ — ยังไม่ได้แก้)
 
@@ -163,35 +167,18 @@
 | 5 | Predictive back (`OnBackInvokedCallback`, Android 14+) | ตอนนี้ใช้ `onKeyDown/onKeyUp` ทำงานได้ปกติ แค่ไม่มีอนิเมชันพรีวิวของระบบ | รอได้ |
 | 6 | Release build ยัง `isMinifyEnabled=false` | APK ใหญ่กว่าที่ควร (แลกกับดีบั๊กง่าย) — ตอนนี้ยังเป็น debug sideload อยู่จึงยังไม่เดือดร้อน | รอจนจะขึ้น store |
 | 7 | ยังไม่มี service worker ใน WebView (ต้องเพิ่ม `androidx.webkit`) | แคชออฟไลน์แบบ PWA ใช้ไม่ได้ใน APK — แต่ AI ชั้น Local-0.1 ยังทำงานปกติเพราะอยู่ในโค้ดเว็บ | รอเจ้าของร้านตัดสินใจ (ขัดมติ "ไม่มี dependency ภายนอก") |
-| 8 | **โค้ด Kotlin รอบนี้ยังไม่ถูกคอมไพล์จริง** — อ่านรายละเอียดในหัวข้อ 3.5 | เครื่อง dev ไม่มี JDK/Gradle จึงคอมไพล์เองไม่ได้ · ตรวจแทนด้วยสคริปต์ static (ดุลปีกกา/วงเล็บแบบเข้าใจสตริง + เช็กว่าทุกชื่อคลาสมี import หรือประกาศในไฟล์) และตรวจลายเซ็น override ทีละตัวด้วยมือ | **ต้องให้ CI ยืนยัน** |
 
-### 3.5 สถานะจริงของ CI ที่บิลด์ APK (ตรวจตอนทำรายงานนี้ — มีเรื่องที่ลูกพี่ต้องกดเอง 1 อย่าง)
 
-สิ่งที่เจอเมื่อลองสั่งบิลด์ APK จาก branch นี้:
+### 3.5 CI result for PR #89 (merge candidate `2cb8429`)
 
-| เรื่อง | สถานะจริง |
-|---|---|
-| `Build Android APK (WebView shell)` (`build-apk.yml`) | **ถูกปิดไว้แบบ manual ใน Settings ของ repo** (`state = disabled_manually`) จึงไม่รันเลยแม้ push จะแตะ `app/**` |
-| `Android CI/CD - Test & Build APK` (`android-ci.yml`) | ก็ถูกปิด manual เช่นกัน และเป็น **งานซ้ำที่พังทุกครั้ง** — ดูประวัติรัน: พัง 4/4 ครั้ง (รวมครั้งล่าสุดบน main) ที่ step `android-actions/setup-android@v3` และไม่อัปโหลด artifact ให้ด้วย · ไม่มี paths filter จึงรันทุก PR |
-| สิทธิ์ของ token ที่ agent ใช้ | `gh workflow run` และ `gh api …/workflows/…/enable` ตอบ **HTTP 403 "Resource not accessible by integration"** → เปิด workflow หรือสั่ง dispatch จากในแชตนี้ไม่ได้ |
+`Build Android APK (WebView shell)` (`.github/workflows/build-apk.yml`) is the single active APK workflow; it ran for this PR because the branch changes `app/**`.
 
-สิ่งที่ทำไปแล้วในโค้ด:
+- **Build:** JDK 21 + Android SDK 35 + Gradle 8.11.1 → `gradle :app:assembleDebug`; `npm run android:check` ran before Gradle.
+- **Result:** `assembleDebug + upload artifact` passed on commit `2cb8429`; [GitHub Actions run 48156235907](https://github.com/sirisakboy/motorboy-shop/actions/runs/48156235907).
+- **Artifact:** `motorboy-shell-debug-apk` (debug APK for sideload, retained 7 days; binary is not committed).
+- **Version:** `versionCode 7 / 7.0-microphone-permission-gate`.
 
-- **เปิด trigger อัตโนมัติคืนใน `build-apk.yml`** ตามที่ลูกพี่สั่ง ("เปิด CI/CD ให้บิลด์แอป APK") —
-  push เข้า `main` + PR ที่มี `paths: app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` (แก้ฝั่งเว็บอย่างเดียวจะไม่บิลด์ = ไม่เปลืองโควตา) และยังคงสั่งเองได้ผ่าน `workflow_dispatch`
-- **ลบ `android-ci.yml` ทิ้ง** (งานซ้ำที่พังทุกครั้ง — ยังดึงคืนได้จากประวัติ git ถ้าต้องการ)
-  และเพิ่มเทสต์ล็อกไว้ว่า **ต้องมีเวิร์กโฟลว์ Android/APK ตัวเดียว** กันงานซ้ำกลับมาอีก
-- เพิ่มให้ job สรุปผลพิมพ์ **versionName/versionCode + รายการสิทธิ์** ลงใน log — เปิด run เดียวรู้เลยว่า artifact คือรุ่น 5 และประกาศสิทธิ์อะไรไว้บ้าง
-
-**สิ่งที่เหลือให้ลูกพี่กดเอง (ทำจากในโค้ดไม่ได้):** Settings → Actions → General → ติ๊กถูกที่เวิร์กโฟลว์
-`Build Android APK (WebView shell)` (หรือปุ่ม Enable workflow ในแท็บ Actions) — พอเปิดแล้ว push เข้า main ครั้งนี้จะ
-**คอมไพล์ Kotlin รอบนี้ให้จริง** และออก APK versionCode 5 เป็น artifact ให้โหลดมาติดตั้ง ถ้าคอมไพล์ไม่ผ่าน
-workflow จะแปะบรรทัด error ไว้เป็น commit comment ให้อ่านได้ทันที และเราจะแก้ให้
-
-> ระหว่างที่ยังไม่ได้คอมไพล์จริง: โค้ด Kotlin รอบนี้ผ่านการตรวจ static 3 ชั้น (ดุลปีกกา/วงเล็บแบบเข้าใจสตริง ·
-> ทุกชื่อคลาสมี import หรือประกาศในไฟล์ · ตรวจลายเซ็น `override fun` กับ API ของ Android ทีละตัว เช่น
-> `onSaveInstanceState(outState: Bundle)` แบบ non-null ตาม AOSP, `onRenderProcessGone` API 26+ ซึ่งตรงกับ `minSdk = 26` พอดี)
-> แต่ **ยังไม่ใช่การยืนยันว่าคอมไพล์ผ่าน** — พูดตรง ๆ ตามนี้จนกว่า CI จะรัน
+The sandbox still has no JDK/Gradle, so compilation was not performed locally; the GitHub Actions run is the successful Kotlin/Gradle build evidence.
 
 ---
 
@@ -246,16 +233,14 @@ workflow จะแปะบรรทัด error ไว้เป็น commit co
 
 ---
 
-## 7. ขั้นตอนถัดไปที่เสนอ (รอคำสั่ง)
+## 7. ขั้นตอนถัดไป
 
-1. ✅ รายงานฉบับนี้ + เปิด trigger บิลด์ APK คืนในโค้ด + ลบเวิร์กโฟลว์ Android ตัวซ้ำ
-2. ⏳ merge PR เข้า `main` (ตามคำสั่ง "รายงานก่อน แล้วค่อย merge")
-3. ⚠️ **ลูกพี่กดเปิดเวิร์กโฟลว์ `Build Android APK (WebView shell)` ใน Settings → Actions** (agent ทำไม่ได้ — token ได้ 403)
-   → push ครั้งนี้จะคอมไพล์ Kotlin รอบนี้จริงและออก APK versionCode 5 ให้โหลด · ถ้าพัง log จะแปะเป็น commit comment
-4. ⏳ โหลด APK รุ่น 5 มาลองบนมือถือจริงตามเช็กลิสต์ท้าย `docs/ANDROID_SHELL.md` (เพิ่ม 3 ข้อที่ต้องลองรอบนี้:
-   กด back ค้างแล้วเมนู shell ขึ้น · ลิงก์ BigGo เปิดเบราว์เซอร์จริง · สั่นตอนกดยืนยัน/ยกเลิก)
-5. ⏳ เริ่มคิวเลย์เอาต์ข้อ 1: **ผังอะไหล่แท้บนจอ 360dp** (ฟอนต์นิ่งแล้ว จัดคอลัมน์ได้จริง)
-6. ⏳ ตั้ง secrets ท้ายสุดตามที่ตกลง (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET` + `GEMINI_API_KEY`) — ตอนนี้ในรีโปมีแค่ชื่อตัวแปรกับค่าว่าง
+1. ✅ ตรวจซ้ำชั้นสิทธิ์เว็บ/PWA/Android และแก้การขอ `RECORD_AUDIO` ซ้อนใน APK ด้วย shared in-flight gate
+2. ✅ แก้การเริ่ม SpeechRecognition หลัง TTS/async connect และป้องกัน touch+mouse double-start ของ Walkie-Talkie
+3. ✅ `npm run android:check`, `npm run lint`, `npm run test:cf` และ `npm run test:ux` ผ่าน
+4. ✅ GitHub Actions คอมไพล์ Android รุ่น 7 และสร้าง APK artifact สำหรับ merge candidate `2cb8429` แล้ว (run 48156235907)
+5. ⏳ ทดสอบบนมือถือจริงหลังติดตั้ง APK: สิทธิ์ Chrome site + Android app/Privacy toggle, โหมดมือเลอะ และสายเสียงตามเช็กลิสต์ท้าย `docs/ANDROID_SHELL.md`
+6. ⏳ งานเดิมที่ไม่เกี่ยวกับสิทธิ์: คิวเลย์เอาต์ผังอะไหล่จอ 360dp และตั้ง secrets (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET` + `GEMINI_API_KEY`) เมื่อพร้อม deploy
 
 ---
 
@@ -535,7 +520,7 @@ build ผ่าน · เกต `cf:release`/CI/deploy-pages รันเทส�
 
 | เรื่อง | สถานะ | วิธีพิสูจน์ |
 |---|---|---|
-| บิลด์ APK ผ่านจริง | แก้ตาม error ที่ CI ฟ้องครบแล้ว แต่ **ในแซนด์บ็อกซ์ไม่มี JDK/Gradle** จึงคอมไพล์จริงไม่ได้ | CI `build-apk.yml` หลัง merge ต้องขึ้น ✅ และออก artifact `motorboy-shell-debug-apk` |
+| บิลด์ APK ผ่านจริง | **ผ่าน**: GitHub Actions `assembleDebug + upload artifact` สำเร็จบน PR #89 merge candidate `2cb8429`; sandbox ไม่มี JDK/Gradle จึงไม่ได้คอมไพล์ในเครื่อง | [Run 48156235907](https://github.com/sirisakboy/motorboy-shop/actions/runs/48156235907) · artifact `motorboy-shell-debug-apk` |
 | ผังอะไหล่แท้ใช้ได้กับต้นทางจริง | แซนด์บ็อกซ์ **ยิงเน็ตออกไม่ได้** (`curl` → `http=000`) — ตรวจได้แค่ว่า endpoint ตอบถูกรูปและบอกเหตุผลตรง | รัน `npm run cf:fiche:check` บนเครื่องร้าน (เน็ตออกได้) แล้วดูว่าพังขั้นไหน reason อะไร |
 | ค้นรูปผ่าน BigGo ในแชท | ยังไม่เคยพิสูจน์ end-to-end กับรูปอะไหล่จริง (ใบรับรองอยู่บนเซิร์ฟเวอร์เท่านั้น) | `npm run cf:biggo:check -- <รูปอะไหล่จริง.jpg>` แล้วถ่ายรูปลงแชทดูตัวเลือก 4 ร้าน |
 
