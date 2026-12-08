@@ -2400,7 +2400,7 @@ export default function App() {
           });
           const pageRoot = modalRoots[modalRoots.length - 1] || document.body;
           const controlSelector = 'button, a[href], [role="button"], [role="tab"]';
-          const blockedAction = /ลบ|ยกเลิกบิล|บันทึก|ส่งข้อมูล|ยืนยัน|ชำระ|ปิดงาน|ออกจากระบบ|รีเซ็ต|คืนค่า|นำเข้า|ส่งออก|แฟลช|เขียนทับ|อนุมัติ/i;
+          const blockedAction = /ลบ|ยกเลิกบิล|บันทึก|ส่งข้อมูล|ยืนยัน|ชำระ|ปิดงาน|ออกจากระบบ|รีเซ็ต|คืนค่า|นำเข้า|ส่งออก|แฟลช|เขียนทับ|อนุมัติ|delete|remove|cancel(?:\\s+invoice)?|save|submit|confirm|payment|checkout|log\\s*out|logout|reset|restore|import|export|flash|write|overwrite|approve|authorize|refund|void/i;
           const controls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
             .filter((control) => {
               const rect = control.getBoundingClientRect();
