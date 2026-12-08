@@ -49,9 +49,10 @@ assert(/hashRequest/.test(inventoryApi) && /replayExisting/.test(inventoryApi), 
 assert(/operation=CASE[\s\S]*ELSE 'invalid' END/i.test(inventoryApi), 'upsert ledger and audit assertions roll back incomplete batches');
 assert(/idempotencyKey/i.test(deactivateApi) && /KEY_PATTERN/.test(deactivateApi), 'deactivation requires a stable validated idempotency key');
 
-console.log('inventory schema contract: 30 passed, 0 failed');
 
 assert(/ADD COLUMN compatible_models TEXT NOT NULL DEFAULT '\[\]'/i.test(fitmentSql), 'fitment metadata defaults to an empty list for legacy rows');
 assert(/json_valid\(compatible_models\)/i.test(fitmentSql) && /json_type\(compatible_models\) = 'array'/i.test(fitmentSql), 'fitment metadata must be a valid JSON array');
 assert(/compatible_models AS compatibleModels/i.test(fs.readFileSync(join(root, 'functions/api/inventory/index.ts'), 'utf8')), 'inventory snapshot returns fitment metadata');
 assert(/compatible_models=\?/i.test(fs.readFileSync(join(root, 'functions/api/inventory/items.ts'), 'utf8')), 'inventory writes persist fitment metadata');
+
+console.log('inventory schema contract: 34 passed, 0 failed');
