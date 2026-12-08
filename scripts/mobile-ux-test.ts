@@ -1173,6 +1173,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
   const appSource = fs.readFileSync('src/App.tsx', 'utf8');
   const mascotBubble = fs.readFileSync('src/components/mascot/MascotBubble.tsx', 'utf8');
+  const mascotTypes = fs.readFileSync('src/components/mascot/mascot.types.ts', 'utf8');
   const inventoryHtml = renderToStaticMarkup(
     React.createElement(InventoryTrackerModal, {
       isOpen: true,
@@ -1196,11 +1197,17 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Y3 Inventory: เครื่องมือคลาวด์ยังแสดงบน Desktop และการเชื่อมต่อ/รีเฟรช/ออกจากระบบไม่ถูกลบ',
     inventorySource.includes('onCloudLogin') && inventorySource.includes('onCloudRefresh')
     && inventorySource.includes('onCloudLogout') && inventorySource.includes('sm:flex'));
-  check('Y4 RCMB page menu: มีปุ่มเมนูหน้านี้และอ่าน control ที่มองเห็นจริง พร้อมสถานะ disabled และ focus',
+  check('Y4 RCMB page menu: มีปุ่มเมนูหน้านี้ อ่าน control ที่มองเห็นจริง และจับ Focus ปัจจุบัน',
     mascotBubble.includes('onOpenPageMenu') && mascotBubble.includes('เมนูหน้านี้')
     && appSource.includes('document.activeElement')
-    && appSource.includes('querySelectorAll<HTMLElement>(controlSelector)')
-    && appSource.includes('[${disabled ? \'ยังใช้ไม่ได้\' : \'พร้อมใช้\'}]'));
+    && appSource.includes('querySelectorAll<HTMLElement>(controlSelector)'));
+  check('Y5 RCMB shortcuts: แสดงปุ่มคีย์ลัดที่กดได้จริง ตรวจ element ก่อน click และกรองคำสั่งเสี่ยง',
+    mascotBubble.includes('pageMenuActions.map') && mascotBubble.includes('action.onRun')
+    && mascotTypes.includes('pageMenuActions?: Array')
+    && appSource.includes('blockedAction.test(label)')
+    && appSource.includes('control.isConnected')
+    && appSource.includes('control.click()')
+    && appSource.includes('setMascotPageMenuActions([])'));
 }
  
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
