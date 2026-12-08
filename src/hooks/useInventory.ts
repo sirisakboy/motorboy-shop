@@ -507,7 +507,7 @@ export function useInventory() {
       if (cloudFieldsChanged) {
         const cloudTarget = toInventoryItem(remote, current);
         const cloudKeys: Array<keyof InventoryItem> = [
-          'name', 'partNo', 'category', 'minThreshold', 'costPrice',
+          'name', 'partNo', 'category', 'compatibleModels', 'minThreshold', 'costPrice',
           'costPriceKnown', 'costSource', 'costReference', 'sellPrice',
           'location', 'supplier',
         ];
