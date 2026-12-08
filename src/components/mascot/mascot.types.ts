@@ -56,6 +56,8 @@ export interface MascotBubbleProps {
   suggestions?: string[];
   onPickSuggestion?: (text: string) => void;
   onRefreshSuggestions?: () => void;
+  /** เปิดเมนูฟังก์ชันของหน้าที่ RCMB กำลังโฟกัส */
+  onOpenPageMenu?: () => void;
   /**
    * เรื่องที่ AI ขออนุมัติก่อนลงมือ (ถ้ามี) — ปุ่มจริงจะกินช่องคำถามด่วนเท่าจำนวนปุ่ม
    * แล้วคำถามด่วนที่เหลือคงไว้เหมือนเดิม พอกดปุ่มจึงคืนแถวเป็นคำถามด่วนชุดเดิม

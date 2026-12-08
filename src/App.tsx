@@ -2392,6 +2392,49 @@ export default function App() {
         suggestions={mascotSuggestions}
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        onOpenPageMenu={() => {
+          const modalRoots = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0')).filter((root) => {
+            const rect = root.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
+          const pageRoot = modalRoots[modalRoots.length - 1] || document.body;
+          const controlSelector = 'button, a[href], input, select, textarea, [role="button"], [role="tab"]';
+          const visibleControls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
+            .filter((control) => {
+              const rect = control.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true';
+            })
+            .map((control) => {
+              const label = control.getAttribute('aria-label')
+                || control.getAttribute('title')
+                || control.getAttribute('placeholder')
+                || control.innerText?.replace(/\s+/g, ' ').trim()
+                || control.getAttribute('name')
+                || '';
+              if (!label) return '';
+              const disabled = control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true';
+              const kind = control.matches('input, select, textarea') ? 'ช่องกรอก/ตัวเลือก' : control.matches('a[href]') ? 'ลิงก์' : 'ปุ่ม';
+              return `- [${disabled ? 'ยังใช้ไม่ได้' : 'พร้อมใช้'}] ${kind}: ${label.slice(0, 90)}`;
+            });
+          const uniqueControls = [...new Set(visibleControls.filter(Boolean))].slice(0, 45);
+          const focused = document.activeElement instanceof HTMLElement
+            ? document.activeElement.closest<HTMLElement>(controlSelector)
+            : null;
+          const focusedLabel = focused
+            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\s+/g, ' ').trim() || focused.getAttribute('placeholder') || ''
+            : '';
+          handleSendMessage([
+            'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
+            `หน้าปัจจุบัน: ${mascotScreen.title} (screenId: ${mascotScreenId})`,
+            `บริบท: ${mascotScreen.hint}`,
+            focusedLabel ? `ส่วนที่กำลังโฟกัส: ${focusedLabel}` : 'ยังไม่มี control ที่กำลังโฟกัสเป็นพิเศษ',
+            'รายการด้านล่างอ่านจาก control ที่มองเห็นจริงในหน้าปัจจุบัน ณ เวลาที่กดปุ่ม',
+            uniqueControls.length ? uniqueControls.join('\n') : 'ไม่พบ control ที่มองเห็นในพื้นที่หน้าปัจจุบัน',
+            'จัดเมนูเป็น “ส่วนหลัก”, “เครื่องมือเพิ่มเติม” และ “ส่วนที่กำลังโฟกัส” โดยใช้ชื่อจากรายการจริงเท่านั้น',
+            'อธิบายตำแหน่งและหน้าที่ของแต่ละปุ่มอย่างสั้น ๆ แยกปุ่มที่พร้อมใช้กับปุ่มที่ถูกปิดใช้งาน ห้ามเดาฟังก์ชันที่ไม่มีในรายการ และห้ามอ้างว่ากดแทนผู้ใช้ได้',
+            'ตอบภาษาไทย กระชับ และให้ผู้ใช้เลือกคีย์ลัดหรือถามวิธีใช้งานต่อได้'
+          ].join('\n\n'));
+        }}
         approval={mascotApproval}
         onApprovalPress={handleApprovalPress}
         primaryAction={{

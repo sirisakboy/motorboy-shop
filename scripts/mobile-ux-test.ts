@@ -309,6 +309,12 @@ check('K7 กล่องข้อความ: 3 ปุ่ม → ปุ่ม�
 check('K8 กล่องข้อความ: ปุ่มกดแล้วมีฟีดแบ็กสัมผัส (active:scale) ไม่ต้องเดาว่าโดนไหม', bubble.includes('active:scale-[0.98]') && panel.includes('active:scale-[0.98]'));
 check('K9 แชทเต็ม: ตอนรออนุมัติ คำถามด่วนที่เหลือก็ขยายเป็น ≥44px ด้วย (แถวเดียวกันต้องกดง่ายเท่ากัน)', panel.includes("min-h-[44px] py-2"));
 check('K10 กลุ่มปุ่มมี role=group + ป้ายบอกหน้าที่ (ผู้ช่วยอ่านจอรู้ว่าเป็นชุดอนุมัติ)', bubble.includes('role="group"') && bubble.includes('ยืนยันหรือยกเลิกการดำเนินการที่ AI เสนอ'));
+const oemUi = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+check('K11 OEM มือถือ: คำอธิบายและป้ายรองซ่อนจาก header เพื่อคืนพื้นที่เนื้อหาหลัก', oemUi.includes('hidden sm:block text-xs text-slate-400') && oemUi.includes('hidden sm:flex items-center gap-2'));
+check('K12 OEM มือถือ: Push/Pull และบันทึกภาพย้ายเข้าแผงเครื่องมือพับเก็บ', oemUi.includes('showMobileTools &&') && oemUi.includes('id="oem-mobile-tools"') && oemUi.includes('setShowMobileTools((value) => !value)'));
+check('K13 OEM มือถือ: แถบแท็บไม่ wrap และเลื่อนแนวนอนได้', oemUi.includes('flex-nowrap overflow-x-auto') && oemUi.includes('aria-pressed={tab ==='));
+check('K14 RCMB: มีปุ่มเมนูหน้านี้แยกจากปุ่มถามปกติ และส่งบริบทหน้าที่กำลังโฟกัส', types.includes('onOpenPageMenu?: () => void;') && bubble.includes('เมนูหน้านี้') && app.includes('onOpenPageMenu={() =>') && app.includes('หน้าปัจจุบัน: ${mascotScreen.title}'));
+check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่องกรอกที่มองเห็นจริง ณ เวลากด', app.includes('querySelectorAll<HTMLElement>(controlSelector)') && app.includes('getBoundingClientRect()') && app.includes('focusedLabel') && app.includes('uniqueControls.join') && app.includes('ห้ามเดาฟังก์ชันที่ไม่มีในรายการ'));
 
 // =====================================================================
 // F. ขอบเขตที่ห้ามแตะ (ตามคำสั่งลูกพี่)
@@ -682,16 +688,17 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && qim.includes('<span className="hidden sm:inline">ตัวอย่างภาพสลิป</span>'));
   check('R3 chip งานที่ทำต้อง clamp 60 ตัวอักษรตอนแสดง + เก็บข้อความเต็มใน title (กันแชทดิบกลายเป็น pill ยักษ์)',
     qim.includes('w.length > 60 ? `${w.slice(0, 60).trimEnd()}…` : w') && qim.includes('title={w}'));
-  check('R4 หัวคลังผัง: pill ทั้งเม็ด nowrap + ปุ่ม Push/Pull จอแคบเหลือไอคอนแต่ยังมี aria-label',
-    (pvl.match(/whitespace-nowrap text-\[10px\] px-2 py-0\.5 rounded-full/g) || []).length >= 2
-    && pvl.includes('<span className="hidden sm:inline">Push</span>')
-    && pvl.includes('<span className="hidden sm:inline">Pull</span>')
-    && pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
-    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"'));
-  check('R5 แถวแท็บคลังผังมีป้ายย่อบนจอแคบครบ 3 แท็บ (กันปุ่มแท็บสูง 2-5 บรรทัดไม่เท่ากัน)',
-    pvl.includes('<span className="sm:hidden">📐 ผังแท้ OEM</span>')
-    && pvl.includes('<span className="sm:hidden">📸 บันทึกภาพ</span>')
-    && pvl.includes('<span className="sm:hidden">🖼️ ราคา BigGo</span>'));
+  check('R4 หัวคลังผัง: ปุ่ม Push/Pull ไม่กินพื้นที่มือถือและยังมี aria-label; เครื่องมือเปิดจากแผงพับเก็บ',
+    pvl.includes('hidden sm:inline-flex') &&
+    pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
+    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"')
+    && pvl.includes('id="oem-mobile-tools"')
+    && pvl.includes('aria-controls="oem-mobile-tools"'));
+  check('R5 แถวแท็บคลังผังมีป้ายสั้นครบ 3 แท็บและเลื่อนได้บนจอแคบ',
+    pvl.includes('<span>ผัง OEM</span>')
+    && pvl.includes('<span>บันทึกภาพ</span>')
+    && pvl.includes('<span>ราคา BigGo</span>')
+    && pvl.includes('flex-nowrap overflow-x-auto'));
 
   // R6: สรุปวินิจฉัยจากแชท — ห้ามซ้ำหัวเรื่อง และห้ามขึ้นต้นด้วยเลขข้อหลุดบริบท
   const jobLite = { bikeModel: 'EV 350W', status: 'repairing', customerName: 'คุณหนิง', partsUsed: [], laborItems: [] };

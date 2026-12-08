@@ -80,6 +80,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'fiche' | 'field_manual' | 'gallery'>('fiche');
+  const [showMobileTools, setShowMobileTools] = useState(false);
   const [fieldCases, setFieldCases] = useState<VisualSymptomRecord[]>(() => loadFieldSymptomCases());
   const [isSymptomLoggerOpen, setIsSymptomLoggerOpen] = useState(false);
   const [loggerPreset, setLoggerPreset] = useState<Partial<VisualSymptomRecord> | null>(null);
@@ -527,43 +528,43 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   return (
     <div data-mascot-may-show="true" className="fixed inset-0 z-90 flex items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
       <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-5xl flex flex-col shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25">
-              <MapIcon className="w-5 h-5" />
+        {/* Compact mobile header: keep the workspace visible; secondary actions live in the tools drawer. */}
+        <div className="px-3 py-2 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25 shrink-0">
+              <MapIcon className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-bold text-sm sm:text-base text-white">ไดอะแกรมและคลังผังอะไหล่แท้ OEM</h3>
+            <div className="min-w-0">
+              <h3 className="font-bold text-xs sm:text-base text-white truncate">คลังผังอะไหล่ OEM</h3>
+              <div className="hidden sm:flex items-center gap-2 mt-1">
                 <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
-                  ระบบใหม่ • ผังระเบิดตรงรุ่น
+                  ระบบผังระเบิดตรงรุ่น
                 </span>
                 <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
-                  Cloud Sync v{cloudRevision} • รุ่นรถสะสม +{customBikeModels.length} รุ่น
+                  Cloud Sync v{cloudRevision} · รุ่นรถ +{customBikeModels.length}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
-                เปิดดูผังแยกชิ้นส่วน ถ่ายภาพบันทึกอาการเสียเข้าประวัติลูกค้า และซิงค์ข้อมูลแบบ Push/Pull ไม่วนลูปกลับค่าเดิม
+              <p className="hidden sm:block text-xs text-slate-400 mt-1">
+                ดูผังแยกชิ้นส่วน บันทึกอาการ และซิงค์ข้อมูลร้าน
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             {onSendToChat && (
               <button
                 type="button"
-                onClick={() => onSendToChat("ช่วยแนะนำขั้นตอนเลือกผังอะไหล่ OEM ตามรุ่นรถและปีผลิตที่ระบุ พร้อมตรวจสอบ Part Number ก่อนออกบิล") }
-                className="shrink-0 inline-flex items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
+                onClick={() => onSendToChat("ช่วยแนะนำขั้นตอนเลือกผังอะไหล่ OEM ตามรุ่นรถและปีผลิตที่ระบุ พร้อมตรวจสอบ Part Number ก่อนออกบิล")}
+                className="hidden sm:inline-flex shrink-0 items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
                 aria-label="ถามผู้ช่วย RCMB เกี่ยวกับผังอะไหล่ OEM"
                 title="ถามผู้ช่วย AI RCMB"
               >
                 <img src={RCMB_MASCOT_AVATAR} alt="" className="w-7 h-7 rounded-full object-cover border border-amber-300/50" />
-                <span className="hidden sm:inline text-[11px] font-bold">ถาม RCMB</span>
+                <span className="text-[11px] font-bold">ถาม RCMB</span>
               </button>
             )}
             {syncStatusText && (
-              <span className="hidden md:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
+              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
                 <Database className="w-3 h-3 text-emerald-400" />
                 {syncStatusText}
               </span>
@@ -572,89 +573,128 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               type="button"
               onClick={() => void handlePushToCloud()}
               disabled={isPushing || isPulling}
-              className="px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
-              title="Push ข้อมูลที่แก้ไขและรุ่นรถใหม่ขึ้น Cloud ทันที"
+              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              title="Push ข้อมูลที่แก้ไขขึ้น Cloud"
               aria-label="Push ข้อมูลขึ้น Cloud"
             >
               {isPushing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">Push</span>
+              Push
             </button>
             <button
               type="button"
               onClick={() => void handlePullFromCloud()}
               disabled={isPushing || isPulling}
-              className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
-              title="Pull ดึงข้อมูลล่าสุดจาก Cloud โดยไม่ทับข้อมูลที่เพิ่งแก้ในเครื่อง"
+              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              title="Pull ข้อมูลล่าสุดจาก Cloud"
               aria-label="Pull ข้อมูลจาก Cloud"
             >
               {isPulling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudDownload className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">Pull</span>
+              Pull
             </button>
             <button
+              type="button"
+              onClick={() => setShowMobileTools((value) => !value)}
+              aria-expanded={showMobileTools}
+              aria-controls="oem-mobile-tools"
+              className="sm:hidden inline-flex items-center gap-1 min-h-10 px-2.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 text-[11px] font-semibold"
+            >
+              <span>เครื่องมือ</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMobileTools ? 'rotate-180' : ''}`} />
+            </button>
+            <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              aria-label="ปิดคลังผัง OEM"
+              className="min-w-9 min-h-9 grid place-items-center p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Tab switcher */}
-        <div className="p-2.5 sm:p-3 border-b border-slate-800 bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-2 flex-1">
+        {/* Primary navigation stays compact and horizontally scrollable on narrow screens. */}
+        <div className="px-2 py-1.5 sm:p-3 border-b border-slate-800 bg-slate-950/40 flex items-center gap-1.5">
+          <div className="flex flex-1 min-w-0 flex-nowrap overflow-x-auto gap-1.5">
             <button
               type="button"
               onClick={() => setTab('fiche')}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'fiche'
-                  ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/20'
-                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              aria-pressed={tab === 'fiche'}
+              className={`shrink-0 min-h-10 py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'fiche' ? 'bg-amber-600 text-white' : 'bg-slate-800/80 text-slate-400 hover:text-white'
               }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">📐 ไดอะแกรมผังแท้ OEM</span>
-              <span className="sm:hidden">📐 ผังแท้ OEM</span>
+              <span>ผัง OEM</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('field_manual')}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'field_manual'
-                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
-                  : 'bg-slate-800/80 text-emerald-300 hover:text-white border border-emerald-500/30'
+              aria-pressed={tab === 'field_manual'}
+              className={`shrink-0 min-h-10 py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'field_manual' ? 'bg-emerald-600 text-white' : 'bg-slate-800/80 text-emerald-300 hover:text-white border border-emerald-500/30'
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
-              <span className="sm:hidden">📸 บันทึกภาพ</span>
-              <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">
-                {fieldCases.length}
-              </span>
+              <span>บันทึกภาพ</span>
+              <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">{fieldCases.length}</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('gallery')}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'gallery'
-                  ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/20'
-                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              aria-pressed={tab === 'gallery'}
+              className={`shrink-0 min-h-10 py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'gallery' ? 'bg-purple-600 text-white' : 'bg-slate-800/80 text-slate-400 hover:text-white'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">🖼️ แคตตาล็อกราคาตลาด BigGo</span>
-              <span className="sm:hidden">🖼️ ราคา BigGo</span>
+              <span>ราคา BigGo</span>
             </button>
           </div>
-
           <button
             type="button"
             onClick={() => handleOpenLoggerWithPreset({})}
-            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 transition cursor-pointer shrink-0"
+            className="hidden sm:inline-flex shrink-0 min-h-10 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs items-center gap-1.5 transition cursor-pointer"
           >
             <Camera className="w-3.5 h-3.5" />
-            <span>+ ถ่ายภาพบันทึกอาการหน้างาน</span>
+            <span>ถ่ายภาพอาการ</span>
           </button>
         </div>
+
+        {showMobileTools && (
+          <div id="oem-mobile-tools" className="sm:hidden px-3 py-2 border-b border-slate-800 bg-slate-950/80 grid grid-cols-2 gap-2">
+            <div className="col-span-2 flex items-center justify-between text-[10px] text-slate-400">
+              <span>เครื่องมือเพิ่มเติม</span>
+              <span className="font-mono">Cloud v{cloudRevision}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handlePushToCloud()}
+              disabled={isPushing || isPulling}
+              className="min-h-10 rounded-lg border border-cyan-500/30 bg-cyan-600/15 text-cyan-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {isPushing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
+              Push Cloud
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePullFromCloud()}
+              disabled={isPushing || isPulling}
+              className="min-h-10 rounded-lg border border-indigo-500/30 bg-indigo-600/15 text-indigo-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {isPulling ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
+              Pull Cloud
+            </button>
+            <button
+              type="button"
+              onClick={() => { setShowMobileTools(false); handleOpenLoggerWithPreset({}); }}
+              className="col-span-2 min-h-10 rounded-lg bg-emerald-500 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <Camera className="w-4 h-4" />
+              ถ่ายภาพบันทึกอาการหน้างาน
+            </button>
+            {syncStatusText && <div className="col-span-2 text-[10px] text-emerald-300">{syncStatusText}</div>}
+          </div>
+        )}
 
         {tab === 'field_manual' ? (
           <FieldSymptomManualTab
