@@ -106,6 +106,18 @@ const noIdempotency = await onRequestPost(context(new FakeD1(), {
 }));
 check('all inventory writes require a stable idempotency key', noIdempotency.status === 400);
 
+const invalidFitment = await onRequestPost(context(new FakeD1(), {
+  ...base, compatibleModels: Array.from({ length: 31 }, (_, index) => `Model ${index}`),
+  idempotencyKey: 'invalid-fitment-models-001',
+}));
+check('fitment API rejects more than 30 model labels', invalidFitment.status === 400);
+
+const invalidFitmentLength = await onRequestPost(context(new FakeD1(), {
+  ...base, compatibleModels: ['X'.repeat(81)],
+  idempotencyKey: 'invalid-fitment-length-001',
+}));
+check('fitment API rejects model labels longer than 80 characters', invalidFitmentLength.status === 400);
+
 const createDb = new FakeD1();
 const created = await onRequestPost(context(createDb, {
   ...base, costPrice: 80, costSource: 'purchase_invoice',
