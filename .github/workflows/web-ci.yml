@@ -78,6 +78,8 @@ jobs:
       - run: npm run test:ux
       # RCMB capability registry: broad system map, narrow current-screen focus, verified capability labels.
       - run: npm run test:mascot
+      # New-case intake: one visible step card, preserved values on back, final review and 48px navigation.
+      - run: npm run test:new-case-wizard
       - run: npm run test:voice-safety
       - run: npm run test:sync-hash
       - run: npm run test:invoice-stock
