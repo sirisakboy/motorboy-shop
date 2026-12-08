@@ -1475,107 +1475,144 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                 </div>
               )}
 
-              {/* Items List */}
-              <div className="space-y-2">
-                {items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-2.5 sm:p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:border-slate-700 transition"
-                  >
-                    <div className="flex-1 flex items-center gap-2">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                          item.type === 'part'
-                            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                        }`}
-                      >
-                        {item.type === 'part' ? 'อะไหล่' : 'ค่าแรง'}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <input
-                          type="text"
-                          value={item.name}
-                          onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
-                          className="w-full bg-transparent border-b border-transparent hover:border-slate-700 focus:border-emerald-500 focus:outline-none text-white font-medium px-1 py-0.5"
-                        />
-                        {item.type === 'part' && billMode === 'shop' && stockNotes[item.id] && !stockNotes[item.id].inShop && (
-                          <div className="mt-1 flex items-center gap-1.5 text-[10px] px-1">
-                            <span className="text-amber-300 font-bold">
-                              ในร้าน{stockNotes[item.id].stock > 0 ? `เหลือ ${stockNotes[item.id].stock}` : 'หมด'}
-                            </span>
-                            {stockNotes[item.id].cheapest ? (
-                              <>
-                                <span className="text-slate-400">
-                                  แนะนำ {stockNotes[item.id].cheapest!.merchant} ฿{stockNotes[item.id].cheapest!.price.toLocaleString()}
-                                </span>
-                                <a
-                                  href={stockNotes[item.id].cheapest!.affiliateUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold transition"
-                                  title="เปิดร้านออนไลน์เพื่อสั่งอะไหล่ชิ้นนี้"
-                                >
-                                  สั่งเลย
-                                </a>
-                              </>
-                            ) : (
-                              <span className="text-slate-500">หาราคาออนไลน์ไม่เจอ</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 justify-end">
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] text-slate-500">จำนวน:</span>
-                        <input
-                          type="number"
-                          min="1"
-                          value={item.quantity}
-                          onChange={(e) =>
-                            handleUpdateItem(item.id, { quantity: Math.max(1, parseInt(e.target.value) || 1) })
-                          }
-                          className="w-12 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-center text-white"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] text-slate-500">ทุน:</span>
-                        <input
-                          type="number"
-                          value={item.cost}
-                          onChange={(e) =>
-                            handleUpdateItem(item.id, { cost: Math.max(0, parseFloat(e.target.value) || 0) })
-                          }
-                          className="w-16 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-slate-400"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] text-emerald-400 font-bold">ราคาขาย:</span>
-                        <input
-                          type="number"
-                          value={item.price}
-                          onChange={(e) =>
-                            handleUpdateItem(item.id, { price: Math.max(0, parseFloat(e.target.value) || 0) })
-                          }
-                          className="w-20 bg-slate-900 border border-emerald-500/40 rounded px-1.5 py-0.5 text-right font-bold text-emerald-400"
-                        />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(item.id)}
-                        className="p-1 text-slate-500 hover:text-rose-400 rounded transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+              {/* Invoice Line Cards — compact, consistent, mobile-first */}
+              <section aria-label="รายการในบิล" className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-extrabold text-slate-200">รายการในบิล</h4>
+                    <p className="text-[10px] text-slate-500">แก้จำนวนและราคาที่การ์ดแต่ละรายการ</p>
                   </div>
-                ))}
-              </div>
+                  <span className="shrink-0 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-[10px] font-bold tabular-nums text-slate-300">
+                    {items.length} รายการ
+                  </span>
+                </div>
+
+                {items.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-700 bg-slate-950/70 px-4 py-8 text-center">
+                    <Package className="mx-auto mb-2 h-5 w-5 text-slate-500" />
+                    <p className="text-xs font-semibold text-slate-300">ยังไม่มีรายการในบิล</p>
+                    <p className="mt-1 text-[10px] text-slate-500">เพิ่มอะไหล่หรือค่าแรงเพื่อเริ่มคำนวณยอด</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {items.map((item) => {
+                      const lineTotal = Math.max(0, Number(item.price) || 0) * Math.max(1, Number(item.quantity) || 1);
+                      const stockNote = stockNotes[item.id];
+                      return (
+                        <article
+                          key={item.id}
+                          className="group rounded-2xl border border-slate-800 bg-slate-950/90 p-3 shadow-sm transition-colors hover:border-slate-700"
+                        >
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-start gap-2">
+                              <span
+                                className={`mt-0.5 shrink-0 rounded-lg border px-2 py-1 text-[10px] font-extrabold ${
+                                  item.type === 'part'
+                                    ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                }`}
+                              >
+                                {item.type === 'part' ? 'อะไหล่' : 'ค่าแรง'}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <label className="sr-only" htmlFor={`invoice-item-name-${item.id}`}>ชื่อรายการ</label>
+                                <input
+                                  id={`invoice-item-name-${item.id}`}
+                                  type="text"
+                                  value={item.name}
+                                  onChange={(e) => handleUpdateItem(item.id, { name: e.target.value })}
+                                  className="min-h-9 w-full min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-xs font-bold text-white outline-none transition focus:border-emerald-500/50 focus:bg-slate-900"
+                                  aria-label={`ชื่อรายการ ${item.name}`}
+                                />
+                                {item.type === 'part' && billMode === 'shop' && stockNote && !stockNote.inShop && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[10px]">
+                                    <span className="font-bold text-amber-300">
+                                      {stockNote.stock > 0 ? `ในร้านเหลือ ${stockNote.stock}` : 'สินค้าในร้านหมด'}
+                                    </span>
+                                    {stockNote.cheapest ? (
+                                      <>
+                                        <span className="text-slate-400">
+                                          {stockNote.cheapest.merchant} ฿{stockNote.cheapest.price.toLocaleString()}
+                                        </span>
+                                        <a
+                                          href={stockNote.cheapest.affiliateUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex min-h-7 items-center rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 font-bold text-amber-300 transition hover:bg-amber-500/20"
+                                          title="เปิดร้านออนไลน์เพื่อสั่งอะไหล่ชิ้นนี้"
+                                        >
+                                          ดูแหล่งซื้อ
+                                        </a>
+                                      </>
+                                    ) : (
+                                      <span className="text-slate-500">ยังไม่พบราคาออนไลน์</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(item.id)}
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-800 text-slate-500 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+                              aria-label={`ลบรายการ ${item.name}`}
+                              title="ลบรายการนี้"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <label className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/80 p-2">
+                              <span className="mb-1 block text-[10px] font-semibold text-slate-500">จำนวน</span>
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                inputMode="numeric"
+                                value={item.quantity}
+                                onChange={(e) => handleUpdateItem(item.id, { quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+                                className="min-h-9 w-full min-w-0 bg-transparent text-sm font-bold tabular-nums text-white outline-none"
+                                aria-label={`จำนวน ${item.name}`}
+                              />
+                            </label>
+                            <label className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/80 p-2">
+                              <span className="mb-1 block text-[10px] font-semibold text-slate-500">ต้นทุน/หน่วย</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                inputMode="decimal"
+                                value={item.cost}
+                                onChange={(e) => handleUpdateItem(item.id, { cost: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                className="min-h-9 w-full min-w-0 bg-transparent text-sm tabular-nums text-slate-300 outline-none"
+                                aria-label={`ต้นทุนต่อหน่วย ${item.name}`}
+                              />
+                            </label>
+                            <label className="min-w-0 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-2">
+                              <span className="mb-1 block text-[10px] font-bold text-emerald-400">ราคาขาย/หน่วย</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                inputMode="decimal"
+                                value={item.price}
+                                onChange={(e) => handleUpdateItem(item.id, { price: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                className="min-h-9 w-full min-w-0 bg-transparent text-sm font-extrabold tabular-nums text-emerald-300 outline-none"
+                                aria-label={`ราคาขายต่อหน่วย ${item.name}`}
+                              />
+                            </label>
+                            <div className="flex min-w-0 flex-col justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
+                              <span className="text-[10px] font-semibold text-slate-500">รวมรายการ</span>
+                              <span className="mt-0.5 truncate text-sm font-black tabular-nums text-white">฿{lineTotal.toLocaleString('th-TH')}</span>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             </div>
           </>
         )}
