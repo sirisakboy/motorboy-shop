@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Sparkles, Pencil, Trash2, Check, Camera, Eye } from 'lucide-react';
 import { InventoryItem } from '../types';
+import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/autoBillService';
 // ภาพอะไหล่: ฟิลด์ใส่ภาพ (ย่อเองก่อนเก็บ) + กล่องดูภาพขยาย + ตัวตรวจงบพื้นที่ในเครื่องร้าน
 import { PartImageField } from './parts/PartImageField';
@@ -504,7 +505,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             className="px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shrink-0"
             title="ให้ AI วิเคราะห์สต็อกและวางแผนสั่งของ"
           >
-            <Sparkles className="w-4 h-4 text-amber-400" />
+            <img src={RCMB_MASCOT_AVATAR} alt="" className="w-6 h-6 rounded-full object-cover border border-amber-300/40" />
             <span className="hidden sm:inline">ให้ AI แพลนสั่งของ</span>
           </button>
           <button
@@ -919,9 +920,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onUpdateStock(item.id, item.stock - 1)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-11 min-w-11 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          aria-label="ลดสต็อก 1 ชิ้น"
                         >
-                          <Minus className="w-3.5 h-3.5" />
+                          <Minus className="w-4 h-4" />
                         </button>
                         <span className="w-8 text-center font-bold text-sm text-amber-300 tabular-nums">
                           {item.stock}
@@ -929,9 +931,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onUpdateStock(item.id, item.stock + 1)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-11 min-w-11 p-2 rounded-lg text-emerald-300 hover:text-white hover:bg-emerald-600/20 transition cursor-pointer"
+                          aria-label="เติมสต็อก 1 ชิ้น"
+                          title="เติมสต็อก 1 ชิ้น"
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
 
