@@ -1231,6 +1231,40 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && appSource.includes('setMascotPageMenuActions([])'));
 }
  
+
+ // ─── Z: Sidebar menu inventory + callback wiring regression ───
+{
+  const sidebar = fs.readFileSync('src/layouts/GarageLayout.tsx', 'utf8');
+  const app = fs.readFileSync('src/App.tsx', 'utf8');
+  const menuLabels = [
+    'สรุปงานร้าน', 'คลังอะไหล่', 'สร้างบิล & ประเมินราคา', 'ฐานข้อมูลลูกค้า',
+    'ประวัติงานซ่อมบันทึก', 'ตารางเช็คระยะบำรุงรักษา', 'ปฏิทินนัดหมายงานซ่อม',
+    'ระยะวาล์ว', 'วงจรสีสายไฟ', 'วิเคราะห์เสียงเครื่อง', 'ตรวจสอบสภาพอะไหล่',
+    'ผังอะไหล่แท้', 'คู่มือซ่อมจักรยานไฟฟ้า', 'บำรุงเครื่องมือ',
+    'โทรคุยกับน้อง Racing MotorBoy', 'โหมดมือเลอะ (Hands-Free)', 'สำรองข้อมูลร้าน',
+  ];
+  const menuRegion = sidebar.slice(sidebar.indexOf('{/* Main Services */}'), sidebar.indexOf('{/* Footer Status */}'));
+  const callbackProps = [
+    'onOpenDashboard', 'onOpenInventory', 'onOpenInvoice', 'onOpenCustomers',
+    'onOpenHistory', 'onOpenMaintenance', 'onOpenCalendar', 'onOpenValveSpecs',
+    'onOpenWiringDiagram', 'onOpenSoundAnalyzer', 'onOpenPartInspector',
+    'onOpenPartsLibrary', 'onOpenEvManual', 'onOpenToolMaintenance',
+    'onOpenVoiceCall', 'onOpenHandsFree', 'onOpenBackup',
+  ];
+  check('Z1 Sidebar: มีเมนูครบ 17 รายการ และครบทุกหมวดหลัก/เครื่องมือ/ระบบ',
+    menuLabels.every((label) => menuRegion.includes(`label="${label}"`))
+    && (menuRegion.match(/<NavItem/g) || []).length === 17);
+  check('Z2 Sidebar: callback ของเมนูทั้ง 17 รายการถูกส่งจาก App จริง ไม่ปล่อย optional handler ว่าง',
+    callbackProps.every((prop) => app.includes(`${prop}=`)));
+  check('Z3 Sidebar: ปุ่มเมนูเป็น type=button ป้องกัน submit โดยไม่ตั้งใจ และมีพื้นที่แตะขั้นต่ำ 44px',
+    /<button\s+type="button"\s+onClick=\{onClick\}/.test(sidebar)
+    && sidebar.includes('min-h-[44px]'));
+  check('Z4 Sidebar footer: คิวซิงค์และตั้งค่าระบบยังเข้าถึงได้และมี callback จริง',
+    sidebar.includes('คิวซิงค์ออฟไลน์') && sidebar.includes('onClick={onOpenSyncModal}')
+    && sidebar.includes('title="ตั้งค่าระบบ"') && sidebar.includes('onClick={onOpenSettings}')
+    && app.includes('onOpenSyncModal=') && app.includes('onOpenSettings='));
+}
+ 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  ✗ ${f}`));
