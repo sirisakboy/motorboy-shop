@@ -97,7 +97,8 @@ export function useInventory() {
       minThreshold: item.minThreshold, costPrice: item.costPriceKnown === true ? item.costPrice : null,
       costSource: item.costPriceKnown === true ? item.costSource || null : null,
       costReference: item.costPriceKnown === true ? item.costReference || null : null,
-      sellPrice: item.sellPrice, location: item.location || null, supplier: item.supplier || null, stockDelta: 0,
+      sellPrice: item.sellPrice, location: item.location || null, supplier: item.supplier || null,
+      compatibleModels: item.compatibleModels || [], stockDelta: 0,
     };
     const operation = pending || await enqueueInventoryOperation({ entityId: id, operation: 'upsert', payload, expectedVersion: null });
     if (operation.expectedVersion !== null || operation.payloadJson !== JSON.stringify(payload)) {
@@ -412,6 +413,7 @@ export function useInventory() {
         sellPrice: target.sellPrice,
         location: target.location || null,
         supplier: target.supplier || null,
+        compatibleModels: target.compatibleModels || [],
         stockDelta,
       };
       const operation = await enqueueInventoryOperation({
@@ -492,6 +494,7 @@ export function useInventory() {
         updated.name !== current.name ||
         updated.partNo !== current.partNo ||
         updated.category !== current.category ||
+        JSON.stringify(updated.compatibleModels || []) !== JSON.stringify(current.compatibleModels || []) ||
         updated.stock !== current.stock ||
         updated.minThreshold !== current.minThreshold ||
         updated.costPrice !== current.costPrice ||
@@ -581,6 +584,7 @@ export function useInventory() {
         local.name !== remote.name ||
         local.partNo !== remote.partNo ||
         local.category !== remote.category ||
+        JSON.stringify(local.compatibleModels || []) !== JSON.stringify(remote.compatibleModels || []) ||
         local.stock !== remote.stock ||
         local.minThreshold !== remote.minThreshold ||
         (local.costPriceKnown === true ? local.costPrice : null) !== remote.costPrice ||
