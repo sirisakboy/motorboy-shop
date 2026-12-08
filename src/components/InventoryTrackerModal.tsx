@@ -80,6 +80,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [showCloudTools, setShowCloudTools] = useState(false);
   const [taxonomyFilter, setTaxonomyFilter] = useState<string>('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
   const [cloudPin, setCloudPin] = useState('');
@@ -258,17 +259,17 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] max-w-3xl flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20">
-              <Package className="w-5 h-5" />
+        <div className="px-3 py-2 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20 shrink-0">
+              <Package className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h3 className="font-bold text-base text-white">คลังอะไหล่และสต็อกสินค้า</h3>
-              <p className="text-xs text-slate-400">ควบคุมสต็อก จุดสั่งซื้อขั้นต่ำ และคำนวณกำไร</p>
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm sm:text-base text-white truncate">คลังอะไหล่และสต็อกสินค้า</h3>
+              <p className="hidden sm:block text-xs text-slate-400">ควบคุมสต็อก จุดสั่งซื้อขั้นต่ำ และคำนวณกำไร</p>
             </div>
           </div>
           <button
@@ -279,8 +280,12 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           </button>
         </div>
 
-        {/* Cloud inventory session — local data remains untouched until explicit reconciliation */}
-        <div className="px-4 py-2.5 border-b border-slate-800 bg-slate-950/50 flex flex-wrap items-center gap-2">
+        {/* Compact cloud status on mobile; connection and reconciliation tools are on demand. */}
+        <button type="button" onClick={() => setShowCloudTools((value) => !value)} aria-expanded={showCloudTools} aria-controls="inventory-cloud-tools" className="sm:hidden min-h-9 px-3 border-b border-slate-800 bg-slate-950/60 text-[11px] text-slate-300 inline-flex items-center justify-between gap-2">
+          <span>{cloudStatus === 'connected' ? `● คลังกลางเชื่อมต่อแล้ว · ${cloudItemCount} รายการ` : cloudStatus === 'connecting' ? '● กำลังเชื่อมต่อคลังกลาง...' : cloudStatus === 'error' ? '● เชื่อมต่อคลังกลางไม่สำเร็จ' : '● โหมดข้อมูลในเครื่อง'}</span>
+          <span className="text-sky-300">{showCloudTools ? 'ซ่อน' : 'จัดการคลาวด์'}</span>
+        </button>
+        <div id="inventory-cloud-tools" className={`${showCloudTools ? 'flex' : 'hidden sm:flex'} px-3 py-2 sm:px-4 sm:py-2.5 border-b border-slate-800 bg-slate-950/50 flex-wrap items-center gap-2`}>
           <div className="flex-1 min-w-[150px]">
             <div className="flex items-center gap-2 text-[11px] font-bold">
               <span className={cloudStatus === 'connected' ? 'text-emerald-400' : cloudStatus === 'connecting' ? 'text-amber-300' : 'text-slate-400'}>

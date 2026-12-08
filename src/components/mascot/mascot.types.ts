@@ -58,6 +58,9 @@ export interface MascotBubbleProps {
   onRefreshSuggestions?: () => void;
   /** เปิดเมนูฟังก์ชันของหน้าที่ RCMB กำลังโฟกัส */
   onOpenPageMenu?: () => void;
+  /** คีย์ลัดที่อ่านจากปุ่มจริงในหน้าปัจจุบัน */
+  pageMenuActions?: Array<{ id: string; label: string; kind: string; onRun: () => void }>;
+  onClosePageMenu?: () => void;
   /**
    * เรื่องที่ AI ขออนุมัติก่อนลงมือ (ถ้ามี) — ปุ่มจริงจะกินช่องคำถามด่วนเท่าจำนวนปุ่ม
    * แล้วคำถามด่วนที่เหลือคงไว้เหมือนเดิม พอกดปุ่มจึงคืนแถวเป็นคำถามด่วนชุดเดิม
