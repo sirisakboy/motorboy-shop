@@ -1205,6 +1205,8 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     mascotBubble.includes('pageMenuActions.map') && mascotBubble.includes('action.onRun')
     && mascotTypes.includes('pageMenuActions?: Array')
     && appSource.includes('blockedAction.test(label)')
+    && appSource.includes('delete|remove|cancel')
+    && appSource.includes('payment|checkout|log\\\\s*out')
     && appSource.includes('control.isConnected')
     && appSource.includes("!control.closest('.mascot-root')")
     && appSource.includes('control.click()')
