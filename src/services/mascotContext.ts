@@ -9,6 +9,7 @@
  * และถูกแทนที่ด้วยทางลัดที่ AI คิดเองหลังตอบทุกครั้ง (ดู aiService → suggestions)
  */
 import type { ActiveJob, Customer, InventoryItem, PendingSyncItem } from '../types';
+import { buildMascotWorkspaceMap, getMascotScreenCapabilities } from './mascotCapabilities';
 
 export type MascotScreenId =
   | 'dashboard'
@@ -326,6 +327,17 @@ export function buildScreenContext(id: MascotScreenId, data: MascotLiveData): Ma
           { label: 'รอซิงค์', value: String(d.unsynced) },
         ]
       : [];
+
+  const capabilities = getMascotScreenCapabilities(id);
+  if (capabilities.length) {
+    facts.push(
+      `ความสามารถที่ยืนยันแล้วในหน้านี้: ${capabilities.map((item) =>
+        `[${item.group}] ${item.label} — ${item.purpose} (ระดับ ${item.safety})`
+      ).join(' | ')}`,
+    );
+  }
+  // RCMB รู้จักแผนที่ระบบทั้งหมด แต่ต้องคงหน้าปัจจุบันเป็นขอบเขตหลักของผู้ใช้
+  facts.push(buildMascotWorkspaceMap(id));
 
   return { id, title: meta.title, focus: meta.focus, facts, hint, stats };
 }
