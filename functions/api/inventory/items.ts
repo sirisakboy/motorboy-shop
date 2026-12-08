@@ -53,6 +53,12 @@ export const onRequestPost: Handler = async ({ request, env }) => {
   const minThreshold = body.minThreshold ?? 0;
   const location = clip(body.location, 120) || null;
   const supplier = clip(body.supplier, 160) || null;
+  const requestedCompatibleModels = body.compatibleModels;
+  if (requestedCompatibleModels !== undefined &&
+      (!Array.isArray(requestedCompatibleModels) || requestedCompatibleModels.length > 30 ||
+       requestedCompatibleModels.some((value: unknown) => typeof value !== 'string' || value.trim().length > 80))) {
+    return json({ ok: false, error: 'รุ่นรถที่รองรับต้องเป็นรายการข้อความไม่เกิน 30 รุ่น และแต่ละชื่อไม่เกิน 80 ตัวอักษร' }, 400);
+  }
   const stockDelta = body.stockDelta === undefined ? 0 : body.stockDelta;
   const idempotencyKey = clip(body.idempotencyKey, 120).trim();
   const stockNote = clip(body.stockNote, 300);
@@ -79,6 +85,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     costPrice: requestedCostPrice === undefined ? '__preserve__' : requestedCostPrice,
     costSource: requestedCostSource === undefined ? '__preserve__' : requestedCostSource,
     costReference: requestedCostReference === undefined ? '__preserve__' : requestedCostReference,
+    compatibleModels: requestedCompatibleModels === undefined ? '__preserve__' : requestedCompatibleModels,
     location, supplier, stockDelta, stockNote,
   });
   const inventoryEnv = env as InventoryEnv;
@@ -88,7 +95,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     if (replay) return replay;
 
     const existing = await env.DB.prepare(
-      'SELECT id, version, is_active AS isActive, cost_price AS costPrice, cost_source AS costSource, cost_reference AS costReference FROM inventory_items WHERE id = ?'
+      'SELECT id, version, is_active AS isActive, cost_price AS costPrice, cost_source AS costSource, cost_reference AS costReference, compatible_models AS compatibleModels FROM inventory_items WHERE id = ?'
     ).bind(id).first();
     if (existing && existing.isActive === 0) {
       return json({ ok: false, error: 'สินค้านี้ถูกปิดใช้งานแล้ว ไม่อนุญาตให้แก้ไขผ่านรายการปกติ', conflict: true }, 409);
@@ -110,6 +117,9 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     const costReference = requestedCostReference === undefined
       ? (existing?.costReference ?? null) : clip(requestedCostReference, 160).trim() || null;
     const costChanged = costPrice !== null && (currentCost === null || costPrice !== currentCost);
+    const compatibleModels = requestedCompatibleModels === undefined
+      ? (() => { try { const value = JSON.parse(String(existing?.compatibleModels || '[]')); return Array.isArray(value) ? value.filter((entry: unknown) => typeof entry === 'string').slice(0, 30) : []; } catch { return []; } })()
+      : [...new Set(requestedCompatibleModels.map((value: string) => value.trim().replace(/\s+/g, ' ')).filter(Boolean))].slice(0, 30);
 
     if (costPrice === null) {
       if (costSource !== null || costReference !== null) {
@@ -151,21 +161,21 @@ export const onRequestPost: Handler = async ({ request, env }) => {
       existing
         ? env.DB.prepare(
             `UPDATE inventory_items SET name=?, part_no=?, category=?, min_threshold=?,
-             cost_price=?, cost_source=?, cost_reference=?, sell_price=?, location=?, supplier=?, stock_quantity=?,
+             cost_price=?, cost_source=?, cost_reference=?, sell_price=?, location=?, supplier=?, compatible_models=?, stock_quantity=?,
              version=?, updated_at=?, last_operation_id=? WHERE id=? AND version=? AND is_active=1
              AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=? AND operation='upsert')`
           ).bind(name, partNo, category, minThreshold, costPrice, costSource, costReference, sellPrice,
-            location, supplier, afterStock, version, now, operationId, id, Number(existing.version),
+            location, supplier, JSON.stringify(compatibleModels), afterStock, version, now, operationId, id, Number(existing.version),
             idempotencyKey, operationId, requestHash)
         : env.DB.prepare(
             `INSERT INTO inventory_items
              (id,name,part_no,category,stock_quantity,min_threshold,cost_price,cost_source,cost_reference,
-              sell_price,currency,location,supplier,version,is_active,created_at,updated_at,last_operation_id)
-             SELECT ?,?,?,?,?,?,?,?,?,?, 'THB', ?, ?, 1, 1, ?, ?, ?
+              sell_price,currency,location,supplier,compatible_models,version,is_active,created_at,updated_at,last_operation_id)
+             SELECT ?,?,?,?,?,?,?,?,?,?, 'THB', ?, ?, ?, 1, 1, ?, ?, ?
              WHERE NOT EXISTS (SELECT 1 FROM inventory_items WHERE id=?)
                AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=? AND operation='upsert')`
           ).bind(id,name,partNo,category,afterStock,minThreshold,costPrice,costSource,costReference,
-            sellPrice,location,supplier,now,now,operationId,id,idempotencyKey,operationId,requestHash),
+            sellPrice,location,supplier,JSON.stringify(compatibleModels),now,now,operationId,id,idempotencyKey,operationId,requestHash),
     ];
 
     if (stockDelta !== 0) {
@@ -188,7 +198,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
          AND EXISTS (SELECT 1 FROM inventory_operation_keys WHERE idempotency_key=? AND claim_token=? AND request_hash=?)`
     ).bind(auditId,id,existing ? 'update' : 'create',requestId,
       before ? JSON.stringify(before) : null,
-      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,costSource,costReference,sellPrice,location,supplier,version }),
+      JSON.stringify({ id,name,partNo,category,stock:afterStock,minThreshold,costPrice,costSource,costReference,sellPrice,location,supplier,compatibleModels,version }),
       now,id,version,operationId,idempotencyKey,operationId,requestHash));
 
     statements.push(env.DB.prepare(
