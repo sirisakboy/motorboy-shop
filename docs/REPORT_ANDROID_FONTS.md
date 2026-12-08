@@ -20,10 +20,12 @@
 | แอป Android — สิทธิ์ | **ตรวจแบบ least privilege แล้ว**: กล้อง/ไมค์ขอเฉพาะตอนเริ่มใช้ฟีเจอร์, ไม่เด้งตอนเปิดแอป; ไม่ขอ SMS/รายชื่อ/ปฏิทิน/ตำแหน่ง/โทร/Bluetooth/NFC/แจ้งเตือน; ใช้ `VIBRATE` สำหรับ haptics |
 | แอป Android — ความทนทาน | เพิ่ม 7 อย่าง: bridge กันหน้าเว็บอื่นสวมรอย · ลิงก์นอกแอปเปิดด้วยเบราว์เซอร์จริง · WebView crash แล้วฟื้นเอง · ระบบฆ่าแอปเบื้องหลังแล้วข้อมูลไม่หาย · เมนู shell (รีเฟรช/ล้างแคช/แก้ที่อยู่เว็บ/ปิดแอป) · ไม่ backup ข้อมูลลูกค้าขึ้นคลาวด์ · ปลด bridge ตอน WebView ตาย |
 | "ต้องบิลด์ APK ใหม่ทุกครั้งไหม" | **ไม่** — APK เป็นแค่เปลือก ไม่มีไฟล์เว็บฝังไว้ข้างใน (ล็อกด้วยเทสต์ว่าโฟลเดอร์ `app/src/main/assets` ต้องไม่มีจริง) แก้เว็บ → deploy → ปิดแอปเปิดใหม่ได้ของใหม่ทันที |
-| ตรวจล่าสุดด้านไมค์ (2026-11-12) | `test:cf` **648**, `test:dept` **82**, `test:ux` **187** ผ่าน · `npm run lint`, `npm run android:check`, `git diff --check`, `npm run build` ผ่าน · build เว็บมีเพียงคำเตือน chunk size/dynamic import |
-| CI ที่บิลด์ APK | `Build Android APK (WebView shell)` active, มี paths filter + `workflow_dispatch`, workflow Android ซ้ำไม่มี · build ที่ยืนยันได้ต้องเป็น run ของ commit ปัจจุบัน (หัวข้อ 3.5) |
-| Kotlin คอมไพล์ผ่านไหม | เครื่อง dev ไม่มี JDK/Gradle; `npm run android:check` เป็น static check เท่านั้น · ต้องรอ GitHub Actions run ที่รวมการแก้ล่าสุดเพื่อยืนยัน APK รุ่น 7 |
-| ยังเหลืออะไร | ดูหัวข้อ 3.4 (ฝั่ง shell 8 ข้อ) · หัวข้อ 4 (ฝั่งเว็บ/เลย์เอาต์ 5 จอ) · หัวข้อ 5 (งานค้างเชิงระบบ 4 ข้อ) |
+| ตรวจ merge candidate PR #89 (`2cb8429`) | `test:inventory` **19**, `test:cf` **650**, `test:dept` **82**, `test:ux` **225** ผ่าน · lint, full Web CI, Android shell check, Gradle APK build และ Cloudflare Pages PR check ผ่าน; build เว็บมีเพียงคำเตือน chunk size/dynamic import |
+| CI ที่บิลด์ APK | `Build Android APK (WebView shell)` รันบน commit `2cb8429` ผ่าน `assembleDebug + upload artifact`; ดู run [48156235907](https://github.com/sirisakboy/motorboy-shop/actions/runs/48156235907) |
+| Kotlin คอมไพล์ผ่านไหม | sandbox ไม่มี JDK/Gradle แต่ GitHub Actions คอมไพล์ APK รุ่น 7 (`versionCode 7`) สำเร็จบน commit `2cb8429`; artifact `motorboy-shell-debug-apk` ถูกสร้างแล้ว |
+| ยังเหลืออะไร | ดูหัวข้อ 3.4 (ฝั่ง shell 7 ข้อ) · หัวข้อ 4 (ฝั่งเว็บ/เลย์เอาต์ 5 จอ) · หัวข้อ 5 (งานค้างเชิงระบบ 4 ข้อ) |
+
+> Cloudflare Pages status was for the PR preview, not production. No production deployment or D1 migration was run.
 
 ---
 
@@ -165,19 +167,18 @@
 | 5 | Predictive back (`OnBackInvokedCallback`, Android 14+) | ตอนนี้ใช้ `onKeyDown/onKeyUp` ทำงานได้ปกติ แค่ไม่มีอนิเมชันพรีวิวของระบบ | รอได้ |
 | 6 | Release build ยัง `isMinifyEnabled=false` | APK ใหญ่กว่าที่ควร (แลกกับดีบั๊กง่าย) — ตอนนี้ยังเป็น debug sideload อยู่จึงยังไม่เดือดร้อน | รอจนจะขึ้น store |
 | 7 | ยังไม่มี service worker ใน WebView (ต้องเพิ่ม `androidx.webkit`) | แคชออฟไลน์แบบ PWA ใช้ไม่ได้ใน APK — แต่ AI ชั้น Local-0.1 ยังทำงานปกติเพราะอยู่ในโค้ดเว็บ | รอเจ้าของร้านตัดสินใจ (ขัดมติ "ไม่มี dependency ภายนอก") |
-| 8 | **โค้ด Kotlin รอบนี้ยังไม่ถูกคอมไพล์จริง** — อ่านรายละเอียดในหัวข้อ 3.5 | เครื่อง dev ไม่มี JDK/Gradle จึงคอมไพล์เองไม่ได้ · ตรวจแทนด้วยสคริปต์ static (ดุลปีกกา/วงเล็บแบบเข้าใจสตริง + เช็กว่าทุกชื่อคลาสมี import หรือประกาศในไฟล์) และตรวจลายเซ็น override ทีละตัวด้วยมือ | **ต้องให้ CI ยืนยัน** |
 
-### 3.5 สถานะ CI ที่บิลด์ APK (อัปเดต 2026-11-12)
 
-`Build Android APK (WebView shell)` (`.github/workflows/build-apk.yml`) เปิดใช้งานอยู่แล้วและเป็น workflow Android/APK เพียงตัวเดียว
-(`gh workflow list` แสดงสถานะ `active`); ไม่มี `android-ci.yml` ซ้ำ
+### 3.5 CI result for PR #89 (merge candidate `2cb8429`)
 
-- **Trigger:** push เข้า `main` เมื่อแตะไฟล์ Android, PR ที่แตะ path เดียวกัน, หรือสั่งเองผ่าน `workflow_dispatch`
-- **Build:** JDK 21 + Android SDK 35 + Gradle 8.11.1 → `gradle :app:assembleDebug`; รัน `npm run android:check` ก่อน Gradle
-- **Artifact:** `motorboy-shell-debug-apk` เก็บ 7 วัน; เป็น debug APK สำหรับ sideload ไม่ได้คอมมิต binary เข้า repo
-- **รุ่นที่แก้รอบนี้:** `versionCode 7 / 7.0-microphone-permission-gate`
+`Build Android APK (WebView shell)` (`.github/workflows/build-apk.yml`) is the single active APK workflow; it ran for this PR because the branch changes `app/**`.
 
-เครื่อง sandbox นี้ไม่มี JDK/Gradle จึงคอมไพล์ APK ในเครื่องไม่ได้ การยืนยัน Kotlin build จริงต้องมาจาก GitHub Actions run ที่รันบน commit ซึ่งมีการแก้รอบนี้; จนกว่าจะเห็น run นั้นจะไม่รายงานว่า APK รุ่น 7 คอมไพล์ผ่านแล้ว
+- **Build:** JDK 21 + Android SDK 35 + Gradle 8.11.1 → `gradle :app:assembleDebug`; `npm run android:check` ran before Gradle.
+- **Result:** `assembleDebug + upload artifact` passed on commit `2cb8429`; [GitHub Actions run 48156235907](https://github.com/sirisakboy/motorboy-shop/actions/runs/48156235907).
+- **Artifact:** `motorboy-shell-debug-apk` (debug APK for sideload, retained 7 days; binary is not committed).
+- **Version:** `versionCode 7 / 7.0-microphone-permission-gate`.
+
+The sandbox still has no JDK/Gradle, so compilation was not performed locally; the GitHub Actions run is the successful Kotlin/Gradle build evidence.
 
 ---
 
@@ -237,7 +238,7 @@
 1. ✅ ตรวจซ้ำชั้นสิทธิ์เว็บ/PWA/Android และแก้การขอ `RECORD_AUDIO` ซ้อนใน APK ด้วย shared in-flight gate
 2. ✅ แก้การเริ่ม SpeechRecognition หลัง TTS/async connect และป้องกัน touch+mouse double-start ของ Walkie-Talkie
 3. ✅ `npm run android:check`, `npm run lint`, `npm run test:cf` และ `npm run test:ux` ผ่าน
-4. ⏳ GitHub Actions ต้องคอมไพล์ Android รุ่น 7 บน commit ที่มีการแก้รอบนี้ เพื่อยืนยัน APK จริง (เครื่อง sandbox ไม่มี JDK/Gradle)
+4. ✅ GitHub Actions คอมไพล์ Android รุ่น 7 และสร้าง APK artifact สำหรับ merge candidate `2cb8429` แล้ว (run 48156235907)
 5. ⏳ ทดสอบบนมือถือจริงหลังติดตั้ง APK: สิทธิ์ Chrome site + Android app/Privacy toggle, โหมดมือเลอะ และสายเสียงตามเช็กลิสต์ท้าย `docs/ANDROID_SHELL.md`
 6. ⏳ งานเดิมที่ไม่เกี่ยวกับสิทธิ์: คิวเลย์เอาต์ผังอะไหล่จอ 360dp และตั้ง secrets (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET` + `GEMINI_API_KEY`) เมื่อพร้อม deploy
 
@@ -519,7 +520,7 @@ build ผ่าน · เกต `cf:release`/CI/deploy-pages รันเทส�
 
 | เรื่อง | สถานะ | วิธีพิสูจน์ |
 |---|---|---|
-| บิลด์ APK ผ่านจริง | แก้ตาม error ที่ CI ฟ้องครบแล้ว แต่ **ในแซนด์บ็อกซ์ไม่มี JDK/Gradle** จึงคอมไพล์จริงไม่ได้ | CI `build-apk.yml` หลัง merge ต้องขึ้น ✅ และออก artifact `motorboy-shell-debug-apk` |
+| บิลด์ APK ผ่านจริง | **ผ่าน**: GitHub Actions `assembleDebug + upload artifact` สำเร็จบน PR #89 merge candidate `2cb8429`; sandbox ไม่มี JDK/Gradle จึงไม่ได้คอมไพล์ในเครื่อง | [Run 48156235907](https://github.com/sirisakboy/motorboy-shop/actions/runs/48156235907) · artifact `motorboy-shell-debug-apk` |
 | ผังอะไหล่แท้ใช้ได้กับต้นทางจริง | แซนด์บ็อกซ์ **ยิงเน็ตออกไม่ได้** (`curl` → `http=000`) — ตรวจได้แค่ว่า endpoint ตอบถูกรูปและบอกเหตุผลตรง | รัน `npm run cf:fiche:check` บนเครื่องร้าน (เน็ตออกได้) แล้วดูว่าพังขั้นไหน reason อะไร |
 | ค้นรูปผ่าน BigGo ในแชท | ยังไม่เคยพิสูจน์ end-to-end กับรูปอะไหล่จริง (ใบรับรองอยู่บนเซิร์ฟเวอร์เท่านั้น) | `npm run cf:biggo:check -- <รูปอะไหล่จริง.jpg>` แล้วถ่ายรูปลงแชทดูตัวเลือก 4 ร้าน |
 
