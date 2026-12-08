@@ -1213,9 +1213,14 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && blockedActionPattern.test('cancel invoice')
     && blockedActionPattern.test('log out')
     && blockedActionPattern.test('Delete')
+    && blockedActionPattern.test('Create invoice')
+    && blockedActionPattern.test('Update profile')
+    && blockedActionPattern.test('Apply changes')
+    && blockedActionPattern.test('เพิ่มสินค้า')
     && !blockedActionPattern.test('Open inventory'));
   check('Y5 RCMB shortcuts: แสดงปุ่มคีย์ลัดที่กดได้จริง ตรวจ element ก่อน click และกรองคำสั่งเสี่ยง',
     mascotBubble.includes('pageMenuActions.map') && mascotBubble.includes('action.onRun')
+    && mascotBubble.includes('min-h-12 min-w-0')
     && mascotTypes.includes('pageMenuActions?: Array')
     && appSource.includes('blockedAction.test(label)')
     && appSource.includes('delete|remove|cancel')
