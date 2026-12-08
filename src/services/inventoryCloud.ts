@@ -14,6 +14,7 @@ export interface CloudInventoryRow {
   currency: 'THB';
   location: string | null;
   supplier: string | null;
+  compatibleModels: string[];
   version: number;
   isActive: boolean;
   createdAt: string;
@@ -292,6 +293,7 @@ export function toInventoryItem(row: CloudInventoryRow, local?: InventoryItem): 
     sellPrice: row.sellPrice,
     location: row.location || '',
     supplier: row.supplier || undefined,
+    compatibleModels: Array.isArray(row.compatibleModels) ? row.compatibleModels : [],
     updatedAt: row.updatedAt,
     imageDataUrl: local?.imageDataUrl,
   };
