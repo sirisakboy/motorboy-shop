@@ -1168,6 +1168,41 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && !voiceModal.includes('Turbo Live Voice'));
 }
 
+// ─── Y: Mobile compact inventory shell + contextual RCMB page menu ───
+{
+  const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  const appSource = fs.readFileSync('src/App.tsx', 'utf8');
+  const mascotBubble = fs.readFileSync('src/components/mascot/MascotBubble.tsx', 'utf8');
+  const inventoryHtml = renderToStaticMarkup(
+    React.createElement(InventoryTrackerModal, {
+      isOpen: true,
+      onClose: () => {},
+      items: [],
+      onUpdateStock: () => {},
+      onUpdateItem: () => {},
+      onAddItem: () => {},
+      onSendToChat: () => {},
+    }),
+  );
+  check('Y1 Inventory mobile: ใช้พื้นที่เต็ม viewport และซ่อน subtitle ที่ไม่จำเป็นบนจอเล็ก',
+    inventorySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh]')
+    && inventorySource.includes('hidden sm:block text-xs text-slate-400')
+    && inventoryHtml.includes('คลังอะไหล่และสต็อกสินค้า'));
+  check('Y2 Inventory mobile: แสดงสถานะคลาวด์แบบบรรทัดเดียว และพับเครื่องมือเชื่อมต่อไว้จนกว่าจะเรียก',
+    inventoryHtml.includes('จัดการคลาวด์')
+    && inventoryHtml.includes('aria-controls="inventory-cloud-tools"')
+    && inventorySource.includes("showCloudTools ? 'flex' : 'hidden sm:flex'")
+    && inventorySource.includes('id="inventory-cloud-tools"'));
+  check('Y3 Inventory: เครื่องมือคลาวด์ยังแสดงบน Desktop และการเชื่อมต่อ/รีเฟรช/ออกจากระบบไม่ถูกลบ',
+    inventorySource.includes('onCloudLogin') && inventorySource.includes('onCloudRefresh')
+    && inventorySource.includes('onCloudLogout') && inventorySource.includes('sm:flex'));
+  check('Y4 RCMB page menu: มีปุ่มเมนูหน้านี้และอ่าน control ที่มองเห็นจริง พร้อมสถานะ disabled และ focus',
+    mascotBubble.includes('onOpenPageMenu') && mascotBubble.includes('เมนูหน้านี้')
+    && appSource.includes('document.activeElement')
+    && appSource.includes('querySelectorAll<HTMLElement>(controlSelector)')
+    && appSource.includes('[${disabled ? \'ยังใช้ไม่ได้\' : \'พร้อมใช้\'}]'));
+}
+ 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  ✗ ${f}`));
