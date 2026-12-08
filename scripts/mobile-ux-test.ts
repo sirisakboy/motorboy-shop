@@ -314,7 +314,7 @@ check('K11 OEM มือถือ: คำอธิบายและป้าย
 check('K12 OEM มือถือ: Push/Pull และบันทึกภาพย้ายเข้าแผงเครื่องมือพับเก็บ', oemUi.includes('showMobileTools &&') && oemUi.includes('id="oem-mobile-tools"') && oemUi.includes('setShowMobileTools((value) => !value)'));
 check('K13 OEM มือถือ: แถบแท็บไม่ wrap และเลื่อนแนวนอนได้', oemUi.includes('flex-nowrap overflow-x-auto') && oemUi.includes('aria-pressed={tab ==='));
 check('K14 RCMB: มีปุ่มเมนูหน้านี้แยกจากปุ่มถามปกติ และส่งบริบทหน้าที่กำลังโฟกัส', types.includes('onOpenPageMenu?: () => void;') && bubble.includes('เมนูหน้านี้') && app.includes('onOpenPageMenu={() =>') && app.includes('หน้าปัจจุบัน: ${mascotScreen.title}'));
-check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่องกรอกที่มองเห็นจริง ณ เวลากด', app.includes('querySelectorAll<HTMLElement>(controlSelector)') && app.includes('getBoundingClientRect()') && app.includes('visibleControls.length') === false && app.includes('ห้ามเดาฟังก์ชันที่ไม่มีในรายการ'));
+check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่องกรอกที่มองเห็นจริง ณ เวลากด', app.includes('querySelectorAll<HTMLElement>(controlSelector)') && app.includes('getBoundingClientRect()') && app.includes('focusedLabel') && app.includes('uniqueControls.join') && app.includes('ห้ามเดาฟังก์ชันที่ไม่มีในรายการ'));
 
 // =====================================================================
 // F. ขอบเขตที่ห้ามแตะ (ตามคำสั่งลูกพี่)
