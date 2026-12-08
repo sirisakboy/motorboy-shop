@@ -76,6 +76,8 @@ jobs:
       # เทสต์ต้นแบบ UI/UX มือถือ: ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
       # คำถามที่เหลือคงเดิม, กดแล้วคืนแถวเดิม, ปุ่ม ≥48px สำหรับมือเปียก/เลอะน้ำมัน
       - run: npm run test:ux
+      # RCMB capability registry: broad system map, narrow current-screen focus, verified capability labels.
+      - run: npm run test:mascot
       - run: npm run test:voice-safety
       - run: npm run test:sync-hash
       - run: npm run test:invoice-stock
