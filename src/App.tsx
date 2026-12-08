@@ -2393,23 +2393,47 @@ export default function App() {
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
         onOpenPageMenu={() => {
-          const pageControls = mascotScreenId === 'parts_library'
-            ? [
-                'แท็บผัง OEM: เลือกรุ่นรถ/รุ่นย่อย, ค้นหาหมวดเครื่องยนต์หรือเฟรม, เลือกหน้าไดอะแกรม, แตะหมายเลขชิ้นส่วน, ซูม/แพน/เต็มจอ และเลือก Part Number เพื่อเพิ่มลงบิล',
-                'แท็บบันทึกภาพ: ดูเคสอาการ, เพิ่ม/แก้ไข/ลบข้อมูล และเปิดตัวบันทึกภาพหน้างาน',
-                'แท็บราคา BigGo: ค้นแคตตาล็อกอะไหล่และตรวจสอบราคาตลาด',
-                'เครื่องมือเพิ่มเติม: Push/ Pull ข้อมูล Cloud และถ่ายภาพบันทึกอาการ'
-              ].join('\n')
-            : 'ให้ใช้เฉพาะชื่อเมนูและปุ่มที่มีการระบุอยู่ในบริบทของหน้าปัจจุบัน หากไม่ทราบว่ามีปุ่มใดจริง ห้ามเดา ให้ถามผู้ใช้ว่ากำลังโฟกัสส่วนไหน';
+          const modalRoots = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0')).filter((root) => {
+            const rect = root.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
+          const pageRoot = modalRoots[modalRoots.length - 1] || document.body;
+          const controlSelector = 'button, a[href], input, select, textarea, [role="button"], [role="tab"]';
+          const visibleControls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
+            .filter((control) => {
+              const rect = control.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true';
+            })
+            .map((control) => {
+              const label = control.getAttribute('aria-label')
+                || control.getAttribute('title')
+                || control.getAttribute('placeholder')
+                || control.innerText?.replace(/\\s+/g, ' ').trim()
+                || control.getAttribute('name')
+                || '';
+              if (!label) return '';
+              const disabled = control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true';
+              const kind = control.matches('input, select, textarea') ? 'ช่องกรอก/ตัวเลือก' : control.matches('a[href]') ? 'ลิงก์' : 'ปุ่ม';
+              return `- [${disabled ? 'ยังใช้ไม่ได้' : 'พร้อมใช้'}] ${kind}: ${label.slice(0, 90)}`;
+            });
+          const uniqueControls = [...new Set(visibleControls.filter(Boolean))].slice(0, 45);
+          const focused = document.activeElement instanceof HTMLElement
+            ? document.activeElement.closest<HTMLElement>(controlSelector)
+            : null;
+          const focusedLabel = focused
+            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\\s+/g, ' ').trim() || focused.getAttribute('placeholder') || ''
+            : '';
           handleSendMessage([
             'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
             `หน้าปัจจุบัน: ${mascotScreen.title} (screenId: ${mascotScreenId})`,
             `บริบท: ${mascotScreen.hint}`,
-            'แสดงเมนูเป็นรายการสั้น ๆ แบ่ง “ส่วนหลัก”, “เครื่องมือเพิ่มเติม” และ “คีย์ลัดที่ใช้ได้ตอนนี้”',
-            'สำหรับแต่ละรายการ ระบุว่าปุ่มอยู่ตรงไหนและทำอะไรได้ ห้ามแต่งชื่อปุ่มหรืออ้างว่ากดแทนผู้ใช้ได้ ถ้าไม่มีการเชื่อมต่อ action จริง',
-            `รายการควบคุมที่ยืนยันจากหน้า OEM:\\n${pageControls}`,
-            'ตอบภาษาไทย กระชับ และเน้นส่วนที่ผู้ใช้กำลังโฟกัส'
-          ].join('\n\n'));
+            focusedLabel ? `ส่วนที่กำลังโฟกัส: ${focusedLabel}` : 'ยังไม่มี control ที่กำลังโฟกัสเป็นพิเศษ',
+            'รายการด้านล่างอ่านจาก control ที่มองเห็นจริงในหน้าปัจจุบัน ณ เวลาที่กดปุ่ม',
+            uniqueControls.length ? uniqueControls.join('\\n') : 'ไม่พบ control ที่มองเห็นในพื้นที่หน้าปัจจุบัน',
+            'จัดเมนูเป็น “ส่วนหลัก”, “เครื่องมือเพิ่มเติม” และ “ส่วนที่กำลังโฟกัส” โดยใช้ชื่อจากรายการจริงเท่านั้น',
+            'อธิบายตำแหน่งและหน้าที่ของแต่ละปุ่มอย่างสั้น ๆ แยกปุ่มที่พร้อมใช้กับปุ่มที่ถูกปิดใช้งาน ห้ามเดาฟังก์ชันที่ไม่มีในรายการ และห้ามอ้างว่ากดแทนผู้ใช้ได้',
+            'ตอบภาษาไทย กระชับ และให้ผู้ใช้เลือกคีย์ลัดหรือถามวิธีใช้งานต่อได้'
+          ].join('\\n\\n'));
         }}
         approval={mascotApproval}
         onApprovalPress={handleApprovalPress}
