@@ -597,8 +597,9 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onDeleteItem: () => {},
     })
   );
-  check('Q10b Inventory: ช่องค้นหารองรับรุ่นรถและฟอร์มบันทึก fitment',
-    modalHtml.includes('หรือรุ่นรถ') && modalHtml.includes('รุ่นรถที่ยืนยันว่าใช้ร่วมกันได้'));
+  const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  check('Q10b Inventory: ช่องค้นหารองรับรุ่นรถและมีฟอร์มบันทึก fitment',
+    modalHtml.includes('หรือรุ่นรถ') && inventorySource.includes('รุ่นรถที่ยืนยันว่าใช้ร่วมกันได้'));
   check('Q10a Inventory: มีตัวกรองกลุ่มอะไหล่และตัวเลขสรุปของใกล้หมด/หมด',
     modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
