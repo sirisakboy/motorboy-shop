@@ -21,6 +21,8 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   onPickSuggestion,
   onRefreshSuggestions,
   onOpenPageMenu,
+  pageMenuActions = [],
+  onClosePageMenu,
   approval,
   onApprovalPress,
   primaryAction,
@@ -86,6 +88,26 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
             <ChevronDown className="w-4 h-4" />
           </button>
         </div>
+
+        {pageMenuActions.length > 0 && (
+          <section className="rounded-xl border border-[var(--m-line)] bg-[var(--m-sunken)] p-2.5" aria-label="คีย์ลัดของหน้าปัจจุบัน">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-[var(--m-ink)]">คีย์ลัดหน้านี้</div>
+                <div className="text-[10px] text-[var(--m-ink-3)]">เปิดฟังก์ชันจริง · ไม่รวมคำสั่งแก้ไขหรือลบข้อมูล</div>
+              </div>
+              {onClosePageMenu && <button type="button" onClick={onClosePageMenu} className="shrink-0 px-2 py-1 text-[10px] rounded-lg border border-[var(--m-line)] text-[var(--m-ink-2)]">ปิด</button>}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {pageMenuActions.map((action) => (
+                <button key={action.id} type="button" onClick={action.onRun} className="min-h-10 min-w-0 px-2 py-2 rounded-lg border border-[var(--m-line)] bg-white/[0.035] text-left text-[11px] text-[var(--m-ink)] hover:border-[var(--m-accent)] transition-colors">
+                  <span className="block truncate font-semibold">{action.label}</span>
+                  <span className="block truncate text-[9px] text-[var(--m-ink-3)]">{action.kind}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* ป้ายระดับเตือน — มีไอคอน+ข้อความ ไม่พึ่งสีอย่างเดียว */}
         {accent !== 'normal' && accentLabel && (
