@@ -8,6 +8,7 @@ import { PartImageViewer } from './parts/PartImageViewer';
 import { inventoryStorageReport, partImageDataUrl } from '../lib/partImages';
 import type { CloudInventoryRow } from '../services/inventoryCloud';
 import { listInventoryOutbox } from '../lib/inventoryOutbox';
+import { INVENTORY_TAXONOMY, classifyInventoryCategory } from '../lib/inventoryTaxonomy';
 import type { InventoryOutboxRecord } from '../lib/db';
 
 function readOutboxPayload(entry: InventoryOutboxRecord): Record<string, unknown> | null {
@@ -77,6 +78,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [taxonomyFilter, setTaxonomyFilter] = useState<string>('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
   const [cloudPin, setCloudPin] = useState('');
   const [cloudActionBusy, setCloudActionBusy] = useState(false);
   const [outboxEntries, setOutboxEntries] = useState<InventoryOutboxRecord[]>([]);
@@ -202,12 +205,23 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   // (ของเดิม useLocalStorage กลืน error ตอนพื้นที่เต็มด้วย console.warn = บันทึกพลาดแบบเงียบ ซึ่งผิดกติการ้าน)
   const storageReport = inventoryStorageReport(items);
 
-  const filtered = items.filter(
-    (i) =>
-      i.name.toLowerCase().includes(search.toLowerCase()) ||
-      i.partNo.toLowerCase().includes(search.toLowerCase()) ||
-      i.category.toLowerCase().includes(search.toLowerCase())
-  );
+  const normalizedSearch = search.trim().toLocaleLowerCase();
+  const lowStockCount = items.filter((item) => item.stock <= item.minThreshold).length;
+  const outOfStockCount = items.filter((item) => item.stock === 0).length;
+  const filtered = items.filter((item) => {
+    const matchesSearch = !normalizedSearch || [
+      item.name,
+      item.partNo,
+      item.category,
+      item.location || '',
+      item.supplier || '',
+    ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch));
+    const matchesTaxonomy = taxonomyFilter === 'all' || classifyInventoryCategory(item) === taxonomyFilter;
+    const matchesStock = stockFilter === 'all'
+      || (stockFilter === 'low' && item.stock <= item.minThreshold)
+      || (stockFilter === 'out' && item.stock === 0);
+    return matchesSearch && matchesTaxonomy && matchesStock;
+  });
 
   const handleAddNew = (e: React.FormEvent) => {
     e.preventDefault();
@@ -598,6 +612,43 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           </div>
         )}
 
+        {/* Inventory overview + quick filters */}
+        <div className="px-4 pt-3 pb-2 border-b border-slate-800 bg-slate-950/20 space-y-3">
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" aria-pressed={stockFilter === 'all'} onClick={() => setStockFilter('all')}
+              className={`min-w-0 rounded-xl border px-2.5 py-2 text-left transition ${stockFilter === 'all' ? 'border-sky-500/50 bg-sky-500/10' : 'border-slate-800 bg-slate-900/70'}`}>
+              <span className="block text-[10px] text-slate-400">ทั้งหมด</span>
+              <strong className="block text-lg leading-6 text-white tabular-nums">{items.length}</strong>
+            </button>
+            <button type="button" aria-pressed={stockFilter === 'low'} onClick={() => setStockFilter(stockFilter === 'low' ? 'all' : 'low')}
+              className={`min-w-0 rounded-xl border px-2.5 py-2 text-left transition ${stockFilter === 'low' ? 'border-amber-500/50 bg-amber-500/10' : 'border-slate-800 bg-slate-900/70'}`}>
+              <span className="block text-[10px] text-amber-300">ถึงจุดสั่งซื้อ</span>
+              <strong className="block text-lg leading-6 text-amber-200 tabular-nums">{lowStockCount}</strong>
+            </button>
+            <button type="button" aria-pressed={stockFilter === 'out'} onClick={() => setStockFilter(stockFilter === 'out' ? 'all' : 'out')}
+              className={`min-w-0 rounded-xl border px-2.5 py-2 text-left transition ${stockFilter === 'out' ? 'border-rose-500/50 bg-rose-500/10' : 'border-slate-800 bg-slate-900/70'}`}>
+              <span className="block text-[10px] text-rose-300">สินค้าหมด</span>
+              <strong className="block text-lg leading-6 text-rose-200 tabular-nums">{outOfStockCount}</strong>
+            </button>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1" role="group" aria-label="กรองประเภทอะไหล่">
+            <button type="button" aria-pressed={taxonomyFilter === 'all'} onClick={() => setTaxonomyFilter('all')}
+              className={`shrink-0 min-h-10 px-3 rounded-full border text-[11px] font-semibold transition ${taxonomyFilter === 'all' ? 'bg-sky-500/15 border-sky-500/40 text-sky-200' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>
+              ทุกประเภท
+            </button>
+            {INVENTORY_TAXONOMY.map((group) => (
+              <button key={group.id} type="button" aria-pressed={taxonomyFilter === group.id} onClick={() => setTaxonomyFilter(group.id)}
+                className={`shrink-0 min-h-10 px-3 rounded-full border text-[11px] font-semibold transition ${taxonomyFilter === group.id ? 'bg-sky-500/15 border-sky-500/40 text-sky-200' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>
+                {group.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+            <span>จัดกลุ่มจากชื่อ/หมวดเดิมอัตโนมัติ ไม่แก้ข้อมูลสินค้า</span>
+            <span className="tabular-nums">{filtered.length} / {items.length} รายการ</span>
+          </div>
+        </div>
+
         {/* Item List */}
         <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-2.5">
           {/* ใบสั่งซื้อค้าง — กดดู/สั่ง/ปิดงานได้ตรงนี้ */}
@@ -652,6 +703,14 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   </div>
                 ))
               )}
+            </div>
+          )}
+          {filtered.length === 0 && (
+            <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 px-4 py-8 text-center">
+              <Package className="w-7 h-7 text-slate-600 mx-auto mb-2" />
+              <p className="text-xs font-semibold text-slate-300">ไม่พบอะไหล่ตามตัวกรองนี้</p>
+              <button type="button" onClick={() => { setSearch(''); setTaxonomyFilter('all'); setStockFilter('all'); }}
+                className="mt-2 min-h-10 px-3 rounded-lg border border-slate-700 text-[11px] text-sky-300">ล้างตัวกรอง</button>
             </div>
           )}
           {filtered.map((item) => {
