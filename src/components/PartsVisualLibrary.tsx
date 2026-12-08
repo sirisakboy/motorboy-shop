@@ -553,7 +553,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
             {onSendToChat && (
               <button
                 type="button"
-                onClick={() => onSendToChat("ช่วยแนะนำการเลือกผังอะไหล่ OEM สำหรับรุ่นรถ " + (selectedModel?.name || "ที่กำลังค้นหา") + (selectedVariant ? " รุ่นย่อย " + selectedVariant.name + (selectedVariant.year ? " ปี " + selectedVariant.year : "") : "") + " พร้อมตรวจสอบ Part Number ก่อนออกบิล")}
+                onClick={() => onSendToChat("ช่วยแนะนำขั้นตอนเลือกผังอะไหล่ OEM ตามรุ่นรถและปีผลิตที่ระบุ พร้อมตรวจสอบ Part Number ก่อนออกบิล") }
                 className="shrink-0 inline-flex items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
                 aria-label="ถามผู้ช่วย RCMB เกี่ยวกับผังอะไหล่ OEM"
                 title="ถามผู้ช่วย AI RCMB"
