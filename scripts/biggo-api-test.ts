@@ -368,7 +368,10 @@ async function main() {
   check('service: marketPartsToCards แปลงผลตลาด → การ์ด BigGoPart ของแชท/บิล', svc.includes('marketPartsToCards'));
 
   const overlay = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
-  check('มาสคอต: z ยัง 85 (โมดัล z-90/95 ยกขึ้นเหนือเอง)', overlay.includes('const Z = 85;'));
+  check('มาสคอต: z-95 แสดงเหนือ OEM workspace ได้ แต่โมดัลอื่นยัง veil', overlay.includes('const Z = 95;') && overlay.includes('data-mascot-may-show'));
+  check('OEM: อนุญาตมาสคอตเฉพาะ PartsVisualLibrary ไม่ปลด veil โมดัลอื่น', pvl.includes('data-mascot-may-show="true"') && overlay.includes(':not([data-mascot-may-show="true"])'));
+  check('OEM: สลับโหมดค้นหา/เลือกรุ่นแล้วล้าง state ของเส้นทางเดิม', pvl.includes("setNavMode('model')") && pvl.includes("setNavMode('search')") && (pvl.match(/setSelectedModel\(null\)/g) || []).length >= 2);
+  check('OEM: เปิดผังจาก Part Number แล้วผูกบริบทรุ่น/ปีจาก match จริง', pvl.includes('setSelectedModel(models.find((model) => model.id === m.modelId)') && pvl.includes('year: m.year'));
   check('มาสคอต: จอ ≤480px ย่อตัวละคร ( talking 132 / ปกติ 112 ) ไม่บังแอป', overlay.includes('vp.w <= 480') && overlay.includes('132') && overlay.includes('112'));
 
   for (const [file, cls] of [
