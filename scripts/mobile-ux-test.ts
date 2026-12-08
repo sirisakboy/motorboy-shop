@@ -309,6 +309,12 @@ check('K7 กล่องข้อความ: 3 ปุ่ม → ปุ่ม�
 check('K8 กล่องข้อความ: ปุ่มกดแล้วมีฟีดแบ็กสัมผัส (active:scale) ไม่ต้องเดาว่าโดนไหม', bubble.includes('active:scale-[0.98]') && panel.includes('active:scale-[0.98]'));
 check('K9 แชทเต็ม: ตอนรออนุมัติ คำถามด่วนที่เหลือก็ขยายเป็น ≥44px ด้วย (แถวเดียวกันต้องกดง่ายเท่ากัน)', panel.includes("min-h-[44px] py-2"));
 check('K10 กลุ่มปุ่มมี role=group + ป้ายบอกหน้าที่ (ผู้ช่วยอ่านจอรู้ว่าเป็นชุดอนุมัติ)', bubble.includes('role="group"') && bubble.includes('ยืนยันหรือยกเลิกการดำเนินการที่ AI เสนอ'));
+const oemUi = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+check('K11 OEM มือถือ: คำอธิบายและป้ายรองซ่อนจาก header เพื่อคืนพื้นที่เนื้อหาหลัก', oemUi.includes('hidden sm:block text-xs text-slate-400') && oemUi.includes('hidden sm:flex items-center gap-2'));
+check('K12 OEM มือถือ: Push/Pull และบันทึกภาพย้ายเข้าแผงเครื่องมือพับเก็บ', oemUi.includes('showMobileTools &&') && oemUi.includes('id="oem-mobile-tools"') && oemUi.includes('setShowMobileTools((value) => !value)'));
+check('K13 OEM มือถือ: แถบแท็บไม่ wrap และเลื่อนแนวนอนได้', oemUi.includes('flex-nowrap overflow-x-auto') && oemUi.includes('aria-pressed={tab ==='));
+check('K14 RCMB: มีปุ่มเมนูหน้านี้แยกจากปุ่มถามปกติ และส่งบริบทหน้าที่กำลังโฟกัส', types.includes('onOpenPageMenu?: () => void;') && bubble.includes('เมนูหน้านี้') && app.includes('onOpenPageMenu={() =>') && app.includes('หน้าปัจจุบัน: ${mascotScreen.title}'));
+check('K15 RCMB: เมนู OEM จำกัดรายการตามฟังก์ชันที่มีจริง ไม่อ้างว่ากดแทนได้', app.includes('รายการควบคุมที่ยืนยันจากหน้า OEM') && app.includes('ห้ามแต่งชื่อปุ่มหรืออ้างว่ากดแทนผู้ใช้ได้'));
 
 // =====================================================================
 // F. ขอบเขตที่ห้ามแตะ (ตามคำสั่งลูกพี่)
