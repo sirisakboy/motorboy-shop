@@ -551,6 +551,18 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onSendToChat && (
+              <button
+                type="button"
+                onClick={() => onSendToChat("ช่วยแนะนำขั้นตอนเลือกผังอะไหล่ OEM ตามรุ่นรถและปีผลิตที่ระบุ พร้อมตรวจสอบ Part Number ก่อนออกบิล")}
+                className="hidden sm:inline-flex shrink-0 items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
+                aria-label="ถามผู้ช่วย RCMB เกี่ยวกับผังอะไหล่ OEM"
+                title="ถามผู้ช่วย AI RCMB"
+              >
+                <img src={RCMB_MASCOT_AVATAR} alt="" className="w-7 h-7 rounded-full object-cover border border-amber-300/50" />
+                <span className="text-[11px] font-bold">ถาม RCMB</span>
+              </button>
+            )}
             {syncStatusText && (
               <span className="hidden lg:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
                 <Database className="w-3 h-3 text-emerald-400" />
