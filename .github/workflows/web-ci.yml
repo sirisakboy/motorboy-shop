@@ -1,11 +1,12 @@
 name: Web CI - Typecheck, Bill/Cloudflare Tests & Build
 
 on:
-  # สาขา AI ทดลองต้องตรวจครบทุก push แต่ไม่ deploy; main ใช้ deploy-pages.yml ตรวจและ deploy ชุดเดียว
   push:
-    branches: [rcmb-shop]
+    branches: [ 'feat/pricing-engine-foundation', 'feat/inventory-cloud-sync', 'fix/inventory-cloud-sync-rebased', 'rcmb-shop' ]
+  # push เข้า main ไม่รันซ้ำที่นี่ — deploy-pages รันเทสต์+บิลด์+health check ครบในตัวอยู่แล้ว
+  # (มติ 2026-11-12: ลดรันซ้ำซ้อน = ประหยัดนาที Actions + เน็ต/ดิสก์ตอนติดตั้งแพคเกจ)
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, 'feat/inventory-d1-foundation', 'feat/inventory-cloud-sync', 'fix/voice-device-permissions' ]
   workflow_dispatch: 
 
 concurrency:
@@ -28,10 +29,18 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run test:bill
-      # Cloud inventory merge, LWW conflict handling, and deletion-tombstone behavior
+      # Shared Cloud Sync inventory LWW merge, tombstone, and multi-device convergence contract.
       - run: npm run test:inventory
       # เทสต์ Cloudflare Pages Functions (สาย AI 4 ชั้น, กฎซิงค์, rate limit) — รันออฟไลน์ ไม่ต้องมีคีย์/D1 จริง
       - run: npm run test:cf
+      # เทสต์ API อ่านราคาอะไหล่/บริการ/ค่าแรงจาก D1 แบบจำลอง พร้อมกรองและ rate limit
+      - run: npm run test:catalog
+      - run: npm run test:fiche-parser
+      - run: npm run test:knowledge
+      # Shared pricing engine: integer-satang arithmetic, VAT modes, overhead, labor and fuel allocations.
+      - run: npm run test:pricing
+      # Internal pricing APIs: bearer auth fail-closed, draft-only writes, validation and audit batching.
+      - run: npm run test:pricing-api
       # เทสต์เชิงพฤติกรรมสาย AI ฝั่ง Express: ยิง HTTP จริงเข้า app จริง (Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL)
       # ตรวจว่าทุกชั้นส่ง meta บอกที่มา / สตรีมขาดกลางทางไม่ทำให้คำตอบซ้ำ / provider ที่ร้านเลือกถูกเคารพ
       # (เดิมฝั่งนี้ถูกตรวจด้วย src.includes(...) ล้วนๆ จึงจับบั๊กเชิงพฤติกรรมไม่ได้ — ดู docs/AI_SYSTEM_REVIEW.md §5)
@@ -51,6 +60,13 @@ jobs:
       # เทสต์ต้นแบบ UI/UX มือถือ: ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
       # คำถามที่เหลือคงเดิม, กดแล้วคืนแถวเดิม, ปุ่ม ≥48px สำหรับมือเปียก/เลอะน้ำมัน
       - run: npm run test:ux
+      # RCMB capability registry: broad system map, narrow current-screen focus, verified capability labels.
+      - run: npm run test:mascot
+      # New-case intake: one visible step card, preserved values on back, final review and 48px navigation.
+      - run: npm run test:new-case-wizard
+      - run: npm run test:voice-safety
+      - run: npm run test:sync-hash
+      - run: npm run test:invoice-stock
       # เทสต์ "แผนก AI ของร้าน": แยกงานให้ AI ตัวที่เก่งจริงทำ (งานเงิน/ราคา/EV/รูป ห้ามใช้แชทสาธารณะเดา,
       # เรื่องคิวงาน/สต็อกตอบจากเครื่องก่อนเพื่อไม่เผาโควต้าและไม่ส่งข้อมูลร้านขึ้นคลาวด์)
       - run: npm run test:dept
@@ -62,7 +78,8 @@ jobs:
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle
-      - run: npm run cf:check || true
+      # Cloudflare deploy-readiness check is a required gate; never swallow failures.
+      - run: npm run cf:check
       - name: Verify deploy artifacts
         run: |
           test -f dist/index.html

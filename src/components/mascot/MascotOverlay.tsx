@@ -12,11 +12,11 @@ interface Pos {
 
 const EDGE = 8;
 const GAP = 8;
-/** ซ้อนเหนือ UI ปกติ แต่อยู่ใต้เลเยอร์โมดัลเต็มจอ (z-90/95) และ lightbox ภาพอะไหล่ (z-[80]) */
-const Z = 85;
-/* เลเยอร์โมดัลเต็มจอ — ระหว่างที่เปิดอยู่ให้ซ่อนมาสคอตทั้งตัว:
-   WebView เก่าบนเครื่องจริงเรียงเลเยอร์ backdrop-filter เพี้ยน ทำให้เห็นช่างลอยทับฟอร์มบนโมดัล */
-const VEIL_SELECTOR = 'div.fixed.inset-0.z-90, div.fixed.inset-0.z-95, div.fixed.inset-0.z-\\[80\\]';
+/** อยู่เหนือ OEM workspace (z-90); โมดัลอื่นยังซ่อนมาสคอตผ่าน VEIL_SELECTOR */
+const Z = 95;
+/* ซ่อนมาสคอตเมื่อมีโมดัลที่ต้องการโฟกัสฟอร์มเต็มจอ
+   ยกเว้น OEM workspace ซึ่งอนุญาตให้มาสคอตช่วยตอบคำถามระหว่างดูผังได้ */
+const VEIL_SELECTOR = 'div.fixed.inset-0.z-90:not([data-mascot-may-show="true"]), div.fixed.inset-0.z-95, div.fixed.inset-0.z-\\[80\\]';
 let liveInstances = 0;
 
 const isSmUp = (w: number) => w >= 640;

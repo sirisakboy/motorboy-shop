@@ -78,10 +78,9 @@ class MainActivity : Activity() {
         private const val PREFS_NAME = "motorboy_shell"
         private const val KEY_URL = "shop_web_url"
         private const val REQ_FILE_PICKER = 1001
-        private const val REQ_WEB_PERMISSION = 1002
-        private const val REQ_STORAGE = 1003
+        private const val REQ_WEB_PERMISSIONS = 1002
         private const val REQ_MIC_PERMISSION = 1004
-        private const val REQ_CAPTURE_PERMISSION = 1005
+        private const val REQ_STORAGE = 1003
         private const val BG_DARK = "#050507"
         private const val CARD_DARK = "#151B24"
         private const val TEXT_MUTED = "#B6BEC9"
@@ -97,11 +96,9 @@ class MainActivity : Activity() {
     private var webView: WebView? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
-    private var pendingWebPermissionResources: Array<String> = emptyArray()
+    private var pendingWebPermissionResources: Array<String>? = null
     private val pendingMicrophonePermissionCallbacks = mutableListOf<(Boolean) -> Unit>()
     private var microphonePermissionRequestInFlight = false
-    private var pendingCaptureIntent: Intent? = null
-    private var pendingCaptureFallback: Intent? = null
     private val captureUris = mutableListOf<Uri>()
 
     // เมนูของ shell (กดปุ่มย้อนกลับค้าง / ปุ่มเมนูของเครื่อง) + ตัวกันกดค้างซ้ำ
@@ -129,8 +126,6 @@ class MainActivity : Activity() {
         setContentView(root)
         applySystemBarInsets()
 
-        // CAMERA/RECORD_AUDIO เป็น runtime permission: ขอเมื่อผู้ใช้เริ่มฟีเจอร์นั้นเท่านั้น
-        // อย่าขอพร้อมกันตอนเปิดแอป (least privilege และไม่ทำให้ผู้ใช้คิดว่าแอปแอบเปิดกล้อง/ไมค์)
         val saved = prefs.getString(KEY_URL, null)
         val startUrl = if (!saved.isNullOrBlank()) saved else BuildConfig.SHOP_WEB_URL
         if (startUrl.isNullOrBlank()) {
@@ -359,14 +354,13 @@ class MainActivity : Activity() {
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
-                // callback/การขอ runtime permission ต้องอยู่บน main thread
-                runOnUiThread { handleWebPermissionRequest(request) }
+                handleWebPermissionRequest(request)
             }
 
             override fun onPermissionRequestCanceled(request: PermissionRequest?) {
-                if (pendingPermissionRequest === request) {
+                if (request != null && pendingPermissionRequest === request) {
                     pendingPermissionRequest = null
-                    pendingWebPermissionResources = emptyArray()
+                    pendingWebPermissionResources = null
                 }
             }
 
@@ -386,10 +380,6 @@ class MainActivity : Activity() {
                 if (callback == null || params == null) {
                     filePathCallback = null
                     return false
-                }
-                if (!isTrustedShellPage()) {
-                    completeFileChooser(null)
-                    return true
                 }
                 captureUris.clear()
 
@@ -418,18 +408,34 @@ class MainActivity : Activity() {
                     cameraIntents.add(createCaptureIntent(MediaStore.ACTION_VIDEO_CAPTURE, "VID", "mp4"))
                 }
 
-                // capture="environment" เป็นการเลือกถ่ายโดยตรง: ขอ CAMERA ตอนนี้เท่านั้น
-                // ถ้าไม่ระบุ capture ให้ผู้ใช้เลือกแหล่งก่อน แล้วค่อยขอ CAMERA เฉพาะเมื่อแตะถ่าย
+                // เว็บขอกล้องมาตรง ๆ (input capture="environment") → เปิดกล้องทันที ไม่อ้อมไปคลังรูป
+                // ถ้าเครื่องไม่มีแอปกล้อง จะตกลงมาที่หน้าเลือกไฟล์ด้านล่างแทน
                 if (wantsCamera && cameraIntents.isNotEmpty()) {
-                    launchCaptureWithPermission(cameraIntents[0], gallery)
-                    return true
+                    try {
+                        startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)
+                        return true
+                    } catch (_: ActivityNotFoundException) {
+                        captureUris.clear()
+                    }
                 }
-                if (cameraIntents.isEmpty()) {
-                    launchFilePickerIntent(gallery)
-                    return true
+
+                // ไม่ระบุ capture → ให้เลือกได้ทั้ง "ถ่ายใหม่" และ "หยิบจากคลัง/ไฟล์ในเครื่อง" ในหน้าเดียว
+                val picker = if (cameraIntents.isEmpty()) {
+                    gallery
+                } else {
+                    Intent(Intent.ACTION_CHOOSER).apply {
+                        putExtra(Intent.EXTRA_INTENT, gallery)
+                        putExtra(Intent.EXTRA_TITLE, "เลือกไฟล์ หรือถ่ายใหม่ด้วยกล้อง")
+                        putExtra(Intent.EXTRA_INITIAL_INTENTS, cameraIntents.toTypedArray())
+                    }
                 }
-                showCaptureSourceChooser(gallery, cameraIntents)
-                return true
+                return try {
+                    startActivityForResult(picker, REQ_FILE_PICKER)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    filePathCallback = null
+                    false
+                }
             }
         }
 
@@ -459,69 +465,6 @@ class MainActivity : Activity() {
         intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         captureUris.add(uri)
         return intent
-    }
-
-    /** เลือกกล้องหรือไฟล์เอง — ยังไม่ขอ CAMERA จนกว่าผู้ใช้จะแตะตัวเลือกกล้อง */
-    private fun showCaptureSourceChooser(gallery: Intent, cameraIntents: List<Intent>) {
-        val choices = cameraIntents.map { intent ->
-            if (intent.action == MediaStore.ACTION_VIDEO_CAPTURE) "ถ่ายวิดีโอด้วยกล้อง"
-            else "ถ่ายรูปด้วยกล้อง"
-        } + "เลือกไฟล์จากเครื่อง"
-        AlertDialog.Builder(this)
-            .setTitle("เลือกวิธีแนบไฟล์")
-            .setItems(choices.toTypedArray()) { _, which ->
-                if (which in cameraIntents.indices) {
-                    launchCaptureWithPermission(cameraIntents[which], gallery)
-                } else {
-                    launchFilePickerIntent(gallery)
-                }
-            }
-            .setOnCancelListener { completeFileChooser(null) }
-            .show()
-    }
-
-    /** ขอสิทธิ์ CAMERA เฉพาะหลังผู้ใช้เลือกถ่าย; ไม่ขอสิทธิ์อ่านคลังรูป */
-    private fun launchCaptureWithPermission(intent: Intent, galleryFallback: Intent?) {
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            launchCaptureIntent(intent, galleryFallback)
-            return
-        }
-        pendingCaptureIntent = intent
-        pendingCaptureFallback = galleryFallback
-        requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)
-    }
-
-    private fun launchCaptureIntent(intent: Intent, galleryFallback: Intent?) {
-        try {
-            startActivityForResult(intent, REQ_FILE_PICKER)
-        } catch (_: ActivityNotFoundException) {
-            captureUris.clear()
-            if (galleryFallback != null) launchFilePickerIntent(galleryFallback)
-            else completeFileChooser(null)
-        } catch (_: SecurityException) {
-            captureUris.clear()
-            toast("เปิดกล้องไม่ได้ — ตรวจสิทธิ์กล้องใน ตั้งค่า Android → แอป → MotorBoy → สิทธิ์")
-            if (galleryFallback != null) launchFilePickerIntent(galleryFallback)
-            else completeFileChooser(null)
-        }
-    }
-
-    private fun launchFilePickerIntent(intent: Intent) {
-        try {
-            startActivityForResult(intent, REQ_FILE_PICKER)
-        } catch (_: ActivityNotFoundException) {
-            toast("ไม่พบแอปเลือกไฟล์ในเครื่อง")
-            completeFileChooser(null)
-        }
-    }
-
-    private fun completeFileChooser(result: Array<Uri>?) {
-        val callback = filePathCallback
-        filePathCallback = null
-        pendingCaptureIntent = null
-        pendingCaptureFallback = null
-        captureUris.clear()
-        callback?.onReceiveValue(result)
     }
 
     private fun showErrorScreen(title: String, detail: String) {
@@ -559,20 +502,14 @@ class MainActivity : Activity() {
         root.addView(col, matchParentLp())
     }
 
-    // ---------- สิทธิ์ Android: ขอเฉพาะ permission ของฟีเจอร์ที่ผู้ใช้เพิ่งเรียก ----------
+    // ---------- สิทธิ์ Android (ไมค์/กล้อง/พื้นที่เก็บไฟล์สำหรับเครื่องเก่า) ----------
 
     private fun hasRuntimePermissions(required: Collection<String>): Boolean =
         required.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    private fun requestMissingRuntimePermissions(required: Collection<String>, requestCode: Int) {
-        val missing = required.distinct().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), requestCode)
-    }
-
     /**
-     * รวมคำขอ RECORD_AUDIO จาก WebView (getUserMedia) และ SpeechRecognizer ให้ใช้ Android dialog ชุดเดียว
-     * การขอ permission คนละ requestCode พร้อมกันทำให้ callback/คำขอของฝั่งหนึ่งค้างหรือถูกปฏิเสธได้
-     * ผู้ใช้กดเริ่มไมค์หลายจุดระหว่าง dialog เปิดอยู่ก็จะรอผลเดียวกัน ไม่เด้ง prompt ซ้อน
+     * WebView getUserMedia และ SpeechRecognizer ใช้ Android RECORD_AUDIO dialog กลางชุดเดียว
+     * รวม callbacks ที่มาระหว่าง dialog เปิดอยู่ ไม่เปิด prompt ซ้อนหรือทำให้ฝั่งหนึ่งค้าง
      */
     private fun requestMicrophonePermission(onResult: (Boolean) -> Unit) {
         val permission = Manifest.permission.RECORD_AUDIO
@@ -598,82 +535,82 @@ class MainActivity : Activity() {
     private fun androidPermissionForWebResource(resource: String): String? = when (resource) {
         PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
         PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
-        else -> null // ไม่ grant MIDI, protected media หรือ resource ที่แอปไม่ได้ใช้
-    }
-
-    /** ยอมให้ WebView ขอเฉพาะกล้อง/ไมค์จาก origin หลักของเว็บร้าน และเฉพาะ HTTPS/loopback */
-    private fun isTrustedPermissionOrigin(origin: Uri): Boolean {
-        val current = webView?.url?.let { Uri.parse(it) } ?: return false
-        val scheme = origin.scheme?.lowercase() ?: return false
-        val host = origin.host?.lowercase() ?: return false
-        val currentHost = current.host?.lowercase() ?: return false
-        val isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
-        return (scheme == "https" || (scheme == "http" && isLoopback)) &&
-            scheme == current.scheme?.lowercase() &&
-            host == currentHost && origin.port == current.port &&
-            isAllowedHost(origin)
+        else -> null
     }
 
     private fun grantAllowedWebResources(request: PermissionRequest, resources: Array<String>) {
-        if (!isTrustedPermissionOrigin(request.origin)) {
+        if (!isTrustedWebPermissionOrigin(request.origin)) {
             request.deny()
             return
         }
         val granted = resources.filter { resource ->
             androidPermissionForWebResource(resource)?.let { hasRuntimePermissions(listOf(it)) } == true
-        }.toTypedArray()
-        if (granted.isEmpty()) request.deny() else request.grant(granted)
+        }
+        if (granted.size != resources.size || granted.isEmpty()) request.deny()
+        else request.grant(granted.toTypedArray())
     }
 
+    private fun clearPendingWebPermission(request: PermissionRequest, deny: Boolean) {
+        if (pendingPermissionRequest !== request) return
+        pendingPermissionRequest = null
+        pendingWebPermissionResources = null
+        if (deny) request.deny()
+    }
+
+    private fun finishWebPermissionRequest(request: PermissionRequest) {
+        if (pendingPermissionRequest !== request) return
+        val resources = pendingWebPermissionResources
+        pendingPermissionRequest = null
+        pendingWebPermissionResources = null
+        if (resources == null) request.deny() else grantAllowedWebResources(request, resources)
+    }
+
+    private fun requestRemainingWebPermissions(request: PermissionRequest) {
+        if (pendingPermissionRequest !== request) return
+        val resources = pendingWebPermissionResources ?: run {
+            clearPendingWebPermission(request, deny = true)
+            return
+        }
+        if (!isTrustedWebPermissionOrigin(request.origin)) {
+            clearPendingWebPermission(request, deny = true)
+            return
+        }
+
+        val needed = resources.mapNotNull(::androidPermissionForWebResource)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            .distinct()
+        if (needed.isEmpty()) {
+            finishWebPermissionRequest(request)
+        } else if (Manifest.permission.RECORD_AUDIO in needed) {
+            requestMicrophonePermission { microphoneGranted ->
+                if (pendingPermissionRequest !== request) return@requestMicrophonePermission
+                if (!microphoneGranted) clearPendingWebPermission(request, deny = true)
+                else requestRemainingWebPermissions(request)
+            }
+        } else {
+            // For this allowlist, the only remaining non-microphone capability is CAMERA.
+            try {
+                requestPermissions(needed.toTypedArray(), REQ_WEB_PERMISSIONS)
+            } catch (_: Exception) {
+                clearPendingWebPermission(request, deny = true)
+            }
+        }
+    }
+
+    /** WebView requests are default-deny and are scoped to the exact trusted shop origin. */
     private fun handleWebPermissionRequest(request: PermissionRequest) {
-        val resources = request.resources?.distinct() ?: emptyList()
-        if (resources.isEmpty() || resources.any { androidPermissionForWebResource(it) == null } ||
-            !isTrustedPermissionOrigin(request.origin)
+        val requested = request.resources.distinct()
+        if (requested.isEmpty() || requested.any { androidPermissionForWebResource(it) == null } ||
+            !isTrustedWebPermissionOrigin(request.origin)
         ) {
             request.deny()
             return
         }
 
-        val required = resources.mapNotNull(::androidPermissionForWebResource).distinct()
-        if (hasRuntimePermissions(required)) {
-            request.grant(resources.toTypedArray())
-            return
-        }
-
-        // เก็บคำขอไว้รอ Android dialog; ปิดคำขอเก่าถ้ามี เพื่อไม่ให้ resource เก่าถูก grant ผิดหน้า
         pendingPermissionRequest?.deny()
         pendingPermissionRequest = request
-        pendingWebPermissionResources = resources.toTypedArray()
-
-        if (Manifest.permission.RECORD_AUDIO in required) {
-            // เสียงพูดจาก WebView และ getUserMedia ใช้ RECORD_AUDIO ตัวเดียวกัน
-            // ขอผ่าน coordinator กลาง แล้วค่อยขอ permission อื่น (เช่น CAMERA) ต่อถ้าจำเป็น
-            requestMicrophonePermission { microphoneGranted ->
-                if (pendingPermissionRequest !== request) return@requestMicrophonePermission
-                if (!microphoneGranted) {
-                    pendingPermissionRequest = null
-                    pendingWebPermissionResources = emptyArray()
-                    request.deny()
-                    return@requestMicrophonePermission
-                }
-
-                val remaining = required.filter {
-                    it != Manifest.permission.RECORD_AUDIO &&
-                        checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
-                }
-                if (remaining.isNotEmpty()) {
-                    requestMissingRuntimePermissions(remaining, REQ_WEB_PERMISSION)
-                } else {
-                    val grantedResources = pendingWebPermissionResources
-                    pendingPermissionRequest = null
-                    pendingWebPermissionResources = emptyArray()
-                    grantAllowedWebResources(request, grantedResources)
-                }
-            }
-            return
-        }
-
-        requestMissingRuntimePermissions(required, REQ_WEB_PERMISSION)
+        pendingWebPermissionResources = requested.toTypedArray()
+        requestRemainingWebPermissions(request)
     }
 
     override fun onRequestPermissionsResult(
@@ -686,12 +623,9 @@ class MainActivity : Activity() {
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }
 
         when (requestCode) {
-            REQ_WEB_PERMISSION -> {
+            REQ_WEB_PERMISSIONS -> {
                 val request = pendingPermissionRequest
-                val resources = pendingWebPermissionResources
-                pendingPermissionRequest = null
-                pendingWebPermissionResources = emptyArray()
-                if (request != null) grantAllowedWebResources(request, resources)
+                if (request != null) finishWebPermissionRequest(request)
             }
 
             REQ_MIC_PERMISSION -> {
@@ -700,19 +634,6 @@ class MainActivity : Activity() {
                 val callbacks = pendingMicrophonePermissionCallbacks.toList()
                 pendingMicrophonePermissionCallbacks.clear()
                 callbacks.forEach { callback -> callback(microphoneGranted) }
-            }
-
-            REQ_CAPTURE_PERMISSION -> {
-                val captureIntent = pendingCaptureIntent
-                val fallback = pendingCaptureFallback
-                pendingCaptureIntent = null
-                pendingCaptureFallback = null
-                if (captureIntent != null && hasRuntimePermissions(listOf(Manifest.permission.CAMERA))) {
-                    launchCaptureIntent(captureIntent, fallback)
-                } else if (captureIntent != null) {
-                    toast("ยังไม่ได้อนุญาตกล้อง — เลือกรูปจากไฟล์ได้ หรือเปิดสิทธิ์ที่ ตั้งค่า Android → แอป → MotorBoy → สิทธิ์")
-                    if (fallback != null) launchFilePickerIntent(fallback) else completeFileChooser(null)
-                }
             }
 
             REQ_STORAGE -> {
@@ -984,7 +905,6 @@ class MainActivity : Activity() {
     }
 
     private fun stopSpeechInternal() {
-        // ถ้าผู้ใช้ปิดไมค์ระหว่าง Android dialog เปิดอยู่ อย่าเริ่มฟังย้อนหลังหลังให้สิทธิ์
         pendingSpeechStart = null
         speechActive = false
         try {
@@ -1201,6 +1121,21 @@ class MainActivity : Activity() {
     }
 
     /**
+     * Permission prompts are stricter than navigation: exact configured host only.
+     * HTTPS is required, except explicitly supported private LAN hostnames.
+     */
+    private fun isTrustedWebPermissionOrigin(origin: Uri): Boolean {
+        val host = origin.host?.lowercase() ?: return false
+        if (origin.userInfo != null || host !in allowedHosts()) return false
+        return when (origin.scheme?.lowercase()) {
+            "https" -> true
+            "http" -> listOf(".local", ".localhost", ".lan", ".home", ".internal")
+                .any { suffix -> host == suffix.removePrefix(".") || host.endsWith(suffix) }
+            else -> false
+        }
+    }
+
+    /**
      * เช็คว่า "หน้าที่กำลังเปิดอยู่ตอนนี้" คือเว็บของร้านจริงไหม
      * สำคัญมาก: สะพาน JS ถูก inject ให้ทุกหน้าที่ WebView โหลด — ถ้าไม่กรอง
      * หน้านอก (ลิงก์โฆษณา/เว็บปลายทางที่กดออกไป) จะสั่งบันทึกไฟล์ แชร์ คัดลอก
@@ -1362,10 +1297,7 @@ class MainActivity : Activity() {
     private fun destroyWebView() {
         pendingPermissionRequest?.deny()
         pendingPermissionRequest = null
-        pendingWebPermissionResources = emptyArray()
-        pendingCaptureIntent = null
-        pendingCaptureFallback = null
-        if (filePathCallback != null) completeFileChooser(null)
+        pendingWebPermissionResources = null
         webView?.let {
             it.stopLoading()
             it.removeJavascriptInterface(BRIDGE_NAME)

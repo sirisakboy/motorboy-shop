@@ -368,7 +368,10 @@ async function main() {
   check('service: marketPartsToCards แปลงผลตลาด → การ์ด BigGoPart ของแชท/บิล', svc.includes('marketPartsToCards'));
 
   const overlay = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
-  check('มาสคอต: z ยัง 85 (โมดัล z-90/95 ยกขึ้นเหนือเอง)', overlay.includes('const Z = 85;'));
+  check('มาสคอต: z-95 แสดงเหนือ OEM workspace ได้ แต่โมดัลอื่นยัง veil', overlay.includes('const Z = 95;') && overlay.includes('data-mascot-may-show'));
+  check('OEM: อนุญาตมาสคอตเฉพาะ PartsVisualLibrary ไม่ปลด veil โมดัลอื่น', pvl.includes('data-mascot-may-show="true"') && overlay.includes(':not([data-mascot-may-show="true"])'));
+  check('OEM: สลับโหมดค้นหา/เลือกรุ่นแล้วล้าง state ของเส้นทางเดิม', pvl.includes("setNavMode('model')") && pvl.includes("setNavMode('search')") && (pvl.match(/setSelectedModel\(null\)/g) || []).length >= 2);
+  check('OEM: เปิดผังจาก Part Number แล้วผูกบริบทรุ่น/ปีจาก match จริง', pvl.includes('setSelectedModel(models.find((model) => model.id === m.modelId)') && pvl.includes('year: m.year'));
   check('มาสคอต: จอ ≤480px ย่อตัวละคร ( talking 132 / ปกติ 112 ) ไม่บังแอป', overlay.includes('vp.w <= 480') && overlay.includes('132') && overlay.includes('112'));
 
   for (const [file, cls] of [
@@ -383,8 +386,10 @@ async function main() {
   }
 
   const apkYml = fs.readFileSync('.github/workflows/build-apk.yml', 'utf8');
-  check('CI: build-apk.yml บิลด์อัตโนมัติเมื่อ push เข้า main / เปิด PR แต่กรองด้วย paths ของโค้ด Android เท่านั้น (ไม่บิลด์ทุก commit = ประหยัดโควตา)',
-    /^on:\s*\n\s*push:\s*\n\s*branches: \[main\]/m.test(apkYml) && /pull_request:/.test(apkYml) && (apkYml.match(/'app\/\*\*'/g) || []).length >= 2);
+  check('CI: build-apk.yml บิลด์อัตโนมัติเมื่อ push เข้า main และเปิด PR โดยกรอง paths เฉพาะโค้ด Android',
+    /^on:\s*\n\s*push:\s*\n\s*branches: \[main\]/m.test(apkYml)
+    && /pull_request:[\s\S]*?paths:/.test(apkYml)
+    && (apkYml.match(/'app\/\*\*'/g) || []).length >= 1);
   check('CI: ยังสั่งบิลด์ APK เองได้จากแท็บ Actions (workflow_dispatch) และไม่มีเวิร์กโฟลว์ Android ซ้ำซ้อน', apkYml.includes('workflow_dispatch') && !fs.existsSync('.github/workflows/android-ci.yml'));
 
   const serverCode = fs.readFileSync('server.ts', 'utf8');

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import {
   X,
   Layers,
@@ -31,14 +32,13 @@ import {
   Database,
   Copy,
   ExternalLink,
-  Bot
 } from 'lucide-react';
 import { POPULAR_PARTS_CATALOG, biggoService, fileToCompressedBase64, type BigGoMarketPart } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';
 import { aiService } from '../services/aiService';
 import { syncManager } from '../lib/syncManager';
 // ผังอะไหล่แท้ = แหล่งชื่อทางการ+รหัสชิ้นส่วนที่จริงที่สุด → จำไว้เป็นฐานความรู้ตอนออฟไลน์
-import { rememberFicheItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
+import { rememberFicheItems, rememberFicheDiagramItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
 import { DiagramZoomViewer, type DiagramZoomViewerHandle } from './parts/DiagramZoomViewer';
 import type { CustomBikeModelRecord } from '../lib/db';
 import type { BigGoPart } from '../types/chat';
@@ -80,6 +80,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'fiche' | 'field_manual' | 'gallery'>('fiche');
+  const [showMobileTools, setShowMobileTools] = useState(false);
   const [fieldCases, setFieldCases] = useState<VisualSymptomRecord[]>(() => loadFieldSymptomCases());
   const [isSymptomLoggerOpen, setIsSymptomLoggerOpen] = useState(false);
   const [loggerPreset, setLoggerPreset] = useState<Partial<VisualSymptomRecord> | null>(null);
@@ -186,8 +187,6 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
       isMounted = false;
     };
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const getCurrentSavedPartEdits = (): Record<string, any> => {
     try {
@@ -523,34 +522,49 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
       p.compatibleModels.some((m) => m.toLowerCase().includes(search.toLowerCase()))
   );
 
+  // Keep every hook above this visibility guard; the component stays mounted while closed.
+  if (!isOpen) return null;
+
   return (
-    <div className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25">
-              <MapIcon className="w-5 h-5" />
+    <div data-mascot-may-show="true" className="fixed inset-0 z-90 flex items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-5xl flex flex-col shadow-2xl overflow-hidden">
+        {/* Compact mobile header: keep the workspace visible; secondary actions live in the tools drawer. */}
+        <div className="px-3 py-2 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/25 shrink-0">
+              <MapIcon className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-bold text-sm sm:text-base text-white">ไดอะแกรมและคลังผังอะไหล่แท้ OEM</h3>
+            <div className="min-w-0">
+              <h3 className="font-bold text-xs sm:text-base text-white truncate">คลังผังอะไหล่ OEM</h3>
+              <div className="hidden sm:flex items-center gap-2 mt-1">
                 <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold">
-                  ระบบใหม่ • ผังระเบิดตรงรุ่น
+                  ระบบผังระเบิดตรงรุ่น
                 </span>
                 <span className="whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
-                  Cloud Sync v{cloudRevision} • รุ่นรถสะสม +{customBikeModels.length} รุ่น
+                  Cloud Sync v{cloudRevision} · รุ่นรถ +{customBikeModels.length}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
-                เปิดดูผังแยกชิ้นส่วน ถ่ายภาพบันทึกอาการเสียเข้าประวัติลูกค้า และซิงค์ข้อมูลแบบ Push/Pull ไม่วนลูปกลับค่าเดิม
+              <p className="hidden sm:block text-xs text-slate-400 mt-1">
+                ดูผังแยกชิ้นส่วน บันทึกอาการ และซิงค์ข้อมูลร้าน
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
+            {onSendToChat && (
+              <button
+                type="button"
+                onClick={() => onSendToChat("ช่วยแนะนำขั้นตอนเลือกผังอะไหล่ OEM ตามรุ่นรถและปีผลิตที่ระบุ พร้อมตรวจสอบ Part Number ก่อนออกบิล")}
+                className="hidden sm:inline-flex shrink-0 items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
+                aria-label="ถามผู้ช่วย RCMB เกี่ยวกับผังอะไหล่ OEM"
+                title="ถามผู้ช่วย AI RCMB"
+              >
+                <img src={RCMB_MASCOT_AVATAR} alt="" className="w-7 h-7 rounded-full object-cover border border-amber-300/50" />
+                <span className="text-[11px] font-bold">ถาม RCMB</span>
+              </button>
+            )}
             {syncStatusText && (
-              <span className="hidden md:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
+              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
                 <Database className="w-3 h-3 text-emerald-400" />
                 {syncStatusText}
               </span>
@@ -559,89 +573,128 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
               type="button"
               onClick={() => void handlePushToCloud()}
               disabled={isPushing || isPulling}
-              className="px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
-              title="Push ข้อมูลที่แก้ไขและรุ่นรถใหม่ขึ้น Cloud ทันที"
+              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              title="Push ข้อมูลที่แก้ไขขึ้น Cloud"
               aria-label="Push ข้อมูลขึ้น Cloud"
             >
               {isPushing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">Push</span>
+              Push
             </button>
             <button
               type="button"
               onClick={() => void handlePullFromCloud()}
               disabled={isPushing || isPulling}
-              className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
-              title="Pull ดึงข้อมูลล่าสุดจาก Cloud โดยไม่ทับข้อมูลที่เพิ่งแก้ในเครื่อง"
+              className="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              title="Pull ข้อมูลล่าสุดจาก Cloud"
               aria-label="Pull ข้อมูลจาก Cloud"
             >
               {isPulling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CloudDownload className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">Pull</span>
+              Pull
             </button>
             <button
+              type="button"
+              onClick={() => setShowMobileTools((value) => !value)}
+              aria-expanded={showMobileTools}
+              aria-controls="oem-mobile-tools"
+              className="sm:hidden inline-flex items-center gap-1 min-h-10 px-2.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-200 text-[11px] font-semibold"
+            >
+              <span>เครื่องมือ</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMobileTools ? 'rotate-180' : ''}`} />
+            </button>
+            <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              aria-label="ปิดคลังผัง OEM"
+              className="min-w-9 min-h-9 grid place-items-center p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Tab switcher */}
-        <div className="p-2.5 sm:p-3 border-b border-slate-800 bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-2 flex-1">
+        {/* Primary navigation stays compact and horizontally scrollable on narrow screens. */}
+        <div className="px-2 py-1.5 sm:p-3 border-b border-slate-800 bg-slate-950/40 flex items-center gap-1.5">
+          <div className="flex flex-1 min-w-0 flex-nowrap overflow-x-auto gap-1.5">
             <button
               type="button"
               onClick={() => setTab('fiche')}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'fiche'
-                  ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/20'
-                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              aria-pressed={tab === 'fiche'}
+              className={`shrink-0 min-h-10 py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'fiche' ? 'bg-amber-600 text-white' : 'bg-slate-800/80 text-slate-400 hover:text-white'
               }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">📐 ไดอะแกรมผังแท้ OEM</span>
-              <span className="sm:hidden">📐 ผังแท้ OEM</span>
+              <span>ผัง OEM</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('field_manual')}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'field_manual'
-                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
-                  : 'bg-slate-800/80 text-emerald-300 hover:text-white border border-emerald-500/30'
+              aria-pressed={tab === 'field_manual'}
+              className={`shrink-0 min-h-10 py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'field_manual' ? 'bg-emerald-600 text-white' : 'bg-slate-800/80 text-emerald-300 hover:text-white border border-emerald-500/30'
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">📸 บันทึกอาการด้วยภาพ (คู่มือปฏิบัติจริง & กันลืม)</span>
-              <span className="sm:hidden">📸 บันทึกภาพ</span>
-              <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">
-                {fieldCases.length}
-              </span>
+              <span>บันทึกภาพ</span>
+              <span className="px-1.5 py-px rounded-full bg-black/30 text-[10px] font-extrabold">{fieldCases.length}</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('gallery')}
-              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'gallery'
-                  ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/20'
-                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              aria-pressed={tab === 'gallery'}
+              className={`shrink-0 min-h-10 py-1.5 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'gallery' ? 'bg-purple-600 text-white' : 'bg-slate-800/80 text-slate-400 hover:text-white'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">🖼️ แคตตาล็อกราคาตลาด BigGo</span>
-              <span className="sm:hidden">🖼️ ราคา BigGo</span>
+              <span>ราคา BigGo</span>
             </button>
           </div>
-
           <button
             type="button"
             onClick={() => handleOpenLoggerWithPreset({})}
-            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 transition cursor-pointer shrink-0"
+            className="hidden sm:inline-flex shrink-0 min-h-10 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs items-center gap-1.5 transition cursor-pointer"
           >
             <Camera className="w-3.5 h-3.5" />
-            <span>+ ถ่ายภาพบันทึกอาการหน้างาน</span>
+            <span>ถ่ายภาพอาการ</span>
           </button>
         </div>
+
+        {showMobileTools && (
+          <div id="oem-mobile-tools" className="sm:hidden px-3 py-2 border-b border-slate-800 bg-slate-950/80 grid grid-cols-2 gap-2">
+            <div className="col-span-2 flex items-center justify-between text-[10px] text-slate-400">
+              <span>เครื่องมือเพิ่มเติม</span>
+              <span className="font-mono">Cloud v{cloudRevision}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handlePushToCloud()}
+              disabled={isPushing || isPulling}
+              className="min-h-10 rounded-lg border border-cyan-500/30 bg-cyan-600/15 text-cyan-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {isPushing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
+              Push Cloud
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePullFromCloud()}
+              disabled={isPushing || isPulling}
+              className="min-h-10 rounded-lg border border-indigo-500/30 bg-indigo-600/15 text-indigo-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {isPulling ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CloudDownload className="w-4 h-4" />}
+              Pull Cloud
+            </button>
+            <button
+              type="button"
+              onClick={() => { setShowMobileTools(false); handleOpenLoggerWithPreset({}); }}
+              className="col-span-2 min-h-10 rounded-lg bg-emerald-500 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <Camera className="w-4 h-4" />
+              ถ่ายภาพบันทึกอาการหน้างาน
+            </button>
+            {syncStatusText && <div className="col-span-2 text-[10px] text-emerald-300">{syncStatusText}</div>}
+          </div>
+        )}
 
         {tab === 'field_manual' ? (
           <FieldSymptomManualTab
@@ -1480,6 +1533,7 @@ export const FicheTab: React.FC<{
   const [currentPageNo, setCurrentPageNo] = useState<number | null>(null);
   const [diagramPrice, setDiagramPrice] = useState<{ partNo: string; price: number } | null>(null);
   const [selectedMarker, setSelectedMarker] = useState<string | null>(null);
+  const [isPartsSheetOpen, setIsPartsSheetOpen] = useState(false);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   // ตัวดูผัง (DiagramZoomViewer) จัดการซูม/ลาก/เต็มจอเองด้วยนิ้ว — ที่นี่เก็บเฉพาะค่าที่ต้องใช้คำนวณจุดหมายเลข
   const [pxPerNatural, setPxPerNatural] = useState(0);
@@ -1528,6 +1582,16 @@ export const FicheTab: React.FC<{
     }
   }, []);
 
+  // Mobile parts sheet: Escape closes it without touching diagram/viewer state.
+  useEffect(() => {
+    if (!isPartsSheetOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsPartsSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPartsSheetOpen]);
+
   // Load models on mount
   useEffect(() => {
     void loadFicheModels();
@@ -1570,6 +1634,12 @@ export const FicheTab: React.FC<{
     setImgSize(null);
     setSelectedMarker(null);
     setDiagramPrice(null);
+    setSectionFilter('ALL');
+    setPageSearch('');
+    setPartTableFilter('');
+    setIsPartsSheetOpen(false);
+    setInDiagramAiOpen(false);
+    setShowAiTopicMenu(false);
     setError(null);
 
     // รุ่นที่เพิ่มเองจะใช้เป็นบันทึกอาการได้ แต่ห้ามจับคู่กับรุ่น OEM ด้วยชื่อบางส่วนที่กำกวม
@@ -1630,6 +1700,12 @@ export const FicheTab: React.FC<{
     setImgSize(null);
     setSelectedMarker(null);
     setDiagramPrice(null);
+    setSectionFilter('ALL');
+    setPageSearch('');
+    setPartTableFilter('');
+    setIsPartsSheetOpen(false);
+    setInDiagramAiOpen(false);
+    setShowAiTopicMenu(false);
     setError(null);
     setPagesLoading(true);
     try {
@@ -1775,11 +1851,24 @@ export const FicheTab: React.FC<{
     };
     setDiagramLoading(true);
     setError(null);
+    setSelectedModel(models.find((model) => model.id === m.modelId) || { id: m.modelId, name: m.modelName });
+    setSelectedVariant({
+      productId: m.productId,
+      brandId: m.brandId,
+      modelId: m.modelId,
+      lineNo: m.lineNo,
+      name: m.modelName,
+      year: m.year,
+    });
+    setPages([]);
     setDiagram(null);
     setDiagramPrice(null);
     setSelectedMarker(null);
     setImgSize(null);
     setCurrentPageNo(null);
+    setIsPartsSheetOpen(false);
+    setInDiagramAiOpen(false);
+    setShowAiTopicMenu(false);
     try {
       const data = await ficheGet<FicheDiagram>(
         `/api/parts/fiche/diagram?productID=${encodeURIComponent(m.productId)}&brandID=${encodeURIComponent(
@@ -1788,6 +1877,19 @@ export const FicheTab: React.FC<{
       );
       const nextDiagram = ficheDiagram(data);
       setDiagram(nextDiagram);
+      // เก็บชื่อทางการ + Part Number + รุ่น/ปี/หน้าผัง/Marker เข้าแหล่งความรู้ OEM
+      // ข้อมูลนี้เป็นความรู้เบื้องหลังสำหรับ AI ไม่สร้าง UI เพิ่ม
+      if (nextDiagram.parts.length) {
+        rememberFicheDiagramItems(
+          defaultKnowledgeStore(),
+          { modelName: m.modelName, year: m.year, pageName: m.pageName, pageNo: m.pageNo },
+          nextDiagram.parts.slice(0, 100).map((part) => ({
+            name: part.name,
+            partNo: part.partNo,
+            marker: part.marker,
+          })),
+        );
+      }
       if (sourcePart && sourcePart.price > 0) {
         setDiagramPrice({ partNo: sourcePart.partNo, price: sourcePart.price });
       }
@@ -1988,6 +2090,17 @@ ${partsList}${manualText}`;
             onClick={() => {
               setNavMode('model');
               setError(null);
+              setResults([]);
+              setMatches(null);
+              setMatchesFor(null);
+              setDiagram(null);
+              setDiagramPrice(null);
+              setCurrentPageNo(null);
+              setSelectedMarker(null);
+              setSelectedModel(null);
+              setSelectedVariant(null);
+              setVariants([]);
+              setPages([]);
             }}
             className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
               navMode === 'model'
@@ -2003,6 +2116,17 @@ ${partsList}${manualText}`;
             onClick={() => {
               setNavMode('search');
               setError(null);
+              setResults([]);
+              setMatches(null);
+              setMatchesFor(null);
+              setDiagram(null);
+              setDiagramPrice(null);
+              setCurrentPageNo(null);
+              setSelectedMarker(null);
+              setSelectedModel(null);
+              setSelectedVariant(null);
+              setVariants([]);
+              setPages([]);
             }}
             className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
               navMode === 'search'
@@ -2049,9 +2173,9 @@ ${partsList}${manualText}`;
 
       {/* ================= DIAGRAM VIEW ================= */}
       {diagram ? (
-        <div className="space-y-3">
+        <div className="fiche-diagram-workspace space-y-3">
           {/* Breadcrumb & Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+          <div className="fiche-diagram-header flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
             <div className="flex items-center gap-1.5 text-xs">
               <button
                 type="button"
@@ -2146,16 +2270,19 @@ ${partsList}${manualText}`;
           </div>
 
           {/* คู่มือปฏิบัติจริง & กันลืมประจำผังนี้ (ถ่ายภาพบันทึกอาการหน้างาน) */}
-          <DiagramFieldSymptomBar
-            bikeModelName={selectedModel?.name}
-            diagramTitle={diagram.title}
-            selectedPart={selectedPart}
-            cases={fieldCases}
-            onOpenLoggerWithPreset={onOpenLoggerWithPreset}
-            onSwitchToManualTab={onSwitchToManualTab}
-          />
+          <div className="fiche-symptom-panel">
+            <DiagramFieldSymptomBar
+              bikeModelName={selectedModel?.name}
+              diagramTitle={diagram.title}
+              selectedPart={selectedPart}
+              cases={fieldCases}
+              onOpenLoggerWithPreset={onOpenLoggerWithPreset}
+              onSwitchToManualTab={onSwitchToManualTab}
+            />
+          </div>
 
           {/* ตัวดูผังอะไหล่: จีบ 2 นิ้วซูม / ลากเลื่อน / แตะ 2 ครั้ง / เต็มจอ — ออกแบบสำหรับจอแคบ 360dp ก่อน */}
+          <section className="fiche-viewer-panel min-w-0" aria-label="แผนภาพผังอะไหล่">
           <DiagramZoomViewer
             ref={viewerRef}
             src={diagram.imageDataUrl}
@@ -2271,8 +2398,9 @@ ${partsList}${manualText}`;
                 })
               : null}
           </DiagramZoomViewer>
+          </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
+          <div className="fiche-selection-status flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               {selectedMarker && selectedPart ? (
                 <div className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 rounded-lg text-amber-300 font-medium">
@@ -2332,12 +2460,12 @@ ${partsList}${manualText}`;
           </div>
 
           {/* ================= DEDICATED IN-DIAGRAM AI BAR & CONTROLS ================= */}
-          <div className="bg-slate-950/70 border border-amber-500/30 rounded-2xl p-3 sm:p-3.5 shadow-lg space-y-2.5">
+          <div className="fiche-ai-panel bg-slate-950/70 border border-amber-500/30 rounded-2xl p-3 sm:p-3.5 shadow-lg space-y-2.5">
             {/* Top row: Status & Active Pin Info */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner">
-                  <Bot className="w-4 h-4 animate-pulse" />
+                <div className="w-8 h-8 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-amber-500/10 shadow-inner">
+                  <img src={RCMB_MASCOT_AVATAR} alt="RCMB ผู้ช่วย AI" className="w-full h-full object-cover" />
                 </div>
                 <div>
                   <div className="font-bold text-xs text-white flex items-center gap-1.5">
@@ -2515,12 +2643,12 @@ ${partsList}${manualText}`;
 
           {/* ================= IN-DIAGRAM LIVE AI RESPONSE PANEL ================= */}
           {inDiagramAiOpen && (
-            <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="fiche-ai-response bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/40 border-2 border-amber-500/40 rounded-2xl p-3.5 sm:p-4 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
               {/* Header */}
               <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner shrink-0">
-                    <Bot className="w-4 h-4 animate-pulse" />
+                  <div className="w-8 h-8 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-amber-500/10 shadow-inner">
+                    <img src={RCMB_MASCOT_AVATAR} alt="RCMB ผู้ช่วย AI" className="w-full h-full object-cover" />
                   </div>
                   <div>
                     <div className="font-black text-xs sm:text-sm text-white flex items-center gap-2 flex-wrap">
@@ -2621,7 +2749,25 @@ ${partsList}${manualText}`;
           )}
 
           {/* Parts List of Current Diagram */}
-          <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5">
+          <section
+            id="fiche-parts-sheet"
+            className={`fiche-parts-panel min-w-0 bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2.5 ${isPartsSheetOpen ? 'is-open' : 'is-collapsed'}`}
+            aria-label="รายการอะไหล่ในผัง"
+          >
+            <button
+              type="button"
+              className="fiche-parts-sheet-toggle sm:hidden"
+              aria-controls="fiche-parts-sheet"
+              aria-expanded={isPartsSheetOpen}
+              onClick={() => setIsPartsSheetOpen((open) => !open)}
+            >
+              <span className="min-w-0 truncate">
+                {isPartsSheetOpen ? 'ปิดรายการอะไหล่' : 'รายการอะไหล่'}
+                <span className="ml-2 text-amber-300 font-mono">{diagram.parts.length}</span>
+                {selectedMarker ? <span className="ml-2 text-amber-200">· เลือก #{selectedMarker}</span> : null}
+              </span>
+              <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${isPartsSheetOpen ? 'rotate-180' : ''}`} />
+            </button>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div className="font-bold text-xs text-white flex items-center gap-2 flex-wrap">
                 <span>รายการอะไหล่ในผังนี้</span>
@@ -2744,7 +2890,7 @@ ${partsList}${manualText}`;
                   );
                 })}
             </div>
-          </div>
+          </section>
         </div>
       ) : navMode === 'model' ? (
         /* ================= MODEL BROWSER MODE ================= */

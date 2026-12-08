@@ -449,7 +449,7 @@ import { applyCustomerTransaction, applyCustomerRevert } from '../src/hooks/useC
 {
   // Stock deduction & return by id, partNo, base name
   const inv = [
-    { id: 'inv-1', name: 'ผ้าเบรกหน้า Wave110i', partNo: '06455-KWB-601', category: 'เบรก', stock: 3, minThreshold: 2, costPrice: 45, sellPrice: 80, updatedAt: '' },
+    { id: 'inv-1', name: 'ผ้าเบรกหน้า Wave110i', partNo: '06455-KWB-601', category: 'เบรก', stock: 3, minThreshold: 2, costPrice: 45, costPriceKnown: true, sellPrice: 80, updatedAt: '' },
     { id: 'inv-2', name: 'หัวเทียน NGK C7HSA (แท้)', partNo: 'NGK-C7', category: 'เครื่องยนต์', stock: 1, minThreshold: 2, costPrice: 35, sellPrice: 60, updatedAt: '' },
   ];
   const ded = applyStockAdjustments(inv, [
@@ -529,8 +529,8 @@ import type { PendingSyncItem } from '../src/types/job.ts';
 
 {
   const inv = [
-    { id: 'inv-1', name: 'ผ้าเบรกหน้า Wave110i', partNo: '06455-KWB-601', category: 'เบรก', stock: 5, minThreshold: 2, costPrice: 45, sellPrice: 80, updatedAt: '' },
-    { id: 'inv-2', name: 'น้ำมันเครื่อง Honda 4T', partNo: '08234-M99', category: 'น้ำมัน', stock: 10, minThreshold: 2, costPrice: 75, sellPrice: 120, updatedAt: '' },
+    { id: 'inv-1', name: 'ผ้าเบรกหน้า Wave110i', partNo: '06455-KWB-601', category: 'เบรก', stock: 5, minThreshold: 2, costPrice: 45, costPriceKnown: true, sellPrice: 80, updatedAt: '' },
+    { id: 'inv-2', name: 'น้ำมันเครื่อง Honda 4T', partNo: '08234-M99', category: 'น้ำมัน', stock: 10, minThreshold: 2, costPrice: 75, costPriceKnown: true, sellPrice: 120, updatedAt: '' },
   ];
   const enriched = enrichInvoiceItemsWithInventoryCost(
     [

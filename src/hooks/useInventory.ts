@@ -9,7 +9,7 @@ const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร�
 
 /**
  * สต็อกตั้งต้นจากตารางราคาร้าน — อะไหล่ทุกชิ้น stock 0 (ยังไม่รับของเข้าร้าน)
- * ราคาขาย = defaultPrice, ทุน = minPrice (ถ้ามี) ไม่งั้น 70% ของราคาขาย
+ * ราคาขาย = defaultPrice; ต้นทุนยังไม่ทราบจนกว่าจะยืนยันจากใบซื้อจริง
  */
 function buildInitialInventory(): InventoryItem[] {
   const counters: Record<string, number> = {};
@@ -24,7 +24,8 @@ function buildInitialInventory(): InventoryItem[] {
       category: `${VEHICLE_LABEL[p.vehicleType] || p.vehicleType} · ${p.category}`,
       stock: 0,
       minThreshold: 2,
-      costPrice: p.minPrice ?? Math.round(p.defaultPrice * 0.7),
+      costPrice: 0,
+      costPriceKnown: false,
       sellPrice: p.defaultPrice,
       location: 'รอรับเข้า',
     };
@@ -34,8 +35,7 @@ function buildInitialInventory(): InventoryItem[] {
 export const INITIAL_INVENTORY: InventoryItem[] = buildInitialInventory();
 
 export function useInventory() {
-  // v3: รีเซ็ตสต็อกร้านใหม่หมด — อะไหล่ 0 ชิ้นทุกชิ้น ช่างเติมเองทีหลัง
-  // (เปลี่ยน key เพื่อทิ้งค่าตัวอย่าง/ค่าค้างเก่าในเครื่องที่เคยเปิดแล้ว)
+  // v3: preserve local inventory; never replace shop data automatically with a seed or cloud snapshot.
   const [items, setItems] = useLocalStorage<InventoryItem[]>('motorboy:inventory:v3', INITIAL_INVENTORY);
 
   const updateStock = (id: string, newStock: number) => {
@@ -73,10 +73,15 @@ export function useInventory() {
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
-  /** Restore is an intentional write, so restored records become newer than remote state. */
+  /** Restore is an intentional write: timestamp restored items and tombstone records omitted by the backup. */
   const restoreItems = (restored: InventoryItem[]) => {
     const now = new Date().toISOString();
-    setItems((Array.isArray(restored) ? restored : []).map((item) => ({ ...item, updatedAt: now })));
+    const safeItems = Array.isArray(restored) ? restored : [];
+    const restoredIds = new Set(safeItems.map((item) => item.id));
+    for (const current of items) {
+      if (!restoredIds.has(current.id)) recordInventoryTombstone(current.id, now);
+    }
+    setItems(safeItems.map((item) => ({ ...item, updatedAt: now })));
   };
 
   const adjustStockBatch = (requests: StockDeltaRequest[]): StockAdjustmentResult => {

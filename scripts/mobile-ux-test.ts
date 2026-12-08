@@ -26,6 +26,8 @@ import { PartImageField } from '../src/components/parts/PartImageField';
 import { PartImageViewer } from '../src/components/parts/PartImageViewer';
 import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
 import { SyncNotification } from '../src/components/SyncNotification';
+import { classifyInventoryCategory } from '../src/lib/inventoryTaxonomy';
+import { matchesInventoryModel, normalizeCompatibleModels } from '../src/lib/inventoryFitment';
 import {
   INVENTORY_STORAGE_BUDGET_CHARS,
   PART_IMAGE_MAX_BASE64_CHARS,
@@ -110,6 +112,39 @@ function check(name: string, cond: boolean, detail = '') {
 }
 
 const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูกค้าคนนี้', 'ดูผังอะไหล่แท้ Wave 110i'];
+
+// Voice-call microphone must be opt-in and activated by a direct user gesture.
+{
+  const voice = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
+  const speech = fs.readFileSync('src/services/speechService.ts', 'utf8');
+  const native = fs.readFileSync('app/src/main/java/com/example/motorboy/MainActivity.kt', 'utf8');
+  const onCreate = native.slice(native.indexOf('override fun onCreate('), native.indexOf('private fun applySystemBarInsets'));
+  check('VOICE1 เปิดสายมาเริ่มแบบปิดไมค์ และต้องแตะปุ่มเพื่อเปิดเอง',
+    voice.includes('const [isMuted, setIsMuted] = useState(true)')
+    && voice.includes('onClick={handleToggleMic}')
+    && voice.includes('isMutedRef.current = false;')
+    && voice.includes('resumeListening();'));
+  check('VOICE2 ปุ่มเปิดไมค์ถูกปิดระหว่าง AI กำลังตอบ และแสดงคำแนะนำให้รอ',
+    voice.includes('const handleToggleMic = () =>')
+    && voice.includes('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
+    && voice.includes('isMuted && (isAiSpeaking || isAiProcessing)'));
+  check('VOICE3 SpeechRecognition กัน start ซ้อนและ reset สถานะเริ่มฟัง',
+    speech.includes('private isStartPending: boolean = false;')
+    && speech.includes('if (this.isListening || this.isStartPending)'));
+  check('VOICE4 Android ไม่ขอสิทธิ์ไมค์/กล้องตั้งแต่ onCreate',
+    onCreate.length > 0 && !onCreate.includes('requestPermissions('));
+  check('VOICE5 SpeechRecognizer ขอผ่าน coordinator ไมค์กลาง โดยใช้เฉพาะ RECORD_AUDIO',
+    native.includes('requestMicrophonePermission { microphoneGranted ->')
+    && native.includes('requestPermissions(arrayOf(permission), REQ_MIC_PERMISSION)')
+    && !native.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)'));
+  check('VOICE6 WebView ตรวจ trusted origin และ grant เฉพาะ AUDIO/VIDEO ที่ร้องขอ',
+    native.includes('isTrustedWebPermissionOrigin(request.origin)')
+    && native.includes('requested.any { androidPermissionForWebResource(it) == null }')
+    && native.includes('request.grant(granted.toTypedArray())')
+    && !native.includes('request.grant(request.resources)'));
+  check('VOICE7 UI ไม่โฆษณาว่าเป็น WebRTC/Realtime duplex เมื่อใช้ browser speech',
+    voice.includes('Browser Speech + AI Chat') && !voice.includes('Turbo Live Voice'));
+}
 
 function makeAction(over: Partial<GarageAction> = {}): GarageAction {
   return {
@@ -279,13 +314,19 @@ check('K7 กล่องข้อความ: 3 ปุ่ม → ปุ่ม�
 check('K8 กล่องข้อความ: ปุ่มกดแล้วมีฟีดแบ็กสัมผัส (active:scale) ไม่ต้องเดาว่าโดนไหม', bubble.includes('active:scale-[0.98]') && panel.includes('active:scale-[0.98]'));
 check('K9 แชทเต็ม: ตอนรออนุมัติ คำถามด่วนที่เหลือก็ขยายเป็น ≥44px ด้วย (แถวเดียวกันต้องกดง่ายเท่ากัน)', panel.includes("min-h-[44px] py-2"));
 check('K10 กลุ่มปุ่มมี role=group + ป้ายบอกหน้าที่ (ผู้ช่วยอ่านจอรู้ว่าเป็นชุดอนุมัติ)', bubble.includes('role="group"') && bubble.includes('ยืนยันหรือยกเลิกการดำเนินการที่ AI เสนอ'));
+const oemUi = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+check('K11 OEM มือถือ: คำอธิบายและป้ายรองซ่อนจาก header เพื่อคืนพื้นที่เนื้อหาหลัก', oemUi.includes('hidden sm:block text-xs text-slate-400') && oemUi.includes('hidden sm:flex items-center gap-2'));
+check('K12 OEM มือถือ: Push/Pull และบันทึกภาพย้ายเข้าแผงเครื่องมือพับเก็บ', oemUi.includes('showMobileTools &&') && oemUi.includes('id="oem-mobile-tools"') && oemUi.includes('setShowMobileTools((value) => !value)'));
+check('K13 OEM มือถือ: แถบแท็บไม่ wrap และเลื่อนแนวนอนได้', oemUi.includes('flex-nowrap overflow-x-auto') && oemUi.includes('aria-pressed={tab ==='));
+check('K14 RCMB: มีปุ่มเมนูหน้านี้แยกจากปุ่มถามปกติ และส่งบริบทหน้าที่กำลังโฟกัส', types.includes('onOpenPageMenu?: () => void;') && bubble.includes('เมนูหน้านี้') && app.includes('onOpenPageMenu={() =>') && app.includes('หน้าปัจจุบัน: ${mascotScreen.title}'));
+check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่องกรอกที่มองเห็นจริง ณ เวลากด', app.includes('querySelectorAll<HTMLElement>(controlSelector)') && app.includes('getBoundingClientRect()') && app.includes('focusedLabel') && app.includes('uniqueControls.join') && app.includes('ห้ามเดาฟังก์ชันที่ไม่มีในรายการ'));
 
 // =====================================================================
 // F. ขอบเขตที่ห้ามแตะ (ตามคำสั่งลูกพี่)
 // =====================================================================
 const overlay = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
 check('L1 มาสคอต: ยังส่ง props เดิมเข้ากล่องข้อความครบ (เพิ่มเฉพาะ approval)', overlay.includes('<MascotBubble\n            {...bubble}') || overlay.includes('{...bubble}'));
-check('L2 มาสคอต: ท่าทาง/บุคลิกตัวละครไม่ถูกแก้ (ลูกพี่สั่งว่ามาสคอตโอเคแล้ว)', overlay.includes("'think'") && overlay.includes("'alert'") && overlay.includes('const Z = 85;'));
+check('L2 มาสคอต: คงท่าทาง think/alert เดิม โดยแยกการจัดเลเยอร์ออกจากบุคลิกตัวละคร', overlay.includes("'think'") && overlay.includes("'alert'") && overlay.includes("accent === 'critical' ? 'alert'") && overlay.includes("isBusy ? 'think'"));
 const card = fs.readFileSync('src/components/chat/GarageActionCard.tsx', 'utf8');
 check('L3 การ์ดอนุมัติในแชทเดิมยังอยู่ (ปุ่มแถวคำถามด่วนคือทางลัดเพิ่ม ไม่ใช่ของแทน)', card.includes("onConfirm?.(action)") && card.includes("onCancel?.(action.id)"));
 check('L4 การ์ดเดิมกับแถวใหม่ใช้กฎปุ่มบิลชุดเดียวกัน (3 ปุ่มเมื่อออกบิล/ปิดงาน)', card.includes("const isInvoiceAction = type === 'create_invoice';") && card.includes("const isCompletedJob = type === 'update_job_status'"));
@@ -572,13 +613,33 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onDeleteItem: () => {},
     })
   );
+  const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  check('Q10b Inventory: ช่องค้นหารองรับรุ่นรถและมีฟอร์มบันทึก fitment',
+    modalHtml.includes('หรือรุ่นรถ') && inventorySource.includes('รุ่นรถที่ยืนยันว่าใช้ร่วมกันได้'));
+  check('Q10a Inventory: มีตัวกรองกลุ่มอะไหล่และตัวเลขสรุปของใกล้หมด/หมด',
+    modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
+    && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
+    && modalHtml.includes('กรองประเภทอะไหล่'));
+  const partsLibrarySource = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+  check('Q10c OEM library: RCMB mascot appears in the contextual header and both AI response panels',
+    partsLibrarySource.includes('ถาม RCMB') &&
+    (partsLibrarySource.match(/alt="RCMB ผู้ช่วย AI"/g) || []).length >= 2 &&
+    partsLibrarySource.includes('RCMB_MASCOT_AVATAR'));
+  check('Q10d OEM library: mobile dialog uses the full dynamic viewport without outer padding',
+    partsLibrarySource.includes('p-0 sm:p-4') &&
+    partsLibrarySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto'));
+  check('Q10e Inventory: AI stock-planning action uses the RCMB mascot and stock controls have 44px targets',
+    inventorySource.includes('RCMB_MASCOT_AVATAR') &&
+    (inventorySource.match(/min-h-11 min-w-11/g) || []).length >= 2);
+
   check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
     modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
     && modalHtml.includes('ผ้าเบรกหน้า Wave 110i') && modalHtml.includes('โซ่ราวลิ้น'));
-  check('Q10b คลังอะไหล่แสดงสถานะ/เวลาซิงค์ ปุ่มซิงค์คลาวด์ และตัวกรองสต็อก/หมวดหมู่',
+  check('Q10f คลังอะไหล่เชื่อม PR Cloud Sync พร้อมสถานะ/เวลาซิงค์ โดยไม่ผูกกับ D1 outbox',
     modalHtml.includes('ซิงค์คลังตอนนี้') && modalHtml.includes('ซิงค์ล่าสุด')
-    && modalHtml.includes('ใกล้หมด') && modalHtml.includes('หมดสต็อก')
-    && modalHtml.includes('กรองตามหมวดหมู่') && modalHtml.includes('มูลค่าทุนคงคลัง'));
+    && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
+    && modalHtml.includes('กรองประเภทอะไหล่') && modalHtml.includes('ทุนยังไม่ยืนยัน')
+    && inventorySource.includes('onSyncInventory') && !inventorySource.includes('inventoryOutbox'));
 
   // --- Q11-Q13 การต่อสายจริงในไฟล์ (กันคนถอดออกเงียบ ๆ) ---
   const invSrc = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
@@ -601,6 +662,35 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ภาพอะไหล่ในคลัง'));
 }
 
+// Inventory taxonomy is derived from existing labels and does not change persisted item data.
+{
+  check('INV-TAX1 น้ำมันเครื่องและกรองเป็นของสิ้นเปลือง',
+    classifyInventoryCategory({ name: 'น้ำมันเครื่อง 10W-40', category: 'น้ำมัน' }) === 'consumables'
+    && classifyInventoryCategory({ name: 'ไส้กรองอากาศ', category: 'อะไหล่ทั่วไป' }) === 'consumables');
+  check('INV-TAX2 โซ่สเตอร์ ผ้าเบรก และยางเป็นอะไหล่สึกหรอ',
+    classifyInventoryCategory({ name: 'ชุดโซ่สเตอร์', category: 'ส่งกำลัง' }) === 'wear'
+    && classifyInventoryCategory({ name: 'ผ้าเบรกหน้า', category: 'เบรก' }) === 'wear'
+    && classifyInventoryCategory({ name: 'ยางใน', category: 'ล้อ' }) === 'wear');
+  check('INV-TAX3 ลูกสูบและเพลาข้อเหวี่ยงเป็นชิ้นส่วนหลัก',
+    classifyInventoryCategory({ name: 'ลูกสูบ Wave 125', category: 'เครื่องยนต์' }) === 'hard-parts'
+    && classifyInventoryCategory({ name: 'เพลาข้อเหวี่ยง', category: 'เครื่องยนต์' }) === 'hard-parts');
+  check('INV-TAX4 อะไหล่ที่จำแนกไม่ได้อยู่กลุ่มอื่น ๆ',
+    classifyInventoryCategory({ name: 'อะไหล่พิเศษ', category: 'ทั่วไป' }) === 'other');
+}
+
+// Vehicle fitment is searched only from technician-confirmed metadata.
+{
+  const models = normalizeCompatibleModels('Wave 110i, Wave 125i; Click 160');
+  check('INV-FIT1 fitment labels are normalized and deduplicated',
+    models.length === 3 && normalizeCompatibleModels(['Wave 110i', 'wave 110I']).length === 1);
+  check('INV-FIT2 search matches a confirmed compatible model',
+    matchesInventoryModel({ compatibleModels: models }, 'wave 125i'));
+  check('INV-FIT3 search never infers model fitment from an empty metadata field',
+    !matchesInventoryModel({ compatibleModels: [] }, 'Wave 110i'));
+  check('INV-FIT4 blank model query keeps all inventory visible',
+    matchesInventoryModel({ compatibleModels: [] }, ''));
+}
+
 // ─── หมวด R: การ์ดและหัวโมดัลบนจอแคบ — ล็อกจากรีวิวจอจริง (X10Think 2026-11-29) ───
 // ปัญหารูปธรรมที่พบบนจอ 360px: หัวโมดัลถูกบีบจนชื่อหัก 3-4 บรรทัด, pill หักกลางคำ,
 // แถวแท็บสูงไม่เท่ากัน, chip งานที่ทำกลายเป็นย่อหน้า, สรุปวินิจฉัยซ้ำหัวเรื่อง, มาสคอตลอยทับฟอร์ม
@@ -617,16 +707,17 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && qim.includes('<span className="hidden sm:inline">ตัวอย่างภาพสลิป</span>'));
   check('R3 chip งานที่ทำต้อง clamp 60 ตัวอักษรตอนแสดง + เก็บข้อความเต็มใน title (กันแชทดิบกลายเป็น pill ยักษ์)',
     qim.includes('w.length > 60 ? `${w.slice(0, 60).trimEnd()}…` : w') && qim.includes('title={w}'));
-  check('R4 หัวคลังผัง: pill ทั้งเม็ด nowrap + ปุ่ม Push/Pull จอแคบเหลือไอคอนแต่ยังมี aria-label',
-    (pvl.match(/whitespace-nowrap text-\[10px\] px-2 py-0\.5 rounded-full/g) || []).length >= 2
-    && pvl.includes('<span className="hidden sm:inline">Push</span>')
-    && pvl.includes('<span className="hidden sm:inline">Pull</span>')
-    && pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
-    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"'));
-  check('R5 แถวแท็บคลังผังมีป้ายย่อบนจอแคบครบ 3 แท็บ (กันปุ่มแท็บสูง 2-5 บรรทัดไม่เท่ากัน)',
-    pvl.includes('<span className="sm:hidden">📐 ผังแท้ OEM</span>')
-    && pvl.includes('<span className="sm:hidden">📸 บันทึกภาพ</span>')
-    && pvl.includes('<span className="sm:hidden">🖼️ ราคา BigGo</span>'));
+  check('R4 หัวคลังผัง: ปุ่ม Push/Pull ไม่กินพื้นที่มือถือและยังมี aria-label; เครื่องมือเปิดจากแผงพับเก็บ',
+    pvl.includes('hidden sm:inline-flex') &&
+    pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
+    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"')
+    && pvl.includes('id="oem-mobile-tools"')
+    && pvl.includes('aria-controls="oem-mobile-tools"'));
+  check('R5 แถวแท็บคลังผังมีป้ายสั้นครบ 3 แท็บและเลื่อนได้บนจอแคบ',
+    pvl.includes('<span>ผัง OEM</span>')
+    && pvl.includes('<span>บันทึกภาพ</span>')
+    && pvl.includes('<span>ราคา BigGo</span>')
+    && pvl.includes('flex-nowrap overflow-x-auto'));
 
   // R6: สรุปวินิจฉัยจากแชท — ห้ามซ้ำหัวเรื่อง และห้ามขึ้นต้นด้วยเลขข้อหลุดบริบท
   const jobLite = { bikeModel: 'EV 350W', status: 'repairing', customerName: 'คุณหนิง', partsUsed: [], laborItems: [] };
@@ -1058,13 +1149,17 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && !panelSrc.includes('fetch(') && !panelSrc.includes('http://') && !panelSrc.includes('https://')
     && panelSrc.includes('เครื่องนี้ไม่ให้คัดลอกอัตโนมัติ'));
 
-  // W12 — ต่อสายจริงในแชท + ไม่ลบงานที่ช่างพิมพ์ค้าง + เอกสารล็อกกติกา
+  // W12 — พจนานุกรมไม่แสดงใน UI แต่เชื่อมกับ AI และ OEM Fiche เบื้องหลัง
   const aca2 = fs.readFileSync('src/components/chat/AIChatAnalyzer.tsx', 'utf8');
   const app2 = fs.readFileSync('src/App.tsx', 'utf8');
-  check('W12 ต่อสายแผงศัพท์ร้านในแชทจริง (ปุ่ม ≥48px + เติมข้อความต่อท้ายโดยไม่ลบของเดิม + โชว์ว่า AI เข้าใจอะไร)',
-    aca2.includes('ศัพท์ร้าน') && aca2.includes('ShopDictionaryPanel') && aca2.includes('onInsertText')
-    && aca2.includes('AI เข้าใจว่า') && aca2.includes('dictOpen')
-    && app2.includes('onInsertText={(text) => {') && app2.includes('setInput((prev) =>')
+  const bridge2 = fs.readFileSync('src/lib/shopKnowledgeBridge.ts', 'utf8');
+  const ai2 = fs.readFileSync('src/services/aiService.ts', 'utf8');
+  check('W12 ซ่อนพจนานุกรมจาก UI และเชื่อมศัพท์ร้าน/OEM เข้ากับ AI + BigGo',
+    !aca2.includes('ShopDictionaryPanel') && !aca2.includes('เปิดแผงศัพท์ร้าน')
+    && !aca2.includes('dictOpen') && !aca2.includes('onInsertText')
+    && !app2.includes('onInsertText={(text) => {')
+    && bridge2.includes('shopDictionaryFactsForPrompt') && bridge2.includes('ficheFactsForPrompt')
+    && bridge2.includes('fichePartSearchAliases') && ai2.includes('relevantFicheKnowledge')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('พจนานุกรมร้าน (ช่าง = AI)'));
 }
 
@@ -1076,16 +1171,144 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const failed = renderToStaticMarkup(React.createElement(SyncNotification, {
     count: 99, cloudConnected: false, requiresAuth: true, revision: 9,
   }));
-  check('X1 Toast ซิงค์สำเร็จแสดงจำนวนรายการคลังและสถานะ PIN ตามผลจริง',
+  check('SYNC1 Toast ซิงค์สำเร็จแสดงจำนวนรายการคลังและสถานะ PIN ตามผลจริง',
     success.includes('คลังอะไหล่') && success.includes('>3</strong>') && success.includes('PIN ผ่าน') && success.includes('Rev.9'));
-  check('X2 Toast ซิงค์ไม่สำเร็จไม่แสดงจำนวน/Rev/PIN ผ่านที่อาจทำให้เข้าใจว่าขึ้นคลาวด์แล้ว',
+  check('SYNC2 Toast ซิงค์ไม่สำเร็จไม่แสดงจำนวน/Rev/PIN ผ่านที่อาจทำให้เข้าใจว่าขึ้นคลาวด์แล้ว',
     failed.includes('Cloud Sync ยังไม่สำเร็จ') && !failed.includes('รายการในคลัง') && !failed.includes('PIN ผ่าน') && !failed.includes('Rev.9'));
   const offlineSyncSrc = fs.readFileSync('src/components/OfflineSyncModal.tsx', 'utf8');
-  check('X3 การ์ดซิงค์ไม่อ้างว่า Cloud พร้อมก่อนยืนยัน PIN และแยกข้อความออฟไลน์ชัดเจน',
+  check('SYNC3 การ์ดซิงค์ไม่อ้างว่า Cloud พร้อมก่อนยืนยัน PIN และแยกข้อความออฟไลน์ชัดเจน',
     offlineSyncSrc.includes('cloudSyncReady = shopInventoryConnected && isOnline')
       && offlineSyncSrc.includes('PIN ผ่าน · Cloud Sync พร้อมใช้')
       && offlineSyncSrc.includes('ยังไม่เชื่อม Cloud Sync')
       && !offlineSyncSrc.includes('ซิงค์ผ่านคลาวด์ของร้าน (Cloudflare D1)'));
+}
+
+
+// =====================================================================
+ // X. Voice call mobile dialog contract (static source guard; browser E2E still required)
+ // =====================================================================
+{
+  const voiceModal = fs.readFileSync('src/components/VoiceCallModal.tsx', 'utf8');
+  check('X1 voice dialog: modal semantics + keyboard focus trap + focus restore + body scroll lock',
+    voiceModal.includes('role="dialog"')
+    && voiceModal.includes('aria-modal="true"')
+    && voiceModal.includes('dialogRef.current?.focus()')
+    && voiceModal.includes("event.key === 'Escape'")
+    && voiceModal.includes("event.key !== 'Tab'")
+    && voiceModal.includes('previousActiveElement?.focus()')
+    && voiceModal.includes("document.body.style.overflow = 'hidden'"));
+  check('X2 voice dialog mobile: full-height safe-area layout + accessible 48px controls',
+    voiceModal.includes('h-full sm:h-auto')
+    && voiceModal.includes('pt-[env(safe-area-inset-top)]')
+    && voiceModal.includes('pb-[env(safe-area-inset-bottom)]')
+    && voiceModal.includes('min-h-12')
+    && voiceModal.includes('aria-label={isMuted ?'));
+  check('X3 voice status must not advertise WebRTC/Realtime while using browser speech recognition',
+    voiceModal.includes('Browser Speech + AI Chat')
+    && !voiceModal.includes('Turbo Live Voice'));
+}
+
+// ─── Y: Mobile compact inventory shell + contextual RCMB page menu ───
+{
+  const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  const appSource = fs.readFileSync('src/App.tsx', 'utf8');
+  const mascotBubble = fs.readFileSync('src/components/mascot/MascotBubble.tsx', 'utf8');
+  const mascotTypes = fs.readFileSync('src/components/mascot/mascot.types.ts', 'utf8');
+  const inventoryHtml = renderToStaticMarkup(
+    React.createElement(InventoryTrackerModal, {
+      isOpen: true,
+      onClose: () => {},
+      items: [],
+      onUpdateStock: () => {},
+      onUpdateItem: () => {},
+      onAddItem: () => {},
+      onSyncInventory: async () => {},
+      onOpenCloudSync: () => {},
+      cloudSyncConnected: false,
+      isOnline: true,
+      lastSyncAt: null,
+      onSendToChat: () => {},
+    }),
+  );
+  check('Y1 Inventory mobile: ใช้พื้นที่เต็ม viewport และซ่อน subtitle ที่ไม่จำเป็นบนจอเล็ก',
+    inventorySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh]')
+    && inventorySource.includes('hidden sm:block text-xs text-slate-400')
+    && inventoryHtml.includes('คลังอะไหล่และสต็อกสินค้า'));
+  check('Y2 Inventory mobile: แสดงสถานะคลาวด์แบบบรรทัดเดียว และพับเครื่องมือเชื่อมต่อไว้จนกว่าจะเรียก',
+    inventoryHtml.includes('จัดการคลาวด์')
+    && inventoryHtml.includes('aria-controls="inventory-cloud-tools"')
+    && inventorySource.includes("showCloudTools ? 'flex' : 'hidden sm:flex'")
+    && inventorySource.includes('id="inventory-cloud-tools"'));
+  check('Y3 Inventory: Desktop ยังเชื่อมกับ PR Cloud Sync และพาผู้ใช้ไปยืนยัน PIN ได้',
+    inventorySource.includes('onSyncInventory') && inventorySource.includes('onOpenCloudSync')
+    && inventorySource.includes('cloudSyncConnected') && inventorySource.includes('lastSyncAt')
+    && inventorySource.includes('sm:flex') && !inventorySource.includes('onCloudLogin'));
+  check('Y4 RCMB page menu: มีปุ่มเมนูหน้านี้ อ่าน control ที่มองเห็นจริง และจับ Focus ปัจจุบัน',
+    mascotBubble.includes('onOpenPageMenu') && mascotBubble.includes('เมนูหน้านี้')
+    && appSource.includes('document.activeElement')
+    && appSource.includes('querySelectorAll<HTMLElement>(controlSelector)'));
+  const blockedActionLine = appSource.split('\n').find((line) => line.includes('const blockedAction =')) ?? '';
+  const blockedActionStart = blockedActionLine.indexOf('= /') + 3;
+  const blockedActionEnd = blockedActionLine.lastIndexOf('/i;');
+  const blockedActionSource = blockedActionStart >= 3 && blockedActionEnd > blockedActionStart
+    ? blockedActionLine.slice(blockedActionStart, blockedActionEnd)
+    : '';
+  const blockedActionPattern = new RegExp(blockedActionSource, 'i');
+  check('Y6 RCMB shortcuts: กรอง action ภาษาอังกฤษที่มีหลายคำได้จริง',
+    Boolean(blockedActionSource)
+    && blockedActionPattern.test('cancel invoice')
+    && blockedActionPattern.test('log out')
+    && blockedActionPattern.test('Delete')
+    && blockedActionPattern.test('Create invoice')
+    && blockedActionPattern.test('Update profile')
+    && blockedActionPattern.test('Apply changes')
+    && blockedActionPattern.test('เพิ่มสินค้า')
+    && !blockedActionPattern.test('Open inventory'));
+  check('Y5 RCMB shortcuts: แสดงปุ่มคีย์ลัดที่กดได้จริง ตรวจ element ก่อน click และกรองคำสั่งเสี่ยง',
+    mascotBubble.includes('pageMenuActions.map') && mascotBubble.includes('action.onRun')
+    && mascotBubble.includes('min-h-12 min-w-0')
+    && mascotTypes.includes('pageMenuActions?: Array')
+    && appSource.includes('blockedAction.test(label)')
+    && appSource.includes('delete|remove|cancel')
+    && appSource.includes('payment|checkout|log')
+    && appSource.includes('control.isConnected')
+    && appSource.includes("!control.closest('.mascot-root')")
+    && appSource.includes('control.click()')
+    && appSource.includes('setMascotPageMenuActions([])'));
+}
+
+
+ // ─── Z: Sidebar menu inventory + callback wiring regression ───
+{
+  const sidebar = fs.readFileSync('src/layouts/GarageLayout.tsx', 'utf8');
+  const app = fs.readFileSync('src/App.tsx', 'utf8');
+  const menuLabels = [
+    'สรุปงานร้าน', 'คลังอะไหล่', 'สร้างบิล & ประเมินราคา', 'ฐานข้อมูลลูกค้า',
+    'ประวัติงานซ่อมบันทึก', 'ตารางเช็คระยะบำรุงรักษา', 'ปฏิทินนัดหมายงานซ่อม',
+    'ระยะวาล์ว', 'วงจรสีสายไฟ', 'วิเคราะห์เสียงเครื่อง', 'ตรวจสอบสภาพอะไหล่',
+    'ผังอะไหล่แท้', 'คู่มือซ่อมจักรยานไฟฟ้า', 'บำรุงเครื่องมือ',
+    'โทรคุยกับน้อง Racing MotorBoy', 'โหมดมือเลอะ (Hands-Free)', 'สำรองข้อมูลร้าน',
+  ];
+  const menuRegion = sidebar.slice(sidebar.indexOf('{/* Main Services */}'), sidebar.indexOf('{/* Footer Status */}'));
+  const callbackProps = [
+    'onOpenDashboard', 'onOpenInventory', 'onOpenInvoice', 'onOpenCustomers',
+    'onOpenHistory', 'onOpenMaintenance', 'onOpenCalendar', 'onOpenValveSpecs',
+    'onOpenWiringDiagram', 'onOpenSoundAnalyzer', 'onOpenPartInspector',
+    'onOpenPartsLibrary', 'onOpenEvManual', 'onOpenToolMaintenance',
+    'onOpenVoiceCall', 'onOpenHandsFree', 'onOpenBackup',
+  ];
+  check('Z1 Sidebar: มีเมนูครบ 17 รายการ และครบทุกหมวดหลัก/เครื่องมือ/ระบบ',
+    menuLabels.every((label) => menuRegion.includes(`label="${label}"`))
+    && (menuRegion.match(/<NavItem/g) || []).length === 17);
+  check('Z2 Sidebar: callback ของเมนูทั้ง 17 รายการถูกส่งจาก App จริง ไม่ปล่อย optional handler ว่าง',
+    callbackProps.every((prop) => app.includes(`${prop}=`)));
+  check('Z3 Sidebar: ปุ่มเมนูเป็น type=button ป้องกัน submit โดยไม่ตั้งใจ และมีพื้นที่แตะขั้นต่ำ 44px',
+    /<button\s+type="button"\s+onClick=\{onClick\}/.test(sidebar)
+    && sidebar.includes('min-h-[44px]'));
+  check('Z4 Sidebar footer: คิวซิงค์และตั้งค่าระบบยังเข้าถึงได้และมี callback จริง',
+    sidebar.includes('คิวซิงค์ออฟไลน์') && sidebar.includes('onClick={onOpenSyncModal}')
+    && sidebar.includes('title="ตั้งค่าระบบ"') && sidebar.includes('onClick={onOpenSettings}')
+    && app.includes('onOpenSyncModal=') && app.includes('onOpenSettings='));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

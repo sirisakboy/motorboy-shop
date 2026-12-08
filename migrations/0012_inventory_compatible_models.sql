@@ -1,0 +1,2 @@
+-- Retired legacy authoritative-inventory migration; compatible models now travel in cloud_inventory_items.
+-- Intentionally a no-op on fresh D1 databases; existing legacy tables/data are left untouched.

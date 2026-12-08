@@ -30,6 +30,7 @@
 | `RECORD_AUDIO` | สั่งงานด้วยเสียง, คุยเสียงกับน้องบอย, โน้ตเสียง, วิเคราะห์เสียงเครื่อง | เฉพาะตอนผู้ใช้เริ่มฟัง/อัดเสียง — ไม่ขอตอนเปิดแอป |
 | `CAMERA` | กล้องสดและถ่ายรูป/วิดีโอวินิจฉัย | เฉพาะตอนผู้ใช้เลือกถ่าย — เลือกไฟล์จากเครื่องไม่ขอสิทธิ์กล้อง |
 | `WRITE_EXTERNAL_STORAGE` **(สูงสุด API 28)** | บันทึกไฟล์ลง `Downloads/MotorBoy` บน Android 8–9 | เฉพาะตอนกดบันทึกบน Android รุ่นเก่า |
+| `MODIFY_AUDIO_SETTINGS` | รองรับการจัดการเสียงสำหรับการคุย/เล่นเสียงใน shell | สิทธิ์ปกติ ไม่มีกล่องถาม |
 | `VIBRATE` | haptics ยืนยันการกด/ยืนยัน/ยกเลิก | สิทธิ์ปกติ ไม่มีกล่องถาม |
 
 APK ขอ `CAMERA` และ `RECORD_AUDIO` แบบ **on-demand** เท่านั้น: ไม่มีป๊อปอัปตอนติดตั้งหรือเปิดแอปครั้งแรก, SpeechRecognizer ขอเฉพาะไมค์, การถ่ายรูปขอเฉพาะกล้อง WebView `getUserMedia` กับ SpeechRecognizer ใช้ Android runtime permission `RECORD_AUDIO` ตัวเดียวกันและต่อเข้าตัวประสานกลาง (ขณะ dialog เปิด คำขอที่ซ้ำจะรอผลเดิม ไม่เปิด dialog ชนกัน) หลังอนุญาตแล้ว Android จะแสดงสถานะตามปกติใน Settings และผู้ใช้ปิดสิทธิ์ได้ทุกเมื่อ
@@ -52,7 +53,7 @@ APK ขอ `CAMERA` และ `RECORD_AUDIO` แบบ **on-demand** เท่�
 | `READ_CONTACTS` / `WRITE_CONTACTS` / `READ_CALENDAR` / `WRITE_CALENDAR` | สมุดลูกค้าและปฏิทินนัดหมายเป็นข้อมูลภายในเว็บแอป ไม่แตะ Contacts/Calendar ของ Android |
 | `CALL_PHONE` / `READ_PHONE_STATE` | ลิงก์โทรเปิด dialer ผ่าน `tel:` ให้ผู้ใช้กดยืนยันเอง — ไม่โทรออกจากแอปโดยตรง |
 | `BLUETOOTH*` / `NFC` / `POST_NOTIFICATIONS` | ไม่มีฟีเจอร์จับคู่อุปกรณ์, NFC หรือ push notification |
-| `MODIFY_AUDIO_SETTINGS` / `WAKE_LOCK` | โค้ดไม่ได้ตั้ง AudioManager/เปลี่ยนการตั้งค่าเสียง; กันจอดับใช้ `FLAG_KEEP_SCREEN_ON` โดยไม่ต้องขอ WAKE_LOCK |
+| `WAKE_LOCK` | กันจอดับใช้ `FLAG_KEEP_SCREEN_ON` โดยไม่ต้องขอ WAKE_LOCK |
 
 Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Downloads/MotorBoy` ผ่าน **MediaStore** โดยไม่ขอสิทธิ์ storage; Android 8–9 ขอ `WRITE_EXTERNAL_STORAGE` เฉพาะเมื่อผู้ใช้กดบันทึก
 

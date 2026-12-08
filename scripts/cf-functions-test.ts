@@ -809,8 +809,10 @@ async function main() {
         pendingItems: [{ customerName: 'สมชาย ใจดี' }],
         inventoryItems: [{
           id: 'shared-stock', name: 'ผ้าเบรกหน้า', partNo: 'BP-01', category: 'เบรก',
-          stock: 3, minThreshold: 1, costPrice: 120, sellPrice: 190,
-          updatedAt: '2026-11-03T01:00:00.000Z', imageDataUrl: 'PRIVATE_IMAGE_BASE64', privateNote: 'PRIVATE_FIELD',
+          stock: 3, minThreshold: 1, costPrice: 120, costPriceKnown: true,
+          costSource: 'purchase_invoice', costReference: 'receipt-42', compatibleModels: ['Wave 110i', 'Click 125'],
+          sellPrice: 190, updatedAt: '2026-11-03T01:00:00.000Z',
+          imageDataUrl: 'PRIVATE_IMAGE_BASE64', privateNote: 'PRIVATE_FIELD',
         }],
         inventoryTombstones: [{ id: 'deleted-stock', deletedAt: '2026-11-26T01:00:00.000Z' }],
         bikeModels: [{ name: 'Honda Wave 110i' }, { name: 'honda wave 110i' }],
@@ -826,6 +828,11 @@ async function main() {
     const storedTombstone = db.tables.cloud_inventory_items.find((row) => row.id === 'deleted-stock');
     check('push: เขียน inventory item ที่ normalize แล้วลงตาราง D1 แยกต่อ ID',
       Boolean(storedInventory) && JSON.parse(storedInventory?.payload || '{}').stock === 3 && d.inventoryChanged === true);
+    const storedInventoryPayload = JSON.parse(storedInventory?.payload || '{}');
+    check('push/pull: verified cost evidence and compatible models are included in Cloud Sync payload',
+      storedInventoryPayload.costPriceKnown === true && storedInventoryPayload.costSource === 'purchase_invoice'
+        && storedInventoryPayload.costReference === 'receipt-42'
+        && JSON.stringify(storedInventoryPayload.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125']));
     check('push: กรองภาพและ field ที่ไม่อยู่ใน allowlist ออกจากข้อมูลคลัง',
       !String(storedInventory?.payload || '').includes('PRIVATE_IMAGE_BASE64') && !String(storedInventory?.payload || '').includes('PRIVATE_FIELD'));
     check('push: บันทึก tombstone สำหรับการลบสินค้า', Boolean(storedTombstone) && Number(storedTombstone?.is_deleted) === 1);
@@ -856,6 +863,11 @@ async function main() {
     check('pull: ไม่ส่ง pendingItems ออก', Array.isArray(d.pendingItems) && d.pendingItems.length === 0);
     check('pull: ได้ bikeModels กลับ', Array.isArray(d.bikeModels) && d.bikeModels.length >= 1);
     check('pull: ส่ง inventory ข้ามอุปกรณ์จาก D1 เป็น array', Array.isArray(d.inventoryItems) && d.inventoryItems.some((item: any) => item.id === 'shared-stock'));
+    const pulledInventoryItem = d.inventoryItems?.find((item: any) => item.id === 'shared-stock');
+    check('pull: ส่ง verified cost evidence และ confirmed compatible models กลับมา',
+      pulledInventoryItem?.costPriceKnown === true && pulledInventoryItem?.costSource === 'purchase_invoice'
+        && pulledInventoryItem?.costReference === 'receipt-42'
+        && JSON.stringify(pulledInventoryItem?.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125']));
     check('pull: ส่ง tombstone เพื่อกันข้อมูลที่ลบแล้วกลับมา', Array.isArray(d.inventoryTombstones) && d.inventoryTombstones.some((item: any) => item.id === 'deleted-stock'));
     check('pull: inventory response ไม่รวมภาพ local-only', !JSON.stringify(d.inventoryItems).includes('PRIVATE_IMAGE_BASE64'));
   }
@@ -1109,7 +1121,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 9 ชุด (รวม inventory sync + BigGo + UI/UX + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:inventory', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 10 ชุด (รวม inventory sync + Catalog API + BigGo + UI/UX + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:inventory', 'test:cf', 'test:catalog', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
@@ -1297,7 +1309,10 @@ async function main() {
   {
     const wf = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ deploy ทำงานตอน push เข้า main เท่านั้น (ไม่ deploy จาก branch อื่น)', /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(wf));
-    check('เวิร์กโฟลว์ CI รันครบทุก push เข้า rcmb-shop โดยไม่ deploy', /push:\s*\n\s*branches: \[rcmb-shop\]/.test(fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8')));
+    const webCi = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
+    check('เวิร์กโฟลว์ Web CI ตรวจ pull request เข้า main และไม่ deploy production',
+      /pull_request:\s*\n\s*branches:\s*\[[^\]]*\bmain\b[^\]]*\]/.test(webCi)
+      && !webCi.includes('wrangler pages deploy dist --project-name motorboy-shop'));
     check('workflow_dispatch จากสาขาอื่นต้อง skip งาน production; deploy job จำกัด refs/heads/main', wf.includes("if: github.ref == 'refs/heads/main'"));
     check('เวิร์กโฟลว์กัน deploy ซ้อนกัน (concurrency group)', wf.includes('concurrency:') && wf.includes('group: deploy-pages-main'));
     check('เวิร์กโฟลว์รันเทสต์ครบ 9 ชุดก่อน deploy', ['test:bill', 'test:inventory', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept'].every((s) => wf.includes(`npm run ${s}`)));
@@ -1487,7 +1502,9 @@ async function main() {
   // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
-    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)', apkWf.includes('branches: [main]') && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
+    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
+      /branches:\s*\[main\]/.test(apkWf)
+      && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
     // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
@@ -1843,7 +1860,7 @@ async function main() {
     check('มี FileProvider เขียนเอง (framework ล้วน ไม่เพิ่ม dependency) สำหรับถ่ายรูปและแชร์ไฟล์ข้ามแอป', manifest.includes('android:name=".ShellFileProvider"') && manifest.includes('grantUriPermissions="true"') && provider.includes('override fun openFile') && provider.includes('MODE_CREATE'));
     check('FileProvider กัน path traversal และจำกัดไฟล์ไว้ในโฟลเดอร์ captures ของแคช', provider.includes('canonicalPath') && provider.includes('".."'));
     check('เว็บสั่ง capture="environment" แล้วเปิดกล้องจริง (ของเดิม createIntent() มองข้าม capture เสมอ ช่างต้องออกไปถ่ายนอกแอป)', activity.includes('isCaptureEnabled') && activity.includes('MediaStore.ACTION_IMAGE_CAPTURE') && activity.includes('MediaStore.EXTRA_OUTPUT') && activity.includes('ShellFileProvider.newCaptureUri'));
-    check('เลือกรูปได้ทั้งถ่ายใหม่และหยิบจากคลังโดยขอ CAMERA เมื่อแตะถ่ายเท่านั้น + รับผลหลายไฟล์', activity.includes('showCaptureSourceChooser') && activity.includes('เลือกไฟล์จากเครื่อง') && activity.includes('launchCaptureWithPermission') && activity.includes('clipData'));
+    check('เลือกภาพจากคลังหรือเปิดกล้องเฉพาะเมื่อผู้ใช้เรียก file chooser และรับผลหลายไฟล์ โดยไม่ขอ permission ล่วงหน้าที่ startup', activity.includes('params.isCaptureEnabled') && activity.includes('Intent.EXTRA_INITIAL_INTENTS') && activity.includes('Intent.EXTRA_ALLOW_MULTIPLE') && activity.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') && activity.includes('data?.clipData') && !activity.includes('requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)'));
     check('บันทึกรูปบิล/JSON ความจำ AI ลง Download/MotorBoy ได้จริง (WebView ไม่มี download listener สำหรับ blob:)', ['saveBase64File', 'shareBase64File', 'copyImageBase64', 'copyText', 'startSpeech', 'stopSpeech'].every((m) => activity.includes(`fun ${m}(`)) && activity.includes('MediaStore.Downloads') && activity.includes('sanitizeFileName'));
     check('แชร์ไฟล์เข้า LINE/Messenger ผ่าน ACTION_SEND + content:// (Web Share API ไม่มีใน WebView)', activity.includes('Intent.ACTION_SEND') && activity.includes('Intent.EXTRA_STREAM') && activity.includes('FLAG_GRANT_READ_URI_PERMISSION') && activity.includes('createChooser'));
     check('คำสั่งเสียง/โหมดมือเลอะใช้ SpeechRecognizer ของเครื่อง แล้วส่ง event กลับหน้าตาเหมือน Web Speech API', activity.includes('SpeechRecognizer.createSpeechRecognizer') && activity.includes('EXTRA_PARTIAL_RESULTS') && activity.includes('EXTRA_MAX_RESULTS') && activity.includes('onSpeechEvent') && activity.includes('RESULTS_RECOGNITION'));
@@ -1886,7 +1903,7 @@ async function main() {
     // เช็กแบบ "ต้องไม่มี" ของ Kotlin ต้องตัดคอมเมนต์ออกก่อน (คำอธิบายมักมีคำที่เราห้ามใช้)
     const activityCode = stripKotlinComments(activity);
 
-    check('สิทธิ์แบบ least privilege: ไม่ถามตอนเปิดแอป, SpeechRecognizer ขอเฉพาะไมค์, กล้องขอเมื่อเลือกถ่าย, whitelist origin/resource และใช้ VIBRATE เท่าที่จำเป็น', !activityCode.includes('ensureRuntimePermissions()') && activityCode.includes('requestMicrophonePermission { microphoneGranted ->') && activityCode.includes('requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)') && activityCode.includes('pendingCaptureIntent = intent') && activityCode.includes('isTrustedPermissionOrigin(request.origin)') && activityCode.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') && activityCode.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') && manifestCode.includes('android.permission.VIBRATE') && !manifestCode.includes('MODIFY_AUDIO_SETTINGS'));
+    check('สิทธิ์แบบ least privilege: ไม่ถามตอนเปิดแอป, SpeechRecognizer ใช้ไมค์กลาง, กล้อง WebView ขอเฉพาะตาม resource จาก origin ร้าน', !activityCode.includes('ensureRuntimePermissions()') && activityCode.includes('requestMicrophonePermission { microphoneGranted ->') && activityCode.includes('params.isCaptureEnabled') && activityCode.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') && activityCode.includes('isTrustedWebPermissionOrigin(request.origin)') && activityCode.includes('requested.any { androidPermissionForWebResource(it) == null }') && activityCode.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') && activityCode.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') && activityCode.includes('request.grant(granted.toTypedArray())') && !activityCode.includes('request.grant(request.resources)') && manifestCode.includes('android.permission.VIBRATE') && !manifestCode.includes('MODIFY_AUDIO_SETTINGS'));
     check('RECORD_AUDIO มีคำขอ Android กลางหนึ่งชุดสำหรับ WebView + SpeechRecognizer และ coalesce คำขอที่เกิดระหว่าง dialog เปิดอยู่', activityCode.includes('private fun requestMicrophonePermission(') && activityCode.includes('pendingMicrophonePermissionCallbacks.add(onResult)') && activityCode.includes('if (microphonePermissionRequestInFlight) return') && activityCode.includes('REQ_MIC_PERMISSION') && !activityCode.includes('REQ_SPEECH_PERMISSION'));
     check('ปิด auto-backup ของแอป (allowBackup=false) — ใน WebView มีชื่อ/เบอร์ลูกค้าและบิล ห้ามถูกดูดขึ้น Google Drive หรือ adb backup', manifestCode.includes('android:allowBackup="false"'));
     check('สะพาน JS ทำงานได้เฉพาะหน้าเว็บของร้าน (isTrustedShellPage) — หน้านอกสั่งบันทึกไฟล์/แชร์/เปิดไมค์ในชื่อแอปไม่ได้', activityCode.includes('private fun isTrustedShellPage()') && activityCode.includes('private fun isAllowedHost(') && ['saveBase64File', 'shareBase64File', 'shareText', 'copyImageBase64', 'copyText', 'keepScreenOn', 'startSpeech'].every((m) => new RegExp(`fun ${m}\\([\\s\\S]{0,320}?isTrustedShellPage`).test(activityCode)));
@@ -2402,7 +2419,7 @@ async function main() {
     check('CI แนบ APK เข้า dist/ ก่อน deploy โดยใช้รอบบิลด์ของ commit เดียวกัน (ไม่มีจึงถอยไปรอบล่าสุดที่ผ่านบน main)',
       deployCi34.includes('cp "$APK" dist/motorboy.apk')
       && deployCi34.includes('gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA"')
-      && deployCi34.includes('--branch=main --conclusion=success'));
+      && deployCi34.includes('--branch=main --status=success --limit 20'));
     // ตัดเอาเฉพาะ "ขั้นแนบ APK" มาตรวจ (ไม่ใช้ระยะตัวอักษรตายตัว — ขั้นนี้ยาวขึ้นเรื่อย ๆ ตามทาง fallback ที่เพิ่ม)
     const apkStepStart = deployCi34.indexOf('แนบ APK ล่าสุดไปกับเว็บ');
     const apkStep = apkStepStart >= 0
@@ -2424,9 +2441,9 @@ async function main() {
     check('log ของรอบ deploy บอกทางโหลดแอปไว้ท้ายสุด (เปิดดูในมือถือได้ไม่ต้องไล่หา artifact)',
       deployCi34.includes('https://motorboy-shop.pages.dev/apk.html'));
     check('หา APK ไม่เจอใน commit/main ยังถอยไปรอบล่าสุดที่ผ่านได้ทุก branch — แต่ต้องบอกที่มาชัดในสรุป ไม่แอบใช้เงียบ ๆ',
-      /gh run list --workflow=build-apk\.yml --conclusion=success --limit 1/.test(deployCi34)
+      /gh run list --workflow=build-apk\.yml --status=success --limit 20/.test(deployCi34)
       && deployCi34.includes('APK_FROM') && deployCi34.includes('headBranch')
-      && deployCi34.indexOf('--branch=main --conclusion=success') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --conclusion=success --limit 1'));
+      && deployCi34.indexOf('--branch=main --status=success --limit 20') < deployCi34.indexOf('gh run list --workflow=build-apk.yml --status=success --limit 20'));
   }
 
   // ===== 34b) ทาง deploy ของ Cloudflare + หน้าโหลด APK ที่ไม่มีวันพังเงียบ =====
@@ -2755,12 +2772,15 @@ async function main() {
     const srvSrc = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
     const aiSrc = fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8');
     const pvlSrc = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
-    check('parts: ทั้งสองรันไทม์ (Functions + Express) ส่งความรู้เข้า probe/answer ชั้นเดียวกัน',
-      chatSrc.includes("groundedPartsAnswer(message, { dialect: 'isan' })")
+    check('parts: Functions ใช้ hidden dictionary + OEM evidence ก่อน fallback และ Express ยังใช้ grounded parts knowledge',
+      chatSrc.includes('groundedShopPartsAnswer(message, body.storeContext?.partsKnowledge)')
+      && chatSrc.includes('groundedPartsAnswer(message, {')
       && chatSrc.includes('offlineIsanProbe(message, offlineCtx, partsKnowledgeText)')
-      && srvSrc.includes("groundedPartsAnswer(sanitizedMessage, { dialect: 'isan' })"));
-    check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก + บันทึกความเข้าใจออนไลน์ลงคลังเครื่องทุกครั้งที่ได้กลุ่มอะไหล่',
-      aiSrc.includes('primarySearchTerm(cleanItemName) || cleanItemName')
+      && srvSrc.includes('groundedShopPartsAnswer(sanitizedMessage')
+      && srvSrc.includes('groundedPartsAnswer(sanitizedMessage, {'));
+    check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก/คำเรียกมาตรฐาน + บันทึกความเข้าใจออนไลน์ลงคลังเครื่อง',
+      aiSrc.includes('primarySearchTerm(cleanItemName) ||')
+      && aiSrc.includes('shopPartSearchAliases(cleanItemName)')
       && aiSrc.includes("rememberPartNames(defaultKnowledgeStore(), message, learnedNames, 'online')"));
     check('parts: เปิดผังอะไหล่แท้สำเร็จต้องจำชื่อทางการ+รหัสลงคลังเครื่อง (แหล่ง fiche = เชื่อถือสูงสุด)',
       pvlSrc.includes('rememberFicheItems(') && pvlSrc.includes('defaultKnowledgeStore()'));
@@ -2821,8 +2841,13 @@ async function main() {
     check('prompt-facts: ทั้ง 2 รันไทม์แนบก้อนความจริงเดียวกันเข้าพรอมต์ (Functions + Express)',
       (() => { const c = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
         const v = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
-        return c.includes('partsFactsForPrompt(String(body?.message || finalMessage') && c.includes('if (partsFacts) s +=')
-          && v.includes('partsFactsForPrompt(sanitizedMessage') && v.includes('systemInstruction +='); })());
+        return c.includes('partsFactsForPrompt(partsQuery, partsKnowledgeStore)')
+          && c.includes('shopDictionaryFactsForPrompt(partsQuery)')
+          && c.includes('ficheFactsForPrompt(partsQuery')
+          && c.includes('if (partsFacts) s +=')
+          && v.includes('partsFactsForPrompt(partsQueryForOnline, requestPartsKnowledgeStore)')
+          && v.includes('shopDictionaryFactsForPrompt(partsQueryForOnline)')
+          && v.includes('systemInstruction +='); })());
 
     // --- ด่านตรวจผลจากตลาด/AI ก่อนโชว์ให้ช่างกด ---
     check('vet: ถามโซ่ราวลิ้นแต่ได้ชุดโซ่สเตอร์ทั้งกลุ่ม → drop พร้อมเหตุผล (ไม่ให้โชว์จนกดสั่งผิด)',

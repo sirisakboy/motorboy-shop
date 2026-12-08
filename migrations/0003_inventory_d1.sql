@@ -1,0 +1,4 @@
+-- Retired migration number; intentionally a no-op on fresh D1 databases.
+-- The live inventory architecture is the PIN-protected cloud_inventory_items Cloud Sync.
+-- Existing databases may retain tables created by the former authoritative D1/outbox design;
+-- they are left untouched because dropping shop data is outside this merge.

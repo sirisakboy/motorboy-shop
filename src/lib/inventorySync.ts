@@ -64,6 +64,12 @@ export function normalizeCloudInventoryItem(
   const name = cleanString(source.name, 240);
   if (!id || !name) return null;
 
+  const costSource = ['purchase_invoice', 'supplier_receipt', 'owner_confirmed'].includes(String(source.costSource))
+    ? source.costSource as InventoryItem['costSource']
+    : undefined;
+  const costReference = cleanString(source.costReference, 160) || undefined;
+  const costPriceKnown = source.costPriceKnown === true && Boolean(costSource) && Boolean(costReference);
+
   return {
     id,
     name,
@@ -72,6 +78,14 @@ export function normalizeCloudInventoryItem(
     stock: safeNumber(source.stock, 1_000_000, true),
     minThreshold: safeNumber(source.minThreshold, 1_000_000, true),
     costPrice: safeNumber(source.costPrice, 1_000_000_000),
+    costPriceKnown,
+    costSource: costPriceKnown ? costSource : undefined,
+    costReference: costPriceKnown ? costReference : undefined,
+    compatibleModels: Array.isArray(source.compatibleModels)
+      ? Array.from(new Set(source.compatibleModels
+          .map((model) => cleanString(model, 80))
+          .filter(Boolean))).slice(0, 50)
+      : undefined,
     sellPrice: safeNumber(source.sellPrice, 1_000_000_000),
     location: cleanString(source.location, 200) || undefined,
     supplier: cleanString(source.supplier, 200) || undefined,

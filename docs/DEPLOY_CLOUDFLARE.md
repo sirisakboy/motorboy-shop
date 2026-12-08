@@ -133,8 +133,8 @@ npm run cf:d1:apply     # เขียน id ที่บันทึกไว�
 npm run cf:db:migrate:remote
 ```
 
-ถามยืนยันให้กด **y** — เห็น `0001_init.sql ✅` และ `0002_inventory_sync.sql ✅` คือผ่าน
-(ตารางที่ได้รวมถึง `cloud_inventory_items` สำหรับอะไหล่; ไม่มีข้อมูลสต็อกกลางเดิมให้ย้าย—แต่ละเครื่องจะ merge สต็อกเดิมขึ้นคลาวด์เมื่อซิงค์ครั้งแรก)
+ถามยืนยันให้กด **y** — เห็น migration ตั้งแต่ `0001_init.sql` ถึง `0013_cloud_inventory_sync.sql ✅` คือผ่าน
+(ตารางที่ได้รวมถึง `cloud_inventory_items` สำหรับ Cloud Sync; migrations `0003` และ `0007`–`0012` เป็น no-op สำหรับฐานใหม่เพื่อรักษาชื่อ migration เดิม โดยระบบ authoritative inventory/outbox ของ main ไม่ได้เป็นเส้นทางใช้งานแล้ว)
 
 ### ขั้นที่ 5 — Pages project (ปกติข้ามได้เลย — `cf:deploy` สร้างให้เอง)
 
@@ -438,9 +438,9 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady
 ### 5.1 เทสต์อัตโนมัติในเครื่อง (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
 
 ```bash
-npm run test:cf      # 648 ข้อ: Cloudflare Functions, PIN, D1 inventory read/write, rate limit, deploy config, AI และข้อมูลที่แชร์
+npm run test:cf      # Cloudflare Functions, PIN-protected Cloud Sync, rate limit, deploy config, AI และข้อมูลที่แชร์
 npm run test:bill    # ชุดทดสอบบิล/ค่าแรงเดิม (205 ข้อ)
-npm run test:inventory # merge สต็อกข้ามเครื่อง, LWW, tombstone, รูปเฉพาะเครื่อง (16 ข้อ)
+npm run test:inventory # merge สต็อกข้ามเครื่อง, LWW, tombstone, รูปเฉพาะเครื่อง (19 ข้อ)
 npm run test:cal     # ปฏิทินนัดหมายงานซ่อม: เวลาไทย, เส้นทางสำรองออฟไลน์, กฎ pending_confirmation (91 ข้อ)
 npm run test:ev      # งานรถไฟฟ้า/จักรยานไฟฟ้า 350W: กันสเปคเครื่องยนต์ปนเข้าไปในเคส EV (197 ข้อ)
 npm run test:key     # คีย์ AI ที่ใส่เองในเมนูตั้งค่า: ลำดับคีย์เครื่อง→เซิร์ฟเวอร์, คีย์ไม่รั่วเข้า log/response/URL/cloud-sync, สายสำรองฟรีไม่ใช้คีย์ + โมเดลอัตโนมัติตามฟังก์ชัน (194 ข้อ)
@@ -530,7 +530,7 @@ npm run cf:db:migrate:local     # สร้างตารางใน D1 จำ
 ## 7. อัปเดตเว็บครั้งถัดไป (สั้นมาก)
 
 ```bash
-npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 9 ชุดรวม inventory sync → build → deploy
+npm run cf:release     # คำสั่งเดียวจบ: pull ปลอดภัย → รันเทสต์ 10 ชุดรวม inventory sync → build → deploy
 ```
 
 จบ. URL เดิมอัปเดตทันที (ประมาณ 30 วินาที) — เทสต์ตกแม้แต่ข้อเดียวจะ**หยุด ไม่ปล่อยขึ้น production**
@@ -607,7 +607,7 @@ Production branch ยังคงเป็น `main` และได้ URL `htt
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
 Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ 9 ชุด → lint → build →
+และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ระบบ → lint → build →
 มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
 ไฟล์: `.github/workflows/deploy-pages.yml`
 
@@ -690,7 +690,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | ไฟล์ | ทำอะไร |
 |---|---|
 | `wrangler.toml` | ตั้งชื่อ project, `dist/`, binding D1 (`DB`) + **Workers AI (`AI`)**, ตัวแปร `APP_NAME` / `GEMINI_MODEL` — ไฟล์นี้เป็นเจ้าของ binding ทั้งหมด (แดชบอร์ดถูกล็อก) |
-| `migrations/*.sql` | `0001_init.sql` core tables + `0002_inventory_sync.sql` shared inventory table |
+| `migrations/*.sql` | `0001_init.sql` core tables, `0002` catalog, `0004`–`0006` pricing, `0013_cloud_inventory_sync.sql` active Cloud Sync inventory; retired authoritative-inventory migration slots remain no-op for fresh D1 databases and preserve applied migration history |
 | `functions/_shared.ts` | ตัวช่วยกลาง: ตอบ JSON, อ่าน body, IP, ทำความสะอาดข้อความ, rate limit, โควต้ารายวัน |
 | `functions/_fiche.ts` | ตัวช่วยเรียกผังอะไหล่แท้ (suparat.net) + แกะ HTML แบบเบา (แทน cheerio เพื่อไม่ให้ bundle บวม) |
 | `functions/api/chat.ts` | แชท SSE — พอร์ต `SYSTEM_INSTRUCTION` + กฎ action block + รองรับรูป/เสียง/วิดีโอ/โหมดประเมินราคา |
@@ -706,14 +706,14 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `scripts/cf-deploy.mjs` | ตัวรัน `npm run cf:deploy` — ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี → รอ sync → อัปโหลด → retry (20/45/90 วิ) เฉพาะ error ที่รอแล้วหาย |
 | `scripts/cf-local-id.mjs` | เก็บ/ฉีด `database_id` ประจำเครื่อง (`.cf.local.json` ↔ `wrangler.toml`) — ตัวกัน `git pull` ค้าง |
 | `scripts/cf-secret.mjs` | ตัวรัน `npm run cf:secret:gemini` / `cf:secret:list` — ล้าง escape, ตรวจชนิดคีย์, ส่งทาง stdin, ไม่เขียนคีย์ลงไฟล์ |
-| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 9 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
+| `scripts/cf-update.mjs` | ตัวรัน `npm run cf:update` (อัปเดตปลอดภัย 8 ขั้น) และ `npm run cf:release` (เพิ่มรันเทสต์ 10 ชุด + deploy ต่อท้าย = คำสั่งเดียวจบ) |
 | `scripts/check-cf-deploy.mjs` | ตรวจความพร้อมก่อน deploy (รันอัตโนมัติใน `npm run cf:deploy`) — รวมถึงด่าน `dist/` เก่า, ฟอนต์ไทย, และ **โค้ดใช้ `env.AI` แต่ไม่ประกาศ binding `AI` = error** |
 | `scripts/live-ai-check.mjs` | ตัวรัน `npm run cf:ai:check` — ถาม `/api/health` + `/api/public-ai/status` ของเว็บจริงแล้วแปลสถานะสาย AI เป็นภาษาไทย (แทนการเปิดแดชบอร์ดที่ล็อกอยู่) |
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
 | `src/lib/aiDepartments.ts` | **ตารางแบ่งแผนก AI ของร้าน (แหล่งเดียว)** — งานเงิน/ราคา/EV/รูป/เรื่องร้าน/ถอดเสียง/คุยทั่วไป ใช้ลำดับชั้นคนละชุดกัน พร้อมเหตุผลภาษาไทยของชั้นที่ถูกข้าม · pure module ใช้ร่วมกันทั้ง Functions/Express/เบราว์เซอร์ |
 | `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 82 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 648 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์ + แยก HTTP 0 ของเครื่องตรวจจาก network 502 ของ API, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด พร้อมเทสต์พฤติกรรม 6 เคสของหน้านั้น, หมวด 35 สายเสียง: การเลือกเสียงไทย/การหั่นท่อนอ่าน/ทางด่วนคำสั่งเสียง/เพดาน whisper 300KB + แคชผลถอดเสียง, หมวด 36 คลังความรู้ชิ้นส่วน: คำปากตลาด→ชิ้นที่ใช่/การบันทึกผังแท้กับความเข้าใจออนไลน์เป็นฐานออฟไลน์/กันคำกำกวมและคำสั่งโดนแย่งตอบ, หมวด 37 ผังชิ้นส่วนแยกชนิดเครื่องยนต์ 2 จังหวะ/4 จังหวะ/AT (รวมชิ้นที่รถชนิดนั้นไม่มี) + ข้อเท็จจริงที่แนบเข้าพรอมต์ออนไลน์ + ด่านตรวจผลจากตลาด + ลำดับแหล่งความจริง + ตัวแปลกลาง/Custom Terminology) |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 650 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์ + แยก HTTP 0 ของเครื่องตรวจจาก network 502 ของ API, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด พร้อมเทสต์พฤติกรรม 6 เคสของหน้านั้น, หมวด 35 สายเสียง: การเลือกเสียงไทย/การหั่นท่อนอ่าน/ทางด่วนคำสั่งเสียง/เพดาน whisper 300KB + แคชผลถอดเสียง, หมวด 36 คลังความรู้ชิ้นส่วน: คำปากตลาด→ชิ้นที่ใช่/การบันทึกผังแท้กับความเข้าใจออนไลน์เป็นฐานออฟไลน์/กันคำกำกวมและคำสั่งโดนแย่งตอบ, หมวด 37 ผังชิ้นส่วนแยกชนิดเครื่องยนต์ 2 จังหวะ/4 จังหวะ/AT (รวมชิ้นที่รถชนิดนั้นไม่มี) + ข้อเท็จจริงที่แนบเข้าพรอมต์ออนไลน์ + ด่านตรวจผลจากตลาด + ลำดับแหล่งความจริง + ตัวแปลกลาง/Custom Terminology) |
 | `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 187 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`, หมวด Q ภาพอะไหล่ในคลัง: ย่อรูปก่อนเก็บ/เพดานต่อรูป/งบพื้นที่+ป้ายเตือน/การ์ดภาพ+ปุ่มดูภาพ≥48px/กล่องขยายปิดได้ 3 ทาง/ภาพไม่ขึ้นคลาวด์และไม่หายตอน merge, หมวด R การ์ดจอแคบจากรีวิวจอจริง: pill หัวโมดัลหักทั้งเม็ด/ปุ่มคุมเหลือไอคอน+aria-label/แถวแท็บสูงเท่ากัน/chip สรุปงาน clamp 60 ตัว/คำวินิจฉัยห้ามซ้ำหัวเรื่อง/มาสคอตซ่อนตอนโมดัลเต็มจอเปิด, หมวด S ช่องทางรับเงิน TrueMoney: QR ออฟไลน์บนสลิป+quiet zone/ปุ่มพับได้ในโมดัลบิล/ลิงก์แก้ได้ที่ตั้งค่า/เซฟในเครื่องไม่ขึ้นคลาวด์/เหตุผลไทยเมื่อเซฟพลาด, หมวด T Thai QR พร้อมเพย์ฝังยอด: แปลงเบอร์/เช็คซัม 13 หลัก/TLV+CRC16 ตามมาตรฐานไทย/fallback ทรูมันนี่/ไม่ฝังเลขใครเป็นค่าเริ่มต้น, หมวด U ดัชนีค่าแรงอิงรายได้: ตารางเงินเดือนราชการ append-only/ดัชนีคูณเฉพาะราคาแนะนำใหม่/บิลเก่าไม่ย้อนแก้/ปัด 5 บาท/ไม่อิงรายจ่าย, หมวด V ลำดับแชทกลับด้าน: ค่าเริ่มต้นท้ายขึ้นบน/auto-scroll ตามลำดับ/ปุ่มสลับ ≥48px/ห้าม mutate state, หมวด W พจนานุกรมร้าน ช่าง = AI: รหัสไบนารี 12 บิต append-only/ไทย-อังกฤษตรงคำ/กฎทอง 4 ข้อ/แตะไม่ต้องพิมพ์) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
@@ -744,7 +744,7 @@ npm run cf:secret:list                       # ดูว่าตั้ง secre
 npm run cf:deploy                            # อีกรอบเพื่อให้คีย์มีผล
 
 # ครั้งถัดไป (อัปเดตโค้ดจาก repo แล้วปล่อยขึ้น production — คำสั่งเดียวจบ)
-npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 9 ชุด → build → deploy
+npm run cf:release                           # = cf:update --test --deploy: pull ปลอดภัย → เทสต์ 10 ชุด → build → deploy
 
 # ครั้งถัดไป (อยากแยกจังหวะ / ไม่อยากรันเทสต์)
 npm run cf:update                            # pull ปลอดภัย: เก็บ id → คืนไฟล์ → pull → npm ci ถ้าจำเป็น → build → ใส่ id กลับ
@@ -762,8 +762,8 @@ D1_DATABASE_ID=<id> npm run cf:deploy        # ทางเลือก: ตั�
 # ตรวจสอบ
 npm run cf:check                             # ตรวจความพร้อมอย่างเดียว ไม่ deploy
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 205 ข้อ (ออฟไลน์)
-npm run test:inventory                       # เทสต์ inventory sync/LWW/tombstone 16 ข้อ (ออฟไลน์)
-npm run test:cf                              # เทสต์ Functions + PIN/D1 inventory + scripts/deploy + AI/voice + knowledge base 648 ข้อ (ออฟไลน์)
+npm run test:inventory                       # เทสต์ inventory sync/LWW/tombstone 19 ข้อ (ออฟไลน์)
+npm run test:cf                              # เทสต์ Functions + PIN-protected Cloud Sync + scripts/deploy + AI/voice + knowledge base (ออฟไลน์)
 npm run test:dept                            # เทสต์แผนก AI ของร้าน 82 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
@@ -943,7 +943,7 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
 | ทาง | ทำอย่างไร |
 | --- | --- |
 | **ผ่าน GitHub (ไม่ต้องมีเครื่อง)** | แท็บ **Actions** → เวิร์กโฟลว์ *"Deploy to Cloudflare Pages (push เข้า main)"* → **Run workflow** → branch `main` → Run (เปิด `workflow_dispatch` ไว้แล้ว) |
-| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ 9 ชุด + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
+| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ระบบ + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
 | **อัตโนมัติ** | push เข้า `main` → เวิร์กโฟลว์เดียวกันรันเองทุกครั้ง |
 
 ทุกทางใช้ด่านชุดเดียวกัน: **ตกเทสต์ข้อเดียว = ไม่ deploy** และจบด้วย health check `/api/health` บน production
@@ -982,7 +982,7 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   ✘ [ERROR] Running configuration file validation for Pages:
       - Configuration file for Pages projects does not support "build"
   ```
-  เคยใส่จริง (หวังให้ทางแดชบอร์ด build เองได้) → **ขั้น deploy พังทั้งรอบ** ทั้งที่ checkout/npm ci/lint/เทสต์ 9 ชุด/build/migrate D1
+  เคยใส่จริง (หวังให้ทางแดชบอร์ด build เองได้) → **ขั้น deploy พังทั้งรอบ** ทั้งที่ checkout/npm ci/lint/เทสต์/build/migrate D1
   ผ่านหมด (deploy run `46362700835` บน `main@1040e47` — production ยังเป็นตัวเก่าเพราะรอบนั้นไม่ได้อัปโหลดอะไรเลย)
   ตอนนี้มีด่าน 2 ชั้นกันพลาดซ้ำ: `npm run cf:check` (รวมอยู่ใน `cf:deploy`/`cf:release`) + เทสต์ cf หมวด 34b
   และขั้น deploy ใน CI จะแปล error ของ wrangler เป็นคำบอกภาษาไทยใน annotation ให้อ่านได้จากหน้า run

@@ -8,8 +8,7 @@ import {
   FileText,
   Trash2,
   ExternalLink,
-  ArrowUpDown,
-  BookOpen
+  ArrowUpDown
 } from 'lucide-react';
 import { AnimatedEmoji } from '../ui/AnimatedEmoji';
 import { BigGoPartCard } from './BigGoPartCard';
@@ -18,7 +17,6 @@ import { AiSourceBadge } from './AiSourceBadge';
 import { GarageActionCard } from './GarageActionCard';
 import { MOTORBOY_LOGO, RCMB_MASCOT_AVATAR, RCMB_LOGO } from '../../assets/logo';
 import { speechService } from '../../services/speechService';
-import { ShopDictionaryPanel } from './ShopDictionaryPanel';
 import {
   loadChatOrderSettings,
   saveChatOrderSettings,
@@ -64,10 +62,6 @@ interface AIChatAnalyzerProps {
   onUpdateMemoryCategory?: (memoryId: string, category: MemoryCategory) => void;
   onDeleteMemory?: (memoryId: string) => void;
   onOpenAIMemory?: () => void;
-  /**
-   * ใส่ข้อความลงช่องพิมพ์ให้ช่าง (มติลูกพี่ 2026-11-12: แตะศัพท์ร้านแล้วได้ประโยครหัสเลย ไม่ต้องพิมพ์)
-   */
-  onInsertText?: (text: string) => void;
 }
 
 export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
@@ -93,7 +87,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   onUpdateMemoryCategory,
   onDeleteMemory,
   onOpenAIMemory,
-  onInsertText,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -101,9 +94,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   // ลำดับแชทแบบกลับด้าน (มติร้าน: ท้ายขึ้นบน อ่านล่าง→บน) — ค่าเริ่มต้นตามวิธีอ่านของลูกพี่
   const [chatOrder, setChatOrder] = useState<ChatOrderSettings>(() => loadChatOrderSettings());
   const [orderNote, setOrderNote] = useState('');
-  // แผงศัพท์ร้าน (ช่าง = AI) — พับไว้ = ไม่กินที่หน้าจอเลย
-  const [dictOpen, setDictOpen] = useState(false);
-  const [dictNote, setDictNote] = useState('');
 
   // Sync with global speechService
   useEffect(() => {
@@ -265,19 +255,9 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
     <>
       {/* แถบสลับลำดับแชท — กติการ้าน: วิธีอ่านของลูกพี่คือซ้าย→ขวา ล่าง→บน (ท้ายขึ้นบน) */}
       <div className="shrink-0 flex items-center justify-between gap-2 px-3 pt-2 pb-1">
-        <span className="text-[10px] text-slate-500 font-mono min-w-0 truncate" title={dictNote || orderNote}>
-          {dictNote || orderNote || `ลำดับแชท: ${chatOrder.reversed ? 'ท้ายขึ้นบน (อ่านล่าง→บน)' : 'ปกติ (หัวขึ้นบน)'}`}
+        <span className="text-[10px] text-slate-500 font-mono min-w-0 truncate" title={orderNote}>
+          {orderNote || `ลำดับแชท: ${chatOrder.reversed ? 'ท้ายขึ้นบน (อ่านล่าง→บน)' : 'ปกติ (หัวขึ้นบน)'}`}
         </span>
-        <button
-          type="button"
-          onClick={() => setDictOpen(true)}
-          title="ศัพท์ร้าน: แตะเลือกอะไหล่ได้เลย ไม่ต้องพิมพ์ (พจนานุกรมช่าง = AI + รหัสไบนารี)"
-          aria-label="เปิดแผงศัพท์ร้าน"
-          className="min-h-[48px] px-3 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/40 text-[11px] font-bold text-amber-200 flex items-center gap-1.5 transition cursor-pointer shrink-0"
-        >
-          <BookOpen className="w-3.5 h-3.5" />
-          <span>ศัพท์ร้าน</span>
-        </button>
         <button
           type="button"
           onClick={handleToggleChatOrder}
@@ -589,14 +569,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
       )}
       <div ref={messagesEndRef} className="h-1" />
       </div>
-      <ShopDictionaryPanel
-        open={dictOpen}
-        onClose={() => setDictOpen(false)}
-        onPick={(insert, understood) => {
-          if (onInsertText) onInsertText(insert);
-          setDictNote(`ใส่ในช่องพิมพ์แล้ว · AI เข้าใจว่า: ${understood || insert}`);
-        }}
-      />
+      {/* พจนานุกรมถูกย้ายไปทำงานเบื้องหลังใน shopKnowledgeBridge.ts */}
     </>
   );
 };

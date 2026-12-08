@@ -136,6 +136,7 @@ export default function App() {
   // ทางลัดที่ AI คิดให้หลังคำตอบล่าสุด (ผูกกับหน้าที่ถามตอนนั้น — เปลี่ยนหน้าแล้วใช้ชุดของหน้าใหม่)
   const [aiSuggestions, setAiSuggestions] = useState<{ screenId: string; items: string[] } | null>(null);
   const [suggestionSeed, setSuggestionSeed] = useState(0);
+  const [mascotPageMenuActions, setMascotPageMenuActions] = useState<Array<{ id: string; label: string; kind: string; onRun: () => void }>>([]);
   const [lastUserText, setLastUserText] = useState('');
   const [partsCost, setPartsCost] = useState('');
   const [laborFee, setLaborFee] = useState('');
@@ -292,7 +293,7 @@ export default function App() {
   const { showToast } = useToast();
 
   const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
-    // ไม่มีบัญชีผู้ใช้: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
+    // ไม่มีระบบล็อกอิน: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
     const activeAccount = customAccount || {
       email: 'local-device',
       name: 'ช่างประจำเครื่อง',
@@ -318,7 +319,7 @@ export default function App() {
     showToast(
       <SyncNotification
         count={result.syncedCount}
-        syncedBy={activeAccount.name || 'อุปกรณ์นี้'}
+        syncedBy={result.authEmail || activeAccount.email}
         cloudConnected={result.cloudConnected}
         requiresAuth={result.requiresAuth}
         conflictsResolved={result.conflictsResolved}
@@ -328,7 +329,7 @@ export default function App() {
         archivedCount={result.weeklyAnalysis?.staleArchivedCount || 0}
         revision={result.pushedRevision}
       />,
-      result.cloudConnected ? 'success' : 'info'
+      result.requiresAuth ? 'info' : 'success'
     );
   }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, showToast]);
 
@@ -825,7 +826,7 @@ export default function App() {
             setActiveCase(prevCase);
           },
         });
-        
+
         // Add pending sync item
         await handleAddPendingItem({
           type: 'repair_note',
@@ -1029,8 +1030,8 @@ export default function App() {
           const prevStock = targetItem.stock;
           const targetId = targetItem.id;
           const targetName = targetItem.name;
-          const newStock = operation === 'deduct' 
-            ? Math.max(0, targetItem.stock - quantity) 
+          const newStock = operation === 'deduct'
+            ? Math.max(0, targetItem.stock - quantity)
             : targetItem.stock + quantity;
           handleUpdateStock(targetItem.id, newStock);
           setLastActionUndo({
@@ -1152,7 +1153,6 @@ export default function App() {
           showToast('🔐 เชื่อมต่อ Cloud Sync ด้วย PIN เจ้าของร้านในหน้าซิงค์ก่อน แล้วจึงซิงค์ข้อมูลกลางได้', 'info');
           break;
         }
-        // ใช้สถานะที่ handleSyncAll แสดงตามผลจริง; ตรวจ PIN ผ่านอย่างเดียวไม่ได้ยืนยันว่าการซิงค์สำเร็จ
         await handleSyncAll();
         break;
       }
@@ -1967,8 +1967,8 @@ export default function App() {
       {/* Main Chat / Dashboard Container */}
       <div className="flex-1 flex flex-col min-h-0 bg-[var(--color-bg)] overflow-y-auto custom-scrollbar">
           <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-slate-400">กำลังโหลดแดชบอร์ด...</div>}>
-          <Dashboard 
-            inventoryItems={inventoryItems} 
+          <Dashboard
+            inventoryItems={inventoryItems}
             pendingItems={pendingItems}
             onOpenInvoice={() => {
               openInvoiceFromActiveJob();
@@ -2381,6 +2381,67 @@ export default function App() {
         suggestions={mascotSuggestions}
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        onOpenPageMenu={() => {
+          const modalRoots = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0')).filter((root) => {
+            const rect = root.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
+          const pageRoot = modalRoots[modalRoots.length - 1] || document.body;
+          const controlSelector = 'button, a[href], [role="button"], [role="tab"]';
+          const blockedAction = /ลบ|ยกเลิกบิล|บันทึก|ส่งข้อมูล|ยืนยัน|ชำระ|ปิดงาน|ออกจากระบบ|รีเซ็ต|คืนค่า|นำเข้า|ส่งออก|แฟลช|เขียนทับ|อนุมัติ|เพิ่ม|สร้าง|แก้ไข|ส่ง|ปรับใช้|delete|remove|cancel(?:\s+invoice)?|save|submit|confirm|payment|checkout|log\s*out|logout|reset|restore|import|export|flash|write|overwrite|approve|authorize|refund|void|create|update|edit|apply|send|publish|post|upload/i;
+          const controls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
+            .filter((control) => {
+              const rect = control.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true'
+                && !control.closest('.mascot-root')
+                && !control.matches(':disabled') && control.getAttribute('aria-disabled') !== 'true';
+            });
+          const menuActions = controls.map((control, index) => {
+            const label = (control.getAttribute('aria-label') || control.getAttribute('title')
+              || control.innerText?.replace(/\s+/g, ' ').trim() || '').slice(0, 72);
+            if (!label || blockedAction.test(label)) return null;
+            const kind = control.matches('a[href]') ? 'เปิดลิงก์' : control.getAttribute('role') === 'tab' ? 'เปลี่ยนแท็บ' : 'เปิดฟังก์ชัน';
+            return {
+              id: `page-action-${index}-${label}`,
+              label,
+              kind,
+              onRun: () => {
+                if (!control.isConnected || control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true') return;
+                const rect = control.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                control.click();
+                setMascotPageMenuActions([]);
+              },
+            };
+          }).filter((item): item is NonNullable<typeof item> => !!item).slice(0, 8);
+          setMascotPageMenuActions(menuActions);
+          const focused = document.activeElement instanceof HTMLElement
+            ? document.activeElement.closest<HTMLElement>(controlSelector)
+            : null;
+          const focusedLabel = focused
+            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\s+/g, ' ').trim() || ''
+            : '';
+          const uniqueControls = controls.map((control) => {
+            const label = control.getAttribute('aria-label') || control.getAttribute('title') || control.innerText?.replace(/\s+/g, ' ').trim() || '';
+            return label ? `- [พร้อมใช้] ${control.matches('a[href]') ? 'ลิงก์' : 'ปุ่ม'}: ${label.slice(0, 90)}` : '';
+          }).filter(Boolean).slice(0, 45);
+          handleSendMessage([
+            'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
+            `หน้าปัจจุบัน: ${mascotScreen.title} (screenId: ${mascotScreenId})`,
+            `บริบท: ${mascotScreen.hint}`,
+            `ความสามารถและแผนที่ระบบที่ RCMB รู้จัก:\n${mascotScreen.facts.join('\n')}`,
+            focusedLabel ? `ส่วนที่กำลังโฟกัส: ${focusedLabel}` : 'ยังไม่มี control ที่กำลังโฟกัสเป็นพิเศษ',
+            'รายการด้านล่างอ่านจาก control ที่มองเห็นจริงในหน้าปัจจุบัน ณ เวลาที่กดปุ่ม',
+            uniqueControls.length ? uniqueControls.join('\n') : 'ไม่พบ control ที่มองเห็นในพื้นที่หน้าปัจจุบัน',
+            'จัดเมนูเป็น “งานหลัก”, “เครื่องมือช่วย” และ “ส่วนที่กำลังโฟกัส” โดยใช้ชื่อจาก control จริงและทะเบียนความสามารถที่ยืนยันแล้วเท่านั้น',
+            'RCMB มองเห็นภาพรวมทุกพื้นที่ของระบบได้ แต่ต้องนำเสนอเฉพาะงานและปุ่มที่เกี่ยวข้องกับหน้าปัจจุบันก่อน ห้ามโยนเมนูทุกหน้ามาให้ช่างเลือก',
+            'หากผู้ใช้ต้องการทำงานหลายขั้น ให้เสนอทีละขั้นในรูปแบบการ์ดเดียว เก็บบริบทเดิมเมื่อย้อนกลับ และอย่าแสดงขั้นตอนถัดไปก่อนเวลาที่ต้องใช้',
+            'อธิบายตำแหน่งและหน้าที่ของแต่ละปุ่มอย่างสั้น ๆ แยกปุ่มที่พร้อมใช้กับปุ่มที่ถูกปิดใช้งาน ห้ามเดาฟังก์ชันที่ไม่มีในรายการ และห้ามอ้างว่ากดแทนผู้ใช้ได้',
+            'ตอบภาษาไทย กระชับ และให้ผู้ใช้เลือกคีย์ลัดหรือถามวิธีใช้งานต่อได้'
+          ].join('\n\n'));
+        }}
+        pageMenuActions={mascotPageMenuActions}
+        onClosePageMenu={() => setMascotPageMenuActions([])}
         approval={mascotApproval}
         onApprovalPress={handleApprovalPress}
         primaryAction={{
@@ -2522,10 +2583,6 @@ export default function App() {
                   showToast('ลบความจำดังกล่าวออกแล้ว', 'info');
                 }}
                 onOpenAIMemory={() => setIsAIMemoryOpen(true)}
-                onInsertText={(text) => {
-                  // แผงศัพท์ร้านแตะคำมา → เติมต่อท้ายสิ่งที่พิมพ์ค้างไว้ ไม่ลบงานช่าง
-                  setInput((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
-                }}
               />
           )
         }

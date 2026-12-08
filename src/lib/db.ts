@@ -36,6 +36,23 @@ export interface CustomBikeModelRecord {
   revision: number;
 }
 
+// Legacy local record shape retained only so Dexie v7 databases created by the former main-branch
+// outbox can still open without dropping pending local records. The active Cloud Sync path never reads,
+// writes, or drains this table; remove it only in a separately approved data-migration release.
+export interface InventoryOutboxRecord {
+  id: string;
+  idempotencyKey: string;
+  entityId: string;
+  operation: 'upsert' | 'deactivate';
+  payloadJson: string;
+  expectedVersion: number | null;
+  status: 'queued' | 'sending' | 'failed' | 'conflict' | 'completed' | 'resolved';
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  lastError?: string;
+}
+
 export interface SyncSnapshotRecord {
   id: string;
   reason: 'pre_pull_auto' | 'pre_restore' | 'manual_checkpoint';
@@ -142,6 +159,7 @@ export class MotorBoyDatabase extends Dexie {
   archivedJobs!: Table<ArchivedJobRecord, string>;
   aiMemories!: Table<AIMemoryDbRecord, string>;
   repairAppointments!: Table<RepairAppointmentRecord, string>;
+  inventoryOutbox!: Table<InventoryOutboxRecord, string>;
 
   constructor() {
     super('MotorBoyDB');
@@ -218,6 +236,11 @@ export class MotorBoyDatabase extends Dexie {
       archivedJobs: 'id, type, status, archivedAt, createdAt',
       aiMemories: 'id, category, bikeModel, customerName, updatedAt, createdAt',
       repairAppointments: 'id, date, time, customerName, status, kind, createdAt',
+    });
+    // v7 is retained for backward compatibility with existing local databases.
+    // inventoryOutbox is a dormant legacy store; active inventory sync uses the shared Cloud Sync flow.
+    this.version(7).stores({
+      inventoryOutbox: 'id, idempotencyKey, entityId, operation, status, createdAt, updatedAt, [status+createdAt]',
     });
   }
 }

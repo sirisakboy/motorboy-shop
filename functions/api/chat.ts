@@ -28,6 +28,7 @@ import {
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
 // คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
 import { groundedPartsAnswer, partsFactsForPrompt } from '../../src/lib/partsKnowledge';
+import { ficheFactsForPrompt, groundedShopPartsAnswer, shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
 // ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
 import {
   routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
@@ -276,8 +277,19 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
   // [โหมดออนไลน์เรียนจากออฟไลน์] แนบ "ข้อเท็จจริงชิ้นส่วนจากคลังร้าน" เข้าพรอมต์ (คลังร้าน = แหล่งความจริง)
   // เพราะข้อมูลออนไลน์มาจากหลายที่ทำให้งง — แนบเฉพาะตอนเจอคำชิ้นส่วนที่คลังรู้จัก
   // ประโยคทั่วไป/คำสั่งระบบได้พรอมต์เดิมทุกตัวอักษร (ไม่บวม ไม่เปลืองโทเค่น — เทสต์ล็อกไว้)
-  const partsFacts = partsFactsForPrompt(String(body?.message || finalMessage || ''));
+  const partsKnowledgeStore = {
+    get: () => Array.isArray(body?.storeContext?.partsKnowledge)
+      ? JSON.stringify(body.storeContext.partsKnowledge)
+      : null,
+    set: (_value: string) => undefined,
+  };
+  const partsQuery = String(body?.message || finalMessage || '');
+  const partsFacts = partsFactsForPrompt(partsQuery, partsKnowledgeStore);
+  const dictionaryFacts = shopDictionaryFactsForPrompt(partsQuery);
+  const ficheFacts = ficheFactsForPrompt(partsQuery, body?.storeContext?.partsKnowledge);
   if (partsFacts) s += `\n\n${partsFacts}`;
+  if (dictionaryFacts) s += `\n\n${dictionaryFacts}`;
+  if (ficheFacts) s += `\n\n${ficheFacts}`;
 
   s += `\n\n[ทางลัดคำถามถัดไป (บังคับรูปแบบ)]: ปิดท้ายคำตอบทุกครั้งด้วยแท็กซ่อนบรรทัดสุดท้าย 1 บรรทัด: <!--SUGGESTIONS:["...","...","..."]--> เป็น JSON array 3 ข้อที่ช่างน่าจะถาม/สั่งต่อจากคำตอบนี้จริงๆ`;
 
@@ -573,7 +585,18 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
 
       // คลังความรู้ชิ้นส่วน (คำนวณครั้งเดียวต่อคำขอ): รู้จักคำที่ช่างพูด → ตอบอิงความรู้จริงทันที
       // ทั้งโหมด "ถามเครื่องก่อน" และชั้นปิดท้าย — ประหยัดโทเค่นและกันตอบผิดแบบเคสโซ่ราวลิ้น
-      const partsKnowledgeText = groundedPartsAnswer(message, { dialect: 'isan' });
+      const requestPartsKnowledgeStore = {
+        get: () => Array.isArray(body.storeContext?.partsKnowledge)
+          ? JSON.stringify(body.storeContext.partsKnowledge)
+          : null,
+        set: (_value: string) => undefined,
+      };
+      const partsKnowledgeText =
+        groundedShopPartsAnswer(message, body.storeContext?.partsKnowledge) ||
+        groundedPartsAnswer(message, {
+          dialect: 'isan',
+          store: requestPartsKnowledgeStore,
+        });
       // บริบทของชั้นออฟไลน์ — ต้องเป็นข้อมูลจริงจากเครื่องร้านเท่านั้น (คิวงาน + สต็อก) ห้ามแต่งตัวเลขเอง
       const inv = body.storeContext?.inventoryStats;
       const offlineCtx = {

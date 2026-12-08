@@ -1,0 +1,2 @@
+-- Retired legacy authoritative-inventory migration; intentionally a no-op on fresh D1 databases.
+-- Existing databases that already applied it retain their old schema/data; this merge does not drop it.

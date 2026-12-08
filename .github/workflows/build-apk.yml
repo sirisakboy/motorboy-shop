@@ -26,6 +26,11 @@ on:
       - 'gradle/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'gradle/wrapper/**'
+      - 'scripts/check-android-shell.mjs'
       - '.github/workflows/build-apk.yml'
   pull_request:
     paths:
@@ -33,6 +38,11 @@ on:
       - 'gradle/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'gradle/wrapper/**'
+      - 'scripts/check-android-shell.mjs'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch: {}
 
@@ -42,7 +52,7 @@ concurrency:
 
 # ให้ step รายงานผลตอนล้มเหลวแปะ commit comment ได้ (contents: write)
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   apk:
@@ -70,7 +80,7 @@ jobs:
             unzip -q /tmp/cmdline.zip -d "$SDK/cmdline-tools"
             mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
           fi
-          if [ ! -d "$SDK/platforms/android-35" ]; then
+          if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ] || [ ! -d "$SDK/platform-tools" ]; then
             yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
             "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           fi
@@ -110,38 +120,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
 
-      # ถ้าพัง: แปะ log ท้ายๆ ไว้เป็น commit comment — อ่านจากที่ไหนก็ได้ไม่ต้องเปิด UI
-      - name: รายงาน log เมื่อบิลด์พัง (commit comment)
-        if: failure()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const log = fs.existsSync('/tmp/gradle.log') ? fs.readFileSync('/tmp/gradle.log', 'utf8') : '(ไม่มี gradle.log)';
-            const lines = log.split('\n');
-            const errs = lines.filter((l) => /^e: |error:|What went wrong|Caused by:|FAILURE:/.test(l)).slice(0, 40);
-            const tail = lines.slice(-25).join('\n');
-            const body = [
-              '## ❌ build-apk ล้มเหลว',
-              '',
-              '### บรรทัด error',
-              '```',
-              errs.join('\n') || '(ไม่เจอบรรทัด error)',
-              '```',
-              '',
-              '### tail',
-              '```',
-              tail,
-              '```',
-              `(run: ${context.runId})`,
-            ].join('\n');
-            await github.rest.repos.createCommitComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              commit_sha: context.sha,
-              body,
-            });
-
       - name: สรุปผล + วิธีติดตั้ง
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -151,12 +129,21 @@ jobs:
           VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+' | head -1)
           VN=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | sed 's/.*"\(.*\)"/\1/')
           PERMS=$(grep -oE 'android.permission.[A-Z_]+' app/src/main/AndroidManifest.xml | sort -u | tr '\n' ' ')
+          APK_SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          cat > app/build/outputs/apk/debug/apk-metadata.txt <<EOF
+          version_name=$VN
+          version_code=$VC
+          commit_sha=$GITHUB_SHA
+          apk_sha256=$APK_SHA
+          build_type=debug
+          EOF
           {
             echo "## APK พร้อมติดตั้ง"
             echo "- ดาวน์โหลดจากแท็บ Artifacts ของ run นี้: **motorboy-shell-debug-apk**"
             echo "- รุ่น: **versionName $VN / versionCode $VC**"
             echo "- สิทธิ์ที่ประกาศไว้: $PERMS"
             echo "- ขนาด: $(du -h "$APK" | cut -f1)"
+            echo "- SHA-256: $APK_SHA"
             echo "- ติดตั้ง: ก๊อปลงเครื่อง Android → เปิดไฟล์ → อนุญาตติดตั้งจากแหล่งนี้ (apk เป็น debug build เซ็นอัตโนมัติ)"
             echo "- ตัวแอปเป็น WebView เปิด https://motorboy-shop.pages.dev/ → แก้เว็บแล้วไม่ต้องออก APK ใหม่"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -164,6 +151,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: motorboy-shell-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/apk-metadata.txt
           retention-days: 7
           if-no-files-found: error

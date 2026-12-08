@@ -1,5 +1,5 @@
 -- MotorBoy Shop — base D1 schema (Cloudflare แผนฟรี)
--- เก็บสถานะซิงค์ + เคสอาการ + โควต้า + rate limit; shared inventory ถูกเพิ่มใน 0002_inventory_sync.sql
+-- เก็บสถานะซิงค์ + เคสอาการ + โควต้า + rate limit; shared inventory ถูกเพิ่มใน 0013_cloud_inventory_sync.sql
 -- ข้อมูลลูกค้า/บิลและรูปอะไหล่ยังอยู่เฉพาะเครื่อง (Dexie/localStorage) — inventory fields sync ผ่าน D1 หลัง PIN
 
 CREATE TABLE IF NOT EXISTS sync_state (

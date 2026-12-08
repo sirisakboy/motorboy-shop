@@ -37,6 +37,30 @@ const normalized = normalizeCloudInventoryItem(localItem);
 check('normalizer: allowlists inventory fields and removes local image data',
   Boolean(normalized) && !('imageDataUrl' in (normalized || {})) && normalized?.stock === 4);
 check('normalizer: rejects invalid rows', normalizeCloudInventoryItem({ id: '', name: 'missing ID' }) === null);
+const verifiedItem = normalizeCloudInventoryItem({
+  ...localItem,
+  costPriceKnown: true,
+  costSource: 'purchase_invoice',
+  costReference: 'receipt-2026-11',
+  compatibleModels: ['Wave 110i', ' Wave 110i ', 'Click 125', ''],
+});
+check('normalizer: preserves verified-cost evidence and deduplicates confirmed vehicle fitment',
+  verifiedItem?.costPriceKnown === true
+    && verifiedItem.costSource === 'purchase_invoice'
+    && verifiedItem.costReference === 'receipt-2026-11'
+    && JSON.stringify(verifiedItem.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125']));
+const incompleteCostItem = normalizeCloudInventoryItem({
+  ...localItem,
+  costPriceKnown: true,
+  costSource: 'purchase_invoice',
+  costReference: '   ',
+});
+check('normalizer: incomplete cost evidence cannot be marked or synced as verified',
+  incompleteCostItem?.costPriceKnown === false && incompleteCostItem.costSource === undefined && incompleteCostItem.costReference === undefined);
+const unknownCostItem = normalizeCloudInventoryItem({ ...localItem, costPriceKnown: false });
+check('normalizer/hash: unknown cost remains explicitly unknown and metadata participates in sync hash',
+  unknownCostItem?.costPriceKnown === false && verifiedItem !== null
+    && inventorySyncHash([verifiedItem!], []) !== inventorySyncHash([unknownCostItem!], []));
 check('limits: inventory cap is explicit and bounded', MAX_CLOUD_INVENTORY_ITEMS === 5_000);
 
 const newerLocalMerge = mergeCloudInventory([localItem], [], [olderRemote], [], later);
