@@ -136,6 +136,7 @@ export default function App() {
   // ทางลัดที่ AI คิดให้หลังคำตอบล่าสุด (ผูกกับหน้าที่ถามตอนนั้น — เปลี่ยนหน้าแล้วใช้ชุดของหน้าใหม่)
   const [aiSuggestions, setAiSuggestions] = useState<{ screenId: string; items: string[] } | null>(null);
   const [suggestionSeed, setSuggestionSeed] = useState(0);
+  const [mascotPageMenuActions, setMascotPageMenuActions] = useState<Array<{ id: string; label: string; kind: string; onRun: () => void }>>([]);
   const [lastUserText, setLastUserText] = useState('');
   const [partsCost, setPartsCost] = useState('');
   const [laborFee, setLaborFee] = useState('');
@@ -2398,31 +2399,43 @@ export default function App() {
             return rect.width > 0 && rect.height > 0;
           });
           const pageRoot = modalRoots[modalRoots.length - 1] || document.body;
-          const controlSelector = 'button, a[href], input, select, textarea, [role="button"], [role="tab"]';
-          const visibleControls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
+          const controlSelector = 'button, a[href], [role="button"], [role="tab"]';
+          const blockedAction = /ลบ|ยกเลิกบิล|บันทึก|ส่งข้อมูล|ยืนยัน|ชำระ|ปิดงาน|ออกจากระบบ|รีเซ็ต|คืนค่า|นำเข้า|ส่งออก|แฟลช|เขียนทับ|อนุมัติ/i;
+          const controls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
             .filter((control) => {
               const rect = control.getBoundingClientRect();
-              return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true';
-            })
-            .map((control) => {
-              const label = control.getAttribute('aria-label')
-                || control.getAttribute('title')
-                || control.getAttribute('placeholder')
-                || control.innerText?.replace(/\s+/g, ' ').trim()
-                || control.getAttribute('name')
-                || '';
-              if (!label) return '';
-              const disabled = control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true';
-              const kind = control.matches('input, select, textarea') ? 'ช่องกรอก/ตัวเลือก' : control.matches('a[href]') ? 'ลิงก์' : 'ปุ่ม';
-              return `- [${disabled ? 'ยังใช้ไม่ได้' : 'พร้อมใช้'}] ${kind}: ${label.slice(0, 90)}`;
+              return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true'
+                && !control.matches(':disabled') && control.getAttribute('aria-disabled') !== 'true';
             });
-          const uniqueControls = [...new Set(visibleControls.filter(Boolean))].slice(0, 45);
+          const menuActions = controls.map((control, index) => {
+            const label = (control.getAttribute('aria-label') || control.getAttribute('title')
+              || control.innerText?.replace(/\s+/g, ' ').trim() || '').slice(0, 72);
+            if (!label || blockedAction.test(label)) return null;
+            const kind = control.matches('a[href]') ? 'เปิดลิงก์' : control.getAttribute('role') === 'tab' ? 'เปลี่ยนแท็บ' : 'เปิดฟังก์ชัน';
+            return {
+              id: `page-action-${index}-${label}`,
+              label,
+              kind,
+              onRun: () => {
+                if (!control.isConnected || control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true') return;
+                const rect = control.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                control.click();
+                setMascotPageMenuActions([]);
+              },
+            };
+          }).filter((item): item is NonNullable<typeof item> => !!item).slice(0, 8);
+          setMascotPageMenuActions(menuActions);
           const focused = document.activeElement instanceof HTMLElement
             ? document.activeElement.closest<HTMLElement>(controlSelector)
             : null;
           const focusedLabel = focused
-            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\s+/g, ' ').trim() || focused.getAttribute('placeholder') || ''
+            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\s+/g, ' ').trim() || ''
             : '';
+          const uniqueControls = controls.map((control) => {
+            const label = control.getAttribute('aria-label') || control.getAttribute('title') || control.innerText?.replace(/\s+/g, ' ').trim() || '';
+            return label ? `- [พร้อมใช้] ${control.matches('a[href]') ? 'ลิงก์' : 'ปุ่ม'}: ${label.slice(0, 90)}` : '';
+          }).filter(Boolean).slice(0, 45);
           handleSendMessage([
             'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
             `หน้าปัจจุบัน: ${mascotScreen.title} (screenId: ${mascotScreenId})`,
@@ -2438,6 +2451,8 @@ export default function App() {
             'ตอบภาษาไทย กระชับ และให้ผู้ใช้เลือกคีย์ลัดหรือถามวิธีใช้งานต่อได้'
           ].join('\n\n'));
         }}
+        pageMenuActions={mascotPageMenuActions}
+        onClosePageMenu={() => setMascotPageMenuActions([])}
         approval={mascotApproval}
         onApprovalPress={handleApprovalPress}
         primaryAction={{
