@@ -334,7 +334,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                 placeholder="พิมพ์ชื่อลูกค้า, เบอร์โทร, หรือทะเบียนเพื่อดึงประวัติด่วน..."
                 value={customerSearch}
                 onChange={(e) => setCustomerSearch(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 transition"
+                className="w-full min-h-12 bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 transition"
               />
             </div>
 
@@ -372,7 +372,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                       key={c.id}
                       type="button"
                       onClick={() => handleSelectCustomer(c)}
-                      className="p-2 rounded-lg bg-slate-900 hover:bg-purple-950/40 border border-slate-800 hover:border-purple-500/50 text-left transition cursor-pointer flex items-center justify-between"
+                      className="min-h-12 p-3 rounded-lg bg-slate-900 hover:bg-purple-950/40 border border-slate-800 hover:border-purple-500/50 text-left transition cursor-pointer flex items-center justify-between"
                     >
                       <div className="min-w-0">
                         <div className="font-bold text-xs text-white truncate">{c.name}</div>
@@ -398,7 +398,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   placeholder="เช่น คุณสมชาย ใจดี"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-11 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
 
@@ -409,7 +409,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   placeholder="เช่น 081-234-5678"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-11 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
 
@@ -420,7 +420,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   placeholder="เช่น 1กข 4567 กทม."
                   value={licensePlate}
                   onChange={(e) => setLicensePlate(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-11 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
             </div>
@@ -450,7 +450,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   value={bikeModel}
                   onChange={(e) => setBikeModel(e.target.value)}
                   placeholder="ระบุรุ่นรถ เช่น Honda Wave 110i, PCX 160..."
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-12 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-amber-300 font-bold focus:outline-none focus:border-amber-500"
                 />
               </div>
 
@@ -460,7 +460,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   value={mileage}
                   onChange={(e) => setMileage(e.target.value)}
                   placeholder="เลขไมล์ (เช่น 25,400 กม.)"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-11 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
             </div>
@@ -472,7 +472,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   key={model}
                   type="button"
                   onClick={() => setBikeModel(model)}
-                  className={`text-[11px] px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                  className={`min-h-11 text-xs px-3 py-2 rounded-lg border transition cursor-pointer ${
                     bikeModel === model
                       ? 'bg-amber-500/20 border-amber-500 text-amber-300 font-bold'
                       : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
@@ -504,7 +504,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
               placeholder="เช่น สตาร์ทไม่ติด ไฟหน้าปัดกระพริบ 7 ครั้ง, ออกตัวกระตุก, ขอถ่ายน้ำมันเครื่องและเปลี่ยนผ้าเบรกหลัง..."
               value={symptoms}
               onChange={(e) => setSymptoms(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 leading-relaxed"
+              className="w-full min-h-24 bg-slate-900 border border-slate-700 rounded-xl p-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 leading-relaxed"
             />
 
             {/* Quick symptoms tag buttons */}
@@ -514,7 +514,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   key={qs.label}
                   type="button"
                   onClick={() => handleAddSymptomTag(qs.text)}
-                  className="text-[10px] px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 transition cursor-pointer"
+                  className="min-h-11 text-xs px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 transition cursor-pointer"
                 >
                   {qs.label}
                 </button>
@@ -598,7 +598,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                   key={s.id}
                   type="button"
                   onClick={() => setStatus(s.id as ActiveJob['status'])}
-                  className={`text-xs px-2 py-1.5 rounded-lg border font-semibold transition cursor-pointer ${
+                  className={`min-h-12 text-sm px-3 py-2 rounded-lg border font-semibold transition cursor-pointer ${
                     status === s.id
                       ? 'bg-blue-600/20 border-blue-500 text-blue-300'
                       : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800'
