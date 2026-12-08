@@ -14,7 +14,7 @@ export interface CloudInventoryRow {
   currency: 'THB';
   location: string | null;
   supplier: string | null;
-  compatibleModels: string[];
+  compatibleModels?: string[];
   version: number;
   isActive: boolean;
   createdAt: string;
