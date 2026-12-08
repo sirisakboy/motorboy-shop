@@ -1207,7 +1207,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const blockedActionSource = blockedActionStart >= 3 && blockedActionEnd > blockedActionStart
     ? blockedActionLine.slice(blockedActionStart, blockedActionEnd)
     : '';
-  const blockedActionPattern = new RegExp(blockedActionSource);
+  const blockedActionPattern = new RegExp(blockedActionSource, 'i');
   check('Y6 RCMB shortcuts: กรอง action ภาษาอังกฤษที่มีหลายคำได้จริง',
     Boolean(blockedActionSource)
     && blockedActionPattern.test('cancel invoice')
