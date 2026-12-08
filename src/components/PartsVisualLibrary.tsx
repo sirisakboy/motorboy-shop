@@ -31,8 +31,7 @@ import {
   Plus,
   Database,
   Copy,
-  ExternalLink,
-  Bot
+  ExternalLink
 } from 'lucide-react';
 import { POPULAR_PARTS_CATALOG, biggoService, fileToCompressedBase64, type BigGoMarketPart } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';
