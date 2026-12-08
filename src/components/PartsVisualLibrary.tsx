@@ -525,7 +525,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
+    <div data-mascot-may-show="true" className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
@@ -1582,6 +1582,12 @@ export const FicheTab: React.FC<{
     setImgSize(null);
     setSelectedMarker(null);
     setDiagramPrice(null);
+    setSectionFilter('ALL');
+    setPageSearch('');
+    setPartTableFilter('');
+    setIsPartsSheetOpen(false);
+    setInDiagramAiOpen(false);
+    setShowAiTopicMenu(false);
     setError(null);
 
     // รุ่นที่เพิ่มเองจะใช้เป็นบันทึกอาการได้ แต่ห้ามจับคู่กับรุ่น OEM ด้วยชื่อบางส่วนที่กำกวม
@@ -1642,6 +1648,12 @@ export const FicheTab: React.FC<{
     setImgSize(null);
     setSelectedMarker(null);
     setDiagramPrice(null);
+    setSectionFilter('ALL');
+    setPageSearch('');
+    setPartTableFilter('');
+    setIsPartsSheetOpen(false);
+    setInDiagramAiOpen(false);
+    setShowAiTopicMenu(false);
     setError(null);
     setPagesLoading(true);
     try {
@@ -1787,11 +1799,24 @@ export const FicheTab: React.FC<{
     };
     setDiagramLoading(true);
     setError(null);
+    setSelectedModel(models.find((model) => model.id === m.modelId) || { id: m.modelId, name: m.modelName });
+    setSelectedVariant({
+      productId: m.productId,
+      brandId: m.brandId,
+      modelId: m.modelId,
+      lineNo: m.lineNo,
+      name: m.modelName,
+      year: m.year,
+    });
+    setPages([]);
     setDiagram(null);
     setDiagramPrice(null);
     setSelectedMarker(null);
     setImgSize(null);
     setCurrentPageNo(null);
+    setIsPartsSheetOpen(false);
+    setInDiagramAiOpen(false);
+    setShowAiTopicMenu(false);
     try {
       const data = await ficheGet<FicheDiagram>(
         `/api/parts/fiche/diagram?productID=${encodeURIComponent(m.productId)}&brandID=${encodeURIComponent(
@@ -2013,6 +2038,17 @@ ${partsList}${manualText}`;
             onClick={() => {
               setNavMode('model');
               setError(null);
+              setResults([]);
+              setMatches(null);
+              setMatchesFor(null);
+              setDiagram(null);
+              setDiagramPrice(null);
+              setCurrentPageNo(null);
+              setSelectedMarker(null);
+              setSelectedModel(null);
+              setSelectedVariant(null);
+              setVariants([]);
+              setPages([]);
             }}
             className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
               navMode === 'model'
@@ -2028,6 +2064,17 @@ ${partsList}${manualText}`;
             onClick={() => {
               setNavMode('search');
               setError(null);
+              setResults([]);
+              setMatches(null);
+              setMatchesFor(null);
+              setDiagram(null);
+              setDiagramPrice(null);
+              setCurrentPageNo(null);
+              setSelectedMarker(null);
+              setSelectedModel(null);
+              setSelectedVariant(null);
+              setVariants([]);
+              setPages([]);
             }}
             className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
               navMode === 'search'
