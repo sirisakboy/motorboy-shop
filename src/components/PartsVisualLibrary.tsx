@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import {
   X,
   Layers,
@@ -31,7 +32,6 @@ import {
   Database,
   Copy,
   ExternalLink,
-  Bot
 } from 'lucide-react';
 import { POPULAR_PARTS_CATALOG, biggoService, fileToCompressedBase64, type BigGoMarketPart } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';
@@ -525,8 +525,8 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div data-mascot-may-show="true" className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+    <div data-mascot-may-show="true" className="fixed inset-0 z-90 flex items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-5xl flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
           <div className="flex items-center gap-2.5">
@@ -550,6 +550,18 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {onSendToChat && (
+              <button
+                type="button"
+                onClick={() => onSendToChat("ช่วยแนะนำขั้นตอนเลือกผังอะไหล่ OEM ตามรุ่นรถและปีผลิตที่ระบุ พร้อมตรวจสอบ Part Number ก่อนออกบิล") }
+                className="shrink-0 inline-flex items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
+                aria-label="ถามผู้ช่วย RCMB เกี่ยวกับผังอะไหล่ OEM"
+                title="ถามผู้ช่วย AI RCMB"
+              >
+                <img src={RCMB_MASCOT_AVATAR} alt="" className="w-7 h-7 rounded-full object-cover border border-amber-300/50" />
+                <span className="hidden sm:inline text-[11px] font-bold">ถาม RCMB</span>
+              </button>
+            )}
             {syncStatusText && (
               <span className="hidden md:inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
                 <Database className="w-3 h-3 text-emerald-400" />
@@ -2412,8 +2424,8 @@ ${partsList}${manualText}`;
             {/* Top row: Status & Active Pin Info */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner">
-                  <Bot className="w-4 h-4 animate-pulse" />
+                <div className="w-8 h-8 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-amber-500/10 shadow-inner">
+                  <img src={RCMB_MASCOT_AVATAR} alt="RCMB ผู้ช่วย AI" className="w-full h-full object-cover" />
                 </div>
                 <div>
                   <div className="font-bold text-xs text-white flex items-center gap-1.5">
@@ -2595,8 +2607,8 @@ ${partsList}${manualText}`;
               {/* Header */}
               <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner shrink-0">
-                    <Bot className="w-4 h-4 animate-pulse" />
+                  <div className="w-8 h-8 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-amber-500/10 shadow-inner">
+                    <img src={RCMB_MASCOT_AVATAR} alt="RCMB ผู้ช่วย AI" className="w-full h-full object-cover" />
                   </div>
                   <div>
                     <div className="font-black text-xs sm:text-sm text-white flex items-center gap-2 flex-wrap">

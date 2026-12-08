@@ -604,6 +604,18 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
     && modalHtml.includes('กรองประเภทอะไหล่'));
+  const partsLibrarySource = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+  check('Q10c OEM library: RCMB mascot appears in the contextual header and both AI response panels',
+    partsLibrarySource.includes('ถาม RCMB') &&
+    (partsLibrarySource.match(/alt="RCMB ผู้ช่วย AI"/g) || []).length >= 2 &&
+    partsLibrarySource.includes('RCMB_MASCOT_AVATAR'));
+  check('Q10d OEM library: mobile dialog uses the full dynamic viewport without outer padding',
+    partsLibrarySource.includes('p-0 sm:p-4') &&
+    partsLibrarySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto'));
+  check('Q10e Inventory: AI stock-planning action uses the RCMB mascot and stock controls have 44px targets',
+    inventorySource.includes('RCMB_MASCOT_AVATAR') &&
+    (inventorySource.match(/min-h-11 min-w-11/g) || []).length >= 2);
+
   check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
     modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
     && modalHtml.includes('ผ้าเบรกหน้า Wave 110i') && modalHtml.includes('โซ่ราวลิ้น'));
