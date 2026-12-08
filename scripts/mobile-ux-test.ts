@@ -25,6 +25,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PartImageField } from '../src/components/parts/PartImageField';
 import { PartImageViewer } from '../src/components/parts/PartImageViewer';
 import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
+import { classifyInventoryCategory } from '../src/lib/inventoryTaxonomy';
 import {
   INVENTORY_STORAGE_BUDGET_CHARS,
   PART_IMAGE_MAX_BASE64_CHARS,
@@ -595,6 +596,10 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onDeleteItem: () => {},
     })
   );
+  check('Q10a Inventory: มีตัวกรองกลุ่มอะไหล่และตัวเลขสรุปของใกล้หมด/หมด',
+    modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
+    && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
+    && modalHtml.includes('กรองประเภทอะไหล่'));
   check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
     modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
     && modalHtml.includes('ผ้าเบรกหน้า Wave 110i') && modalHtml.includes('โซ่ราวลิ้น'));
@@ -614,6 +619,22 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Q13 ฟิลด์ภาพถูกประกาศใน type ของคลังอะไหล่จริง (ไม่ใช่ยัด field นอกแบบ)',
     fs.readFileSync('src/types/index.ts', 'utf8').includes('imageDataUrl?: string;')
     && fs.readFileSync('docs/MOBILE_UX_GUIDELINE.md', 'utf8').includes('ภาพอะไหล่ในคลัง'));
+}
+
+// Inventory taxonomy is derived from existing labels and does not change persisted item data.
+{
+  check('INV-TAX1 น้ำมันเครื่องและกรองเป็นของสิ้นเปลือง',
+    classifyInventoryCategory({ name: 'น้ำมันเครื่อง 10W-40', category: 'น้ำมัน' }) === 'consumables'
+    && classifyInventoryCategory({ name: 'ไส้กรองอากาศ', category: 'อะไหล่ทั่วไป' }) === 'consumables');
+  check('INV-TAX2 โซ่สเตอร์ ผ้าเบรก และยางเป็นอะไหล่สึกหรอ',
+    classifyInventoryCategory({ name: 'ชุดโซ่สเตอร์', category: 'ส่งกำลัง' }) === 'wear'
+    && classifyInventoryCategory({ name: 'ผ้าเบรกหน้า', category: 'เบรก' }) === 'wear'
+    && classifyInventoryCategory({ name: 'ยางใน', category: 'ล้อ' }) === 'wear');
+  check('INV-TAX3 ลูกสูบและเพลาข้อเหวี่ยงเป็นชิ้นส่วนหลัก',
+    classifyInventoryCategory({ name: 'ลูกสูบ Wave 125', category: 'เครื่องยนต์' }) === 'hard-parts'
+    && classifyInventoryCategory({ name: 'เพลาข้อเหวี่ยง', category: 'เครื่องยนต์' }) === 'hard-parts');
+  check('INV-TAX4 อะไหล่ที่จำแนกไม่ได้อยู่กลุ่มอื่น ๆ',
+    classifyInventoryCategory({ name: 'อะไหล่พิเศษ', category: 'ทั่วไป' }) === 'other');
 }
 
 // ─── หมวด R: การ์ดและหัวโมดัลบนจอแคบ — ล็อกจากรีวิวจอจริง (X10Think 2026-11-29) ───
