@@ -1201,6 +1201,14 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     mascotBubble.includes('onOpenPageMenu') && mascotBubble.includes('เมนูหน้านี้')
     && appSource.includes('document.activeElement')
     && appSource.includes('querySelectorAll<HTMLElement>(controlSelector)'));
+  const blockedActionSource = appSource.match(/const blockedAction = \/(.+)\/i;/)?.[1] ?? '';
+  const blockedActionPattern = new RegExp(blockedActionSource);
+  check('Y6 RCMB shortcuts: กรอง action ภาษาอังกฤษที่มีหลายคำได้จริง',
+    Boolean(blockedActionSource)
+    && blockedActionPattern.test('cancel invoice')
+    && blockedActionPattern.test('log out')
+    && blockedActionPattern.test('Delete')
+    && !blockedActionPattern.test('Open inventory'));
   check('Y5 RCMB shortcuts: แสดงปุ่มคีย์ลัดที่กดได้จริง ตรวจ element ก่อน click และกรองคำสั่งเสี่ยง',
     mascotBubble.includes('pageMenuActions.map') && mascotBubble.includes('action.onRun')
     && mascotTypes.includes('pageMenuActions?: Array')
