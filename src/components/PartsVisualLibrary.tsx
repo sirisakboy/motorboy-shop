@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import {
   X,
   Layers,
@@ -525,8 +526,8 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-90 flex items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
+      <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-5xl flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
           <div className="flex items-center gap-2.5">
@@ -2040,16 +2041,30 @@ ${partsList}${manualText}`;
           </button>
         </div>
 
-        {selectedModel && navMode === 'model' && !diagram && (
-          <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-300">
-            <span className="font-bold text-amber-400">{selectedModel.name}</span>
-            {selectedVariant && (
-              <span className="text-slate-400">
-                • {selectedVariant.name} {selectedVariant.year ? `(${selectedVariant.year})` : ''}
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-2 min-w-0">
+          {selectedModel && navMode === 'model' && !diagram && (
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-300 min-w-0">
+              <span className="font-bold text-amber-400 truncate">{selectedModel.name}</span>
+              {selectedVariant && (
+                <span className="text-slate-400 truncate">
+                  • {selectedVariant.name} {selectedVariant.year ? `(${selectedVariant.year})` : ''}
+                </span>
+              )}
+            </div>
+          )}
+          {onSendToChat && (
+            <button
+              type="button"
+              onClick={() => onSendToChat(`ช่วยแนะนำการเลือกผังอะไหล่ OEM${selectedModel ? ` สำหรับ ${selectedModel.name}` : ' ตามรุ่นรถที่กำลังค้นหา'}${selectedVariant ? ` รุ่นย่อย ${selectedVariant.name}${selectedVariant.year ? ` ปี ${selectedVariant.year}` : ''}` : ''}. ช่วยอธิบายขั้นตอนเลือกผังและตรวจสอบ Part Number ก่อนนำไปออกบิล`)}
+              className="shrink-0 inline-flex items-center gap-1.5 min-h-10 px-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition cursor-pointer"
+              aria-label="ถามผู้ช่วย RCMB เกี่ยวกับผังอะไหล่ OEM"
+              title="ถามผู้ช่วย AI RCMB"
+            >
+              <img src={RCMB_MASCOT_AVATAR} alt="" className="w-7 h-7 rounded-full object-cover border border-amber-300/50" />
+              <span className="hidden sm:inline text-[11px] font-bold">ถาม RCMB</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -2365,8 +2380,8 @@ ${partsList}${manualText}`;
             {/* Top row: Status & Active Pin Info */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner">
-                  <Bot className="w-4 h-4 animate-pulse" />
+                <div className="w-8 h-8 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-amber-500/10 shadow-inner">
+                  <img src={RCMB_MASCOT_AVATAR} alt="RCMB ผู้ช่วย AI" className="w-full h-full object-cover" />
                 </div>
                 <div>
                   <div className="font-bold text-xs text-white flex items-center gap-1.5">
