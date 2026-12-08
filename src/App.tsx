@@ -2392,6 +2392,25 @@ export default function App() {
         suggestions={mascotSuggestions}
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
+        onOpenPageMenu={() => {
+          const pageControls = mascotScreenId === 'parts_library'
+            ? [
+                'แท็บผัง OEM: เลือกรุ่นรถ/รุ่นย่อย, ค้นหาหมวดเครื่องยนต์หรือเฟรม, เลือกหน้าไดอะแกรม, แตะหมายเลขชิ้นส่วน, ซูม/แพน/เต็มจอ และเลือก Part Number เพื่อเพิ่มลงบิล',
+                'แท็บบันทึกภาพ: ดูเคสอาการ, เพิ่ม/แก้ไข/ลบข้อมูล และเปิดตัวบันทึกภาพหน้างาน',
+                'แท็บราคา BigGo: ค้นแคตตาล็อกอะไหล่และตรวจสอบราคาตลาด',
+                'เครื่องมือเพิ่มเติม: Push/ Pull ข้อมูล Cloud และถ่ายภาพบันทึกอาการ'
+              ].join('\\n')
+            : 'ให้ใช้เฉพาะชื่อเมนูและปุ่มที่มีการระบุอยู่ในบริบทของหน้าปัจจุบัน หากไม่ทราบว่ามีปุ่มใดจริง ห้ามเดา ให้ถามผู้ใช้ว่ากำลังโฟกัสส่วนไหน';
+          handleSendMessage([
+            'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
+            `หน้าปัจจุบัน: ${mascotScreen.title} (screenId: ${mascotScreenId})`,
+            `บริบท: ${mascotScreen.hint}`,
+            'แสดงเมนูเป็นรายการสั้น ๆ แบ่ง “ส่วนหลัก”, “เครื่องมือเพิ่มเติม” และ “คีย์ลัดที่ใช้ได้ตอนนี้”',
+            'สำหรับแต่ละรายการ ระบุว่าปุ่มอยู่ตรงไหนและทำอะไรได้ ห้ามแต่งชื่อปุ่มหรืออ้างว่ากดแทนผู้ใช้ได้ ถ้าไม่มีการเชื่อมต่อ action จริง',
+            `รายการควบคุมที่ยืนยันจากหน้า OEM:\\n${pageControls}`,
+            'ตอบภาษาไทย กระชับ และเน้นส่วนที่ผู้ใช้กำลังโฟกัส'
+          ].join('\\n\\n'));
+        }}
         approval={mascotApproval}
         onApprovalPress={handleApprovalPress}
         primaryAction={{
