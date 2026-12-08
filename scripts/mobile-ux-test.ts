@@ -688,16 +688,17 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && qim.includes('<span className="hidden sm:inline">ตัวอย่างภาพสลิป</span>'));
   check('R3 chip งานที่ทำต้อง clamp 60 ตัวอักษรตอนแสดง + เก็บข้อความเต็มใน title (กันแชทดิบกลายเป็น pill ยักษ์)',
     qim.includes('w.length > 60 ? `${w.slice(0, 60).trimEnd()}…` : w') && qim.includes('title={w}'));
-  check('R4 หัวคลังผัง: pill ทั้งเม็ด nowrap + ปุ่ม Push/Pull จอแคบเหลือไอคอนแต่ยังมี aria-label',
-    (pvl.match(/whitespace-nowrap text-\[10px\] px-2 py-0\.5 rounded-full/g) || []).length >= 2
-    && pvl.includes('<span className="hidden sm:inline">Push</span>')
-    && pvl.includes('<span className="hidden sm:inline">Pull</span>')
-    && pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
-    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"'));
-  check('R5 แถวแท็บคลังผังมีป้ายย่อบนจอแคบครบ 3 แท็บ (กันปุ่มแท็บสูง 2-5 บรรทัดไม่เท่ากัน)',
-    pvl.includes('<span className="sm:hidden">📐 ผังแท้ OEM</span>')
-    && pvl.includes('<span className="sm:hidden">📸 บันทึกภาพ</span>')
-    && pvl.includes('<span className="sm:hidden">🖼️ ราคา BigGo</span>'));
+  check('R4 หัวคลังผัง: ปุ่ม Push/Pull ไม่กินพื้นที่มือถือและยังมี aria-label; เครื่องมือเปิดจากแผงพับเก็บ',
+    pvl.includes('hidden sm:inline-flex') &&
+    pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
+    && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"')
+    && pvl.includes('id="oem-mobile-tools"')
+    && pvl.includes('aria-controls="oem-mobile-tools"'));
+  check('R5 แถวแท็บคลังผังมีป้ายสั้นครบ 3 แท็บและเลื่อนได้บนจอแคบ',
+    pvl.includes('<span>ผัง OEM</span>')
+    && pvl.includes('<span>บันทึกภาพ</span>')
+    && pvl.includes('<span>ราคา BigGo</span>')
+    && pvl.includes('flex-nowrap overflow-x-auto'));
 
   // R6: สรุปวินิจฉัยจากแชท — ห้ามซ้ำหัวเรื่อง และห้ามขึ้นต้นด้วยเลขข้อหลุดบริบท
   const jobLite = { bikeModel: 'EV 350W', status: 'repairing', customerName: 'คุณหนิง', partsUsed: [], laborItems: [] };
