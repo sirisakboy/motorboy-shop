@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Check, ChevronDown, EyeOff, Loader2, Receipt, RefreshCw, Send, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, EyeOff, Loader2, Receipt, RefreshCw, Send, Sparkles, ListTree, Volume2, VolumeX, X } from 'lucide-react';
 import type { MascotBubbleProps } from './mascot.types';
 import { buildQuickRow, splitQuickRow } from '../../lib/approvalQuickRow';
 
@@ -20,6 +20,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   suggestions,
   onPickSuggestion,
   onRefreshSuggestions,
+  onOpenPageMenu,
   approval,
   onApprovalPress,
   primaryAction,
@@ -63,9 +64,21 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
               · {focusTitle}
             </span>
           )}
+          {onOpenPageMenu && (
+            <button
+              type="button"
+              onClick={onOpenPageMenu}
+              aria-label="แสดงเมนูของหน้าปัจจุบัน"
+              title="เมนูหน้านี้"
+              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--m-line)] bg-white/[0.04] text-[10px] font-bold text-[var(--m-ink-2)] hover:text-[var(--m-ink)] transition-colors"
+            >
+              <ListTree className="w-3.5 h-3.5 text-[var(--m-accent)]" aria-hidden />
+              <span>เมนูหน้านี้</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={onMinimize}
+            onClick={onMinimize
             aria-label="ย่อมาสคอต"
             title="ย่อ"
             className="ml-auto shrink-0 p-1 -m-1 rounded-lg text-[var(--m-ink-3)] hover:text-[var(--m-ink)] transition-colors cursor-pointer"
