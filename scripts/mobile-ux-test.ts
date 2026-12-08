@@ -1265,6 +1265,33 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && app.includes('onOpenSyncModal=') && app.includes('onOpenSettings='));
 }
  
+// ─── AA: Invoice editor responsive item-card regression ───
+{
+  const invoice = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
+  check('AA1 Invoice: รายการบิลใช้การ์ด responsive แยกข้อมูล/ต้นทุน/ราคาขาย/ยอดรวม', 
+    invoice.includes('Invoice Line Cards')
+    && invoice.includes('grid grid-cols-1 gap-2.5')
+    && invoice.includes('sm:grid-cols-4')
+    && invoice.includes('รวมรายการ'));
+  check('AA2 Invoice: การ์ดมี empty state และ accessible labels สำหรับแก้ไขชื่อ/จำนวน/ต้นทุน/ราคาขาย/ลบ',
+    invoice.includes('ยังไม่มีรายการในบิล')
+    && invoice.includes('aria-label={`ชื่อรายการ')
+    && invoice.includes('aria-label={`จำนวน')
+    && invoice.includes('aria-label={`ต้นทุนต่อหน่วย')
+    && invoice.includes('aria-label={`ราคาขายต่อหน่วย')
+    && invoice.includes('aria-label={`ลบรายการ'));
+  check('AA3 Invoice: ช่องกรอกตัวเลขใช้ inputMode และป้องกันจำนวนต่ำกว่า 1 / ราคาและต้นทุนติดลบ',
+    invoice.includes('inputMode="numeric"')
+    && invoice.includes('inputMode="decimal"')
+    && invoice.includes('Math.max(1, parseInt(e.target.value, 10) || 1)')
+    && invoice.includes('Math.max(0, parseFloat(e.target.value) || 0)'));
+  check('AA4 Invoice: AI review, บันทึกบิล และส่งออกภาพสลิปยังคงอยู่',
+    invoice.includes('ให้ AI ตรวจบิล & ร่างข้อความ')
+    && invoice.includes('handleSaveInvoice')
+    && invoice.includes("handleSaveAsImage('download')")
+    && invoice.includes('CustomerInvoiceSlip'));
+}
+
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);
 if (failures.length) {
   failures.forEach((f) => console.log(`  ✗ ${f}`));
