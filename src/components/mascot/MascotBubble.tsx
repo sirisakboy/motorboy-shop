@@ -78,7 +78,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
           )}
           <button
             type="button"
-            onClick={onMinimize
+            onClick={onMinimize}
             aria-label="ย่อมาสคอต"
             title="ย่อ"
             className="ml-auto shrink-0 p-1 -m-1 rounded-lg text-[var(--m-ink-3)] hover:text-[var(--m-ink)] transition-colors cursor-pointer"
