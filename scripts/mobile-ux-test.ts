@@ -315,7 +315,7 @@ check('K8 กล่องข้อความ: ปุ่มกดแล้ว�
 check('K9 แชทเต็ม: ตอนรออนุมัติ คำถามด่วนที่เหลือก็ขยายเป็น ≥44px ด้วย (แถวเดียวกันต้องกดง่ายเท่ากัน)', panel.includes("min-h-[44px] py-2"));
 check('K10 กลุ่มปุ่มมี role=group + ป้ายบอกหน้าที่ (ผู้ช่วยอ่านจอรู้ว่าเป็นชุดอนุมัติ)', bubble.includes('role="group"') && bubble.includes('ยืนยันหรือยกเลิกการดำเนินการที่ AI เสนอ'));
 const oemUi = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
-check('K11 OEM มือถือ: คำอธิบายและป้ายรองซ่อนจาก header เพื่อคืนพื้นที่เนื้อหาหลัก', oemUi.includes('hidden sm:block text-xs text-slate-400') && oemUi.includes('hidden sm:flex items-center gap-2'));
+check('K11 OEM tablet/mobile: คำอธิบายและป้ายรองซ่อนจนกว่าพื้นที่ header จะพอ', oemUi.includes('hidden md:block text-xs text-slate-400') && oemUi.includes('hidden md:flex items-center gap-2'));
 check('K12 OEM มือถือ: Push/Pull และบันทึกภาพย้ายเข้าแผงเครื่องมือพับเก็บ', oemUi.includes('showMobileTools &&') && oemUi.includes('id="oem-mobile-tools"') && oemUi.includes('setShowMobileTools((value) => !value)'));
 check('K13 OEM มือถือ: แถบแท็บไม่ wrap และเลื่อนแนวนอนได้', oemUi.includes('flex-nowrap overflow-x-auto') && oemUi.includes('aria-pressed={tab ==='));
 check('K14 RCMB: มีปุ่มเมนูหน้านี้แยกจากปุ่มถามปกติ และส่งบริบทหน้าที่กำลังโฟกัส', types.includes('onOpenPageMenu?: () => void;') && bubble.includes('เมนูหน้านี้') && app.includes('onOpenPageMenu={() =>') && app.includes('หน้าปัจจุบัน: ${mascotScreen.title}'));
@@ -708,7 +708,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('R3 chip งานที่ทำต้อง clamp 60 ตัวอักษรตอนแสดง + เก็บข้อความเต็มใน title (กันแชทดิบกลายเป็น pill ยักษ์)',
     qim.includes('w.length > 60 ? `${w.slice(0, 60).trimEnd()}…` : w') && qim.includes('title={w}'));
   check('R4 หัวคลังผัง: ปุ่ม Push/Pull ไม่กินพื้นที่มือถือและยังมี aria-label; เครื่องมือเปิดจากแผงพับเก็บ',
-    pvl.includes('hidden sm:inline-flex') &&
+    pvl.includes('hidden md:inline-flex') &&
     pvl.includes('aria-label="Push ข้อมูลขึ้น Cloud"')
     && pvl.includes('aria-label="Pull ข้อมูลจาก Cloud"')
     && pvl.includes('id="oem-mobile-tools"')
@@ -737,7 +737,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
 
   check('R7 มาสคอตต้องซ่อนตัวเองขณะโมดัลเต็มจอ/lightbox เปิด (กันตัวลอยทับฟอร์มบน WebView เก่า)',
     mo.includes('VEIL_SELECTOR') && mo.includes('if (veiled) return null;')
-    && mo.includes('div.fixed.inset-0.z-90') && mo.includes('MutationObserver'));
+    && mo.includes('div.fixed.inset-0:not([data-mascot-may-show="true"])') && mo.includes('MutationObserver'));
 }
 
 // ─── หมวด S: ช่องทางรับเงิน TrueMoney (QR ประทับบนสลิป + ปุ่มพับได้ + ตั้งค่าลิงก์) ───

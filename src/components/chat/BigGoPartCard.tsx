@@ -1,19 +1,27 @@
 import React from 'react';
 import { BigGoPart } from '../../types';
 import { ShoppingCart, ExternalLink, Tag, ShieldCheck, Check } from 'lucide-react';
+import { ExternalProductImage } from '../parts/ExternalProductImage';
 
 interface BigGoPartCardProps {
   part: BigGoPart;
   isAdded?: boolean;
-  onAddToInvoice?: (part: BigGoPart) => void;
+  onAddToInvoice?: (part: BigGoPart, includeService?: boolean) => void;
 }
 
 export const BigGoPartCard: React.FC<BigGoPartCardProps> = ({ part, isAdded, onAddToInvoice }) => {
   return (
     <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] hover:border-[var(--color-accent)]/60 rounded-xl p-3 text-xs transition space-y-2 shadow-xs group">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1">
-          <div className="flex items-center gap-1.5 mb-1">
+      <div className="flex items-start gap-3">
+        <ExternalProductImage
+          src={part.imageUrl}
+          alt={part.name}
+          className="w-20 h-20 rounded-lg bg-slate-900 border border-slate-700 shrink-0"
+          imageClassName="object-contain"
+          fallbackLabel={part.imageUrl ? 'โหลดรูปสินค้าไม่ได้' : 'ไม่มีรูปจากร้านต้นทาง'}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 mb-1">
             <span className="bg-amber-500/20 text-amber-300 font-bold px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1 border border-amber-500/30">
               <Tag className="w-2.5 h-2.5" /> {part.merchant}
             </span>
@@ -46,7 +54,7 @@ export const BigGoPartCard: React.FC<BigGoPartCardProps> = ({ part, isAdded, onA
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           {onAddToInvoice && (
             part.price == null || part.price === 0 ? (
               <button
@@ -79,6 +87,17 @@ export const BigGoPartCard: React.FC<BigGoPartCardProps> = ({ part, isAdded, onA
                 )}
               </button>
             )
+          )}
+          {onAddToInvoice && Number(part.servicePrice) > 0 && (
+            <button
+              type="button"
+              onClick={() => onAddToInvoice(part, true)}
+              className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+              title="ราคานี้รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว"
+            >
+              <ShoppingCart className="w-3 h-3" />
+              <span>+ พร้อมบริการ ฿{Number(part.servicePrice).toLocaleString('th-TH')}</span>
+            </button>
           )}
 
           <a

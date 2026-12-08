@@ -2,7 +2,7 @@
 import { findServicePackage, createAutoBill, detectBikeFamily, toInvoiceLineItems, applyMemoryPricing, checkLaborCatalogCoverage, normText, SERVICE_PACKAGES } from '../src/services/autoBillService.ts';
 import { LABOR_CATALOG, ownPartsLaborPrice, ownPartsRateForSystem, applyBillModeToItems } from '../src/services/laborCatalog.ts';
 import { detectDirectCommand } from '../src/services/garageActionEngine.ts';
-import { generateRepairSummary } from '../src/services/repairSummaryService.ts';
+import { addPartsToActiveJob, generateRepairSummary, repairSummaryToInvoiceCustomer } from '../src/services/repairSummaryService.ts';
 
 let pass = 0, fail = 0;
 function eq(name: string, actual: unknown, expected: unknown) {
@@ -88,6 +88,46 @@ for (const [text, total] of [
   );
   eq('summary grandTotal = package total 2800', summary.grandTotal, 2800);
   eq('summary warranty passthrough', summary.warranty, 'W');
+
+  const bundled = generateRepairSummary({
+    bikeModel: 'Honda Wave110i',
+    status: 'repairing',
+    partsUsed: [{
+      id: 'job-regular', name: 'น้ำมันเครื่อง', partNo: 'OIL-01', partId: 'inv-oil-01',
+      quantity: 1, price: 120, cost: 100, source: 'inventory',
+    }],
+    laborItems: [],
+  }, [], [{
+    name: 'น้ำมันเครื่อง', partNo: 'OIL-01', partId: 'inv-oil-01', type: 'part', quantity: 1,
+    price: 260, cost: 100, note: 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว',
+  }]);
+  const bundledCustomer = repairSummaryToInvoiceCustomer(bundled);
+  eq('repair summary preserves regular and service-inclusive lines for the same part',
+    bundled.parts.map((part) => [part.price, part.note, part.partId]),
+    [[120, undefined, 'inv-oil-01'], [260, 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว', 'inv-oil-01']]);
+  const duplicateAiSummary = generateRepairSummary({
+    bikeModel: 'Honda Wave110i', status: 'repairing',
+    partsUsed: [{ id: 'job-regular', name: 'น้ำมันเครื่อง', partNo: 'OIL-01', partId: 'inv-oil-01',
+      quantity: 1, price: 120, source: 'inventory' }],
+  }, [], [{ name: 'น้ำมันเครื่อง', price: 120, type: 'part' }]);
+  eq('repair summary still deduplicates the same tracked part when an AI line lacks inventory IDs',
+    [duplicateAiSummary.parts.length, duplicateAiSummary.parts[0]?.price], [1, 120]);
+  eq('initial customer quote keeps bundled selected price, service note, and inventory ID',
+    [bundledCustomer.lineItems[1]?.price, bundledCustomer.lineItems[1]?.note, bundledCustomer.lineItems[1]?.partId],
+    [260, 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว', 'inv-oil-01']);
+
+  const updatedJob = addPartsToActiveJob({
+    bikeModel: 'Honda Wave110i', status: 'repairing',
+    partsUsed: [{ id: 'job-regular', name: 'น้ำมันเครื่อง', partNo: 'OIL-01', partId: 'inv-oil-01',
+      quantity: 1, price: 120, source: 'inventory' }],
+  }, [
+    { name: 'น้ำมันเครื่อง', partNo: 'OIL-01', partId: 'inv-oil-01', price: 120, source: 'inventory' },
+    { name: 'น้ำมันเครื่อง', partNo: 'OIL-01', partId: 'inv-oil-01', price: 260,
+      note: 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว', source: 'inventory' },
+  ]);
+  eq('active job merges repeated regular parts but preserves bundled service line and totals',
+    [updatedJob.partsUsed?.map((part) => [part.price, part.quantity, part.note, part.partId]), updatedJob.totalPartsCost],
+    [[[120, 2, undefined, 'inv-oil-01'], [260, 1, 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว', 'inv-oil-01']], 500]);
 }
 eq('toInvoiceLineItems empty draft', toInvoiceLineItems({
   billNo: 'x', symptoms: '', vehicleType: 'm', items: [], partsTotal: 0, laborTotal: 0,
@@ -389,8 +429,35 @@ eq('noParts keeps price', ownPartsLaborPrice(80, true), 80);
 }
 
 // --- 21. Priority #1: Discount, Deposit, Stock Return, Customer Double-Count Fix, Backup Parse ---
-import { calculateInvoiceTotals, applyStockAdjustments, parseBackupPayload } from '../src/services/invoiceMath.ts';
+import { calculateInvoiceTotals, applyStockAdjustments, inventoryInvoicePrice, bigGoPartInvoiceLine, parseBackupPayload } from '../src/services/invoiceMath.ts';
 import { applyCustomerTransaction, applyCustomerRevert } from '../src/hooks/useCustomers.ts';
+
+{
+  const item = { sellPrice: 120, servicePrice: 190 };
+  const regular = inventoryInvoicePrice(item, 'regular');
+  const bundled = inventoryInvoicePrice(item, 'service');
+  eq('inventory invoice regular selection keeps the normal selling price', regular, { price: 120 });
+  eq('service-inclusive selection uses the distinct price and marks included service', bundled, {
+    price: 190,
+    note: 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว',
+  });
+  eq('missing service price safely falls back to normal selling price', inventoryInvoicePrice({ sellPrice: 120 }, 'service'), { price: 120 });
+
+  const shopPart = {
+    id: 'inv-match', name: 'น้ำมันเครื่อง', partNo: 'OIL-01', compatibleModels: [], price: 120,
+    servicePrice: 190, inventoryId: 'inv-oil', merchant: 'คลังร้าน', affiliateUrl: '', inStock: true,
+  };
+  const shopInventory = { id: 'inv-oil', sellPrice: 120, servicePrice: 190, costPrice: 95 };
+  eq('BigGo single/bulk invoice mapper retains selected service price and shop stock identity',
+    bigGoPartInvoiceLine(shopPart, shopInventory, 'service'), {
+      name: 'น้ำมันเครื่อง', price: 190, cost: 95, type: 'part', partId: 'inv-oil',
+      partNo: 'OIL-01', note: 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว', source: 'inventory',
+    });
+  eq('BigGo non-inventory items safely use regular price in service bulk mode',
+    bigGoPartInvoiceLine({ ...shopPart, inventoryId: undefined, servicePrice: undefined }, undefined, 'service'), {
+      name: 'น้ำมันเครื่อง', price: 120, cost: 90, type: 'part', partNo: 'OIL-01', source: 'biggo',
+    });
+}
 
 {
   // Discount & Deposit & Payment Status

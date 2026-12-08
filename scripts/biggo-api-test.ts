@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PartOfferPicker } from '../src/components/chat/PartOfferPicker';
+import { BigGoPartCard } from '../src/components/chat/BigGoPartCard';
 import {
   MAX_ITEMS_PER_MESSAGE,
   MAX_OFFERS_PER_ITEM,
@@ -147,6 +148,23 @@ async function main() {
     return n && n.title.includes('ผ้าเบรก') && n.price === 109 && n.originalPrice === 250 && n.image.includes('1.jpg') && n.store === 'ร้านอะไหล่เจริญยนต์' && n.historyId === 'h1' && n.discounts[0] === 'ส่งฟรี';
   })());
   check('normalize: ไม่มีรูป → null (ห้ามการ์ดรูปว่าง)', normalizeBigGoProduct(RAW_PRODUCTS[2]) === null);
+  const alternateImageShape = normalizeBigGoProduct({
+    ...RAW_PRODUCTS[0],
+    image: undefined,
+    origimage: { url: '//img.example/original.jpg' },
+  });
+  check('normalize: รับรูปจาก origimage object และแปลง protocol-relative เป็น HTTPS',
+    alternateImageShape?.image === 'https://img.example/original.jpg');
+  const alternateImageField = normalizeBigGoProduct({
+    ...RAW_PRODUCTS[0],
+    image: undefined,
+    origimage: undefined,
+    image_url: 'http://img.example/product.jpg',
+  });
+  check('normalize: รองรับ image_url และอัปเกรด HTTP thumbnail เป็น HTTPS',
+    alternateImageField?.image === 'https://img.example/product.jpg');
+  check('normalize: ปฏิเสธ URL ที่ไม่ใช่ HTTPS image URL',
+    normalizeBigGoProduct({ ...RAW_PRODUCTS[0], image: 'javascript:alert(1)', origimage: '' }) === null);
   check('normalize: ราคา 0 → null (กฎห้ามแต่งอะไหล่ราคา 0)', normalizeBigGoProduct(RAW_PRODUCTS[3]) === null);
   check('normalize: input มั่ว → null ไม่ throw', normalizeBigGoProduct(null) === null && normalizeBigGoProduct('x') === null && normalizeBigGoProduct({}) === null);
 
@@ -360,12 +378,66 @@ async function main() {
   check('UI: ค้นหาด้วยรูปผ่าน searchMarketByImage + ย่อรูปก่อนส่ง', pvl.includes('biggoService.searchMarketByImage') && pvl.includes('fileToCompressedBase64'));
   check('UI: แสดงสถานะใบรับรองตรง ๆ (ยังไม่ตั้ง/พร้อมใช้) ไม่ทำเป็นของเทียม', pvl.includes('ยังไม่ตั้งใบรับรอง BigGo บนเซิร์ฟเวอร์') && pvl.includes('ใบรับรอง BigGo พร้อมใช้'));
   check('UI: การ์ดตลาดแสดงราคา+ร้าน+ส่วนลดจริง', pvl.includes('m.price.toLocaleString') && pvl.includes('m.store') && pvl.includes('m.discounts'));
+  check('UI: ผลค้นรูปใช้ภาพภายนอกแบบไม่ส่ง referrer และมี fallback เมื่อโหลดไม่ได้',
+    pvl.includes('<ExternalProductImage') && pvl.includes('BigGo ไม่ส่งรูปสินค้า'));
+  const externalImage = fs.readFileSync('src/components/parts/ExternalProductImage.tsx', 'utf8');
+  check('UI: ภาพสินค้าตลาดใช้ lazy/no-referrer + onError และแสดงข้อความแทน broken image',
+    externalImage.includes('loading="lazy"') && externalImage.includes('referrerPolicy="no-referrer"')
+      && externalImage.includes('onError={() => setFailed(true)}') && externalImage.includes('ไม่มีรูปจากร้านต้นทาง'));
+  const productCard = fs.readFileSync('src/components/chat/BigGoPartCard.tsx', 'utf8');
+  check('UI: การ์ดผลค้นออนไลน์ในแชทเรนเดอร์ภาพสินค้า (เดิมไม่ได้ใช้ imageUrl)',
+    productCard.includes('<ExternalProductImage') && productCard.includes('src={part.imageUrl}'));
+  const renderedImageCard = renderToStaticMarkup(React.createElement(BigGoPartCard, {
+    part: {
+      id: 'img-test', name: 'ผ้าเบรกทดสอบ', compatibleModels: [], price: 100, merchant: 'BigGo',
+      imageUrl: 'https://img.example/brake.jpg', affiliateUrl: 'https://biggo.co.th/s?q=brake', inStock: true,
+    },
+  }));
+  check('SSR: การ์ดค้นหาในแชทเรนเดอร์ภาพ thumbnail ที่มีอยู่จริง', renderedImageCard.includes('https://img.example/brake.jpg'));
+  const renderedMissingImageCard = renderToStaticMarkup(React.createElement(BigGoPartCard, {
+    part: {
+      id: 'img-missing', name: 'อะไหล่ไม่มีรูป', compatibleModels: [], price: 100, merchant: 'BigGo',
+      affiliateUrl: 'https://biggo.co.th/s?q=part', inStock: true,
+    },
+  }));
+  check('SSR: ผลค้นที่ต้นทางไม่มีภาพแสดง fallback แทน broken image', renderedMissingImageCard.includes('ไม่มีรูปจากร้านต้นทาง'));
+  check('UI: การ์ดคลังแชทมีปุ่มเลือกเข้าใบเสนอราคาด้วยราคาพร้อมบริการ',
+    productCard.includes('onAddToInvoice(part, true)') && productCard.includes('พร้อมบริการ'));
   check('UI: ปุ่มถ่ายรูปสูง ≥44px ตามกติกาทัช', /min-h-\[44px\][^\n]*marketFileRef|marketFileRef[\s\S]{0,400}min-h-\[44px\]/.test(pvl));
   check('UI: ผลค้นไม่พบ → บอกวิธีถ่ายใหม่ ไม่แต่งผลลัพธ์', pvl.includes('ไม่พบสินค้าใกล้เคียงในตลาดจากภาพนี้'));
 
   const svc = fs.readFileSync('src/services/biggoService.ts', 'utf8');
   check('service: searchParts รองรับรูปตอบใหม่ { items } ของเซิร์ฟเวอร์', svc.includes("Array.isArray(raw?.items) ? raw.items : []"));
   check('service: marketPartsToCards แปลงผลตลาด → การ์ด BigGoPart ของแชท/บิล', svc.includes('marketPartsToCards'));
+  check('service: ผลค้นจากคลังร้านส่งราคาพร้อมบริการและ ID สินค้าคลังต่อถึงการ์ด/บิล',
+    svc.includes('servicePrice: item.servicePrice') && svc.includes('inventoryId: item.id'));
+
+  const inventoryUi = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
+  check('inventory UI: เพิ่ม/แก้ไขราคาพร้อมบริการแยกจากราคาขายปกติ',
+    inventoryUi.includes('ราคาพร้อมบริการ (ติดตั้ง/เปลี่ยนถ่าย)') && inventoryUi.includes('servicePrice: Math.max'));
+  const invoiceUi = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
+  check('invoice UI: ให้เลือกเพิ่มบิลด้วยราคาปกติหรือราคาพร้อมบริการ และบันทึก note ไว้ในรายการ',
+    invoiceUi.includes('handleAddFromInventory(inv, true)')
+      && invoiceUi.includes("inventoryInvoicePrice(inv, includeService ? 'service' : 'regular')")
+      && invoiceUi.includes('note: pricing.note') && invoiceUi.includes('servicePrice'));
+  check('invoice UI: same-name regular/service lines remain distinct and exact duplicates increment quantity',
+    invoiceUi.includes('Number(item.price) === Number(initialItem.price)')
+      && invoiceUi.includes("String(item.note || '') === String(initialItem.note || '')")
+      && invoiceUi.includes('quantity: item.quantity + 1'));
+  const analyzerUi = fs.readFileSync('src/components/chat/AIChatAnalyzer.tsx', 'utf8');
+  const appUi = fs.readFileSync('src/App.tsx', 'utf8');
+  const repairSummaryUi = fs.readFileSync('src/services/repairSummaryService.ts', 'utf8');
+  check('bulk quote UI: lets service-priced shop results use the service mode while other lines fall back safely',
+    analyzerUi.includes('Number(part.servicePrice) > 0') && analyzerUi.includes('onAddAllToInvoice(msg.parts!, true)')
+      && appUi.includes('handleAddAllPartsToInvoice = (parts: BigGoPart[], includeService = false)')
+      && appUi.includes('bigGoPartInvoiceLine(part, inventoryItem, mode)') && appUi.includes('openInvoiceFromActiveJob(undefined, nextJob)')
+      && repairSummaryUi.includes('addPartsToActiveJob(job: ActiveJob, incoming: ActiveJobPartInput[])')
+      && repairSummaryUi.includes('String(item.partId || \'\') === String(part.partId || \'\')'));
+  const slipUi = fs.readFileSync('src/components/CustomerInvoiceSlip.tsx', 'utf8');
+  check('invoice slip: แสดงหมายเหตุรายการเพื่อบอกลูกค้าว่ารวมบริการแล้ว', slipUi.includes('item.note') && slipUi.includes('font-semibold text-amber-700'));
+  check('invoice price helper: ระบุว่าค่าติดตั้ง/เปลี่ยนถ่ายรวมอยู่ในราคา service mode',
+    fs.readFileSync('src/services/invoiceMath.ts', 'utf8').includes('รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว'));
+
 
   const overlay = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
   check('มาสคอต: z-95 แสดงเหนือ OEM workspace ได้ แต่โมดัลอื่นยัง veil', overlay.includes('const Z = 95;') && overlay.includes('data-mascot-may-show'));
@@ -511,9 +583,12 @@ async function main() {
       picker.includes('nextPendingGroupIndex(groups, decisions)') && picker.includes('const activeGroup = activeIndex >= 0 ? groups[activeIndex] : null;'));
     check('กลุ่มที่ตัดสินใจแล้วถูกยุบเป็นบรรทัดสรุปเดียว (ไม่ใช่การ์ด 4 ใบค้างในประวัติ)',
       picker.includes('summarizeDecision(group, decision)') && picker.includes('if (!decision || index === activeIndex) return null;'));
-    check('แสดงรูปอะไหล่จริงจาก BigGo แบบ lazy + no-referrer และโหลดไม่ได้ก็บอกตรง ๆ (ไม่โชว์รูปพัง)',
-      picker.includes('src={offer.imageUrl}') && picker.includes('loading="lazy"') && picker.includes('referrerPolicy="no-referrer"')
-      && picker.includes('onError={() => setFailed(true)}') && picker.includes('ไม่มีรูปในระบบ'));
+    const sharedProductImage = fs.readFileSync('src/components/parts/ExternalProductImage.tsx', 'utf8');
+    check('แสดงรูปอะไหล่ BigGo ผ่าน image fallback กลาง: lazy + no-referrer + โหลดเสีย/เปลี่ยน src แล้วฟื้นได้',
+      picker.includes('<ExternalProductImage') && picker.includes('src={offer.imageUrl}') && picker.includes('fallbackLabel="ไม่มีรูปในระบบ"')
+      && sharedProductImage.includes('loading="lazy"') && sharedProductImage.includes('referrerPolicy="no-referrer"')
+      && sharedProductImage.includes('onError={() => setFailed(true)}')
+      && sharedProductImage.includes('useEffect(() => setFailed(false), [src])'));
     check('การ์ดตัวเลือกเรียง 2 คอลัมน์บนจอแคบ และปุ่มเลือก/ข้าม/ดูร้านเพิ่มสูง ≥48px ตามกติกาทัช',
       picker.includes('grid grid-cols-2 gap-2') && (picker.match(/min-h-\[48px\]/g) || []).length >= 3);
     check('ตัวที่ไม่มีราคาในระบบไม่ถูกเดาเป็น 0 — ปุ่มเปลี่ยนเป็น "เลือก (ระบุราคา)"',
@@ -539,6 +614,13 @@ async function main() {
     check('กดเลือก 1 ร้าน → ดึงอะไหล่ชิ้นจริงเข้าบิล/งานซ่อม แล้วบันทึกการตัดสินใจเพื่อเปิดรายการถัดไป',
       app.includes('const handlePickPartOffer = (messageId: string, group: BigGoPartOfferGroup, offer: BigGoPart)')
       && app.includes('handleAddPartToInvoice(offer)') && app.includes('[group.id]: chosenDecision(offer)'));
+    const singlePartHandlerStart = app.indexOf('const handleAddPartToInvoice');
+    const singlePartHandlerEnd = app.indexOf('/**', singlePartHandlerStart);
+    const singlePartHandler = app.slice(singlePartHandlerStart, singlePartHandlerEnd);
+    check('บิลจากการเลือก BigGo ใช้งานซ่อมที่อัปเดตแล้วเป็นแหล่งเดียว ไม่ seed initialItem ซ้ำจนจำนวนเบิ้ล',
+      singlePartHandler.includes('const nextJob = addPartsToActiveJob(activeJob, [line]);')
+      && singlePartHandler.includes('generateRepairSummaryForInvoice(undefined, [], undefined, nextJob);')
+      && !singlePartHandler.includes('setSelectedInvoicePart(line)'));
     check('กดข้าม/เลือกใหม่ บันทึกสถานะลงข้อความแชท (ย้อนกลับมาแก้ได้ ไม่เสียงาน)',
       app.includes('[group.id]: skippedDecision()') && app.includes('delete next[group.id]'));
 

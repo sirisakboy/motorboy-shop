@@ -28,14 +28,21 @@ const localItem: InventoryItem = {
   minThreshold: 2,
   costPrice: 120,
   sellPrice: 190,
+  servicePrice: 260,
   updatedAt: later,
   imageDataUrl: 'data:image/webp;base64,LOCAL_ONLY',
 };
 const olderRemote: InventoryItem = { ...localItem, stock: 9, updatedAt: earlier, imageDataUrl: undefined };
 
 const normalized = normalizeCloudInventoryItem(localItem);
-check('normalizer: allowlists inventory fields and removes local image data',
-  Boolean(normalized) && !('imageDataUrl' in (normalized || {})) && normalized?.stock === 4);
+check('normalizer: allowlists inventory fields, preserves service-inclusive price, and removes local image data',
+  Boolean(normalized) && !('imageDataUrl' in (normalized || {})) && normalized?.stock === 4 && normalized?.servicePrice === 260);
+const legacyItem = normalizeCloudInventoryItem({ ...localItem, servicePrice: undefined });
+check('normalizer: legacy inventory without service price remains valid and does not invent one',
+  Boolean(legacyItem) && legacyItem?.servicePrice === undefined);
+const changedServicePrice = normalizeCloudInventoryItem({ ...localItem, servicePrice: 280 });
+check('sync hash: changing service-inclusive price marks inventory as changed',
+  Boolean(changedServicePrice) && inventorySyncHash([normalized!], []) !== inventorySyncHash([changedServicePrice!], []));
 check('normalizer: rejects invalid rows', normalizeCloudInventoryItem({ id: '', name: 'missing ID' }) === null);
 const verifiedItem = normalizeCloudInventoryItem({
   ...localItem,

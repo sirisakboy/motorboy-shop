@@ -619,7 +619,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </aside>
 
         {/* เนื้อหา */}
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div className="hidden sm:flex items-center justify-end h-14 px-4 border-b border-[var(--color-border)] shrink-0">
             <button
               type="button"
@@ -631,7 +631,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 text-xs custom-scrollbar">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 text-xs custom-scrollbar">
             {tab === 'ai' && (
               <div className="space-y-4">
                 <div>
@@ -670,7 +670,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 min-[520px]:grid-cols-2 min-[1024px]:grid-cols-3 gap-3">
                   {CONNECTIONS.map((c) => {
                     const st = statusView(c);
                     const active = c.primary !== false && provider === c.provider;
@@ -691,7 +691,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="text-sm font-bold truncate">{displayName(c)}</div>
                             <div className="flex items-center gap-1.5 text-[11px] mt-0.5 min-w-0">
                               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
-                              <span className={`${st.cls} font-semibold whitespace-nowrap`}>{st.text}</span>
+                              <span className={`${st.cls} min-w-0 truncate font-semibold`} title={st.text}>{st.text}</span>
                               {st.extra && (
                                 <span className="text-[var(--color-text-secondary)] font-mono truncate">· {st.extra}</span>
                               )}
@@ -1101,7 +1101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setConciseVoice(next);
                   speechService.setConciseVoiceMode(next);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 border ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 border ${
                   conciseVoice
                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                     : 'bg-[var(--color-surface-3)] text-slate-400 border-[var(--color-border)]'
@@ -1163,18 +1163,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               const row = currentGovSalaryRow(liSettings);
               const factor = laborIndexFactor(liSettings);
               return (
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
+                <div className="grid grid-cols-2 min-[768px]:grid-cols-3 gap-2 text-center">
+                  <div className="min-w-0 rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
                     <div className="text-[10px] opacity-60">เงินเดือนราชการ</div>
-                    <div className="text-sm font-extrabold font-mono tabular-nums">{row.monthly.toLocaleString()} ฿/ด.</div>
+                    <div className="text-xs sm:text-sm font-extrabold font-mono tabular-nums break-words">{row.monthly.toLocaleString()} ฿/ด.</div>
                   </div>
-                  <div className="rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
-                    <div className="text-[10px] opacity-60">ดัชนี (ฐาน {GOV_SALARY_BASE.monthly.toLocaleString()}฿)</div>
-                    <div className="text-sm font-extrabold font-mono tabular-nums">×{factor.toFixed(2)}</div>
+                  <div className="min-w-0 rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
+                    <div className="text-[10px] opacity-60 break-words">ดัชนี (ฐาน {GOV_SALARY_BASE.monthly.toLocaleString()}฿)</div>
+                    <div className="text-xs sm:text-sm font-extrabold font-mono tabular-nums">×{factor.toFixed(2)}</div>
                   </div>
-                  <div className="rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
+                  <div className="min-w-0 rounded-lg bg-[var(--color-surface-1)] border border-[var(--color-border)] p-2">
                     <div className="text-[10px] opacity-60">มีผลตั้งแต่</div>
-                    <div className="text-[11px] font-bold font-mono">{row.effective}</div>
+                    <div className="text-[11px] font-bold font-mono break-words">{row.effective}</div>
                   </div>
                 </div>
               );
@@ -1189,7 +1189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleToggleLaborIndex(!liSettings.auto)}
-                className={`min-h-[48px] px-4 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                className={`min-h-[48px] px-4 rounded-lg text-xs font-bold whitespace-nowrap border transition cursor-pointer ${
                   liSettings.auto
                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
                     : 'bg-[var(--color-surface-1)] text-[var(--color-text-secondary)] border-[var(--color-border)]'
@@ -1270,7 +1270,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleTogglePayOnSlip(!paySettings.showOnSlip)}
-                className={`min-h-[48px] px-4 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                className={`min-h-[48px] px-4 rounded-lg text-xs font-bold whitespace-nowrap border transition cursor-pointer ${
                   paySettings.showOnSlip
                     ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
                     : 'bg-[var(--color-surface-1)] text-[var(--color-text-secondary)] border-[var(--color-border)]'

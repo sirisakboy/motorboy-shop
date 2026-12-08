@@ -658,7 +658,7 @@ async function main() {
     } as any;
     const localEdit = {
       id: 'sync-part-1', name: 'ผ้าเบรกหน้า', partNo: 'BP-01', category: 'เบรก',
-      stock: 4, minThreshold: 2, costPrice: 120, sellPrice: 190,
+      stock: 4, minThreshold: 2, costPrice: 120, sellPrice: 190, servicePrice: 260,
       updatedAt: '2026-11-03T00:00:00.000Z', imageDataUrl: localImage,
     };
     let pullUrl = '';
@@ -690,11 +690,13 @@ async function main() {
       });
       check('client inventory sync: full pull requests inventory even at the current shared revision', pullUrl.includes('inventory=1'));
       check('client inventory sync: includes owner PIN on the write request', pushHeaders?.[SHOP_INVENTORY_PIN_HEADER] === ownerPinForTest);
-      check('client inventory sync: changed item is sent to cloud with LWW timestamp',
-        pushBody?.inventoryItems?.length === 1 && pushBody.inventoryItems[0].id === 'sync-part-1' && pushBody.inventoryItems[0].stock === 4);
+      check('client inventory sync: changed item is sent to cloud with LWW timestamp and service price',
+        pushBody?.inventoryItems?.length === 1 && pushBody.inventoryItems[0].id === 'sync-part-1'
+          && pushBody.inventoryItems[0].stock === 4 && pushBody.inventoryItems[0].servicePrice === 260);
       check('client inventory sync: local photo is never included in cloud payload',
         !JSON.stringify(pushBody).includes('DEVICE_ONLY_PHOTO') && !('imageDataUrl' in (pushBody?.inventoryItems?.[0] || {})));
-      check('client inventory sync: merge returns shared inventory to app state', result.cloudConnected && result.mergedInventory[0]?.stock === 4);
+      check('client inventory sync: merge returns service price with shared inventory to app state',
+        result.cloudConnected && result.mergedInventory[0]?.stock === 4 && result.mergedInventory[0]?.servicePrice === 260);
       check('client inventory sync: customer records from cloud are ignored and local customer stays local',
         result.mergedCustomers.length === 1 && result.mergedCustomers[0]?.id === 'local-private-customer'
           && !JSON.stringify(pushBody).includes('LOCAL_CUSTOMER_PRIVATE')
@@ -811,7 +813,7 @@ async function main() {
           id: 'shared-stock', name: 'ผ้าเบรกหน้า', partNo: 'BP-01', category: 'เบรก',
           stock: 3, minThreshold: 1, costPrice: 120, costPriceKnown: true,
           costSource: 'purchase_invoice', costReference: 'receipt-42', compatibleModels: ['Wave 110i', 'Click 125'],
-          sellPrice: 190, updatedAt: '2026-11-03T01:00:00.000Z',
+          sellPrice: 190, servicePrice: 255, updatedAt: '2026-11-03T01:00:00.000Z',
           imageDataUrl: 'PRIVATE_IMAGE_BASE64', privateNote: 'PRIVATE_FIELD',
         }],
         inventoryTombstones: [{ id: 'deleted-stock', deletedAt: '2026-11-26T01:00:00.000Z' }],
@@ -829,10 +831,11 @@ async function main() {
     check('push: เขียน inventory item ที่ normalize แล้วลงตาราง D1 แยกต่อ ID',
       Boolean(storedInventory) && JSON.parse(storedInventory?.payload || '{}').stock === 3 && d.inventoryChanged === true);
     const storedInventoryPayload = JSON.parse(storedInventory?.payload || '{}');
-    check('push/pull: verified cost evidence and compatible models are included in Cloud Sync payload',
+    check('push: verified cost evidence, fitment, and service-inclusive price are included in Cloud Sync payload',
       storedInventoryPayload.costPriceKnown === true && storedInventoryPayload.costSource === 'purchase_invoice'
         && storedInventoryPayload.costReference === 'receipt-42'
-        && JSON.stringify(storedInventoryPayload.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125']));
+        && JSON.stringify(storedInventoryPayload.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125'])
+        && storedInventoryPayload.servicePrice === 255);
     check('push: กรองภาพและ field ที่ไม่อยู่ใน allowlist ออกจากข้อมูลคลัง',
       !String(storedInventory?.payload || '').includes('PRIVATE_IMAGE_BASE64') && !String(storedInventory?.payload || '').includes('PRIVATE_FIELD'));
     check('push: บันทึก tombstone สำหรับการลบสินค้า', Boolean(storedTombstone) && Number(storedTombstone?.is_deleted) === 1);
@@ -864,10 +867,11 @@ async function main() {
     check('pull: ได้ bikeModels กลับ', Array.isArray(d.bikeModels) && d.bikeModels.length >= 1);
     check('pull: ส่ง inventory ข้ามอุปกรณ์จาก D1 เป็น array', Array.isArray(d.inventoryItems) && d.inventoryItems.some((item: any) => item.id === 'shared-stock'));
     const pulledInventoryItem = d.inventoryItems?.find((item: any) => item.id === 'shared-stock');
-    check('pull: ส่ง verified cost evidence และ confirmed compatible models กลับมา',
+    check('pull: ส่ง verified cost evidence, fitment, and service-inclusive price กลับมา',
       pulledInventoryItem?.costPriceKnown === true && pulledInventoryItem?.costSource === 'purchase_invoice'
         && pulledInventoryItem?.costReference === 'receipt-42'
-        && JSON.stringify(pulledInventoryItem?.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125']));
+        && JSON.stringify(pulledInventoryItem?.compatibleModels) === JSON.stringify(['Wave 110i', 'Click 125'])
+        && pulledInventoryItem?.servicePrice === 255);
     check('pull: ส่ง tombstone เพื่อกันข้อมูลที่ลบแล้วกลับมา', Array.isArray(d.inventoryTombstones) && d.inventoryTombstones.some((item: any) => item.id === 'deleted-stock'));
     check('pull: inventory response ไม่รวมภาพ local-only', !JSON.stringify(d.inventoryItems).includes('PRIVATE_IMAGE_BASE64'));
   }

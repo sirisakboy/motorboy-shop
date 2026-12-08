@@ -16,6 +16,8 @@ export interface InventoryItem {
   costSource?: 'purchase_invoice' | 'supplier_receipt' | 'owner_confirmed';
   costReference?: string;
   sellPrice: number;
+  /** Optional combined selling price when the applicable installation/oil-change service is included. */
+  servicePrice?: number;
   location?: string;
   supplier?: string;
   /** Shop-confirmed vehicle fitment labels; never inferred from part-name text. */

@@ -350,9 +350,9 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
             </button>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase whitespace-nowrap">
-                  <span>RCMB ASSISTANT</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <p title="RCMB ASSISTANT · MB-33-MASTER-001" className="min-w-0 font-geist-mono text-[0.68rem] tracking-wider text-cyan-400 flex items-center gap-1.5 uppercase whitespace-nowrap">
+                  <span className="min-w-0 truncate">RCMB ASSISTANT</span>
                   <span className="hidden sm:inline text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
                     MB-33-MASTER-001
                   </span>
@@ -557,7 +557,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           มีปุ่มเดียวต่อจอ: เปิดเคส/เปิดบิล/มือเลอะ = ป้ายเคสข้างบน · โทร AI = ปุ่มกลมกลางแถวนี้
           · ผังอะไหล่/ตั้งค่า/สร้างบิล/อื่น ๆ = ใน "เมนู" (ลิ้นชักรวมทุกอย่างไว้ที่เดียวอยู่แล้ว) */}
       <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-[60] grid grid-cols-5 bg-[var(--surface)]/97 backdrop-blur-xl border-t border-[var(--border)] shadow-[0_-4px_20px_rgba(0,0,0,0.45)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-[30] grid grid-cols-5 bg-[var(--surface)]/97 backdrop-blur-xl border-t border-[var(--border)] shadow-[0_-4px_20px_rgba(0,0,0,0.45)]"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         aria-label="เมนูหลักบนมือถือ"
       >

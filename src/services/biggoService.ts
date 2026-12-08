@@ -1356,6 +1356,8 @@ export const biggoService = {
         partNo: item.partNo,
         compatibleModels: [item.category || 'คลังร้านบอย อะไหล่ยนต์'],
         price: item.sellPrice,
+        servicePrice: item.servicePrice,
+        inventoryId: item.id,
         merchant: `คลังร้าน (เหลือ ${item.stock} ชิ้น)`,
         rating: 5.0,
             affiliateUrl: `https://biggo.co.th/s?q=${encodeURIComponent(item.name)}`,

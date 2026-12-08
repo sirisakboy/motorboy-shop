@@ -87,6 +87,9 @@ export function normalizeCloudInventoryItem(
           .filter(Boolean))).slice(0, 50)
       : undefined,
     sellPrice: safeNumber(source.sellPrice, 1_000_000_000),
+    ...(source.servicePrice !== undefined && source.servicePrice !== null && source.servicePrice !== ''
+      ? { servicePrice: safeNumber(source.servicePrice, 1_000_000_000) }
+      : {}),
     location: cleanString(source.location, 200) || undefined,
     supplier: cleanString(source.supplier, 200) || undefined,
     updatedAt: normalizeTimestamp(source.updatedAt, fallbackUpdatedAt),

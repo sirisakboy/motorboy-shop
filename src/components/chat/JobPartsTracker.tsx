@@ -15,7 +15,7 @@ import { createAutoBill } from '../../services/autoBillService';
 
 interface JobPartsTrackerProps {
   job: ActiveJob;
-  onAddPart: (part: { name: string; partNo?: string; price: number; cost?: number; source: 'biggo' | 'inventory' | 'manual' }) => void;
+  onAddPart: (part: { name: string; partNo?: string; partId?: string; price: number; cost?: number; note?: string; source: 'biggo' | 'inventory' | 'manual' }) => void;
   onRemovePart: (partId: string) => void;
   onAddLabor: (name: string, price: number, note?: string) => void;
   onRemoveLabor: (laborId: string) => void;
@@ -168,6 +168,7 @@ export const JobPartsTracker: React.FC<JobPartsTrackerProps> = ({
                     {part.partNo && (
                       <span className="text-[10px] text-slate-500 font-mono">{part.partNo}</span>
                     )}
+                    {part.note && <span className="block text-[10px] text-amber-300">{part.note}</span>}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {part.quantity > 1 && (

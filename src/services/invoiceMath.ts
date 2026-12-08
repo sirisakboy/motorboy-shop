@@ -1,4 +1,4 @@
-import type { Customer, InventoryItem } from '../types';
+import type { BigGoPart, Customer, InventoryItem } from '../types';
 import type { DeductedPartRecord, PaymentMethod, PaymentStatus, PendingSyncItem } from '../types/job';
 
 export interface InvoiceCalculationInput {
@@ -28,6 +28,57 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   card: 'บัตร/QR เครดิต',
   credit: 'ค้างจ่าย/ลงบัญชี',
 };
+
+export type InventoryInvoicePriceMode = 'regular' | 'service';
+export interface InventoryInvoicePrice {
+  price: number;
+  note?: string;
+}
+
+/** Resolve the selected inventory price without ever replacing the regular selling price. */
+export function inventoryInvoicePrice(
+  item: Pick<InventoryItem, 'sellPrice' | 'servicePrice'>,
+  mode: InventoryInvoicePriceMode = 'regular',
+): InventoryInvoicePrice {
+  const servicePrice = Number(item.servicePrice);
+  if (mode === 'service' && Number.isFinite(servicePrice) && servicePrice > 0) {
+    return { price: servicePrice, note: 'รวมค่าบริการติดตั้ง/เปลี่ยนถ่ายแล้ว' };
+  }
+  return { price: Math.max(0, Number(item.sellPrice) || 0) };
+}
+
+export interface BigGoInvoiceLine {
+  name: string;
+  price: number;
+  cost: number;
+  type: 'part';
+  partId?: string;
+  partNo?: string;
+  note?: string;
+  source: 'biggo' | 'inventory';
+}
+
+/** Build the shared single/bulk invoice line, retaining shop stock identity and selected service pricing. */
+export function bigGoPartInvoiceLine(
+  part: Pick<BigGoPart, 'name' | 'price' | 'originalPrice' | 'partNo' | 'inventoryId' | 'servicePrice'>,
+  inventoryItem?: Pick<InventoryItem, 'id' | 'sellPrice' | 'servicePrice' | 'costPrice'>,
+  mode: InventoryInvoicePriceMode = 'regular',
+): BigGoInvoiceLine {
+  const pricing = inventoryInvoicePrice(
+    inventoryItem || { sellPrice: Number(part.price) || 0, servicePrice: part.servicePrice },
+    mode,
+  );
+  return {
+    name: part.name,
+    price: pricing.price,
+    cost: inventoryItem?.costPrice ?? part.originalPrice ?? (part.price ? part.price * 0.75 : 0),
+    type: 'part',
+    partId: inventoryItem?.id || part.inventoryId,
+    partNo: part.partNo,
+    note: pricing.note,
+    source: inventoryItem || part.inventoryId ? 'inventory' : 'biggo',
+  };
+}
 
 export function calculateInvoiceTotals(input: InvoiceCalculationInput): InvoiceCalculationResult {
   const safeItems = Array.isArray(input.items) ? input.items : [];

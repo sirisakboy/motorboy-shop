@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ExternalProductImage } from '../parts/ExternalProductImage';
 import {
   ShoppingBag,
   Store,
@@ -7,7 +8,6 @@ import {
   Undo2,
   ExternalLink,
   FileText,
-  ImageOff,
   PackageCheck,
   ChevronDown,
 } from 'lucide-react';
@@ -46,28 +46,15 @@ interface PartOfferPickerProps {
 }
 
 /** รูปอะไหล่: ถ้าโหลดไม่ได้ (เน็ตร้านล่ม/ลิงก์หมดอายุ) แสดงกล่องบอกตรง ๆ ไม่ใช่รูปพัง */
-const OfferImage: React.FC<{ offer: BigGoPart }> = ({ offer }) => {
-  const [failed, setFailed] = useState(false);
-  if (!offer.imageUrl || failed) {
-    return (
-      <div className="w-full aspect-square rounded-lg bg-slate-900/70 border border-slate-800 flex flex-col items-center justify-center gap-1 text-slate-500 shrink-0">
-        <ImageOff className="w-5 h-5" />
-        <span className="text-[9px] font-bold leading-none">ไม่มีรูปในระบบ</span>
-      </div>
-    );
-  }
-  return (
-    <img
-      src={offer.imageUrl}
-      alt={offer.name}
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-full aspect-square rounded-lg object-contain bg-white border border-slate-700 shrink-0"
-    />
-  );
-};
+const OfferImage: React.FC<{ offer: BigGoPart }> = ({ offer }) => (
+  <ExternalProductImage
+    src={offer.imageUrl}
+    alt={offer.name}
+    className="w-full aspect-square rounded-lg bg-slate-900/70 border border-slate-800 shrink-0"
+    imageClassName="object-contain bg-white"
+    fallbackLabel="ไม่มีรูปในระบบ"
+  />
+);
 
 /** การ์ดตัวเลือก 1 ใบ = 1 ร้าน/1 รายการ (มีรูป ราคา ป้ายของพร้อมส่ง และปุ่มเลือกเข้าบิล) */
 const OfferTile: React.FC<{

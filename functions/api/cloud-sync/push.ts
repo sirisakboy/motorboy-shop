@@ -158,6 +158,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
           ...(item.costReference ? { costReference: item.costReference } : {}),
           compatibleModels: item.compatibleModels || [],
           sellPrice: item.sellPrice,
+          ...(item.servicePrice !== undefined ? { servicePrice: item.servicePrice } : {}),
           ...(item.location ? { location: item.location } : {}),
           ...(item.supplier ? { supplier: item.supplier } : {}),
           updatedAt: item.updatedAt || now,

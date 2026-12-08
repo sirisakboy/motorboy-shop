@@ -218,16 +218,16 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[92dvh] min-h-0 flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="p-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
+        <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/80 shrink-0">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
               <NotebookPen className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-bold text-sm text-white">สมุดโน๊ตช่าง {caseLabel ? <span className="text-amber-300">• {caseLabel}</span> : null}</h3>
-              <p className="text-[11px] text-slate-400">จดด้วยเสียง ไม่ต้องวางเครื่องมือ{providerStatus ? ` • ${providerStatus}` : ''}</p>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-bold text-sm text-white break-words">สมุดโน๊ตช่าง {caseLabel ? <span className="text-amber-300">• {caseLabel}</span> : null}</h3>
+              <p className="text-[11px] text-slate-400 break-words">จดด้วยเสียง ไม่ต้องวางเครื่องมือ{providerStatus ? ` • ${providerStatus}` : ''}</p>
             </div>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer">
@@ -281,19 +281,20 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
           {recError && <div className="text-[11px] text-amber-300 bg-amber-950/50 border border-amber-500/30 rounded-lg px-2.5 py-1.5">{recError}</div>}
 
           {/* พิมพ์เอง */}
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             <input
               type="text"
               value={manualText}
               onChange={(e) => setManualText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAddManual()}
               placeholder="หรือพิมพ์จดเอง..."
-              className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              className="w-full min-w-0 sm:flex-1 sm:w-auto bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
             />
             <select
               value={manualCategory}
               onChange={(e) => setManualCategory(e.target.value as NoteCategory)}
-              className="bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 focus:outline-none"
+              aria-label="หมวดหมู่โน้ต"
+              className="min-w-0 flex-1 sm:flex-none bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs text-slate-200 focus:outline-none"
             >
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>{NOTE_CATEGORY_LABEL[c]}</option>
@@ -322,7 +323,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
         </div>
 
         {/* Notes list */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-3.5 space-y-2">
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3.5 space-y-2">
           {filtered.length === 0 ? (
             <div className="text-center py-8 text-slate-500 text-xs">
               {notes.length === 0 ? 'ยังไม่มีโน้ต — แตะไมค์แล้วพูดได้เลยจ้า 🎙️' : 'ไม่มีโน้ตในหมวดนี้'}

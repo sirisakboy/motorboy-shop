@@ -6,6 +6,7 @@ import {
   applyStockAdjustments,
   calculateInvoiceTotals,
   enrichInvoiceItemsWithInventoryCost,
+  bigGoPartInvoiceLine,
   PAYMENT_METHOD_LABELS,
   type StockDeltaRequest,
   type StockAdjustmentResult,
@@ -45,6 +46,7 @@ import type { MascotAccent, MascotVisualState } from './components/mascot/mascot
 import { buildScreenContext, buildSuggestions, type MascotScreenId, type MascotLiveData } from './services/mascotContext';
 import { speechService } from './services/speechService';
 import {
+  addPartsToActiveJob,
   generateRepairSummary as buildRepairSummary,
   repairSummaryToInvoiceCustomer,
   type RepairSummary,
@@ -179,7 +181,7 @@ export default function App() {
   const [evManualTab, setEvManualTab] = useState<'spec' | 'diagnose' | 'safety' | 'schedule' | 'wiring' | 'codes'>('spec');
   const [isAIMemoryOpen, setIsAIMemoryOpen] = useState(false);
   const [memoryCount, setMemoryCount] = useState(() => aiMemoryService.getMemories().length);
-  const [selectedInvoicePart, setSelectedInvoicePart] = useState<{ name: string; price: number; cost?: number; type?: 'part' | 'labor' } | null>(null);
+  const [selectedInvoicePart, setSelectedInvoicePart] = useState<{ name: string; price: number; cost?: number; type?: 'part' | 'labor'; partId?: string; partNo?: string; note?: string } | null>(null);
 
   useEffect(() => {
     const unsub = aiMemoryService.subscribe((list) => {
@@ -219,7 +221,7 @@ export default function App() {
     bikeModel?: string;
     laborFee?: number;
     partsTotal?: number;
-    lineItems?: Array<{ name: string; price: number; quantity?: number; cost?: number; type: 'part' | 'labor'; note?: string; partNo?: string }>;
+    lineItems?: Array<{ name: string; price: number; quantity?: number; cost?: number; type: 'part' | 'labor'; note?: string; partNo?: string; partId?: string }>;
     symptoms?: string;
     diagnosis?: string;
     workDone?: string[];
@@ -598,32 +600,8 @@ export default function App() {
   }, []);
 
   // Add part to active job tracking
-  const handleAddPartToJob = useCallback((part: { name: string; partNo?: string; price: number; cost?: number; source: 'biggo' | 'inventory' | 'manual' }) => {
-    setActiveJob((prev) => {
-      const existingIndex = (prev.partsUsed || []).findIndex(
-        (p) => p.name.trim().toLowerCase() === part.name.trim().toLowerCase()
-      );
-      let partsUsed: any[];
-      if (existingIndex >= 0) {
-        // เพิ่มจำนวนถ้ามีอยู่แล้ว
-        partsUsed = (prev.partsUsed || []).map((p, idx) =>
-          idx === existingIndex ? { ...p, quantity: (p.quantity || 1) + 1 } : p
-        );
-      } else {
-        const newPart = {
-          id: `part-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: part.name,
-          partNo: part.partNo,
-          quantity: 1,
-          price: part.price,
-          cost: part.cost || 0,
-          source: part.source,
-        };
-        partsUsed = [...(prev.partsUsed || []), newPart];
-      }
-      const totalPartsCost = partsUsed.reduce((sum, p) => sum + (p.price * (p.quantity || 1)), 0);
-      return { ...prev, partsUsed, totalPartsCost };
-    });
+  const handleAddPartToJob = useCallback((part: { name: string; partNo?: string; partId?: string; price: number; cost?: number; note?: string; source: 'biggo' | 'inventory' | 'manual' }) => {
+    setActiveJob((prev) => addPartsToActiveJob(prev, [part]));
   }, []);
 
   // Remove part from active job
@@ -664,19 +642,21 @@ export default function App() {
    * สรุปเป็นข้อความแจ้งเตือนพร้อมส่งเข้า QuickInvoiceModal อัตโนมัติ ลูกพี่ไม่ต้องกรอกเอง
    */
   const generateRepairSummaryForInvoice = useCallback((
-    aiLineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string }>,
+    aiLineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string; partId?: string }>,
     chatOverride?: ChatSnippet[],
     extra?: { packageName?: string; warranty?: string; toolsToPrepare?: string[]; billMode?: 'shop' | 'own-parts' },
+    jobOverride?: ActiveJob,
   ) => {
+    const jobForSummary = jobOverride || activeJob;
     const snippets: ChatSnippet[] = chatOverride ?? messages
       .filter((m) => typeof m.content === 'string' && m.content.trim().length > 0)
       .slice(-12)
       .map((m) => ({ role: m.role, content: m.content as string }));
 
-    const baseSummary = buildRepairSummary(activeJob, snippets, aiLineItems, extra);
+    const baseSummary = buildRepairSummary(jobForSummary, snippets, aiLineItems, extra);
 
     // ดึงประวัติย่อลูกค้ามาเป็นฐานอ้างอิงบิลครั้งนี้ให้แม่นขึ้น
-    const history = getCustomerRepairSummary(pendingItems, activeJob.customerName, activeJob.licensePlate, 5);
+    const history = getCustomerRepairSummary(pendingItems, jobForSummary.customerName, jobForSummary.licensePlate, 5);
     const summary: RepairSummary = history
       ? {
           ...baseSummary,
@@ -690,16 +670,18 @@ export default function App() {
     setInvoiceCustomer(customer);
 
     // ซิงก์อะไหล่กลับเข้า activeJob เพื่อให้ job tracker กับใบเสนอราคาตรงกัน
-    if ((!activeJob.partsUsed || activeJob.partsUsed.length === 0) && summary.parts.length > 0) {
+    if ((!jobForSummary.partsUsed || jobForSummary.partsUsed.length === 0) && summary.parts.length > 0) {
       setActiveJob((prev) => ({
         ...prev,
         partsUsed: summary.parts.map((p) => ({
           id: p.id,
           name: p.name,
           partNo: p.partNo,
+          partId: p.partId,
           quantity: p.quantity || 1,
           price: p.price,
           cost: p.cost || 0,
+          note: p.note,
           source: (p.source as any) || 'inventory',
         })),
         totalPartsCost: summary.partsTotal,
@@ -727,10 +709,11 @@ export default function App() {
 
   /** เปิดบิลออโต้จากเคสปัจจุบันคลิกเดียว — แปะข้อมูลครบ ไม่ต้องกรอกเอง */
   const openInvoiceFromActiveJob = useCallback((
-    aiLineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string }>,
+    aiLineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string; partId?: string }>,
+    jobOverride?: ActiveJob,
   ) => {
     setEditingInvoice(null);
-    const { notifyText } = generateRepairSummaryForInvoice(aiLineItems);
+    const { notifyText } = generateRepairSummaryForInvoice(aiLineItems, undefined, undefined, jobOverride);
     setIsQuickInvoiceOpen(true);
     showToast(notifyText, 'success');
   }, [generateRepairSummaryForInvoice, showToast]);
@@ -741,8 +724,8 @@ export default function App() {
    */
   const handleConfirmAndInvoice = useCallback(async (action: GarageAction) => {
     const data = (action?.data || {}) as {
-      lineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string }>;
-      items?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string }>;
+      lineItems?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string; partId?: string }>;
+      items?: Array<{ name?: string; price?: number | string; type?: string; quantity?: number | string; cost?: number | string; note?: string; partNo?: string; partId?: string }>;
       packageName?: string;
       warranty?: string;
       toolsToPrepare?: string[];
@@ -1634,12 +1617,14 @@ export default function App() {
               stock: i.stock,
               minThreshold: i.minThreshold,
               sellPrice: i.sellPrice,
+              servicePrice: i.servicePrice,
             })),
             topItems: inventoryItems.slice(0, 12).map(i => ({
               name: i.name,
               partNo: i.partNo,
               stock: i.stock,
               sellPrice: i.sellPrice,
+              servicePrice: i.servicePrice,
             })),
           },
         },
@@ -1815,26 +1800,24 @@ export default function App() {
     setMascotMode('closed');
   };
 
-  const handleAddPartToInvoice = (part: BigGoPart) => {
-    // ล้างสรุปบิลเก่า — โมดัลจะได้สรุปใหม่จาก activeJob ที่เพิ่ง track อะไหล่นี้เพิ่ม
+  const handleAddPartToInvoice = (part: BigGoPart, includeService = false) => {
+    const inventoryItem = part.inventoryId
+      ? inventoryItems.find((item) => item.id === part.inventoryId)
+      : undefined;
+    const line = bigGoPartInvoiceLine(part, inventoryItem, includeService ? 'service' : 'regular');
+    const nextJob = addPartsToActiveJob(activeJob, [line]);
+    setActiveJob(nextJob);
+    setSelectedInvoicePart(null);
     setEditingInvoice(null);
-    setRepairSummaryForInvoice(null);
-    setSelectedInvoicePart({
-      name: part.name,
-      price: part.price ?? 0,
-      cost: part.originalPrice ?? (part.price ? part.price * 0.75 : 0),
-      type: 'part',
-    });
+    // Build from the updated job only. Re-seeding this same line via initialItem would double its quantity.
+    generateRepairSummaryForInvoice(undefined, [], undefined, nextJob);
     setIsQuickInvoiceOpen(true);
-    // Also track this part in the active job
-    handleAddPartToJob({
-      name: part.name,
-      partNo: part.partNo,
-      price: part.price ?? 0,
-      cost: part.originalPrice ?? (part.price ? part.price * 0.75 : 0),
-      source: 'biggo',
-    });
-    showToast(<div>เพิ่ม <strong>{part.name}</strong> ลงในใบเสนอราคา + บันทึกในงานซ่อมแล้วจ้า</div>, 'success');
+    showToast(
+      <div>
+        เพิ่ม <strong>{part.name}</strong>{line.note ? ' (รวมค่าบริการแล้ว)' : ''} ลงในใบเสนอราคา + บันทึกในงานซ่อมแล้วจ้า
+      </div>,
+      'success',
+    );
   };
 
   /**
@@ -1888,27 +1871,23 @@ export default function App() {
     );
   };
 
-  const handleAddAllPartsToInvoice = (parts: BigGoPart[]) => {
+  const handleAddAllPartsToInvoice = (parts: BigGoPart[], includeService = false) => {
     if (!parts || parts.length === 0) return;
     setRepairSummaryForInvoice(null);
-    parts.forEach((part) => {
-      handleAddPartToJob({
-        name: part.name,
-        partNo: part.partNo,
-        price: part.price ?? 0,
-        cost: part.originalPrice ?? (part.price ? Math.round(part.price * 0.75) : 0),
-        source: 'biggo',
-      });
+    const mode = includeService ? 'service' : 'regular';
+    const lines = parts.map((part) => {
+      const inventoryItem = part.inventoryId
+        ? inventoryItems.find((item) => item.id === part.inventoryId)
+        : undefined;
+      return bigGoPartInvoiceLine(part, inventoryItem, mode);
     });
-    openInvoiceFromActiveJob(
-      parts.map((p) => ({
-        name: p.name,
-        partNo: p.partNo,
-        price: p.price ?? 0,
-        type: 'part',
-      }))
+    const nextJob = addPartsToActiveJob(activeJob, lines);
+    setActiveJob(nextJob);
+    openInvoiceFromActiveJob(undefined, nextJob);
+    showToast(
+      `⚡ ดึงอะไหล่ ${parts.length} รายการ${includeService ? ' (รายการที่มีราคาพร้อมบริการใช้ราคาชุด)' : ''} ลงบิลและงานซ่อมเรียบร้อยครับ!`,
+      'success',
     );
-    showToast(`⚡ ดึงอะไหล่ ${parts.length} รายการลงบิลและงานซ่อมเรียบร้อยครับ!`, 'success');
   };
 
   return (
