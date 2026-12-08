@@ -14,7 +14,7 @@ export const onRequestGet: Handler = async ({ request, env }) => {
               min_threshold AS minThreshold, cost_price AS costPrice,
               cost_source AS costSource, cost_reference AS costReference,
               sell_price AS sellPrice, currency, location, supplier,
-              version, is_active AS isActive, created_at AS createdAt,
+              compatible_models AS compatibleModels, version, is_active AS isActive, created_at AS createdAt,
               updated_at AS updatedAt
        FROM inventory_items
        WHERE is_active = 1
@@ -26,6 +26,7 @@ export const onRequestGet: Handler = async ({ request, env }) => {
     if (hasMore) items.pop();
     const mapped = items.map((row: any) => ({
       ...row,
+      compatibleModels: (() => { try { const value = JSON.parse(row.compatibleModels || '[]'); return Array.isArray(value) ? value.filter((entry: unknown) => typeof entry === 'string').slice(0, 30) : []; } catch { return []; } })(),
       stock: Number(row.stock),
       minThreshold: Number(row.minThreshold),
       costPrice: row.costPrice === null ? null : Number(row.costPrice),
