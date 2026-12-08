@@ -2408,7 +2408,7 @@ export default function App() {
               const label = control.getAttribute('aria-label')
                 || control.getAttribute('title')
                 || control.getAttribute('placeholder')
-                || control.innerText?.replace(/\\s+/g, ' ').trim()
+                || control.innerText?.replace(/\s+/g, ' ').trim()
                 || control.getAttribute('name')
                 || '';
               if (!label) return '';
@@ -2421,7 +2421,7 @@ export default function App() {
             ? document.activeElement.closest<HTMLElement>(controlSelector)
             : null;
           const focusedLabel = focused
-            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\\s+/g, ' ').trim() || focused.getAttribute('placeholder') || ''
+            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\s+/g, ' ').trim() || focused.getAttribute('placeholder') || ''
             : '';
           handleSendMessage([
             'เปิดโหมด “เมนูหน้านี้” สำหรับ RCMB',
@@ -2429,11 +2429,11 @@ export default function App() {
             `บริบท: ${mascotScreen.hint}`,
             focusedLabel ? `ส่วนที่กำลังโฟกัส: ${focusedLabel}` : 'ยังไม่มี control ที่กำลังโฟกัสเป็นพิเศษ',
             'รายการด้านล่างอ่านจาก control ที่มองเห็นจริงในหน้าปัจจุบัน ณ เวลาที่กดปุ่ม',
-            uniqueControls.length ? uniqueControls.join('\\n') : 'ไม่พบ control ที่มองเห็นในพื้นที่หน้าปัจจุบัน',
+            uniqueControls.length ? uniqueControls.join('\n') : 'ไม่พบ control ที่มองเห็นในพื้นที่หน้าปัจจุบัน',
             'จัดเมนูเป็น “ส่วนหลัก”, “เครื่องมือเพิ่มเติม” และ “ส่วนที่กำลังโฟกัส” โดยใช้ชื่อจากรายการจริงเท่านั้น',
             'อธิบายตำแหน่งและหน้าที่ของแต่ละปุ่มอย่างสั้น ๆ แยกปุ่มที่พร้อมใช้กับปุ่มที่ถูกปิดใช้งาน ห้ามเดาฟังก์ชันที่ไม่มีในรายการ และห้ามอ้างว่ากดแทนผู้ใช้ได้',
             'ตอบภาษาไทย กระชับ และให้ผู้ใช้เลือกคีย์ลัดหรือถามวิธีใช้งานต่อได้'
-          ].join('\\n\\n'));
+          ].join('\n\n'));
         }}
         approval={mascotApproval}
         onApprovalPress={handleApprovalPress}
