@@ -2563,8 +2563,8 @@ ${partsList}${manualText}`;
               {/* Header */}
               <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shadow-inner shrink-0">
-                    <Bot className="w-4 h-4 animate-pulse" />
+                  <div className="w-8 h-8 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-amber-500/10 shadow-inner">
+                    <img src={RCMB_MASCOT_AVATAR} alt="RCMB ผู้ช่วย AI" className="w-full h-full object-cover" />
                   </div>
                   <div>
                     <div className="font-black text-xs sm:text-sm text-white flex items-center gap-2 flex-wrap">
