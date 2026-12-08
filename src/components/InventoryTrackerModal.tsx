@@ -77,6 +77,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
   const [cloudPin, setCloudPin] = useState('');
   const [cloudActionBusy, setCloudActionBusy] = useState(false);
   const [outboxEntries, setOutboxEntries] = useState<InventoryOutboxRecord[]>([]);
@@ -202,12 +204,18 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   // (ของเดิม useLocalStorage กลืน error ตอนพื้นที่เต็มด้วย console.warn = บันทึกพลาดแบบเงียบ ซึ่งผิดกติการ้าน)
   const storageReport = inventoryStorageReport(items);
 
-  const filtered = items.filter(
-    (i) =>
-      i.name.toLowerCase().includes(search.toLowerCase()) ||
-      i.partNo.toLowerCase().includes(search.toLowerCase()) ||
-      i.category.toLowerCase().includes(search.toLowerCase())
-  );
+  const normalizedSearch = search.trim().toLowerCase();
+  const categories = Array.from(new Set(items.map((item) => item.category.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
+  const lowStockCount = items.filter((item) => item.stock <= item.minThreshold).length;
+  const filtered = items.filter((i) => {
+    const matchesSearch = !normalizedSearch ||
+      i.name.toLowerCase().includes(normalizedSearch) ||
+      i.partNo.toLowerCase().includes(normalizedSearch) ||
+      i.category.toLowerCase().includes(normalizedSearch);
+    const matchesCategory = categoryFilter === 'all' || i.category === categoryFilter;
+    const matchesStock = !lowStockOnly || i.stock <= i.minThreshold;
+    return matchesSearch && matchesCategory && matchesStock;
+  });
 
   const handleAddNew = (e: React.FormEvent) => {
     e.preventDefault();
@@ -492,6 +500,43 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             <Plus className="w-4 h-4" />
             <span>{isAdding ? 'ยกเลิก' : 'เพิ่มอะไหล่'}</span>
           </button>
+        </div>
+
+        {/* Quick inventory filters: real stored categories + threshold-driven low-stock view */}
+        <div className="px-3 py-2.5 border-b border-slate-800 bg-slate-950/30 space-y-2">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setLowStockOnly((value) => !value)}
+              aria-pressed={lowStockOnly}
+              className={`shrink-0 min-h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${lowStockOnly ? 'bg-amber-500/20 border-amber-400/50 text-amber-200' : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-amber-500/40'}`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              ใกล้หมด ({lowStockCount})
+            </button>
+            <span className="shrink-0 text-[10px] text-slate-500">{filtered.length} / {items.length} รายการ</span>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" aria-label="กรองหมวดหมู่อะไหล่">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              aria-pressed={categoryFilter === 'all'}
+              className={`shrink-0 min-h-9 px-3 rounded-lg border text-[11px] font-bold transition cursor-pointer ${categoryFilter === 'all' ? 'bg-sky-600/20 border-sky-500/50 text-sky-200' : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'}`}
+            >
+              ทั้งหมด
+            </button>
+            {categories.map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setCategoryFilter(value)}
+                aria-pressed={categoryFilter === value}
+                className={`shrink-0 min-h-9 px-3 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${categoryFilter === value ? 'bg-sky-600/20 border-sky-500/50 text-sky-200' : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'}`}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Add form */}
@@ -837,9 +882,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onUpdateStock(item.id, item.stock - 1)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-11 min-w-11 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          aria-label={`ลด ${item.name} 1 ชิ้น`}
                         >
-                          <Minus className="w-3.5 h-3.5" />
+                          <Minus className="w-4 h-4" />
                         </button>
                         <span className="w-8 text-center font-bold text-sm text-amber-300 tabular-nums">
                           {item.stock}
@@ -847,9 +893,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onUpdateStock(item.id, item.stock + 1)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-11 min-w-11 p-2 rounded-lg text-emerald-300 hover:text-white hover:bg-emerald-600/20 transition cursor-pointer"
+                          aria-label={`เติม ${item.name} 1 ชิ้น`}
+                          title="เติมสต็อก 1 ชิ้น"
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
 
