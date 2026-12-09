@@ -1,8 +1,8 @@
-// POST /api/voice-note/transcribe — ถอดเสียงด้วย Gemini แล้ว Workers AI Whisper (mirror สัญญาของฝั่ง Express)
+// POST /api/voice-note/transcribe — สมุดเสียงใช้ Gemini → Whisper; Android live STT ระบุ workers-ai เพื่อใช้ Whisper เท่านั้น
 // client (voiceNoteService.ts) ส่ง: { audioBase64: <raw base64>, mimeType: 'audio/webm'|..., provider }
 // ตอบ: { text, provider: 'gemini'|'workers-ai', model } — ถ้าทุกชั้นล้ม: 502 พร้อมข้อความทางเลือกให้พิมพ์แทน
 // คีย์: ใช้คีย์ที่ร้านใส่ไว้ในเมนูตั้งค่า (หัวขอ x-gemini-key) ก่อน แล้วค่อยคีย์ GEMINI_API_KEY ของเซิร์ฟเวอร์
-import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Handler } from '../../_shared';
+import { json, readJson, clientIp, rateLimit, bumpQuota, resolveGeminiKey, geminiAuthHeaders, type Env, type Handler } from '../../_shared';
 // โมเดลถอดเสียงสายฟรีลองเรียงอัตโนมัติ — ที่เดียวกับ server.ts และหน้าตั้งค่า
 import { modelCascadeFor, GEMINI_PER_MODEL_TIMEOUT_MS, attemptBudget } from '../../../src/lib/aiModelCatalog';
 // สมองกลางงานเสียง: ชื่อโมเดล whisper + เพดานขนาด + อายุแคช (ตัวเดียวกับที่เทสต์ออฟไลน์ล็อกไว้)
@@ -24,9 +24,54 @@ function cachePut(key: string, val: { text: string; provider: string; model: str
   transcribeCache.set(key, { ...val, at: Date.now() });
 }
 
+async function transcribeWithWorkersAi(
+  env: Env,
+  audioB64: string,
+  rawBytes: number,
+): Promise<{ text: string; model: string; cached?: boolean } | { error: string; status: number }> {
+  if (!env.AI) {
+    return { error: 'บริการ Cloudflare Workers AI Whisper ยังไม่พร้อม — ตรวจ binding Workers AI แล้วลองใหม่', status: 503 };
+  }
+  if (!whisperFitsLimit(rawBytes)) {
+    return { error: `เสียงยาวเกินเพดาน Whisper ${WHISPER_MAX_RAW_BYTES} ไบต์ — พูดเป็นประโยคสั้นลงแล้วลองใหม่`, status: 413 };
+  }
+
+  const cacheKey = await audioCacheKey(audioB64, WHISPER_MODEL);
+  const hit = transcribeCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < TRANSCRIBE_CACHE_TTL_MS) {
+    return { text: hit.text, model: hit.model, cached: true };
+  }
+
+  try {
+    // Try the low-CPU base64 input first; only materialize a byte array if the binding rejects it.
+    let out: any;
+    try {
+      out = await env.AI.run(WHISPER_MODEL, { audio: audioB64 });
+    } catch (base64Error: any) {
+      try {
+        out = await env.AI.run(WHISPER_MODEL, {
+          audio: Array.from(Uint8Array.from(atob(audioB64), (c) => c.charCodeAt(0))),
+        });
+      } catch (bytesError: any) {
+        console.warn('[VoiceNote] Workers AI Whisper failed:', bytesError?.message || base64Error?.message || bytesError);
+        return { error: 'Cloudflare Workers AI Whisper ถอดเสียงไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วลองใหม่', status: 502 };
+      }
+    }
+
+    const text = String(out?.text || '').trim();
+    if (!text) return { error: 'Cloudflare Workers AI Whisper ไม่พบคำพูดในคลิป — พูดชัดขึ้นแล้วลองใหม่', status: 502 };
+    cachePut(cacheKey, { text, provider: 'workers-ai', model: WHISPER_MODEL });
+    return { text, model: WHISPER_MODEL };
+  } catch (err: any) {
+    console.warn('[VoiceNote] Workers AI Whisper failed:', err?.message || err);
+    return { error: 'Cloudflare Workers AI Whisper ถอดเสียงไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วลองใหม่', status: 502 };
+  }
+}
+
 export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
-  if (!(await rateLimit(env, `transcribe:${clientIp(request)}`, 10, 600_000))) {
-    return json({ error: 'ถอดเสียงถี่เกินไป (10 ครั้ง/10 นาที) รอสักครู่จ้า' }, 429);
+  // Short phrase clips from hands-free calls need a larger budget than one-off notebook recordings.
+  if (!(await rateLimit(env, `transcribe:${clientIp(request)}`, 60, 600_000))) {
+    return json({ error: 'ถอดเสียงถี่เกินไป (60 ครั้ง/10 นาที) รอสักครู่จ้า' }, 429);
   }
 
   const body = await readJson(request);
@@ -43,6 +88,17 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   const rawBytes = Math.ceil((audioB64.length * 3) / 4);
   if (rawBytes > TRANSCRIBE_MAX_RAW_BYTES) return json({ error: 'คลิปเสียงใหญ่เกินไป (จำกัด ~15MB) อัดสั้นลงหรือแบ่งท่อนจ้า' }, 413);
   if (!/^audio\//.test(mime)) mime = 'audio/webm';
+
+  // Android/WebView live speech explicitly selects Workers AI so it never falls back to an
+  // on-device recognizer or routes these clips through Google's speech provider.
+  if (body.provider === 'workers-ai') {
+    const whisper = await transcribeWithWorkersAi(env, audioB64, rawBytes);
+    if ('text' in whisper) {
+      if (!whisper.cached) waitUntil(bumpQuota(env, 'transcribe'));
+      return json({ text: whisper.text, provider: 'workers-ai', model: whisper.model, cached: Boolean(whisper.cached) });
+    }
+    return json({ error: whisper.error, reason: 'workers_ai_unavailable' }, whisper.status);
+  }
 
   // ---------- ชั้น 1: Gemini (คีย์เครื่องร้าน -> คีย์เซิร์ฟเวอร์) ----------
   const gemini = resolveGeminiKey(env, request);
@@ -113,41 +169,14 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   // ห้าม log ตัวคีย์ — บอกแค่ว่าคีย์มาจากไหน
   if (gemini.key) console.warn(`[VoiceNote] Gemini failed (key from ${gemini.source}):`, lastErr);
 
-  // ---------- ชั้น 2: Workers AI whisper (ไม่ต้องมีคีย์ Gemini — โควต้า Neurons ฟรีรายวัน) ----------
-  // ทำไม whisper-large-v3-turbo: รองรับภาษาไทย (ตระกูล turbo ถูกกว่า/เร็วกว่า large-v3 เต็ม)
-  // และที่สำคัญ: ไม่เผา Gemini tokens เลย — ตรงโจทย์ลูกพี่ "ประหยัดโทเค่นและเวลา ไม่ต้องผ่านโมเดลแชท 100%"
-  if (env.AI && whisperFitsLimit(rawBytes)) {
-    const ck = await audioCacheKey(audioB64, WHISPER_MODEL);
-    const hit = transcribeCache.get(ck);
-    if (hit && Date.now() - hit.at < TRANSCRIBE_CACHE_TTL_MS) {
-      return json({ text: hit.text, provider: hit.provider, model: hit.model, cached: true });
-    }
-    try {
-      // รูปแบบอินพุตลอง 2 แบบแบบล้มแล้วลุก: base64 string (เบาต่อ isolate แผนฟรี CPU 10ms)
-      // แล้วค่อย bytes array (รูปแบบในตัวอย่างเอกสาร CF) — ทั้งคู่อยู่ใต้เพดาน WHISPER_MAX_RAW_BYTES
-      let out: any = null;
-      try {
-        out = await env.AI.run(WHISPER_MODEL, { audio: audioB64 });
-      } catch (e1: any) {
-        lastErr = `whisper base64: ${e1?.message || e1}`;
-        out = await env.AI.run(WHISPER_MODEL, { audio: Array.from(Uint8Array.from(atob(audioB64), (c) => c.charCodeAt(0))) });
-      }
-      const text = String(out?.text || '').trim();
-      if (text) {
-        cachePut(ck, { text, provider: 'workers-ai', model: WHISPER_MODEL });
-        waitUntil(bumpQuota(env, 'transcribe'));
-        return json({ text, provider: 'workers-ai', model: WHISPER_MODEL });
-      }
-      lastErr = 'whisper ตอบกลับว่างเปล่า';
-    } catch (err: any) {
-      lastErr = err?.message || String(err);
-    }
-    tried.push('workers-ai whisper');
-  } else if (env.AI) {
-    tried.push(`whisper ข้าม (เสียง ${rawBytes} ไบต์ เกินเพดาน ${WHISPER_MAX_RAW_BYTES})`);
-  } else {
-    tried.push('whisper (ไม่มี binding AI)');
+  // ---------- ชั้น 2: Workers AI Whisper (ไม่ต้องมีคีย์/บริการ Google) ----------
+  const whisper = await transcribeWithWorkersAi(env, audioB64, rawBytes);
+  if ('text' in whisper) {
+    if (!whisper.cached) waitUntil(bumpQuota(env, 'transcribe'));
+    return json({ text: whisper.text, provider: 'workers-ai', model: whisper.model, cached: Boolean(whisper.cached) });
   }
+  tried.push(whisper.error);
+  lastErr = whisper.error;
 
   // ---------- จบทุกชั้น: บอกตรง ๆ ว่าลองอะไรไปบ้าง (ไม่พังเงียบ) ----------
   console.warn(`[VoiceNote] ทุกชั้นถอดเสียงล้มเหลว:`, tried.join(' · '), '| last:', lastErr);

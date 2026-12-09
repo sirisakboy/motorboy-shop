@@ -296,11 +296,12 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       micPermissionBlockedRef.current = true;
       isMutedRef.current = true;
       setIsMuted(true);
-      setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
+      setMicError('เบราว์เซอร์นี้ยังไม่รองรับการฟังเสียง — อัปเดตเบราว์เซอร์หรือ Android System WebView แล้วลองใหม่');
       setMicActive(false);
       return;
     }
 
+    let startErrorMessage: string | null = null;
     const started = speechService.startListening(
       (text, isFinal) => {
         setTranscript(text);
@@ -319,6 +320,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         continuous: true,
         owner: 'voice-call',
         onError: (message) => {
+          startErrorMessage = message;
           micPermissionBlockedRef.current = true;
           isMutedRef.current = true;
           setIsMuted(true);
@@ -332,7 +334,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       micPermissionBlockedRef.current = true;
       isMutedRef.current = true;
       setIsMuted(true);
-      setMicError('เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองใหม่');
+      setMicError(startErrorMessage || 'เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองใหม่');
       setMicActive(false);
     }
   }, [isCalling, callStatus, handleProcessUserQuery]);

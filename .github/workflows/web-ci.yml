@@ -65,6 +65,9 @@ jobs:
       # New-case intake: one visible step card, preserved values on back, final review and 48px navigation.
       - run: npm run test:new-case-wizard
       - run: npm run test:voice-safety
+      - run: npm run test:speech-start-race
+      - run: npm run test:android-shell
+      - run: npm run test:cloud-speech
       - run: npm run test:sync-hash
       - run: npm run test:invoice-stock
       # เทสต์ "แผนก AI ของร้าน": แยกงานให้ AI ตัวที่เก่งจริงทำ (งานเงิน/ราคา/EV/รูป ห้ามใช้แชทสาธารณะเดา,

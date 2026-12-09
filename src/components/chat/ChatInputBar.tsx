@@ -23,7 +23,7 @@ import {
 
 interface ChatInputBarProps {
   input: string;
-  setInput: (val: string) => void;
+  setInput: (val: string | ((previous: string) => string)) => void;
   selectedImage: string | null;
   setSelectedImage: (img: string | null) => void;
   selectedAudio?: { dataUrl: string; fileName: string; sizeMb: number } | null;
@@ -170,7 +170,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   };
 
   const handleVoiceTranscript = (transcript: string) => {
-    setInput(input ? `${input} ${transcript}` : transcript);
+    setInput((previous) => previous ? `${previous} ${transcript}` : transcript);
   };
 
   const hasAttachment = Boolean(selectedImage || selectedAudio || selectedVideo);

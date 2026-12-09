@@ -11,6 +11,11 @@ export const onRequestGet: Handler = async ({ env, request }) => {
     primary: 'gemini',
     geminiReady: Boolean(gemini.key),
     whisperReady,
+    // The live Android/WebView speech path is Workers AI-only; it does not call on-device speech providers.
+    cloudSpeechReady: whisperReady,
+    cloudSpeechNote: whisperReady
+      ? undefined
+      : 'โหมดคุยเสียง Android ใช้ Cloudflare Workers AI Whisper — ยังไม่เปิด binding จึงคุยด้วยไมค์ไม่ได้ใน APK แม้จะมีคีย์ Gemini',
     geminiKeySource: gemini.source || undefined,
     // แคสเคด Gemini; route ถอดเสียงจะลอง Workers AI Whisper ต่อเมื่อมี binding
     models: modelCascadeFor('transcribe', undefined, env.GEMINI_TRANSCRIBE_MODEL || ''),

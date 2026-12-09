@@ -5,6 +5,7 @@ import {
   MICROPHONE_BUSY_MESSAGE,
   queryPermissionState,
   speechErrorThai,
+  speechStartErrorThai,
 } from '../lib/devicePermissions';
 // สมองกลางงานเสียง (pure): เลือกเสียงไทย + หั่นท่อนอ่าน + ไวยากรณ์คำสั่งทางด่วน
 // ย้ายตรรกะออกมาที่นี่เพื่อให้เทสต์ออฟไลน์ได้ และให้ทุกจอใช้กติกาเดียวกัน (มติลูกพี่ รอบอัปเกรดเสียง)
@@ -23,6 +24,9 @@ export class SpeechService {
   private recognition: any = null;
   private isListening: boolean = false;
   private isStartPending: boolean = false;
+  /** True while a stopped recognizer is still dispatching its final result/end event. */
+  private isStopPending: boolean = false;
+  private stopWaiters = new Set<() => void>();
   private releaseMicrophoneLease: (() => void) | null = null;
   private microphoneReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   private microphoneOwner: string | null = null;
@@ -97,31 +101,41 @@ export class SpeechService {
               return;
             }
             this.isStartPending = false;
+            this.isStopPending = false;
             this.isListening = true;
             this.onStateChangeCallback?.(true);
           };
 
           this.recognition.onend = () => {
             this.isStartPending = false;
+            this.isStopPending = false;
             this.isListening = false;
             this.releaseMicrophoneUse();
             this.onStateChangeCallback?.(false);
+            this.resolveStopWaiters();
           };
 
           this.recognition.onerror = (event: any) => {
             console.warn('Speech recognition error:', event.error);
             this.isStartPending = false;
+            this.isStopPending = false;
             this.isListening = false;
             this.deferMicrophoneRelease();
             this.onStateChangeCallback?.(false);
             const reportError = this.onSpeechErrorCallback;
             if (reportError) {
               const errorCode = String(event?.error ?? '');
-              void queryPermissionState('microphone').then((state) => {
-                const thai = speechErrorThai(errorCode, state);
-                if (thai) reportError(thai);
-              });
+              const explicitMessage = String(event?.message ?? '').trim();
+              if (explicitMessage) {
+                reportError(explicitMessage);
+              } else {
+                void queryPermissionState('microphone').then((state) => {
+                  const thai = speechErrorThai(errorCode, state);
+                  if (thai) reportError(thai);
+                });
+              }
             }
+            this.resolveStopWaiters();
           };
 
           this.recognition.onresult = (event: any) => {
@@ -176,7 +190,20 @@ export class SpeechService {
   /** Release if a browser fails to dispatch `end` after abort/error; normal release is onend. */
   private deferMicrophoneRelease() {
     if (this.microphoneReleaseTimer) clearTimeout(this.microphoneReleaseTimer);
-    this.microphoneReleaseTimer = setTimeout(() => this.releaseMicrophoneUse(), 1500);
+    const lease = this.releaseMicrophoneLease;
+    if (!lease) {
+      this.microphoneReleaseTimer = null;
+      return;
+    }
+    this.microphoneReleaseTimer = setTimeout(() => {
+      // An old abort/error timer must never release a newer recognition session's lease.
+      if (this.releaseMicrophoneLease !== lease) return;
+      this.releaseMicrophoneUse();
+      if (this.isStopPending) {
+        this.isStopPending = false;
+        this.resolveStopWaiters();
+      }
+    }, 1500);
   }
 
   private initVoices() {
@@ -315,13 +342,15 @@ export class SpeechService {
   ) {
     if (!this.recognition) {
       console.warn('Web Speech API is not supported in this browser.');
+      onStateChange?.(false);
+      options?.onError?.('เบราว์เซอร์นี้ยังไม่รองรับการฟังเสียง — อัปเดตเบราว์เซอร์หรือ Android System WebView แล้วลองใหม่');
       return false;
     }
 
     const owner = options?.owner ?? 'default';
     // One recognizer instance may be refreshed by its current UI owner, but a second feature
     // must not hijack its callbacks or pretend it acquired the same microphone session.
-    if (this.isListening || this.isStartPending) {
+    if (this.isListening || this.isStartPending || this.isStopPending) {
       if (this.microphoneOwner !== owner) {
         onStateChange?.(false);
         options?.onError?.(MICROPHONE_BUSY_MESSAGE);
@@ -349,38 +378,75 @@ export class SpeechService {
     this.microphoneOwner = owner;
 
     try {
-      // Cancel any ongoing speaking so it doesn't hear itself
-      this.stopSpeaking();
+      // Reserve before stopSpeaking(): it notifies listeners synchronously, and a voice-call
+      // listener can call resumeListening() again. Without the reservation that re-entrant call
+      // races for the same lease, reports a false "microphone busy", and mutes the outer start.
       this.latestTranscript = '';
       this.recognition.continuous = options?.continuous ?? true;
+      this.isStopPending = false;
       this.isStartPending = true;
+      this.stopSpeaking();
       this.recognition.start();
       return true;
     } catch (e) {
       this.isStartPending = false;
+      this.isStopPending = false;
       this.releaseMicrophoneUse();
       console.warn('SpeechRecognition start error:', e);
+      options?.onError?.(speechStartErrorThai(e));
+      onStateChange?.(false);
       return false;
     }
   }
 
-  public stopListening(owner?: string) {
-    if (owner && this.microphoneOwner !== owner) return;
-    if (!this.recognition || (!this.isListening && !this.isStartPending)) return;
-    const wasActive = this.isListening || this.isStartPending;
-    try {
-      // abort() also cancels a start waiting on a permission prompt; shell wrapper maps it to stopSpeech().
-      if (typeof this.recognition.abort === 'function') this.recognition.abort();
-      else this.recognition.stop();
-    } catch {
-      // ignore
+  public stopListening(owner?: string, options: { flush?: boolean } = {}): Promise<void> {
+    if (owner && this.microphoneOwner !== owner) return Promise.resolve();
+    if (!this.recognition) return Promise.resolve();
+
+    if (this.isStopPending) {
+      return new Promise((resolve) => this.stopWaiters.add(resolve));
     }
+    if (!this.isListening && !this.isStartPending) return Promise.resolve();
+
+    const wasStarting = this.isStartPending;
+    const wasActive = this.isListening || wasStarting;
+    const leaseAtStop = this.releaseMicrophoneLease;
+    const shouldFlush = Boolean(options.flush);
+    const canFlushCurrentAudio = shouldFlush && !wasStarting;
     this.isStartPending = false;
     this.isListening = false;
-    if (wasActive) {
-      this.onStateChangeCallback?.(false);
+    this.isStopPending = shouldFlush;
+    if (wasActive) this.onStateChangeCallback?.(false);
+
+    const stopped = shouldFlush
+      ? new Promise<void>((resolve) => this.stopWaiters.add(resolve))
+      : Promise.resolve();
+    try {
+      if (canFlushCurrentAudio && typeof this.recognition.stop === 'function') {
+        // PTT release finalizes the captured clip; resolve only after final results and `end` arrive.
+        this.recognition.stop();
+      } else if (typeof this.recognition.abort === 'function') {
+        // No clip exists before onstart; abort cancels a pending permission prompt instead of waiting on it.
+        this.recognition.abort();
+      } else {
+        this.recognition.stop();
+      }
+    } catch {
+      // A broken recognizer must not leave a flush waiter or microphone lease hanging.
+      this.isStopPending = false;
+      this.deferMicrophoneRelease();
+      this.resolveStopWaiters();
+    }
+    if (wasActive && !canFlushCurrentAudio && leaseAtStop && this.releaseMicrophoneLease === leaseAtStop) {
       this.deferMicrophoneRelease();
     }
+    return stopped;
+  }
+
+  private resolveStopWaiters() {
+    const waiters = [...this.stopWaiters];
+    this.stopWaiters.clear();
+    waiters.forEach((resolve) => resolve());
   }
 
   // --- SPEECH SYNTHESIS (TTS) ---

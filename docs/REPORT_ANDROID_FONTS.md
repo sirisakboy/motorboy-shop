@@ -154,7 +154,7 @@
 
 **และเพราะรอบนี้เราเติมสิทธิ์ + ความทนทานที่คาดว่าจะเป็นต้องใช้ไว้แล้ว** งานส่วนใหญ่ที่จะทำต่อจากนี้
 (จัดเลย์เอาต์ คอลัมน์ ขนาดตัวอักษร หน้าจอใหม่ ๆ ฟีเจอร์ใหม่ฝั่งเว็บ) **จะไม่ต้องออก APK อีก**
-`versionCode` ปัจจุบัน = **7** (`7.0-microphone-permission-gate`) — เพิ่ม shared gate ของ RECORD_AUDIO ระหว่าง WebView/SpeechRecognizer และเปลี่ยนเริ่มฟังจากปุ่มแตะโดยตรง
+`versionCode` ปัจจุบัน = **7** (`7.0-microphone-permission-gate`) — เพิ่ม shared gate ของ RECORD_AUDIO ระหว่าง WebView กับสะพานรู้จำเสียง native รุ่นเก่า และเปลี่ยนเริ่มฟังจากปุ่มแตะโดยตรง; เวอร์ชันเว็บปัจจุบันไม่เรียก bridge นี้แล้ว แต่ใช้ MediaRecorder + Cloudflare Whisper
 
 ### 3.4 สิ่งที่ยัง **ไม่ครบ** ในฝั่ง shell (พูดตรง ๆ — ยังไม่ได้แก้)
 
@@ -480,7 +480,7 @@ build ผ่าน · เกต `cf:release`/CI/deploy-pages รันเทส�
 1. block comment ซ้อน/ไม่ปิดในไฟล์ Kotlin ทุกไฟล์ (บั๊กข้อ 12.1 บรรทัดแรก)
 2. ชื่อเมธอด `RecognitionListener` ที่พิมพ์ผิด + implement ไม่ครบ 9 เมธอดบังคับ (พร้อมบอกว่าที่ถูกคือชื่ออะไร)
 3. authority ของ FileProvider ต้องตรงกันทั้งสองฝั่ง (manifest `${applicationId}.shellfile` ↔ Kotlin)
-4. สิทธิ์ที่โค้ดเรียกใช้จริงต้องประกาศใน manifest (รวมกฎ `SpeechRecognizer` → ต้องมี `RECORD_AUDIO`)
+4. สิทธิ์ที่โค้ดเรียกใช้จริงต้องประกาศใน manifest (WebView `getUserMedia`/MediaRecorder → ต้องมี `RECORD_AUDIO`; native SpeechRecognizer bridge เป็น legacy และไม่ถูกเรียกโดยเว็บปัจจุบัน)
 5. แท็ก XML ใน manifest ปิดครบ (เคยพังเพราะคอมเมนต์ XML คั่นกลางรายการ attribute) + ไฟล์ `@xml/...` ที่อ้างต้องมีจริง
 6. อ่าน versionCode/versionName ได้ (มือถือติดตั้งทับไม่ได้ถ้า versionCode ไม่เพิ่ม) และไม่มี `app/src/main/assets` มาบังอัปเดต
 

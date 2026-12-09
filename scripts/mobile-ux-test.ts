@@ -128,14 +128,16 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
     voice.includes('const handleToggleMic = () =>')
     && voice.includes('รอให้ AI ตอบจบก่อน แล้วแตะเปิดไมค์อีกครั้ง')
     && voice.includes('isMuted && (isAiSpeaking || isAiProcessing)'));
-  check('VOICE3 SpeechRecognition กัน start ซ้อนและ reset สถานะเริ่มฟัง',
+  check('VOICE3 SpeechRecognition กัน start ซ้อน และล็อกไมค์ไว้ระหว่าง PTT ถอดเสียงรอบสุดท้าย',
     speech.includes('private isStartPending: boolean = false;')
-    && speech.includes('if (this.isListening || this.isStartPending)'));
+    && speech.includes('private isStopPending: boolean = false;')
+    && speech.includes('if (this.isListening || this.isStartPending || this.isStopPending)'));
   check('VOICE4 Android ไม่ขอสิทธิ์ไมค์/กล้องตั้งแต่ onCreate',
     onCreate.length > 0 && !onCreate.includes('requestPermissions('));
-  check('VOICE5 SpeechRecognizer ขอผ่าน coordinator ไมค์กลาง โดยใช้เฉพาะ RECORD_AUDIO',
+  check('VOICE5 WebView media capture ได้ Android RECORD_AUDIO ผ่าน coordinator กลาง ไม่รวม CAMERA ใน prompt ไมค์',
     native.includes('requestMicrophonePermission { microphoneGranted ->')
     && native.includes('requestPermissions(arrayOf(permission), REQ_MIC_PERMISSION)')
+    && native.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE')
     && !native.includes('requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)'));
   check('VOICE6 WebView ตรวจ trusted origin และ grant เฉพาะ AUDIO/VIDEO ที่ร้องขอ',
     native.includes('isTrustedWebPermissionOrigin(request.origin)')
@@ -144,6 +146,20 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
     && !native.includes('request.grant(request.resources)'));
   check('VOICE7 UI ไม่โฆษณาว่าเป็น WebRTC/Realtime duplex เมื่อใช้ browser speech',
     voice.includes('Browser Speech + AI Chat') && !voice.includes('Turbo Live Voice'));
+  check('VOICE8 การแจ้งเหตุผล startListening() ไม่ถูกข้อความ generic เขียนทับจนปิดไมค์ผิดสาเหตุ',
+    voice.includes('let startErrorMessage: string | null = null;')
+    && voice.includes('setMicError(startErrorMessage ||')
+    && speech.indexOf('this.isStartPending = true;') < speech.indexOf('this.stopSpeaking();'));
+  const androidShim = fs.readFileSync('src/lib/androidShell.ts', 'utf8');
+  const cloudSpeech = fs.readFileSync('src/services/cloudSpeechRecognition.ts', 'utf8');
+  check('VOICE9 Android live speech ใช้ MediaRecorder + Cloudflare Whisper ไม่เรียก native SpeechRecognizer/Google app',
+    androidShim.includes('w.SpeechRecognition = CloudSpeechRecognition')
+    && cloudSpeech.includes("transcribeVoiceNote(blob, mimeType, 'workers-ai')")
+    && !androidShim.includes('s.startSpeech('));
+  check('VOICE10 ปล่อยกด PTT แล้ว flush คลิปสุดท้ายรอผลถอดเสียงแทน abort ทิ้ง',
+    fs.readFileSync('src/components/HandsFreeDashboardModal.tsx', 'utf8').includes("stopListening('hands-free', { flush: true })")
+    && fs.readFileSync('src/components/chat/WalkieTalkieButton.tsx', 'utf8').includes("stopListening('walkie-talkie', { flush: true })")
+    && speech.includes('stopWaiters') && speech.includes('resolveStopWaiters()'));
 }
 
 function makeAction(over: Partial<GarageAction> = {}): GarageAction {

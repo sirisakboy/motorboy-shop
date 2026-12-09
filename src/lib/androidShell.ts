@@ -1,3 +1,5 @@
+import { CloudSpeechRecognition } from '../services/cloudSpeechRecognition';
+
 /**
  * สะพานเชื่อมเว็บแอป ↔ แอป Android (WebView shell)
  *
@@ -6,13 +8,14 @@
  *
  * | เว็บแอปเรียก                       | ใช้ที่ไหนในโปรเจกต์                    | WebView เดิม | หลังมีชั้นนี้ |
  * |------------------------------------|----------------------------------------|--------------|--------------|
- * | `webkitSpeechRecognition` (11 จุด)  | speechService (โหมดมือเลอะ/สั่งงานด้วยเสียง) | ไม่มี → ตาย   | ใช้ตัวรู้จำเสียงของ Android |
+ * | `webkitSpeechRecognition` (11 จุด)  | speechService (โหมดมือเลอะ/สั่งงานด้วยเสียง) | ไม่มี → ตาย   | MediaRecorder + Cloudflare Whisper (ไม่พึ่ง Google บนเครื่อง) |
  * | `<a download>` + `blob:` (6 จุด)    | ส่งออกรูปบิล PNG / JSON ความจำ AI       | กดแล้วเงียบ  | บันทึกลง Download/MotorBoy |
  * | `navigator.share({files})`          | ส่งบิลเข้า LINE ให้ลูกค้า               | ไม่มี → fallback | แชร์ไฟล์จริงผ่าน intent |
  * | `navigator.clipboard.writeText`     | คัดลอกคำตอบ AI ในหน้าผัง                | มัก reject   | มี fallback ผ่าน shell |
  *
- * ฝั่ง Android เปิดอ็อบเจกต์ `window.MotorBoyShell` ไว้ให้ (ดู MainActivity.kt) — ถ้าไม่พบ (เปิดในเบราว์เซอร์ปกติ)
- * ชั้นนี้จะไม่ทำอะไรเลย จึงไม่มีผลต่อการใช้งานบนเว็บ/เดสก์ท็อป
+ * ฝั่ง Android APK เปิด `window.MotorBoyShell` ไว้ให้ (ดู MainActivity.kt). การบันทึก/แชร์แบบ native
+ * ทำงานเฉพาะใน APK; speech ใช้ Cloudflare Whisper บน Android เพื่อไม่พึ่ง provider ที่ติดตั้งในเครื่อง
+ * เบราว์เซอร์เดสก์ท็อปไม่ถูกเปลี่ยนพฤติกรรม
  */
 
 interface AndroidShell {
@@ -23,26 +26,12 @@ interface AndroidShell {
   shareText?: (title: string, text: string, url: string) => boolean;
   copyText?: (text: string) => boolean;
   copyImageBase64?: (name: string, mime: string, base64: string) => boolean;
-  startSpeech?: (optionsJson: string) => boolean;
-  stopSpeech?: () => void;
   keepScreenOn?: (on: boolean) => void;
-}
-
-interface ShellSpeechEvent {
-  type: 'start' | 'partial' | 'final' | 'error' | 'end';
-  alts?: string[];
-  conf?: number[];
-  error?: string;
-  message?: string;
 }
 
 declare global {
   interface Window {
     MotorBoyShell?: AndroidShell;
-    /** ฝั่ง shell เรียกกลับมาที่อ็อบเจกต์นี้ (evaluateJavascript) */
-    MotorBoyShellBridge?: {
-      onSpeechEvent?: (json: string) => void;
-    };
   }
 }
 
@@ -75,14 +64,42 @@ function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error || new Error('read failed'));
-    reader.onloadend = () => {
-      const result = String(reader.result || '');
+    reader.onabort = () => reject(new Error('file read was aborted'));
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
       const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      const base64 = comma >= 0 ? result.slice(comma + 1) : '';
+      if (!base64) {
+        reject(new Error('empty file'));
+        return;
+      }
+      resolve(base64);
     };
-    reader.readAsDataURL(blob);
+    try {
+      reader.readAsDataURL(blob);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
+
+/**
+ * ส่ง Blob ตรงเข้า native bridge ของ APK (null = ไม่ได้อยู่ใน APK)
+ * ไม่สร้าง object URL แล้ว fetch กลับมาอีกครั้ง — WebView บางรุ่น fetch(blob:) ล้มเหลว
+ * โดยเฉพาะตอน export ภาพบิล หลังรอ render/ฟอนต์/ภาพเสร็จ
+ */
+export async function saveBlobToAndroidShell(fileName: string, blob: Blob): Promise<string | null> {
+  const s = shell();
+  if (!s?.saveBase64File) return null;
+  if (blob.size <= 0) throw new Error('empty file');
+
+  const base64 = await blobToBase64(blob);
+  const result = s.saveBase64File(fileName, blob.type || 'application/octet-stream', base64);
+  if (!result || result === 'ERROR') throw new Error('Android shell rejected the file');
+  return result;
+}
+
+export const ANDROID_SAVE_PENDING = '__pending_permission__';
 
 function dataUrlToBase64(dataUrl: string): { base64: string; mime: string } {
   const m = /^data:([^;,]+)?(;base64)?,([\s\S]*)$/i.exec(dataUrl);
@@ -90,128 +107,17 @@ function dataUrlToBase64(dataUrl: string): { base64: string; mime: string } {
   return { base64: m[2] ? m[3] : '', mime: m[1] || 'application/octet-stream' };
 }
 
-// ================= 1) การรู้จำเสียง (Web Speech API จำลองบนตัวรู้จำเสียงของ Android) =================
-
-type Handler<T> = ((event: T) => void) | null;
-
-/** สร้างอ็อบเจกต์ event ให้หน้าตาเหมือน SpeechRecognitionEvent ที่โค้ดเดิมอ่าน (resultIndex/results[].isFinal/[j].transcript) */
-function makeResultEvent(alts: string[], conf: number[] | undefined, isFinal: boolean) {
-  const result: Record<string, unknown> = { isFinal, length: alts.length };
-  alts.forEach((transcript, i) => {
-    result[String(i)] = { transcript, confidence: conf && conf[i] !== undefined ? conf[i] : 0 };
-  });
-  const results: Record<string, unknown> = { length: 1, 0: result };
-  return { resultIndex: 0, results } as unknown as SpeechRecognitionEventLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: { length: number; [index: number]: { isFinal: boolean; length: number; [i: number]: { transcript: string; confidence: number } } };
-}
-
-let activeRecognition: ShellSpeechRecognition | null = null;
-
-class ShellSpeechRecognition {
-  continuous = false;
-  interimResults = false;
-  maxAlternatives = 1;
-  lang = 'th-TH';
-
-  onstart: Handler<unknown> = null;
-  onend: Handler<unknown> = null;
-  onerror: Handler<{ error: string; message?: string }> = null;
-  onresult: Handler<SpeechRecognitionEventLike> = null;
-
-  private started = false;
-
-  start(): void {
-    const s = shell();
-    if (!s?.startSpeech) {
-      this.onerror?.({ error: 'service-not-allowed', message: 'เครื่องนี้ไม่มีระบบรู้จำเสียง' });
-      this.onend?.({});
-      return;
-    }
-    if (this.started) return;
-    this.started = true;
-    activeRecognition = this;
-    try {
-      const accepted = s.startSpeech(
-        JSON.stringify({
-          lang: this.lang || 'th-TH',
-          continuous: this.continuous,
-          partial: this.interimResults,
-          maxAlts: Math.max(1, Math.min(5, this.maxAlternatives || 1)),
-        })
-      );
-      if (accepted === false) {
-        this.started = false;
-        if (activeRecognition === this) activeRecognition = null;
-        this.onerror?.({ error: 'not-allowed', message: 'แอปไม่อนุญาตให้เปิดไมโครโฟนในหน้านี้' });
-        this.onend?.({});
-      }
-    } catch (err) {
-      this.started = false;
-      this.onerror?.({ error: 'service-not-allowed', message: String(err) });
-      this.onend?.({});
-    }
-  }
-
-  stop(): void {
-    try {
-      shell()?.stopSpeech?.();
-    } catch {
-      /* shell หายไปกลางทาง — ปล่อย onend ทำงานจากฝั่ง native */
-    }
-  }
-
-  abort(): void {
-    this.stop();
-  }
-
-  /** ฝั่ง shell เรียกกลับผ่าน window.MotorBoyShellBridge.onSpeechEvent */
-  dispatch(event: ShellSpeechEvent): void {
-    switch (event.type) {
-      case 'start':
-        this.onstart?.({});
-        break;
-      case 'partial':
-        if (this.interimResults) this.onresult?.(makeResultEvent(event.alts || [], event.conf, false));
-        break;
-      case 'final':
-        this.onresult?.(makeResultEvent(event.alts || [], event.conf, true));
-        break;
-      case 'error':
-        this.onerror?.({ error: event.error || 'aborted', message: event.message || '' });
-        break;
-      case 'end':
-        this.started = false;
-        if (activeRecognition === this) activeRecognition = null;
-        this.onend?.({});
-        break;
-    }
-  }
-}
+// ================= 1) การรู้จำเสียงแบบไม่พึ่งบริการเสียงในเครื่อง =================
 
 function installSpeechRecognition(): void {
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+  if (!isAndroid && !isAndroidShell()) return;
+
+  // Android 8.1 บางเครื่องไม่มี recognition service ติดตั้งมาเลย และไม่ควรบังคับติดตั้ง Google app.
+  // ใช้ MediaRecorder + Cloudflare Workers AI Whisper แทน; bridge startSpeech เดิมไม่ถูกเรียก.
   const w = window as unknown as Record<string, unknown>;
-  if (w.SpeechRecognition || w.webkitSpeechRecognition || w.mozSpeechRecognition) return; // มีของจริงอยู่แล้ว
-  if (!shell()?.startSpeech) return;
-
-  window.MotorBoyShellBridge = {
-    ...(window.MotorBoyShellBridge || {}),
-    onSpeechEvent: (json: string) => {
-      let event: ShellSpeechEvent;
-      try {
-        event = JSON.parse(json) as ShellSpeechEvent;
-      } catch {
-        return;
-      }
-      activeRecognition?.dispatch(event);
-    },
-  };
-
-  w.SpeechRecognition = ShellSpeechRecognition;
-  w.webkitSpeechRecognition = ShellSpeechRecognition;
+  w.SpeechRecognition = CloudSpeechRecognition;
+  w.webkitSpeechRecognition = CloudSpeechRecognition;
 }
 
 // ================= 2) บันทึก/แชร์ไฟล์ (WebView ไม่รู้จัก <a download> ที่เป็น blob:/data:) =================
@@ -310,9 +216,10 @@ function installShareBridge(): void {
 // ================= ติดตั้งตอนแอปเริ่ม (ต้องมาก่อน speechService สร้าง instance) =================
 
 export function installAndroidShellBridges(): void {
-  if (typeof window === 'undefined' || !isAndroidShell()) return;
+  if (typeof window === 'undefined') return;
   try {
     installSpeechRecognition();
+    if (!isAndroidShell()) return;
     installDownloadBridge();
     installShareBridge();
   } catch (err) {

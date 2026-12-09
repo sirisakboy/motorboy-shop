@@ -87,6 +87,9 @@ jobs:
           npm run test:ux
           npm run test:dept
           npm run test:voice-safety
+          npm run test:speech-start-race
+          npm run test:android-shell
+          npm run test:cloud-speech
           npm run test:sync-hash
           npm run test:invoice-stock
           npm run test:catalog

@@ -169,12 +169,31 @@ export interface TranscribeResult {
   provider: 'gemini' | 'workers-ai';
 }
 
-/** ส่งเสียงไปถอดข้อความที่เซิร์ฟเวอร์; หากล้ม UI แจ้งให้ลองใหม่หรือพิมพ์บันทึกแทน */
-export async function transcribeVoiceNote(
-  blob: Blob,
-  mimeType: string,
-  provider: 'gemini' = 'gemini'
-): Promise<TranscribeResult> {
+export type TranscriptionProviderPreference = 'auto' | 'gemini' | 'workers-ai';
+
+/** Android 8.1 WebView may not implement Blob.arrayBuffer(); FileReader is supported there. */
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error || new Error('อ่านไฟล์เสียงไม่สำเร็จ'));
+      reader.onabort = () => reject(new Error('การอ่านไฟล์เสียงถูกยกเลิก'));
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const comma = result.indexOf(',');
+        const base64 = comma >= 0 ? result.slice(comma + 1) : '';
+        if (!base64) reject(new Error('ไฟล์เสียงว่างเปล่า'));
+        else resolve(base64);
+      };
+      try {
+        reader.readAsDataURL(blob);
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  // Node/test fallback; older Android WebViews take the FileReader branch above.
   const buf = await blob.arrayBuffer();
   let binary = '';
   const bytes = new Uint8Array(buf);
@@ -182,11 +201,24 @@ export async function transcribeVoiceNote(
   for (let i = 0; i < bytes.length; i += CHUNK) {
     binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
+  return btoa(binary);
+}
+
+/** ส่งเสียงไปถอดข้อความที่เซิร์ฟเวอร์; หากล้ม UI แจ้งให้ลองใหม่หรือพิมพ์บันทึกแทน */
+export async function transcribeVoiceNote(
+  blob: Blob,
+  mimeType: string,
+  provider: TranscriptionProviderPreference = 'auto',
+  signal?: AbortSignal,
+): Promise<TranscribeResult> {
+  if (blob.size <= 0) throw new Error('ไฟล์เสียงว่างเปล่า');
+  const audioBase64 = await blobToBase64(blob);
   const res = await fetch('/api/voice-note/transcribe', {
     method: 'POST',
     // คีย์ที่ตั้งไว้ในเครื่อง (เมนูตั้งค่า > เชื่อมต่อ AI) ใช้กับงานถอดเสียงได้ด้วย
     headers: { 'Content-Type': 'application/json', ...localKeyHeaders() },
-    body: JSON.stringify({ audioBase64: btoa(binary), mimeType, provider }),
+    body: JSON.stringify({ audioBase64, mimeType, provider }),
+    ...(signal ? { signal } : {}),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.text) {

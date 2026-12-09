@@ -66,6 +66,7 @@ import {
   hasBudget,
 } from '../src/lib/aiModelCatalog';
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../src/lib/offlineIsanAi';
+import { WHISPER_MODEL } from '../src/lib/voiceEngine';
 import { personaForMeta, AI_TIER_RANK_ORDER } from '../src/lib/aiTierPersona';
 import {
   classifyDeployFailure,
@@ -524,7 +525,8 @@ async function main() {
     const d = await (await voiceStatus(makeCtx(envNoAi)) as any).json();
     check('voice-note/status: primary คือ gemini', d.primary === 'gemini');
     check('voice-note/status: ไม่มีคีย์ต้อง geminiReady=false', d.geminiReady === false);
-    check('voice-note/status: ระบุว่าไม่มี Workers AI Whisper binding ด้วย', d.whisperReady === false);
+    check('voice-note/status: ระบุว่าไม่มี Workers AI Whisper binding ด้วย', d.whisperReady === false && d.cloudSpeechReady === false);
+    check('voice-note/status: แจ้งตรงว่า Android live STT ยังไม่มี Whisper (ไม่หลอกว่าคีย์ Gemini ใช้แทนได้)', String(d.cloudSpeechNote).includes('Workers AI Whisper'));
     check('voice-note/status: บอกทางแก้เป็นภาษาไทย (ใส่คีย์ในแอปได้)', String(d.note).includes('เชื่อมต่อ AI'));
     check('voice-note/status: บอกแคสเคดโมเดลถอดเสียงสายฟรี', Array.isArray(d.models) && d.models[0] === GEMINI_FREE_MODELS.transcribe[0]);
   }
@@ -536,22 +538,28 @@ async function main() {
   {
     const res: any = await voiceStatus(makeCtx({ ...envNoAi, AI: { run: async () => ({}) } }));
     const d = await res.json();
-    check('voice-note/status: แยกสถานะ Workers AI Whisper ได้โดยไม่มีกุญแจ Gemini', d.geminiReady === false && d.whisperReady === true && !d.note);
+    check('voice-note/status: แยกสถานะ Workers AI Whisper ได้โดยไม่มีกุญแจ Gemini', d.geminiReady === false && d.whisperReady === true && d.cloudSpeechReady === true && !d.note && !d.cloudSpeechNote);
   }
   {
     const originalFetch = globalThis.fetch;
     let endpointProvider: 'gemini' | 'workers-ai' = 'workers-ai';
-    globalThis.fetch = (async () => new Response(JSON.stringify({ text: 'เปลี่ยนผ้าเบรก', provider: endpointProvider }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    })) as typeof fetch;
+    const requestProviders: string[] = [];
+    globalThis.fetch = (async (_input: any, init: any) => {
+      requestProviders.push(JSON.parse(String(init?.body || '{}')).provider);
+      return new Response(JSON.stringify({ text: 'เปลี่ยนผ้าเบรก', provider: endpointProvider }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
     try {
       const audio = new Blob(['mock voice note'], { type: 'audio/webm' });
-      const whisper = await transcribeVoiceNote(audio, 'audio/webm');
+      const whisper = await transcribeVoiceNote(audio, 'audio/webm', 'workers-ai');
       endpointProvider = 'gemini';
-      const gemini = await transcribeVoiceNote(audio, 'audio/webm');
+      const gemini = await transcribeVoiceNote(audio, 'audio/webm', 'gemini');
       check('voice-note client: แสดง provider ที่ endpoint ใช้จริงทั้ง Gemini และ Workers AI Whisper',
         whisper.provider === 'workers-ai' && gemini.provider === 'gemini');
+      check('voice-note client: ส่ง provider preference ไป endpoint (Workers AI-only ไม่ถูกลดเหลือ auto)',
+        requestProviders.join(',') === 'workers-ai,gemini');
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -563,6 +571,47 @@ async function main() {
     check('transcribe: ไม่มีคีย์ได้ 502', res.status === 502, `status=${res.status}`);
     const d = await res.json();
     check('transcribe: ข้อความ error เป็นภาษาไทย + บอกทางออก', /ถอดเสียง/.test(String(d.error)) && /พิมพ์/.test(String(d.error)));
+  }
+  {
+    const workerCalls: Array<{ model: string; audio: unknown }> = [];
+    const originalFetch = globalThis.fetch;
+    let geminiFetches = 0;
+    globalThis.fetch = (async () => {
+      geminiFetches++;
+      throw new Error('workers-ai-only must never call Google/Gemini');
+    }) as typeof fetch;
+    try {
+      const envWorkersAi = {
+        ...envNoAi,
+        GEMINI_API_KEY: 'server-gemini-key-must-not-be-used',
+        AI: {
+          run: async (model: string, input: any) => {
+            workerCalls.push({ model, audio: input?.audio });
+            return { text: 'เสียงจาก Whisper' };
+          },
+        },
+      };
+      const res = await transcribe(makeCtx(envWorkersAi, {
+        method: 'POST',
+        headers: { 'CF-Connecting-IP': '198.51.100.40' },
+        body: { audioBase64: 'C'.repeat(200), mimeType: 'audio/webm', provider: 'workers-ai' },
+      }));
+      const data = await res.json() as any;
+      check('transcribe: provider=workers-ai ใช้ Whisper ได้แม้มีคีย์ Gemini ตั้งไว้', res.status === 200 && data.provider === 'workers-ai' && data.text === 'เสียงจาก Whisper');
+      check('transcribe: Android cloud-only STT เรียก Workers AI model โดยตรงและไม่ยิง Google/Gemini',
+        workerCalls.length === 1 && workerCalls[0].model === WHISPER_MODEL && workerCalls[0].audio === 'C'.repeat(200) && geminiFetches === 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+  {
+    const res: any = await transcribe(makeCtx(envNoAi, {
+      method: 'POST',
+      headers: { 'CF-Connecting-IP': '198.51.100.41' },
+      body: { audioBase64: 'D'.repeat(200), mimeType: 'audio/webm', provider: 'workers-ai' },
+    }));
+    const data = await res.json();
+    check('transcribe: workers-ai-only ที่ไม่มี binding ต้องแจ้ง 503 ไม่ fallback ไป Gemini', res.status === 503 && data.reason === 'workers_ai_unavailable' && /Workers AI Whisper/.test(String(data.error)), `status=${res.status} reason=${data.reason} error=${data.error}`);
   }
   {
     const res: any = await transcribe(makeCtx(envNoAi, { method: 'POST', body: {} }));
@@ -1402,7 +1451,7 @@ async function main() {
     check('UI สมุดโน้ตไม่บอกให้ใช้คำหยุดที่ต้องเปิด SpeechRecognition ระหว่างอัด', !notebook.includes('หุบปากค่ะ') && notebook.includes('ระบบถอดเสียงหลังอัดเสร็จ'));
     check('ปุ่มวอล์คกี้-talkie โชว์ toast ไทยเมื่อสิทธิ์ไมค์ถูกบล็อก', walkie.includes('onError: (msg) => showToast(msg, \'error\')'));
     check('Walkie-Talkie ใช้ Pointer events ชุดเดียว ไม่ผูก touch+mouse ซ้ำจน start ไมค์สองครั้ง', walkie.includes('onPointerDown={handlePointerDown}') && walkie.includes('onPointerUp=') && !walkie.includes('onTouchStart=') && !walkie.includes('onMouseDown='));
-    check('SpeechService กัน start() ซ้ำระหว่าง onstart, ปฏิเสธ feature owner คนละตัว และ abort คำขอที่รอ permission ได้', speech.includes('isStartPending') && speech.includes('if (this.isListening || this.isStartPending) {') && speech.includes('this.microphoneOwner !== owner') && speech.includes('this.recognition.abort()'));
+    check('SpeechService กัน start ซ้ำระหว่าง onstart/stop-result, ปฏิเสธ owner คนละตัว และ abort prompt ที่รอ permission ได้', speech.includes('isStartPending') && speech.includes('if (this.isListening || this.isStartPending || this.isStopPending) {') && speech.includes('this.microphoneOwner !== owner') && speech.includes('this.recognition.abort()'));
     const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf-8');
     check('#root เว้น safe-area ทั้ง 4 ด้าน กัน UI ทับแถบนำทาง/gesture bar/รอยบาก', css.includes('#root') && css.includes('env(safe-area-inset-bottom, 0px)') && css.includes('env(safe-area-inset-top, 0px)'));
     const html2 = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
@@ -1745,6 +1794,9 @@ async function main() {
       const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf-8');
       check('มี CSP กันสคริปต์แปลกปลอมขโมยคีย์ใน localStorage + ไม่มี inline script ใน index.html', headers.includes("Content-Security-Policy:") && headers.includes("script-src 'self'") && !/<script(?![^>]*\bsrc=)/.test(indexHtml));
       check('CSP ไม่พังฟีเจอร์ร้าน: อนุญาต https/wss (Apps Script/NAS), .local, พรีวิว Arena', headers.includes('connect-src') && headers.includes('http://*.local') && headers.includes('frame-ancestors') && !headers.includes('upgrade-insecure-requests'));
+      const csp = /Content-Security-Policy:\s*([^\n]+)/.exec(headers)?.[1] ?? '';
+      const connectSources = /connect-src\s+([^;]+)/.exec(csp)?.[1]?.split(/\s+/) ?? [];
+      check('CSP เปิด connect-src blob: ให้ Android download bridge อ่าน blob URL โดยไม่ติด CSP', connectSources.includes('blob:'));
       check('CSP: ฟอนต์ต้องโฮสต์เองในโปรเจกต์ (font-src \'self\') — ไม่ดึง CDN ที่ WebView/ออฟไลน์โหลดไม่ได้', headers.includes("font-src 'self' data:") && !headers.includes('fonts.gstatic.com') && !headers.includes('fonts.googleapis.com'));
       const main = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
       check('PWA: แคชท่ามาสคอตของชั้นออฟไลน์ล่วงหน้า (ไม่งั้นตอนไม่มีเน็ตจริงรูปไม่ขึ้น)', main.includes('warmOfflinePoseCache()') && fs.readFileSync(new URL('../src/lib/aiPoseAssets.ts', import.meta.url), 'utf-8').includes('OFFLINE_CRITICAL_POSES'));
@@ -1832,6 +1884,12 @@ async function main() {
     const netCfg = fs.readFileSync(new URL('../app/src/main/res/xml/network_security_config.xml', import.meta.url), 'utf-8');
     const appGradle = fs.readFileSync(new URL('../app/build.gradle.kts', import.meta.url), 'utf-8');
     const shim = fs.readFileSync(new URL('../src/lib/androidShell.ts', import.meta.url), 'utf-8');
+    const cloudSpeech = fs.readFileSync(new URL('../src/services/cloudSpeechRecognition.ts', import.meta.url), 'utf-8');
+    const speechSrc = fs.readFileSync(new URL('../src/services/speechService.ts', import.meta.url), 'utf-8');
+    const cloudSpeechTests = fs.readFileSync(new URL('../scripts/cloud-speech-test.ts', import.meta.url), 'utf-8');
+    const cloudSpeechScript = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).scripts['test:cloud-speech'];
+    const cloudSpeechCi = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8')
+      + fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
     const entry = fs.readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf-8');
     const viewer = fs.readFileSync(new URL('../src/components/parts/DiagramZoomViewer.tsx', import.meta.url), 'utf-8');
     const partsLib = fs.readFileSync(new URL('../src/components/PartsVisualLibrary.tsx', import.meta.url), 'utf-8');
@@ -1854,22 +1912,33 @@ async function main() {
       'android.permission.CAMERA',
     ].every((perm) => manifest.includes(perm)));
     const declaredPermissions = [...manifestCode.matchAll(/<uses-permission(?:-sdk-\d+)?\s+[^>]*android:name="android\.permission\.([A-Z_]+)"/g)].map((match) => match[1]);
-    check('manifest ไม่ประกาศ permission ซ้ำ — WebView/SpeechRecognizer แชร์ RECORD_AUDIO รายการเดียว', new Set(declaredPermissions).size === declaredPermissions.length && declaredPermissions.filter((permission) => permission === 'RECORD_AUDIO').length === 1);
+    check('manifest ไม่ประกาศ permission ซ้ำ — WebView media capture ใช้ RECORD_AUDIO รายการเดียว', new Set(declaredPermissions).size === declaredPermissions.length && declaredPermissions.filter((permission) => permission === 'RECORD_AUDIO').length === 1);
     check('สิทธิ์เขียนไฟล์จำกัดไว้ที่ Android 9 ลงไป (API 29+ ใช้ MediaStore ได้โดยไม่ต้องขอ)', /WRITE_EXTERNAL_STORAGE[\s\S]{0,140}maxSdkVersion="28"/.test(manifest));
     check('ไม่ขอสิทธิ์ตำแหน่งที่ตั้งตามนโยบายร้าน และ WebView ปฏิเสธเองเมื่อหน้าเว็บขอ', !manifestCode.includes('ACCESS_FINE_LOCATION') && !manifestCode.includes('ACCESS_COARSE_LOCATION') && activity.includes('onGeolocationPermissionsShowPrompt') && activity.includes('invoke(origin, false, false)'));
     check('ไม่ขอสิทธิ์ระบบที่เว็บไม่มีฟีเจอร์ใช้ (ตำแหน่ง/SMS/รายชื่อ/ปฏิทิน/โทร/Bluetooth/NFC/สื่อ/แจ้งเตือน/ตั้งค่าเสียง)', !['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'BLUETOOTH', 'BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'BLUETOOTH_ADVERTISE', 'NFC', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE', 'POST_NOTIFICATIONS', 'MODIFY_AUDIO_SETTINGS'].some((permission) => manifestCode.includes(permission)));
-    check('ประกาศ <queries> ให้เห็นแอปกล้อง/ตัวแชร์/บริการรู้จำเสียง (Android 11+ กรอง package visibility จน resolveActivity ได้ null)', manifest.includes('<queries>') && manifest.includes('android.media.action.IMAGE_CAPTURE') && manifest.includes('android.speech.RecognitionService') && manifest.includes('android.intent.action.SEND'));
+    check('Android 11+ package visibility ครอบคลุมกล้อง/แชร์; RecognitionService query ระบุไว้เฉพาะ native bridge รุ่นเก่า (cloud STT ไม่พึ่ง)', manifest.includes('<queries>') && manifest.includes('android.media.action.IMAGE_CAPTURE') && manifest.includes('android.speech.RecognitionService') && manifest.includes('android.intent.action.SEND') && manifest.includes('รุ่นเก่า'));
 
     // ---------- ความสามารถที่ WebView ไม่มี ต้องมีใน shell ----------
     check('มี FileProvider เขียนเอง (framework ล้วน ไม่เพิ่ม dependency) สำหรับถ่ายรูปและแชร์ไฟล์ข้ามแอป', manifest.includes('android:name=".ShellFileProvider"') && manifest.includes('grantUriPermissions="true"') && provider.includes('override fun openFile') && provider.includes('MODE_CREATE'));
     check('FileProvider กัน path traversal และจำกัดไฟล์ไว้ในโฟลเดอร์ captures ของแคช', provider.includes('canonicalPath') && provider.includes('".."'));
     check('เว็บสั่ง capture="environment" แล้วเปิดกล้องจริง (ของเดิม createIntent() มองข้าม capture เสมอ ช่างต้องออกไปถ่ายนอกแอป)', activity.includes('isCaptureEnabled') && activity.includes('MediaStore.ACTION_IMAGE_CAPTURE') && activity.includes('MediaStore.EXTRA_OUTPUT') && activity.includes('ShellFileProvider.newCaptureUri'));
     check('เลือกภาพจากคลังหรือเปิดกล้องเฉพาะเมื่อผู้ใช้เรียก file chooser และรับผลหลายไฟล์ โดยไม่ขอ permission ล่วงหน้าที่ startup', activity.includes('params.isCaptureEnabled') && activity.includes('Intent.EXTRA_INITIAL_INTENTS') && activity.includes('Intent.EXTRA_ALLOW_MULTIPLE') && activity.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') && activity.includes('data?.clipData') && !activity.includes('requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)'));
+    const fileChooserStart = activity.indexOf('override fun onShowFileChooser');
+    const fileChooserEnd = activity.indexOf('root.addView(wv, matchParentLp())', fileChooserStart);
+    const fileChooserBlock = fileChooserStart >= 0 && fileChooserEnd > fileChooserStart
+      ? activity.slice(fileChooserStart, fileChooserEnd)
+      : '';
+    const chatInput = fs.readFileSync(new URL('../src/components/chat/ChatInputBar.tsx', import.meta.url), 'utf-8');
+    const videoCapture = fs.readFileSync(new URL('../src/components/PartInspectorModal.tsx', import.meta.url), 'utf-8');
+    check('API 27 รองรับ: minSdk <= 27 และ WRITE_EXTERNAL_STORAGE จำกัดไว้ไม่เกิน API 28', /minSdk\s*=\s*2[0-7]/.test(appGradle) && /WRITE_EXTERNAL_STORAGE[\s\S]{0,140}maxSdkVersion="28"/.test(manifest));
+    check('แนบไฟล์เสียงใช้ system file picker แบบ audio/* ไม่ขอ READ_EXTERNAL_STORAGE กว้าง', chatInput.includes('accept="audio/*"') && fileChooserBlock.includes('acceptTypes') && fileChooserBlock.includes('Intent.EXTRA_MIME_TYPES') && fileChooserBlock.includes('wantsAudioOnly') && !manifestCode.includes('READ_EXTERNAL_STORAGE'));
+    check('แนบ/ถ่ายวิดีโอผ่าน ACTION_VIDEO_CAPTURE และ input video/* บน Android', fileChooserBlock.includes('MediaStore.ACTION_VIDEO_CAPTURE') && fileChooserBlock.includes('wantsVideo') && (chatInput.includes('accept="video/*"') || videoCapture.includes('accept="video/*"')));
     check('บันทึกรูปบิล/JSON ความจำ AI ลง Download/MotorBoy ได้จริง (WebView ไม่มี download listener สำหรับ blob:)', ['saveBase64File', 'shareBase64File', 'copyImageBase64', 'copyText', 'startSpeech', 'stopSpeech'].every((m) => activity.includes(`fun ${m}(`)) && activity.includes('MediaStore.Downloads') && activity.includes('sanitizeFileName'));
     check('แชร์ไฟล์เข้า LINE/Messenger ผ่าน ACTION_SEND + content:// (Web Share API ไม่มีใน WebView)', activity.includes('Intent.ACTION_SEND') && activity.includes('Intent.EXTRA_STREAM') && activity.includes('FLAG_GRANT_READ_URI_PERMISSION') && activity.includes('createChooser'));
-    check('คำสั่งเสียง/โหมดมือเลอะใช้ SpeechRecognizer ของเครื่อง แล้วส่ง event กลับหน้าตาเหมือน Web Speech API', activity.includes('SpeechRecognizer.createSpeechRecognizer') && activity.includes('EXTRA_PARTIAL_RESULTS') && activity.includes('EXTRA_MAX_RESULTS') && activity.includes('onSpeechEvent') && activity.includes('RESULTS_RECOGNITION'));
-    check('โหมด continuous (มือเลอะ) ฟังต่อเองเมื่อไม่ได้ยินเสียง และไม่ค้างไมค์ตอนแอปเข้าเบื้องหลัง', activity.includes('restartSpeech') && activity.includes('ERROR_NO_MATCH') && activity.includes('override fun onStop') && activity.includes('stopSpeechInternal'));
-    check('แผนที่รหัสผิดพลาดเป็นโค้ดมาตรฐานที่ฝั่งเว็บแปลเป็นไทยได้ (no-speech / not-allowed / audio-capture / network)', ['"no-speech"', '"not-allowed"', '"audio-capture"', '"network"'].every((c) => activity.includes(c)));
+    check('Android live speech ใช้ MediaRecorder + VAD แล้วส่ง Workers AI Whisper เท่านั้น (ไม่เรียก bridge SpeechRecognizer)', shim.includes('w.SpeechRecognition = CloudSpeechRecognition') && cloudSpeech.includes('new MediaRecorder') && cloudSpeech.includes("transcribeVoiceNote(blob, mimeType, 'workers-ai')") && !shim.includes('s.startSpeech('));
+    check('Cloud STT แบ่งประโยคหลังเงียบ 750ms และจำกัดคลิป 7 วินาที (ไม่ชนเพดาน Whisper 300KB)', cloudSpeech.includes('now - this.lastLoudAt >= 750') && cloudSpeech.includes('now - this.segmentStartedAt >= 7_000'));
+    check('Cloud STT errors ส่งข้อความภาษาไทยจาก MediaRecorder/Workers AI ให้ speechService แสดง', cloudSpeech.includes('describeDeviceError') && speechSrc.includes('event?.message') && speechSrc.includes('explicitMessage'));
+    check('Cloud STT behavior test รันใน npm scripts และ CI/deploy workflows', cloudSpeechScript === 'tsx scripts/cloud-speech-test.ts' && cloudSpeechTests.includes('PTT flush') && cloudSpeechCi.includes('npm run test:cloud-speech'));
 
     // ---------- หน้าจอ/เลย์เอาต์ของ shell ----------
     check('หมุนจอหรือเปลี่ยนขนาดตัวอักษรแล้ว WebView ไม่รีโหลด (งานที่พิมพ์ค้างไม่หาย)', manifest.includes('android:configChanges=') && manifest.includes('fontScale') && activity.includes('override fun onConfigurationChanged') && activity.includes('textZoom'));
@@ -1907,8 +1976,8 @@ async function main() {
     // เช็กแบบ "ต้องไม่มี" ของ Kotlin ต้องตัดคอมเมนต์ออกก่อน (คำอธิบายมักมีคำที่เราห้ามใช้)
     const activityCode = stripKotlinComments(activity);
 
-    check('สิทธิ์แบบ least privilege: ไม่ถามตอนเปิดแอป, SpeechRecognizer ใช้ไมค์กลาง, กล้อง WebView ขอเฉพาะตาม resource จาก origin ร้าน', !activityCode.includes('ensureRuntimePermissions()') && activityCode.includes('requestMicrophonePermission { microphoneGranted ->') && activityCode.includes('params.isCaptureEnabled') && activityCode.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') && activityCode.includes('isTrustedWebPermissionOrigin(request.origin)') && activityCode.includes('requested.any { androidPermissionForWebResource(it) == null }') && activityCode.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') && activityCode.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') && activityCode.includes('request.grant(granted.toTypedArray())') && !activityCode.includes('request.grant(request.resources)') && manifestCode.includes('android.permission.VIBRATE') && !manifestCode.includes('MODIFY_AUDIO_SETTINGS'));
-    check('RECORD_AUDIO มีคำขอ Android กลางหนึ่งชุดสำหรับ WebView + SpeechRecognizer และ coalesce คำขอที่เกิดระหว่าง dialog เปิดอยู่', activityCode.includes('private fun requestMicrophonePermission(') && activityCode.includes('pendingMicrophonePermissionCallbacks.add(onResult)') && activityCode.includes('if (microphonePermissionRequestInFlight) return') && activityCode.includes('REQ_MIC_PERMISSION') && !activityCode.includes('REQ_SPEECH_PERMISSION'));
+    check('สิทธิ์แบบ least privilege: ไม่ถามตอนเปิดแอป, media capture ขอไมค์ on-demand, กล้อง WebView ขอเฉพาะ resource จาก origin ร้าน', !activityCode.includes('ensureRuntimePermissions()') && activityCode.includes('requestMicrophonePermission { microphoneGranted ->') && activityCode.includes('params.isCaptureEnabled') && activityCode.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') && activityCode.includes('isTrustedWebPermissionOrigin(request.origin)') && activityCode.includes('requested.any { androidPermissionForWebResource(it) == null }') && activityCode.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') && activityCode.includes('PermissionRequest.RESOURCE_VIDEO_CAPTURE') && activityCode.includes('request.grant(granted.toTypedArray())') && !activityCode.includes('request.grant(request.resources)') && manifestCode.includes('android.permission.VIBRATE') && !activityCode.includes('MODIFY_AUDIO_SETTINGS'));
+    check('RECORD_AUDIO มี Android permission coordinator ชุดเดียวสำหรับ WebView media capture และ coalesce prompt ซ้ำ', activityCode.includes('private fun requestMicrophonePermission(') && activityCode.includes('pendingMicrophonePermissionCallbacks.add(onResult)') && activityCode.includes('if (microphonePermissionRequestInFlight) return') && activityCode.includes('REQ_MIC_PERMISSION') && !activityCode.includes('REQ_SPEECH_PERMISSION'));
     check('ปิด auto-backup ของแอป (allowBackup=false) — ใน WebView มีชื่อ/เบอร์ลูกค้าและบิล ห้ามถูกดูดขึ้น Google Drive หรือ adb backup', manifestCode.includes('android:allowBackup="false"'));
     check('สะพาน JS ทำงานได้เฉพาะหน้าเว็บของร้าน (isTrustedShellPage) — หน้านอกสั่งบันทึกไฟล์/แชร์/เปิดไมค์ในชื่อแอปไม่ได้', activityCode.includes('private fun isTrustedShellPage()') && activityCode.includes('private fun isAllowedHost(') && ['saveBase64File', 'shareBase64File', 'shareText', 'copyImageBase64', 'copyText', 'keepScreenOn', 'startSpeech'].every((m) => new RegExp(`fun ${m}\\([\\s\\S]{0,320}?isTrustedShellPage`).test(activityCode)));
     check('หน้านอกขอเปิดไมค์ผ่านแอป → บอกเหตุผลตรง ๆ ว่าไม่อนุญาต (ไม่เงียบหายไปเฉย ๆ)', activityCode.includes('"not-allowed"') && activityCode.includes('หน้านี้ไม่ใช่เว็บของร้าน'));
@@ -1921,7 +1990,7 @@ async function main() {
     check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
     check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
     check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
-    check('versionCode ถูก bump ทุกครั้งที่แตะ shell (7 = รวมคำขอไมค์จาก WebView/SpeechRecognizer ไม่ให้ prompt ซ้อน) เพื่อให้เครื่องร้านรู้ว่าต้องอัปเดท', appGradle.includes('versionCode = 7') && appGradle.includes('7.0-microphone-permission-gate'));
+    check('versionCode ถูก bump เมื่อแตะ shell (7 = gate สิทธิ์ไมค์ WebView แบบ on-demand; cloud STT ไม่เรียก SpeechRecognizer)', appGradle.includes('versionCode = 7') && appGradle.includes('7.0-microphone-permission-gate'));
     check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 
@@ -2178,7 +2247,7 @@ async function main() {
     check('authority ของ FileProvider ต้องตรงกันทั้งสองฝั่ง (manifest กับ Kotlin) — ไม่ตรง = ถ่ายรูปพังตอนรันแบบ SecurityException',
       gate.authoritySuffix('<provider android:authorities="${applicationId}.other" />', 'fun authorityFor(context: Context): String = "${context.packageName}.shellfile"').match === false
       && gate.authoritySuffix(manifest, provider).match === true);
-    check('สิทธิ์ที่โค้ดเรียกใช้จริงต้องประกาศใน manifest (SpeechRecognizer ต้องมี RECORD_AUDIO แม้โค้ดไม่เอ่ยถึง)',
+    check('ตัวตรวจสิทธิ์ยังจับ RECORD_AUDIO ที่ native SpeechRecognizer bridge รุ่นเก่าต้องใช้ได้',
       JSON.stringify(gate.missingPermissions('SpeechRecognizer.createSpeechRecognizer(this)', '<uses-permission android:name="android.permission.CAMERA" />')) === '["RECORD_AUDIO"]'
       && gate.missingPermissions(activity, manifest).length === 0);
     check('แท็ก XML ใน manifest ต้องปิดครบ (เคยพังเพราะใส่คอมเมนต์คั่นกลางรายการ attribute)',
@@ -2187,7 +2256,7 @@ async function main() {
     check('ShellFileProvider/MainActivity ตัวจริงไม่มีลำดับเปิดคอมเมนต์ซ้อน และไม่มีการ์ดคอมเมนต์ค้าง',
       gate.scanKotlinComments(provider).nestedAt.length === 0 && gate.scanKotlinComments(provider).unclosed === 0
       && gate.scanKotlinComments(activity).nestedAt.length === 0 && gate.scanKotlinComments(activity).unclosed === 0);
-    check('ตัวรู้จำเสียงใน shell override onRmsChanged (ตัวพิมพ์เล็ก) ครบทุกเมธอดบังคับของ RecognitionListener',
+    check('legacy native RecognitionListener override onRmsChanged (ตัวพิมพ์เล็ก) ครบทุกเมธอดบังคับ',
       activity.includes('override fun onRmsChanged(rmsdB: Float)') && !activity.includes('onRMSChanged(')
       && gate.checkRecognitionListener(activity).ok === true);
     const apkCi = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
@@ -2665,8 +2734,9 @@ async function main() {
     check('voice: speechService ใช้สมองกลางจริง (เลือกเสียง+หั่นท่อน+สอบถามเสียงไทย) ไม่ใช่ตรรกะเก่ากระจาย',
       speechSrc.includes("from '../lib/voiceEngine'") && speechSrc.includes('chunkThaiForTts(clean, TTS_CHUNK_MAX)')
       && speechSrc.includes('pickThaiVoice(voices as any)') && speechSrc.includes('public hasThaiVoice()'));
-    check('voice: แคสเคดถอดเสียง = Gemini ก่อน แล้วค่อย Workers AI whisper (ไม่มีคีย์ก็ไม่ตายคา 502 เหมือนเดิม)',
-      transcribeSrc.indexOf('ชั้น 1: Gemini') < transcribeSrc.indexOf('ชั้น 2: Workers AI whisper')
+    check('voice: โน้ตใช้ Gemini → Workers AI ตามเดิม ส่วน Android เลือก Whisper-only เพื่อไม่พึ่ง Google',
+      transcribeSrc.indexOf('ชั้น 1: Gemini') < transcribeSrc.indexOf('ชั้น 2: Workers AI Whisper')
+      && transcribeSrc.indexOf("body.provider === 'workers-ai'") < transcribeSrc.indexOf('ชั้น 1: Gemini')
       && transcribeSrc.includes('WHISPER_MODEL') && transcribeSrc.includes("provider: 'workers-ai'"));
     check('voice: whisper ลองอินพุต base64 ก่อนแล้วค่อย bytes array (ล้มแล้วลุก กันรูปแบบ API เปลี่ยน) และอยู่ใต้เพดาน',
       /env\.AI\.run\(WHISPER_MODEL, \{ audio: audioB64 \}\)/.test(transcribeSrc)

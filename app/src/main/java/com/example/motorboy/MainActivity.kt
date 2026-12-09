@@ -66,8 +66,8 @@ import java.io.FileOutputStream
  *  2) บันทึกไฟล์ส่งออก (รูปบิล PNG, JSON ความจำ AI) — WebView ไม่มี DownloadListener สำหรับ blob:/data:
  *     กดแล้วเงียบหายไปเฉย ๆ → รับผ่านสะพาน JS แล้วเขียนลง Download/MotorBoy ด้วย MediaStore
  *  3) แชร์ไฟล์เข้า LINE/Messenger — WebView ไม่มี Web Share API → ต่อ ACTION_SEND ให้จริง
- *  4) สั่งงานด้วยเสียง/โหมดมือเลอะ — WebView ไม่มี Web Speech API (ตายสนิท 11 จุดในเว็บ)
- *     → ใช้ SpeechRecognizer ของเครื่อง แล้วส่งผลกลับเป็น event หน้าตาเหมือน SpeechRecognition
+ *  4) สั่งงานด้วยเสียง/โหมดมือเลอะ — เว็บติดตั้ง MediaRecorder + Cloudflare Workers AI Whisper shim
+ *     เพื่อไม่พึ่ง provider รู้จำเสียงในเครื่อง; native SpeechRecognizer bridge ด้านล่างเป็น legacy เท่านั้น
  *  5) ตำแหน่งที่ตั้ง — ปฏิเสธเสมอตามนโยบายร้าน (ไม่ขอสิทธิ์นี้ตั้งแต่ใน manifest)
  *  6) เว้นขอบจอตาม system bars / display cutout (Android 15 บังคับ edge-to-edge)
  *     และตามขนาดตัวอักษรที่ผู้ใช้ตั้ง (textZoom) — หมุนจอแล้ว WebView ไม่รีโหลดงานหาย
@@ -508,8 +508,9 @@ class MainActivity : Activity() {
         required.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     /**
-     * WebView getUserMedia และ SpeechRecognizer ใช้ Android RECORD_AUDIO dialog กลางชุดเดียว
+     * WebView getUserMedia และ native speech bridge รุ่นเก่าใช้ Android RECORD_AUDIO dialog กลางชุดเดียว
      * รวม callbacks ที่มาระหว่าง dialog เปิดอยู่ ไม่เปิด prompt ซ้อนหรือทำให้ฝั่งหนึ่งค้าง
+     * เว็บปัจจุบันรู้จำเสียงผ่าน MediaRecorder + Workers AI และไม่ได้เรียก native bridge นี้
      */
     private fun requestMicrophonePermission(onResult: (Boolean) -> Unit) {
         val permission = Manifest.permission.RECORD_AUDIO
@@ -767,7 +768,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- รู้จำเสียง (WebView ไม่มี Web Speech API — ใช้ของเครื่องแทน) ----------
+    // ---------- legacy SpeechRecognizer bridge (เว็บปัจจุบันใช้ CloudSpeechRecognition แทน) ----------
 
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
@@ -858,7 +859,7 @@ class MainActivity : Activity() {
                 "error",
                 JSONObject()
                     .put("error", "service-not-allowed")
-                    .put("message", "เครื่องนี้ไม่มีบริการรู้จำเสียง — ติดตั้ง/เปิดใช้งานแอป Google เพื่อใช้คำสั่งเสียง")
+                    .put("message", "native speech bridge รุ่นเก่าถูกเลิกใช้ — ใช้การฟังเสียงผ่าน Cloudflare Workers AI ในเว็บแทน")
             )
             emitSpeech("end")
             return
