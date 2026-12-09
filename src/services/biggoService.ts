@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import Fuse from 'fuse.js';
 import type { BigGoPart } from '../types';
 import { db } from '../lib/db.ts';
@@ -1390,7 +1391,7 @@ export const biggoService = {
 
     try {
       // First try backend API proxy if available
-      const res = await fetch(`/api/parts/biggo?q=${encodeURIComponent(cleanQuery)}`);
+      const res = await fetch(apiUrl(`/api/parts/biggo?q=${encodeURIComponent(cleanQuery)}`));
       if (res.ok) {
         const raw = await res.json();
         // เซิร์ฟเวอร์ตอบ { configured, query, items[] } (รูปเก่าที่เป็น [] ตรง ๆ ก็ยังรับได้)
@@ -1520,7 +1521,7 @@ export const biggoService = {
     if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
     let out = { configured: false, items: [] as BigGoPart[] };
     try {
-      const res = await fetch(`/api/parts/biggo?q=${encodeURIComponent(cacheKey)}`);
+      const res = await fetch(apiUrl(`/api/parts/biggo?q=${encodeURIComponent(cacheKey)}`));
       if (res.ok) {
         const raw = await res.json();
         out = {
@@ -1544,7 +1545,7 @@ export const biggoService = {
     opts: { mime?: string; limit?: number } = {},
   ): Promise<{ ok: true; items: BigGoMarketPart[] } | { ok: false; reason: string; message: string }> {
     try {
-      const res = await fetch('/api/parts/biggo/search', {
+      const res = await fetch(apiUrl('/api/parts/biggo/search'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ image: base64Image, mime: opts.mime || 'image/jpeg', limit: opts.limit || 24 }),

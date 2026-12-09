@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
@@ -80,7 +81,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
   // เปิดสมุด -> เช็คสถานะตัวถอดเสียง Gemini จากเซิร์ฟเวอร์
   useEffect(() => {
     if (!isOpen) return;
-    fetch('/api/voice-note/status')
+    fetch(apiUrl('/api/voice-note/status'))
       .then((r) => r.json())
       .then((s) => {
         if (s?.geminiReady && s?.whisperReady) setProviderStatus('ถอดเสียง: Gemini → Cloudflare Whisper');

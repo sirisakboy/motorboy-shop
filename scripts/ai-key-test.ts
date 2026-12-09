@@ -548,7 +548,7 @@ async function main() {
     check('บันทึกคีย์ผ่านคลังคีย์ของเครื่อง', /saveLocalGeminiKey\(/.test(ui));
     check('ล้างคีย์ผ่านคลังคีย์ของเครื่อง', /clearLocalGeminiKey\(/.test(ui));
     check('บันทึกแล้วตรวจสถานะซ้ำด้วยคีย์ใหม่', /void checkGemini\(normalizeApiKey/.test(ui));
-    check('checkGemini แนบคีย์ของเครื่องไปด้วย', /fetch\('\/api\/health', \{ headers: keyHeaders\(/.test(ui));
+    check('checkGemini แนบคีย์ของเครื่องไปด้วยผ่าน API URL helper', /fetch\(apiUrl\('\/api\/health'\), \{ headers: keyHeaders\(/.test(ui));
     check('หน้าตั้งค่าบอกเมื่อกำลังใช้คีย์จากเครื่องนี้', /geminiKeySource === 'client'/.test(ui));
     check('คีย์ที่รูปแบบไม่ผ่านจะไม่ถูกบันทึก (แจ้งเหตุผล)', /ยังไม่ได้บันทึกคีย์/.test(ui));
   }
@@ -556,7 +556,7 @@ async function main() {
   // ===== 8) สายส่งคำขอฝั่งแอป + งานเอกสาร/สคริปต์ =====
   {
     const aiSvc = read('src/services/aiService.ts');
-    check('aiService แนบคีย์ไปกับ /api/chat', /keyHeaders\(localApiKey\)/.test(aiSvc) && /fetch\('\/api\/chat'/.test(aiSvc));
+    check('aiService แนบคีย์ไปกับ /api/chat ผ่าน API URL helper', /keyHeaders\(localApiKey\)/.test(aiSvc) && /fetch\(apiUrl\('\/api\/chat'\)/.test(aiSvc));
     check('aiService ใช้คีย์จาก config ก่อน แล้วค่อยจากคลังในเครื่อง', /config\?\.geminiApiKey \|\| getLocalGeminiKey\(\)/.test(aiSvc));
     // คีย์ต้องไปทาง "หัวขอ" เท่านั้น — ถ้าหลุดเข้า body จะค้างใน log ฝั่งเซิร์ฟเวอร์ได้
     const bodyAt = aiSvc.indexOf('body: JSON.stringify({');

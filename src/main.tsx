@@ -1,6 +1,7 @@
-// ต้องมาก่อนทุก import: ในแอป Android (WebView shell) ชั้นนี้จะติดตั้งตัวรู้จำเสียง/บันทึกไฟล์/แชร์
-// ทดแทน API ที่ WebView ไม่มี — ถ้ามาทีหลัง speechService จะสร้าง instance โดยไม่พบ SpeechRecognition
+// ต้องมาก่อนทุก import: APK WebView เดิมและ MotorBoy Shine (Capacitor) ใช้ชั้นนี้ติดตั้ง
+// ตัวรู้จำเสียง/บันทึกไฟล์/แชร์ทดแทน API ที่ WebView ไม่มี — ถ้ามาทีหลัง speechService จะสร้าง instance โดยไม่พบ SpeechRecognition
 import './lib/androidShell';
+import { isCapacitorAndroidApp } from './lib/androidShell';
 // ฟอนต์ทุกตัวโฮสต์เองในโปรเจกต์ (ไม่ดึงจาก fonts.googleapis.com อีกแล้ว)
 // เหตุผล: แอป Android (WebView) และตอนเน็ตร้านหลุด/ช้า ฟอนต์ CDN โหลดไม่ทัน/ไม่สำเร็จ
 // ทำให้ภาษาไทยตกไปที่ฟอนต์ระบบที่ไม่มี glyph ไทย → ขึ้นเป็นกล่องสี่เหลี่ยมและคอลัมน์เพี้ยน
@@ -42,7 +43,7 @@ if (typeof window !== 'undefined') {
 // ทำให้เว็บติดตั้งเป็นแอปได้ (PWA) และออฟไลน์เปิดเปลือกแอปได้ — โค้ดใหม่ไหลถึงผู้ใช้ทุก deploy
 if (import.meta.env.PROD && typeof navigator !== 'undefined') {
   window.addEventListener('load', () => {
-    if ('serviceWorker' in navigator) {
+    if (!isCapacitorAndroidApp() && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js')
         .catch((err) => {
           console.warn('[PWA] ลงทะเบียน service worker ไม่สำเร็จ:', err);

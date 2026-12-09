@@ -378,11 +378,12 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
       )}
 
       {type === 'scan_low_stock' && (
-        <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] flex items-center justify-between text-xs">
+        <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] text-xs">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-yellow-400" />
-            <span className="text-slate-300 font-medium">สแกนพบอะไหล่ที่ต้องสั่งเติมเข้าคลัง</span>
+            <AlertTriangle className="w-4 h-4 text-yellow-400 shrink-0" />
+            <span className="text-slate-300 font-medium">ตรวจเกณฑ์ขั้นต่ำและยอดตัดจากบิลในเครื่อง เพื่อแนะนำรายการที่ควรตรวจเติม</span>
           </div>
+          <p className="mt-1 ml-6 text-[10px] text-slate-500">ไม่แก้จำนวนสต็อกและไม่สร้างใบสั่งซื้ออัตโนมัติ</p>
         </div>
       )}
 

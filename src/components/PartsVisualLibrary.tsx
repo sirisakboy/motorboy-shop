@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import {
@@ -1263,7 +1264,7 @@ class FicheError extends Error {
 async function ficheGet<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { headers: { Accept: 'application/json' } });
+    res = await fetch(apiUrl(path), { headers: { Accept: 'application/json' } });
   } catch {
     const err = new FicheError('เชื่อมต่อเซิร์ฟเวอร์ผังอะไหล่ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่');
     err.reason = 'client_network';

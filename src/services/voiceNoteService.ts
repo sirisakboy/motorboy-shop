@@ -6,6 +6,7 @@
  * ไม่เปิด SpeechRecognition ซ้อนกับ MediaRecorder เพื่อไม่ให้ระบบแย่งไมค์/สิทธิ์กัน
  */
 
+import { apiUrl } from '../lib/apiUrl';
 import { localKeyHeaders } from '../lib/apiKeyStore';
 import { requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions';
 
@@ -213,7 +214,7 @@ export async function transcribeVoiceNote(
 ): Promise<TranscribeResult> {
   if (blob.size <= 0) throw new Error('ไฟล์เสียงว่างเปล่า');
   const audioBase64 = await blobToBase64(blob);
-  const res = await fetch('/api/voice-note/transcribe', {
+  const res = await fetch(apiUrl('/api/voice-note/transcribe'), {
     method: 'POST',
     // คีย์ที่ตั้งไว้ในเครื่อง (เมนูตั้งค่า > เชื่อมต่อ AI) ใช้กับงานถอดเสียงได้ด้วย
     headers: { 'Content-Type': 'application/json', ...localKeyHeaders() },

@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../types';
 import { biggoService } from './biggoService';
 import { buildOfferGroups } from '../lib/biggoOfferGroups';
@@ -244,7 +245,7 @@ export const aiService = {
       // คีย์ที่ลูกพี่ตั้งเองในเมนูตั้งค่า (เก็บในเครื่องนี้) ถูกส่งไปให้เซิร์ฟเวอร์ของเราเท่านั้น
       // เพื่อใช้เรียก Gemini แทนคีย์ของเซิร์ฟเวอร์ — ถ้าไม่มีคีย์ ระบบยังใช้สายสำรองตามเดิม
       const localApiKey = config?.geminiApiKey || getLocalGeminiKey();
-      const res = await fetch('/api/chat', {
+      const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...keyHeaders(localApiKey) },
         body: JSON.stringify({
@@ -511,7 +512,7 @@ export const aiService = {
    */
   async checkPublicAiStatus(): Promise<{ isConnected: boolean; providers: Array<{ id: string; name: string; reachable: boolean; note: string }> }> {
     try {
-      const res = await fetch('/api/public-ai/status');
+      const res = await fetch(apiUrl('/api/public-ai/status'));
       if (res.ok) {
         const data = await res.json();
         return { isConnected: !!data.connected, providers: data.providers || [] };

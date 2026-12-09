@@ -11,6 +11,8 @@
  * scripts/ai-key-test.ts จะได้ไม่เพี้ยนกันเวลาแก้ข้างใดข้างหนึ่ง
  */
 
+import { apiUrl } from './apiUrl';
+
 /** คีย์ Gemini จาก https://aistudio.google.com/app/apikey = "AIza" + 35 ตัว (รวม 39 ตัว) */
 export const GEMINI_KEY_RE = /^AIza[0-9A-Za-z_\-]{35}$/;
 
@@ -203,7 +205,7 @@ export async function testKeyViaServer(raw: string): Promise<KeyTestResult> {
     return { ok: false, message: inspectApiKey(key).help, via: 'server' };
   }
   try {
-    const res = await fetch('/api/health', { headers: keyHeaders(key) });
+    const res = await fetch(apiUrl('/api/health'), { headers: keyHeaders(key) });
     if (!res.ok) return { ok: false, message: `เซิร์ฟเวอร์ตอบ ${res.status} — ตรวจจากทางนี้ไม่ได้`, via: 'server', status: res.status };
     const data: any = await res.json().catch(() => ({}));
     const source = data?.ai?.geminiKeySource;

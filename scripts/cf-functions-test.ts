@@ -1174,7 +1174,7 @@ async function main() {
     check('cf:update: parseFlags กรองตัวคั่นของ npm ทิ้ง', parseFlags(['--', '--test']).has('--test') && parseFlags(['--', '--test']).size === 1);
     check('cf:update: parseFlags อ่าน --deploy ได้', parseFlags(['--test', '--deploy']).has('--deploy') && parseFlags([]).size === 0);
     check('cf:update: ไฟล์ที่ต้องคืนก่อน pull คือ wrangler.toml กับ package-lock.json', JSON.stringify(OWNED_FILES) === JSON.stringify(['wrangler.toml', 'package-lock.json']));
-    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 10 ชุด (รวม inventory sync + Catalog API + BigGo + UI/UX + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:inventory', 'test:cf', 'test:catalog', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
+    check('cf:update: เทสต์ก่อนปล่อยต้องครบทั้ง 12 ชุด (รวม inventory sync/planning, Local-0.1 privacy/routing + Catalog API + BigGo + UI/UX + แผนก AI)', JSON.stringify(RELEASE_TESTS) === JSON.stringify(['test:bill', 'test:inventory', 'test:inventory-planning', 'test:offline', 'test:cf', 'test:catalog', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept']));
     check('package.json: cf:release = update + เทสต์ + deploy', String(pkgScripts?.['cf:release'] || '').includes('--test') && String(pkgScripts?.['cf:release'] || '').includes('--deploy'));
     check('package.json: cf:update ต้องไม่ deploy เอง (แยกให้ชัด)', String(pkgScripts?.['cf:update'] || '').includes('--deploy') === false);
     check('cf:update: ต้องรันเทสต์ก่อน build (ตกจะได้ไม่เสียเวลา build)', updateSrc.indexOf('stepTests') < updateSrc.indexOf('stepBuild'));
@@ -1368,7 +1368,7 @@ async function main() {
       && !webCi.includes('wrangler pages deploy dist --project-name motorboy-shop'));
     check('workflow_dispatch จากสาขาอื่นต้อง skip งาน production; deploy job จำกัด refs/heads/main', wf.includes("if: github.ref == 'refs/heads/main'"));
     check('เวิร์กโฟลว์กัน deploy ซ้อนกัน (concurrency group)', wf.includes('concurrency:') && wf.includes('group: deploy-pages-main'));
-    check('เวิร์กโฟลว์รันเทสต์ครบ 9 ชุดก่อน deploy', ['test:bill', 'test:inventory', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept'].every((s) => wf.includes(`npm run ${s}`)));
+    check('เวิร์กโฟลว์มีเกต Local-0.1 planning/privacy-routing พร้อมชุด inventory และ AI อื่น', ['test:bill', 'test:inventory', 'test:inventory-planning', 'test:offline', 'test:cf', 'test:cal', 'test:ev', 'test:key', 'test:biggo', 'test:ux', 'test:dept'].every((s) => wf.includes(`npm run ${s}`)));
     check('เวิร์กโฟลว์รัน lint ก่อน deploy', wf.includes('npm run lint'));
     check('เวิร์กโฟลว์มิกเรต D1 แบบ idempotent ก่อน deploy', wf.includes('wrangler d1 migrations apply motorboy-db --remote'));
     check('เวิร์กโฟลว์ deploy ขึ้น production ของโปรเจกต์จริง', wf.includes('wrangler pages deploy dist --project-name motorboy-shop'));
@@ -1560,12 +1560,17 @@ async function main() {
       && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
-    // โควตา Actions มีจำกัด: ต้องมีเวิร์กโฟลว์ Android ตัวเดียว และต้องกรองด้วย paths ของโค้ด Android เท่านั้น
-    // (android-ci.yml ตัวเก่าเป็นงานซ้ำ — พังทุกครั้งที่ step ติดตั้ง SDK, รันทุก PR, ไม่อัปโหลด artifact → ลบทิ้งแล้ว)
+    // Keep the original shell pipeline intact, and give the Capacitor alternative its own
+    // build workflow/artifact rather than folding it into or silently replacing the old APK.
     const wfFiles = fs.readdirSync(new URL('../.github/workflows', import.meta.url));
-    check('มีเวิร์กโฟลว์สร้าง APK ตัวเดียว = build-apk.yml (android-ci.yml ตัวซ้ำต้องไม่มีอีก — กินโควตา Actions สองเท่าและพังทุกครั้ง)',
-      wfFiles.includes('build-apk.yml') && !wfFiles.includes('android-ci.yml') && wfFiles.filter((f) => /android|apk/i.test(f)).length === 1);
-    check('trigger บิลด์ APK กรองด้วย paths ทั้ง push และ PR (แก้ฝั่งเว็บอย่างเดียวต้องไม่บิลด์ Gradle)',
+    const capacitorApkWf = fs.readFileSync(new URL('../.github/workflows/build-capacitor-apk.yml', import.meta.url), 'utf-8');
+    check('มี workflow แยก 2 ตัวสำหรับ WebView shell และ Capacitor Shine; ไม่มี android-ci.yml ซ้ำ',
+      wfFiles.includes('build-apk.yml') && wfFiles.includes('build-capacitor-apk.yml') && !wfFiles.includes('android-ci.yml') && wfFiles.filter((f) => /android|apk/i.test(f)).length === 2);
+    const capacitorAppGradle = fs.readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf-8');
+    check('Capacitor build มี artifact/แอป ID แยก และ trigger อัตโนมัติบน push main + PR + manual',
+      capacitorApkWf.includes('motorboy-shine-capacitor-debug-apk') && capacitorAppGradle.includes('com.motorboy.rcmb.shine')
+      && capacitorApkWf.includes('push:') && capacitorApkWf.includes('pull_request:') && capacitorApkWf.includes('workflow_dispatch:'));
+    check('trigger บิลด์ APK เดิมกรองด้วย paths ทั้ง push และ PR (แก้ shell ต้องบิลด์; workflow Capacitor แยกตรวจเว็บด้วย)',
       (apkWf.match(/'app\/\*\*'/g) || []).length >= 2 && apkWf.includes('workflow_dispatch'));
     check('job สรุปผลพิมพ์ versionCode/versionName + สิทธิ์ที่ประกาศไว้ (เช็กจาก log ได้ว่า artifact คือรุ่นไหน)',
       apkWf.includes('versionCode') && apkWf.includes('versionName') && apkWf.includes('android.permission'));
@@ -2212,8 +2217,11 @@ async function main() {
       healthSrc31.includes('departments: departmentSummary({') && healthSrc31.includes('workersAi: Boolean(env.AI)')
       && srvSrc31.includes('departments: departmentSummary({'));
     check('ตารางแผนกเป็นภาษาไทยล้วน ไม่มีอักขระต่างภาษาปน', !/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0400-\u04ff\uac00-\ud7af]/.test(deptSrc31));
-    check('ชุดเทสต์แผนก AI (test:dept) อยู่ในเกต CI และเกต deploy ก่อนขึ้น production เสมอ',
-      webCi31.includes('npm run test:dept') && deployCi31.includes('npm run test:dept') && RELEASE_TESTS.includes('test:dept'));
+    check('ชุดเทสต์ inventory planning, Local-0.1 routing/privacy และแผนก AI อยู่ในเกต CI/deploy ก่อนขึ้น production เสมอ',
+      webCi31.includes('npm run test:inventory-planning') && deployCi31.includes('npm run test:inventory-planning')
+      && webCi31.includes('npm run test:offline') && deployCi31.includes('npm run test:offline')
+      && RELEASE_TESTS.includes('test:inventory-planning') && RELEASE_TESTS.includes('test:offline')
+      && webCi31.includes('npm run test:dept') && deployCi31.includes('npm run test:dept') && RELEASE_TESTS.includes('test:dept'));
   }
 
   // ===== 32) ด่าน shell Android — บิลด์ APK ต้องไม่พังด้วยบั๊กที่ "ตรวจได้โดยไม่ต้องมี JDK" =====

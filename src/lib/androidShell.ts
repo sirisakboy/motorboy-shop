@@ -1,21 +1,30 @@
+import { App } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
+import { Clipboard as CapacitorClipboard } from '@capacitor/clipboard';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Haptics } from '@capacitor/haptics';
+import { Share } from '@capacitor/share';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { CloudSpeechRecognition } from '../services/cloudSpeechRecognition';
 
 /**
- * สะพานเชื่อมเว็บแอป ↔ แอป Android (WebView shell)
+ * Native adapter ระหว่างเว็บแอปกับ Android สองแพ็กเกจที่อยู่ร่วมกัน:
+ * - MotorBoy เดิมเรียก `window.MotorBoyShell` จาก custom WebView shell.
+ * - MotorBoy Shine ตรวจ `Capacitor.isNativePlatform()` และใช้ปลั๊กอิน Capacitor 8.
  *
- * WebView ของ Android "ไม่มี" API ที่เว็บแอปนี้ใช้อยู่จริงหลายตัว ถ้าไม่ทำชั้นนี้ ฟีเจอร์จะตายเงียบ
- * โดยที่ผู้ใช้เห็นปุ่มกดแล้วไม่มีอะไรเกิดขึ้น (ตรวจจากการใช้งานจริงในโค้ด ไม่ใช่เดา):
+ * Android WebView ไม่มี API บางตัวที่เว็บแอปเรียก; adapter จึงเติม capability โดยไม่เปลี่ยนเว็บ/PWA:
  *
- * | เว็บแอปเรียก                       | ใช้ที่ไหนในโปรเจกต์                    | WebView เดิม | หลังมีชั้นนี้ |
- * |------------------------------------|----------------------------------------|--------------|--------------|
- * | `webkitSpeechRecognition` (11 จุด)  | speechService (โหมดมือเลอะ/สั่งงานด้วยเสียง) | ไม่มี → ตาย   | MediaRecorder + Cloudflare Whisper (ไม่พึ่ง Google บนเครื่อง) |
- * | `<a download>` + `blob:` (6 จุด)    | ส่งออกรูปบิล PNG / JSON ความจำ AI       | กดแล้วเงียบ  | บันทึกลง Download/MotorBoy |
- * | `navigator.share({files})`          | ส่งบิลเข้า LINE ให้ลูกค้า               | ไม่มี → fallback | แชร์ไฟล์จริงผ่าน intent |
- * | `navigator.clipboard.writeText`     | คัดลอกคำตอบ AI ในหน้าผัง                | มัก reject   | มี fallback ผ่าน shell |
+ * | Capability | MotorBoy shell เดิม | MotorBoy Shine |
+ * |---|---|---|
+ * | Speech บน Android | MediaRecorder + Workers AI Whisper | MediaRecorder + Workers AI Whisper ผ่าน secure local origin |
+ * | Blob/data download | JS bridge บันทึกลง Download/MotorBoy | Capacitor Filesystem บันทึกลง Documents/MotorBoy |
+ * | แชร์ไฟล์ / คัดลอกข้อความ | native intent + shell clipboard | Capacitor Share + Clipboard |
+ * | haptic / ลิงก์นอก | WebView shell / browser | Capacitor Haptics / Browser |
  *
- * ฝั่ง Android APK เปิด `window.MotorBoyShell` ไว้ให้ (ดู MainActivity.kt). การบันทึก/แชร์แบบ native
- * ทำงานเฉพาะใน APK; speech ใช้ Cloudflare Whisper บน Android เพื่อไม่พึ่ง provider ที่ติดตั้งในเครื่อง
- * เบราว์เซอร์เดสก์ท็อปไม่ถูกเปลี่ยนพฤติกรรม
+ * Speech บน Android ใช้ CloudSpeechRecognition polyfill เพื่อไม่พึ่ง SpeechRecognizer/Google app บนเครื่อง;
+ * browser/PWA/desktop ยังคงพฤติกรรมเดิม
  */
 
 interface AndroidShell {
@@ -44,6 +53,24 @@ export function isAndroidShell(): boolean {
   } catch {
     return false;
   }
+}
+
+/** แอป Android Capacitor รุ่นใหม่ — แยกแพ็กเกจ/ไอคอนจาก WebView shell เดิม */
+export function isCapacitorAndroidApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+function safeNativeFileName(fileName: string): string {
+  const safe = String(fileName || '')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/[\u0000-\u001f\u007f]/g, '_')
+    .trim()
+    .slice(0, 160);
+  return safe || `motorboy-${Date.now()}`;
 }
 
 /** เวอร์ชัน APK ที่ใช้อยู่ (เปล่า = ไม่ใช่แอป Android) */
@@ -83,20 +110,37 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+async function saveBase64ToAndroidNative(fileName: string, mime: string, base64: string): Promise<string | null> {
+  const s = shell();
+  if (s?.saveBase64File) {
+    const result = s.saveBase64File(fileName, mime || 'application/octet-stream', base64);
+    if (!result || result === 'ERROR') throw new Error('Android shell rejected the file');
+    return result;
+  }
+  if (!isCapacitorAndroidApp()) return null;
+
+  // Keep the new APK's files in shared Documents; Capacitor requests legacy storage permission
+  // only on Android versions that actually require it (newer Android uses scoped storage).
+  const safeName = safeNativeFileName(fileName);
+  await Filesystem.writeFile({
+    path: `MotorBoy/${safeName}`,
+    data: base64,
+    directory: Directory.Documents,
+    recursive: true,
+  });
+  return `Documents/MotorBoy/${safeName}`;
+}
+
 /**
  * ส่ง Blob ตรงเข้า native bridge ของ APK (null = ไม่ได้อยู่ใน APK)
  * ไม่สร้าง object URL แล้ว fetch กลับมาอีกครั้ง — WebView บางรุ่น fetch(blob:) ล้มเหลว
  * โดยเฉพาะตอน export ภาพบิล หลังรอ render/ฟอนต์/ภาพเสร็จ
  */
 export async function saveBlobToAndroidShell(fileName: string, blob: Blob): Promise<string | null> {
-  const s = shell();
-  if (!s?.saveBase64File) return null;
+  if (!shell()?.saveBase64File && !isCapacitorAndroidApp()) return null;
   if (blob.size <= 0) throw new Error('empty file');
-
   const base64 = await blobToBase64(blob);
-  const result = s.saveBase64File(fileName, blob.type || 'application/octet-stream', base64);
-  if (!result || result === 'ERROR') throw new Error('Android shell rejected the file');
-  return result;
+  return saveBase64ToAndroidNative(fileName, blob.type || 'application/octet-stream', base64);
 }
 
 export const ANDROID_SAVE_PENDING = '__pending_permission__';
@@ -124,7 +168,8 @@ function installSpeechRecognition(): void {
 
 function installDownloadBridge(): void {
   const s = shell();
-  if (!s?.saveBase64File) return;
+  const useCapacitor = isCapacitorAndroidApp();
+  if (!s?.saveBase64File && !useCapacitor) return;
 
   document.addEventListener(
     'click',
@@ -155,11 +200,11 @@ function installDownloadBridge(): void {
             base64 = await blobToBase64(blob);
           }
           if (!base64) throw new Error('empty file');
-          const savedTo = s.saveBase64File?.(fileName, mime, base64) || '';
+          const savedTo = (await saveBase64ToAndroidNative(fileName, mime, base64)) || '';
           if (!savedTo || savedTo === 'ERROR') {
             window.alert('บันทึกไฟล์ไม่สำเร็จ — ลองอีกครั้ง หรือใช้ปุ่มแชร์ส่งเข้า LINE แทน');
           }
-          // ฝั่ง shell แสดง toast บอกที่เก็บไฟล์เอง (Download/MotorBoy/…)
+          // ฝั่ง shell เดิมแสดง toast เอง; ฟีเจอร์ที่เรียก saveBlobToAndroidShell แสดงผลจาก UI ของตัวเอง
         } catch (err) {
           console.warn('[AndroidShell] บันทึกไฟล์ไม่สำเร็จ:', err);
           window.alert('บันทึกไฟล์ไม่สำเร็จ — ลองอีกครั้ง');
@@ -172,13 +217,101 @@ function installDownloadBridge(): void {
 
 // ================= 3) แชร์ / คัดลอก =================
 
+function installCapacitorShareBridge(nav: Navigator & {
+  share?: (data: ShareData) => Promise<void>;
+  canShare?: (data: ShareData) => boolean;
+}): void {
+  nav.share = async (data: ShareData) => {
+    const title = String(data.title || 'MotorBoy');
+    const text = String(data.text || '');
+    const url = String(data.url || '');
+    const files: string[] = [];
+
+    for (const [index, file] of Array.from(data.files || []).entries()) {
+      if (file.size <= 0) continue;
+      const name = `${Date.now()}-${index}-${safeNativeFileName(file.name || 'motorboy-file')}`;
+      const saved = await Filesystem.writeFile({
+        path: `motorboy-share/${name}`,
+        data: await blobToBase64(file),
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      files.push(saved.uri);
+    }
+
+    await Share.share({
+      title,
+      text,
+      ...(url ? { url } : {}),
+      ...(files.length ? { files } : {}),
+      dialogTitle: title,
+    });
+  };
+  nav.canShare = (data: ShareData) => Boolean(data.files?.length || data.text || data.url);
+}
+
+function installCapacitorClipboardBridge(nav: Navigator & { clipboard?: Clipboard & { writeText?: (text: string) => Promise<void> } }): void {
+  const clipboard = nav.clipboard;
+  const writeText = async (text: string) => {
+    await CapacitorClipboard.write({ string: String(text) });
+  };
+  if (clipboard) {
+    clipboard.writeText = writeText;
+    return;
+  }
+  try {
+    Object.defineProperty(nav, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+  } catch (err) {
+    console.warn('[Capacitor] ติดตั้งคลิปบอร์ด native ไม่สำเร็จ:', err);
+  }
+}
+
+function installCapacitorExternalLinkBridge(): void {
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target as Element | null;
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor || anchor.hasAttribute('download')) return;
+      if (anchor.target && anchor.target !== '_blank') return;
+
+      let destination: URL;
+      try {
+        destination = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (destination.origin === window.location.origin || !['http:', 'https:'].includes(destination.protocol)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      void Browser.open({ url: destination.toString() }).catch((err) => {
+        console.warn('[Capacitor] เปิดลิงก์ภายนอกไม่สำเร็จ:', err);
+      });
+    },
+    true,
+  );
+}
+
 function installShareBridge(): void {
   const s = shell();
-  if (!s) return;
   const nav = navigator as Navigator & {
     share?: (data: ShareData) => Promise<void>;
     canShare?: (data: ShareData) => boolean;
+    clipboard?: Clipboard & { writeText?: (text: string) => Promise<void> };
   };
+
+  if (isCapacitorAndroidApp()) {
+    installCapacitorShareBridge(nav);
+    installCapacitorClipboardBridge(nav);
+    installCapacitorExternalLinkBridge();
+    return;
+  }
+  if (!s) return;
 
   if (!nav.share && (s.shareBase64File || s.shareText)) {
     nav.share = async (data: ShareData) => {
@@ -199,7 +332,7 @@ function installShareBridge(): void {
     nav.canShare = (data: ShareData) => Boolean(data.files?.length ? s.shareBase64File : s.shareText);
   }
 
-  const clipboard = nav.clipboard as (Clipboard & { writeText?: (t: string) => Promise<void> }) | undefined;
+  const clipboard = nav.clipboard;
   if (clipboard && s.copyText) {
     const original = clipboard.writeText?.bind(clipboard);
     clipboard.writeText = async (text: string) => {
@@ -213,12 +346,30 @@ function installShareBridge(): void {
   }
 }
 
+function installCapacitorAndroidRuntime(): void {
+  if (!isCapacitorAndroidApp()) return;
+  void StatusBar.setStyle({ style: Style.Light }).catch(() => {});
+  void StatusBar.setBackgroundColor({ color: '#0b0d12' }).catch(() => {});
+  void StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+  requestAnimationFrame(() => requestAnimationFrame(() => void SplashScreen.hide().catch(() => {})));
+  void App.addListener('backButton', ({ canGoBack }) => {
+    if (canGoBack) window.history.back();
+    else App.exitApp();
+  }).catch((err) => console.warn('[Capacitor] ปุ่มย้อนกลับ native ไม่พร้อม:', err));
+}
+
 // ================= ติดตั้งตอนแอปเริ่ม (ต้องมาก่อน speechService สร้าง instance) =================
 
 export function installAndroidShellBridges(): void {
   if (typeof window === 'undefined') return;
   try {
     installSpeechRecognition();
+    if (isCapacitorAndroidApp()) {
+      installDownloadBridge();
+      installShareBridge();
+      installCapacitorAndroidRuntime();
+      return;
+    }
     if (!isAndroidShell()) return;
     installDownloadBridge();
     installShareBridge();
