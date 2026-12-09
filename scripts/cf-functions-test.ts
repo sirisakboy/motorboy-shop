@@ -1990,7 +1990,7 @@ async function main() {
     check('เมนู shell ไม่เปิดซ้อนกันหลายชั้นตอนกดค้างนาน (isShowing)', activityCode.includes('if (shellMenu?.isShowing == true) return'));
     check('หน้าตั้งค่าบอกทางเข้าเมนู shell ไว้ด้วย (ไม่ใช่ของซ่อนที่ไม่มีใครรู้)', activity.includes('กดปุ่มย้อนกลับค้างไว้ เรียกเมนู'));
     check('ชื่อสะพาน JS ผูกกับค่าคงที่ตัวเดียวทั้งเพิ่ม/ถอด/กันชน (BRIDGE_NAME)', activityCode.includes('private const val BRIDGE_NAME = "MotorBoyShell"') && activityCode.includes('addJavascriptInterface(ShellBridge(), BRIDGE_NAME)') && activityCode.includes('removeJavascriptInterface(BRIDGE_NAME)'));
-    check('versionCode ถูก bump เมื่อแตะ shell (7 = gate สิทธิ์ไมค์ WebView แบบ on-demand; cloud STT ไม่เรียก SpeechRecognizer)', appGradle.includes('versionCode = 7') && appGradle.includes('7.0-microphone-permission-gate'));
+    check('versionCode ถูก bump เมื่อแตะ shell (8 = ล็อก WebView media permission ตาม scheme/host/port ของ origin ที่ตั้งค่า)', appGradle.includes('versionCode = 8') && appGradle.includes('8.0-microphone-origin-lock'));
     check('shell ไม่มีโฟลเดอร์ assets ที่ฝังเว็บเก่าไว้บังอัปเดต (ต้องโหลดจากเว็บร้านเท่านั้น)', !fs.existsSync(new URL('../app/src/main/assets', import.meta.url)));
   }
 
