@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PhoneOff, PhoneCall, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench, WifiOff } from 'lucide-react';
 import { speechService } from '../services/speechService';
@@ -520,7 +521,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 2200);
-        const res = await fetch('/api/health', { signal: controller.signal, cache: 'no-store' });
+        const res = await fetch(apiUrl('/api/health'), { signal: controller.signal, cache: 'no-store' });
         clearTimeout(timer);
         if (res.ok) {
           backendReachable = true;

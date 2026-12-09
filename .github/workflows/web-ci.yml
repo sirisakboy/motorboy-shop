@@ -31,6 +31,10 @@ jobs:
       - run: npm run test:bill
       # Shared Cloud Sync inventory LWW merge, tombstone, and multi-device convergence contract.
       - run: npm run test:inventory
+      # Offline inventory demand math, local bot cadence, and no-invented-sales behavior.
+      - run: npm run test:inventory-planning
+      # Local-0.1 command/action routing and regression guard for invoice privacy on online chat.
+      - run: npm run test:offline
       # เทสต์ Cloudflare Pages Functions (สาย AI 4 ชั้น, กฎซิงค์, rate limit) — รันออฟไลน์ ไม่ต้องมีคีย์/D1 จริง
       - run: npm run test:cf
       # เทสต์ API อ่านราคาอะไหล่/บริการ/ค่าแรงจาก D1 แบบจำลอง พร้อมกรองและ rate limit
@@ -78,6 +82,8 @@ jobs:
       #  ชื่อเมธอด RecognitionListener พิมพ์ผิด, authority/สิทธิ์/แท็ก manifest ไม่ตรงกัน)
       # ใช้เวลาไม่ถึงวินาที จึงคุ้มที่จะรันทุก PR แม้ PR นั้นจะไม่แตะโค้ด Android
       - run: npm run android:check
+      # Capacitor API-origin routing + localhost-only CORS preflight regression checks.
+      - run: npm run test:capacitor
       - run: npm run build
       # ตรวจว่า deploy ขึ้น Cloudflare ได้จริง: bundle Functions ผ่าน + dist/ มี _redirects/_headers
       - run: npx wrangler pages functions build functions --outdir=/tmp/mb-worker-bundle

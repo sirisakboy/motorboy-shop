@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, Activity, Mic, Square, Play, Pause, Sparkles, Send, Volume2, AlertCircle, AlertTriangle, RefreshCw, Upload } from 'lucide-react';
 import { prepareAudioFile } from '../lib/mediaExtractor';
@@ -71,7 +72,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       }
 
       try {
-        const res = await fetch('/api/health');
+        const res = await fetch(apiUrl('/api/health'));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (cancelled) return;

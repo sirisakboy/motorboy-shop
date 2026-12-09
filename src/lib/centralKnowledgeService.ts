@@ -1,8 +1,8 @@
 /**
  * MotorBoy Pro - Neutral Central Motorcycle Knowledge Base (ข้อมูลกลาง ไม่เจาะจงร้านใด)
  *
- * จัดระเบียบความรู้มาตรฐานกลาง + สกัดรูปแบบอาการเสีย/อะไหล่/ช่วงราคาประเมินเบื้องต้น
- * โดยตัดข้อมูลส่วนบุคคลลูกค้า (ชื่อ, เบอร์โทร, ป้ายทะเบียน) และชื่อร้านค้าออกทั้งหมด
+ * จัดระเบียบความรู้มาตรฐานกลาง + สกัดรูปแบบอาการเสีย/อะไหล่/ช่วงราคาประเมินเบื้องต้นจากบันทึกซ่อม
+ * โดยตัดข้อมูลส่วนบุคคลลูกค้าและชื่อร้านค้าออกทั้งหมด; ใบแจ้งหนี้เป็นข้อมูลบัญชีส่วนตัวและไม่ใช้เป็นแหล่งความรู้ร่วม
  */
 
 import type { PendingSyncItem } from '../types/job';
@@ -233,7 +233,7 @@ const SYSTEM_LABELS_TH: Record<string, string> = {
 };
 
 /**
- * สกัดองค์ความรู้กลางที่ไม่ระบุร้านจากประวัติงาน/บิล/เคสอาการ (รวมข้อมูลเก่าที่จัดเก็บแล้ว)
+ * สกัดองค์ความรู้กลางที่ไม่ระบุร้านจากบันทึกซ่อม/เคสอาการ (รวมข้อมูลเก่าที่จัดเก็บแล้ว); ไม่อ่านใบแจ้งหนี้
  */
 export function extractNeutralKnowledge(
   pendingItems: PendingSyncItem[],
@@ -254,6 +254,9 @@ export function extractNeutralKnowledge(
   const now = new Date().toISOString();
 
   for (const item of pendingItems) {
+    // Invoice fields, payment amounts, deductions, and customer data stay local; inventory demand
+    // analysis is their only consumer and is never part of the shared neutral knowledge payload.
+    if (!item || item.type === 'invoice') continue;
     const rawModel = (item.bikeModel || '').trim();
     const bikeModel = rawModel && rawModel.length >= 3 ? anonymizeRepairText(rawModel) : 'รถจักรยานยนต์ทั่วไป';
     const rawSymptom = anonymizeRepairText(item.symptoms || item.details || item.title || '');

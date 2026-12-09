@@ -33,8 +33,15 @@ export interface OfflineAppointments {
 export interface OfflineInventoryItem {
   name: string;
   partNo?: string;
+  category?: string;
   stock?: number;
   minThreshold?: number;
+  /** Units actually deducted on local shop invoices during the configured window. */
+  soldUnitsInWindow?: number;
+  averageDailyDemand?: number;
+  daysOfCover?: number | null;
+  suggestedOrderQty?: number;
+  isLowStock?: boolean;
 }
 
 export interface OfflineAppInfo {
@@ -58,6 +65,13 @@ export interface OfflineAppInfo {
     items?: OfflineInventoryItem[];
     /** false หากเป็นเพียงตัวอย่างบางส่วนจาก context ที่ส่งให้เซิร์ฟเวอร์ */
     itemsComplete?: boolean;
+    /** Window and evidence for local, invoice-based demand calculations. */
+    salesWindowDays?: number;
+    targetCoverageDays?: number;
+    invoicesReviewed?: number;
+    invoicesWithRecordedDeductions?: number;
+    salesDataAvailable?: boolean;
+    categoryDemand?: Array<{ category: string; soldUnits: number; itemCount: number }>;
   };
   /** คิวงานนัดหมาย (ใช้กับสาขาคิวงาน) */
 }
@@ -128,14 +142,119 @@ function evIsan(): string {
 }
 
 /** สาขา "การใช้แอป/ข้อมูลในเครื่อง" — พอร์ตจาก fallback ฝั่งเบราว์เซอร์เดิมมาเป็นภาษาอีสาน */
+function inventoryDemandIsan(msg: string, inventory: NonNullable<OfflineAppInfo['inventory']>): string | null {
+  const demandIntent = /(?:ขายดี|ยอดขาย|ยอดใช้|ใช้ไป|ตัดไป|อัตราใช้|ความต้องการ|คาดการณ์|พยากรณ์|ควรสั่ง|ต้องสั่ง|ควรซื้อ|ต้องเติม|ควรเติม|สั่งเพิ่มอะไร|สั่งซื้ออะไร|ของที่ควรสั่ง|วางแผนสั่ง|วางแผนสต็อก|วางแผนรับของ|สต็อกอะไร|ควรสต็อก|สต็อกหมวดไหน|หมวดไหน|หมุนไว|หมุนเร็ว|วันพอ|พออีก|กี่วัน|เพียงพอ)/.test(msg);
+  if (!demandIntent) return null;
+
+  const items = Array.isArray(inventory.items)
+    ? inventory.items.filter((item) => item && typeof item.name === 'string' && item.name.trim())
+    : [];
+  const windowDays = typeof inventory.salesWindowDays === 'number' && Number.isFinite(inventory.salesWindowDays) && inventory.salesWindowDays > 0
+    ? Math.floor(inventory.salesWindowDays)
+    : 30;
+  const targetDays = typeof inventory.targetCoverageDays === 'number' && Number.isFinite(inventory.targetCoverageDays) && inventory.targetCoverageDays > 0
+    ? Math.floor(inventory.targetCoverageDays)
+    : 14;
+  const totalItems = typeof inventory.totalItems === 'number' && Number.isFinite(inventory.totalItems) && inventory.totalItems >= 0
+    ? inventory.totalItems
+    : items.length;
+  const lowItems = items.filter((item) => {
+    const stock = typeof item.stock === 'number' && Number.isFinite(item.stock) ? item.stock : null;
+    const threshold = typeof item.minThreshold === 'number' && Number.isFinite(item.minThreshold) ? item.minThreshold : 5;
+    return stock !== null && stock <= threshold;
+  });
+  const reportedLowCount = typeof inventory.lowStockCount === 'number' && Number.isFinite(inventory.lowStockCount) && inventory.lowStockCount >= 0
+    ? inventory.lowStockCount
+    : lowItems.length;
+
+  if (inventory.salesDataAvailable !== true) {
+    const lowSummary = reportedLowCount > 0
+      ? `\nจากยอดคลังที่เห็น ${totalItems} รายการ มี ${reportedLowCount} รายการถึง/ต่ำกว่าเกณฑ์ขั้นต่ำที่ตั้งไว้`
+      : '';
+    const lowNames = lowItems.length > 0
+      ? `\nรายการที่เห็นว่าเข้าเกณฑ์:\n${lowItems.slice(0, 8).map((item) => {
+          const stock = typeof item.stock === 'number' && Number.isFinite(item.stock) ? item.stock : '?';
+          const threshold = typeof item.minThreshold === 'number' && Number.isFinite(item.minThreshold) ? item.minThreshold : 5;
+          return `• ${item.name}: เหลือ ${stock} (ขั้นต่ำ ${threshold})`;
+        }).join('\n')}`
+      : '';
+    const salesEvidenceNote = inventory.salesDataAvailable === false
+      ? `ยังตรวจประวัติบิลในเครื่องช่วง ${windowDays} วันแล้ว แต่ไม่พบรายการตัดสต็อกที่จับคู่ได้`
+      : 'บริบทที่น้องเห็นยังไม่มีประวัติบิล/ยอดตัดสต็อกให้ตรวจ';
+    return `น้องมีข้อมูลคลังในเครื่อง ${totalItems} รายการเด้อ แต่${salesEvidenceNote} จึงยังจัดอันดับยอดใช้หรือคำนวณจำนวนซื้อจากความต้องการจริงบ่ได้ — นี่บ่ได้แปลว่าไม่มีความต้องการขาย${lowSummary}${lowNames}\n\nนี่เป็นการวิเคราะห์ตามกฎจากข้อมูลร้าน ไม่ใช่โมเดลสร้างคำตอบเอง; บันทึกบิล/การตัดสต็อกให้ครบก่อน แล้วค่อยให้บอทประเมินยอดใช้เด้อ`;
+  }
+
+  if (items.length === 0) {
+    return `พบประวัติบิลที่มีการตัดสต็อกใน ${windowDays} วัน แต่คำขอนี้บ่มีรายชื่ออะไหล่ครบพอให้จับคู่เด้อ เปิดคลังในเครื่องหรือส่งรายการเต็มให้น้องก่อน`;
+  }
+
+  if (/(?:หมวด|ประเภท)/.test(msg)) {
+    const groups = new Map<string, { soldUnits: number; itemCount: number }>();
+    for (const item of items) {
+      const sold = typeof item.soldUnitsInWindow === 'number' && Number.isFinite(item.soldUnitsInWindow) ? Math.max(0, item.soldUnitsInWindow) : 0;
+      if (sold <= 0) continue;
+      const category = typeof item.category === 'string' && item.category.trim() ? item.category.trim() : 'ไม่ระบุหมวด';
+      const current = groups.get(category) || { soldUnits: 0, itemCount: 0 };
+      current.soldUnits += sold;
+      current.itemCount += 1;
+      groups.set(category, current);
+    }
+    const ranked = Array.from(groups.entries()).sort((a, b) => b[1].soldUnits - a[1].soldUnits);
+    if (ranked.length === 0) return `มีประวัติบิลใน ${windowDays} วัน แต่บ่พบยอดตัดที่จับคู่กับหมวดอะไหล่ในคลังได้เด้อ`;
+    return `หมวดที่มียอดตัดจากบิลจริงสูงสุดใน ${windowDays} วัน (เรียงตามจำนวนหน่วยที่บันทึกได้) เด้อ:\n${ranked.slice(0, 6).map(([category, data], index) => ` ${index + 1}. ${category}: ${data.soldUnits} หน่วย จาก ${data.itemCount} รายการ`).join('\n')}\n\nข้อมูลนี้คือยอดตัดสต็อกจากบิลในเครื่องร้าน บ่ใช่ยอดตลาดทั้งหมด และบ่ได้รู้ฤดูกาล/ระยะเวลาส่ง/ขั้นต่ำสั่งซื้อเด้อ`;
+  }
+
+  const isOrderQuestion = /(?:ควรสั่ง|ควรซื้อ|สั่งซื้อ|ซื้อเพิ่ม|สั่งเพิ่ม|เติม|สต็อก|ความต้องการ|วางแผน|คาดการณ์|พยากรณ์)/.test(msg);
+  const fromSales = items
+    .filter((item) => (typeof item.soldUnitsInWindow === 'number' && item.soldUnitsInWindow > 0))
+    .sort((a, b) => (Number(b.soldUnitsInWindow) || 0) - (Number(a.soldUnitsInWindow) || 0));
+  const recommendations = items
+    .filter((item) => item.isLowStock === true || (Number(item.suggestedOrderQty) || 0) > 0)
+    .sort((a, b) => {
+      if (a.stock === 0 && b.stock !== 0) return -1;
+      if (b.stock === 0 && a.stock !== 0) return 1;
+      if (a.isLowStock !== b.isLowStock) return a.isLowStock ? -1 : 1;
+      const aCover = typeof a.daysOfCover === 'number' ? a.daysOfCover : Number.POSITIVE_INFINITY;
+      const bCover = typeof b.daysOfCover === 'number' ? b.daysOfCover : Number.POSITIVE_INFINITY;
+      return aCover - bCover || (Number(b.suggestedOrderQty) || 0) - (Number(a.suggestedOrderQty) || 0);
+    });
+
+  if (isOrderQuestion && recommendations.length > 0) {
+    const lines = recommendations.slice(0, 10).map((item) => {
+      const sold = Math.max(0, Math.floor(Number(item.soldUnitsInWindow) || 0));
+      const stock = typeof item.stock === 'number' && Number.isFinite(item.stock) ? item.stock : 0;
+      const threshold = typeof item.minThreshold === 'number' && Number.isFinite(item.minThreshold) ? item.minThreshold : 5;
+      const cover = typeof item.daysOfCover === 'number' && Number.isFinite(item.daysOfCover)
+        ? `${item.daysOfCover.toLocaleString('th-TH', { maximumFractionDigits: 1 })} วัน`
+        : 'ยังคำนวณวันพอไม่ได้';
+      const orderQty = Math.max(0, Math.floor(Number(item.suggestedOrderQty) || 0));
+      const reason = orderQty > 0
+        ? `แนะนำพิจารณาเติม ${orderQty} หน่วย เพื่อให้ถึงเป้า ${targetDays} วัน (หรือขั้นต่ำ ${threshold} หน่วย)`
+        : `เหลือ ${stock} หน่วย (ขั้นต่ำ ${threshold}) — ถึงเกณฑ์ให้ตรวจนับ/พิจารณาสั่ง`;
+      return `• ${item.name}${item.partNo ? ` [${item.partNo}]` : ''}: ใช้ ${sold} หน่วย/${windowDays} วัน, เหลือ ${stock}, พอประมาณ ${cover}; ${reason}`;
+    });
+    const more = recommendations.length > 10 ? `\n• ยังมีอีก ${recommendations.length - 10} รายการในรายงานคลัง` : '';
+    return `วิเคราะห์จากบิลที่บันทึกการตัดสต็อกในเครื่อง ${windowDays} วันเด้อ (มี ${inventory.invoicesWithRecordedDeductions ?? 0} บิลที่จับคู่รายการได้):\n${lines.join('\n')}${more}\n\nสูตรตรวจสอบได้: อัตราใช้เฉลี่ย = หน่วยที่ตัดจริง ÷ ${windowDays}; เป้าสต็อก = ค่าสูงสุดระหว่างขั้นต่ำกับยอดเฉลี่ย × ${targetDays} วัน; จำนวนเติม = เป้าสต็อก − ของคงเหลือ (ไม่ติดลบ)\nข้อจำกัด: ไม่รวมสินค้าที่ยังไม่ได้ผูกกับคลัง/บิลที่ไม่มี deductedParts และยังไม่รู้ระยะเวลาซัพพลายเออร์, MOQ, ฤดูกาล หรือสต็อกหลายสาขา — ตรวจรายงานก่อนสั่งจริงเด้อ`;
+  }
+
+  if (fromSales.length > 0) {
+    const ranked = fromSales.slice(0, 8).map((item, index) => {
+      const sold = Math.max(0, Math.floor(Number(item.soldUnitsInWindow) || 0));
+      return ` ${index + 1}. ${item.name}${item.partNo ? ` [${item.partNo}]` : ''}: ${sold} หน่วย/${windowDays} วัน`;
+    });
+    return `รายการที่มียอดตัดจากบิลจริงสูงสุดใน ${windowDays} วันเด้อ:\n${ranked.join('\n')}\nข้อมูลนี้สะท้อนเฉพาะบิลและอะไหล่ที่จับคู่กับคลังในเครื่องร้าน บ่ใช่ยอดขายตลาดทั้งหมด`;
+  }
+  return `มีบิลในช่วง ${windowDays} วัน แต่ยังไม่มีรายการตัดสต็อกที่ใช้คำนวณจำนวนเติมได้เด้อ`;
+}
+
 function inventoryLookupIsan(msg: string, app: OfflineAppInfo | null | undefined): string | null {
   const inventory = app?.inventory;
   if (!inventory) return null;
 
-  // Keep strategic stocking questions on the existing guidance branch instead of treating
-  // words like "ควร" or "หมวดไหน" as a part name. A low-stock question still uses the live list.
+  const demandAnswer = inventoryDemandIsan(msg, inventory);
+  if (demandAnswer) return demandAnswer;
+
   const lowStockIntent = /(?:ใกล้หมด|สต็อกต่ำ|ของหมด|เหลือน้อย|ต้องสั่ง|ต่ำกว่าเกณฑ์)/.test(msg);
-  if (!lowStockIntent && /(?:ควรสต็อก|สต็อกอะไร|สต็อกหมวดไหน|หมวดไหน|วางแผนรับของ|เปิดใหม่)/.test(msg)) return null;
   if (/(?:ราคา|กี่บาท)/.test(msg)) return null;
 
   const items = Array.isArray(inventory.items)
@@ -280,7 +399,7 @@ function appUsageIsan(msg: string, app: OfflineAppInfo): string | null {
   • ความรู้กลางไร้ชื่อร้าน: ${s.centralKnowledgeCount ?? 0} หมวดหมู่
   ข้อมูลหลักยังอยู่ในเครื่องร้านเด้อ ${cloudNote}`;
   }
-  if (app.inventory && /(เปิดใหม่|สต็อกอะไร|หมวดไหน|ควรสต็อก|วางแผนรับของ)/.test(msg)) {
+  if (app.inventory && /(เปิดใหม่|สต็อกอะไร|หมวดไหน|ควรสต็อก|วางแผนรับของ|ความต้องการ|ยอดขาย|ยอดใช้)/.test(msg)) {
     const inv = app.inventory;
     const totalLabel = typeof inv.totalItems === 'number' && Number.isFinite(inv.totalItems) && inv.totalItems >= 0
       ? `${inv.totalItems} รายการ`
@@ -288,14 +407,7 @@ function appUsageIsan(msg: string, app: OfflineAppInfo): string | null {
     const lowStockLabel = typeof inv.lowStockCount === 'number' && Number.isFinite(inv.lowStockCount) && inv.lowStockCount >= 0
       ? `${inv.lowStockCount} รายการ`
       : 'ไม่ทราบจำนวน';
-    return `แนวจัดสต็อกร้านซ่อมมอเตอร์ไซค์ (คลังในเครื่องตอนนี้ ${totalLabel}, ใกล้หมด ${lowStockLabel}) เด้อ:
-  📦 หมวดที่หมุนไวสุด (ราว 80% ของงานหน้าร้าน):
-  1. น้ำมันเครื่อง 4T (0.8L/1.0L) + น้ำมันเฟืองท้าย
-  2. ผ้าเบรกดิสก์หน้า/ผ้าเบรกดั้ม (Wave, Click, PCX)
-  3. ยางนอก-ยางใน ขอบ 17 และขอบ 14
-  4. สายพานขับ + เม็ดตุ้ม CVT และชุดโซ่-สเตอร์ 428
-  5. หัวเทียน NGK + ไส้กรองอากาศ + แบตเตอรี่ 12V 5Ah
-  ของใกล้หมดในเครื่องให้กด "สั่งซื้อ/เบิกของ" จากแถบข้างได้เลยเด้อ`;
+    return `น้องยังบ่มีข้อมูลบิลที่จับคู่กับคลังพอจะบอกหมวดขายดีเด้อ (คลังในเครื่อง ${totalLabel}, ถึงเกณฑ์ขั้นต่ำ ${lowStockLabel}) — อย่าเพิ่งยึดรายการอะไหล่ทั่วไปว่าเป็นยอดขายของร้าน\nให้บันทึกบิลและตัดสต็อกจริงก่อน แล้วค่อยคำนวณยอดใช้เฉลี่ย/จำนวนเติมจากข้อมูลในเครื่องได้เด้อ`;
   }
   return null;
 }

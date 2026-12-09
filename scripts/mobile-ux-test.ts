@@ -40,6 +40,7 @@ import {
 } from '../src/lib/partImages';
 import type { InventoryItem } from '../src/types';
 import { generateRepairSummary } from '../src/services/repairSummaryService';
+import { DEFAULT_INVENTORY_BOT_SETTINGS, type InventoryDemandReport } from '../src/services/inventoryPlanning';
 import { CustomerInvoiceSlip } from '../src/components/CustomerInvoiceSlip';
 import {
   DEFAULT_PAYMENT_URL,
@@ -103,6 +104,23 @@ import {
   MAX_QUICK_ITEMS,
 } from '../src/lib/approvalQuickRow';
 import type { GarageAction } from '../src/types/chat';
+
+const EMPTY_INVENTORY_DEMAND_REPORT: InventoryDemandReport = {
+  asOf: '2026-11-12T00:00:00.000Z',
+  salesWindowDays: 30,
+  targetCoverageDays: 14,
+  invoicesReviewed: 0,
+  invoicesWithRecordedDeductions: 0,
+  matchedDeductionLines: 0,
+  unmatchedDeductionLines: 0,
+  soldUnits: 0,
+  salesDataAvailable: false,
+  lowStockCount: 0,
+  items: [],
+  recommendations: [],
+  topSelling: [],
+  categoryDemand: [],
+};
 
 let pass = 0;
 const failures: string[] = [];
@@ -625,6 +643,11 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       cloudSyncConnected: true,
       isOnline: true,
       lastSyncAt: '2026-11-12T00:00:00.000Z',
+      demandReport: EMPTY_INVENTORY_DEMAND_REPORT,
+      inventoryBotSettings: DEFAULT_INVENTORY_BOT_SETTINGS,
+      inventoryBotLastRunAt: null,
+      onUpdateInventoryBotSettings: () => {},
+      onRunInventoryBot: () => {},
       onSendToChat: () => {},
       onDeleteItem: () => {},
     })
@@ -636,6 +659,14 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
     && modalHtml.includes('กรองประเภทอะไหล่'));
+  check('Q10f Inventory bot: แสดงผลวิเคราะห์ออฟไลน์, ตั้งค่ารอบทำงาน, สูตรโปร่งใส และไม่เปลี่ยนสต็อก/ออก PO เอง',
+    modalHtml.includes('บอทวิเคราะห์สต็อก') && modalHtml.includes('วิเคราะห์ตอนนี้')
+    && modalHtml.includes('ยอดย้อนหลัง') && modalHtml.includes('เป้าสต็อก')
+    && modalHtml.includes('ไม่ทำงานเบื้องหลังเมื่อปิดแอป')
+    && modalHtml.includes('ไม่ใช่โมเดลสร้างคำตอบ')
+    && modalHtml.includes('ไม่สร้าง PO/ไม่แก้สต็อกอัตโนมัติ')
+    && modalHtml.includes('aria-label="ตรวจยอดตัดจริงจากบิลในเครื่อง"')
+    && modalHtml.includes('ตรวจยอดตัดจริง'));
   const partsLibrarySource = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
   check('Q10c OEM library: RCMB mascot appears in the contextual header and both AI response panels',
     partsLibrarySource.includes('ถาม RCMB') &&
@@ -1243,6 +1274,11 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       cloudSyncConnected: false,
       isOnline: true,
       lastSyncAt: null,
+      demandReport: EMPTY_INVENTORY_DEMAND_REPORT,
+      inventoryBotSettings: DEFAULT_INVENTORY_BOT_SETTINGS,
+      inventoryBotLastRunAt: null,
+      onUpdateInventoryBotSettings: () => {},
+      onRunInventoryBot: () => {},
       onSendToChat: () => {},
     }),
   );

@@ -54,6 +54,13 @@ import {
 } from './services/repairSummaryService';
 import { getCustomerRepairSummary } from './components/CustomerRepairHistoryModal';
 import { getAiDiagnosis } from './services/autoBillService';
+import {
+  analyzeInventoryDemand,
+  DEFAULT_INVENTORY_BOT_SETTINGS,
+  isInventoryBotDue,
+  normalizeInventoryBotSettings,
+  type InventoryBotSettings,
+} from './services/inventoryPlanning';
 
 // หน้าต่างเครื่องมือ/โมดัลหนักๆ โหลดแยกไฟล์ (code-split) — หน้าแชทขึ้นก่อน ที่เหลือตามมาเบื้องหลัง
 // เดิมทุกอย่างรวมก้อนเดียว ~1.9 MB ต้องโหลดจบก่อนถึงจะเห็นหน้าแรก (ช้ามากบนเน็ตมือถือหน้าร้าน)
@@ -259,6 +266,20 @@ export default function App() {
   // Pending items for sync
   // คิวเริ่มว่าง — ไม่ seed งานซ่อมตัวอย่างแล้ว (ร้านจริงต้องเห็นแต่งานจริง ยอดขาย/ประวัติจะได้ไม่เพี้ยน)
   const [pendingItems, setPendingItems] = useLocalStorage<PendingSyncItem[]>('motorboy:pendingItems', []);
+  const [inventoryBotSettings, setInventoryBotSettings] = useLocalStorage<InventoryBotSettings>(
+    'motorboy:inventory_bot_settings_v1',
+    DEFAULT_INVENTORY_BOT_SETTINGS,
+  );
+  const [inventoryBotLastRunAt, setInventoryBotLastRunAt] = useLocalStorage<string | null>(
+    'motorboy:inventory_bot_last_run_v1',
+    null,
+  );
+  const inventoryBotRunStartedAtRef = useRef(0);
+  const safeInventoryBotSettings = useMemo(
+    () => normalizeInventoryBotSettings(inventoryBotSettings),
+    [inventoryBotSettings],
+  );
+  const [archivedInvoiceHistory, setArchivedInvoiceHistory] = useState<PendingSyncItem[]>([]);
 
   // migration ครั้งเดียว: ล้างรายการตัวอย่างยุคเก่า (item-1 "คุณสมชาย ใจดี") ออกจากเครื่องที่เคยเปิดแล้ว
   useEffect(() => {
@@ -288,11 +309,78 @@ export default function App() {
     adjustStockBatch,
   } = useInventory();
 
+  const refreshArchivedInvoiceHistory = useCallback(async () => {
+    const archived = await syncManager.getArchivedInvoiceHistory();
+    setArchivedInvoiceHistory(archived);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    syncManager.getArchivedInvoiceHistory().then((archived) => {
+      if (active) setArchivedInvoiceHistory(archived);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const inventoryInvoiceHistory = useMemo(
+    () => [...pendingItems, ...archivedInvoiceHistory],
+    [pendingItems, archivedInvoiceHistory],
+  );
+  const inventoryDemandReport = useMemo(
+    () => analyzeInventoryDemand(inventoryItems, inventoryInvoiceHistory, {
+      asOf: new Date(),
+      salesWindowDays: safeInventoryBotSettings.salesWindowDays,
+      targetCoverageDays: safeInventoryBotSettings.targetCoverageDays,
+    }),
+    [inventoryItems, inventoryInvoiceHistory, inventoryBotLastRunAt, safeInventoryBotSettings],
+  );
+
   const lowStockCount = useMemo(() => {
     return inventoryItems.filter(item => item.stock <= item.minThreshold).length;
   }, [inventoryItems]);
 
   const { showToast } = useToast();
+
+  const runInventoryBotReview = useCallback((notify = true) => {
+    const now = new Date();
+    inventoryBotRunStartedAtRef.current = now.getTime();
+    const report = analyzeInventoryDemand(inventoryItems, inventoryInvoiceHistory, {
+      asOf: now,
+      salesWindowDays: safeInventoryBotSettings.salesWindowDays,
+      targetCoverageDays: safeInventoryBotSettings.targetCoverageDays,
+    });
+    setInventoryBotLastRunAt(now.toISOString());
+    if (!notify) return report;
+
+    const demandSuggestions = report.recommendations.filter((item) => item.suggestedOrderQty > 0).length;
+    const attentionCount = report.recommendations.length;
+    if (attentionCount > 0) {
+      showToast(
+        `🤖 บอทคลังออฟไลน์ตรวจพบ ${attentionCount} รายการถึงเกณฑ์/ควรตรวจเติม${demandSuggestions > 0 ? ` · ${demandSuggestions} รายการคำนวณจำนวนเติมจากบิลจริง` : ''} — ไม่มีการแก้สต็อกหรือสั่งซื้ออัตโนมัติ`,
+        'info',
+      );
+    } else if (!report.salesDataAvailable) {
+      showToast('🤖 ตรวจคลังแล้ว แต่ยังไม่มีบิลที่จับคู่ยอดตัดสต็อกได้ จึงยังคาดจำนวนซื้อจากยอดใช้ไม่ได้', 'info');
+    } else {
+      showToast('🤖 ตรวจคลังออฟไลน์แล้ว ยังไม่พบรายการต่ำกว่าเกณฑ์หรือควรเติมตามเป้าหมายที่ตั้งไว้', 'success');
+    }
+    return report;
+  }, [inventoryItems, inventoryInvoiceHistory, safeInventoryBotSettings, setInventoryBotLastRunAt, showToast]);
+
+  useEffect(() => {
+    if (!safeInventoryBotSettings.enabled) return;
+    const runIfDue = () => {
+      const now = Date.now();
+      const intervalMs = safeInventoryBotSettings.reviewEveryHours * 60 * 60 * 1000;
+      if (now - inventoryBotRunStartedAtRef.current < intervalMs) return;
+      if (isInventoryBotDue(inventoryBotLastRunAt, now, safeInventoryBotSettings.reviewEveryHours)) {
+        runInventoryBotReview(true);
+      }
+    };
+    runIfDue();
+    const timer = setInterval(runIfDue, 60 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [safeInventoryBotSettings.enabled, safeInventoryBotSettings.reviewEveryHours, inventoryBotLastRunAt, runInventoryBotReview]);
 
   const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
     // ไม่มีระบบล็อกอิน: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
@@ -313,6 +401,7 @@ export default function App() {
     setCustomers(result.mergedCustomers);
     setInventoryItems(result.mergedInventory);
     setPendingItems(result.mergedPendingItems);
+    if (result.weeklyHygieneRan) await refreshArchivedInvoiceHistory();
 
     if (result.cloudConnected) {
       aiMemoryService.syncWithAdapters().catch(() => {});
@@ -333,7 +422,7 @@ export default function App() {
       />,
       result.requiresAuth ? 'info' : 'success'
     );
-  }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, showToast]);
+  }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, refreshArchivedInvoiceHistory, showToast]);
 
   const handleClearPendingItem = async (id: string) => {
     await syncManager.removeOfflineItem(id);
@@ -524,6 +613,7 @@ export default function App() {
     const result = await syncManager.runWeeklyHygiene(pendingItems);
     if (result.archivedCount > 0) {
       setPendingItems(result.keptPendingItems);
+      await refreshArchivedInvoiceHistory();
     }
     if (isOnline) {
       await syncManager.pushToCloud({
@@ -535,7 +625,7 @@ export default function App() {
       `จัดระเบียบข้อมูลรายสัปดาห์: วิเคราะห์ ${result.analysis.totalAnalyzed} เคส · เก็บเก่า ${result.archivedCount} รายการ · อัปเดตความรู้กลาง ${result.centralKnowledgeCount} รูปแบบ`,
       'success'
     );
-  }, [pendingItems, setPendingItems, isOnline, showToast]);
+  }, [pendingItems, setPendingItems, isOnline, refreshArchivedInvoiceHistory, showToast]);
 
   // จัดระเบียบข้อมูลเก่า & สกัดความรู้กลางอัตโนมัติสัปดาห์ละครั้ง (ตรวจตอนเปิดแอป + ทุก 6 ชม. กรณีเปิดค้างไว้)
   useEffect(() => {
@@ -544,6 +634,7 @@ export default function App() {
       syncManager.runWeeklyHygiene(pendingItems).then((result) => {
         if (result.archivedCount > 0) {
           setPendingItems(result.keptPendingItems);
+          void refreshArchivedInvoiceHistory();
         }
         if (isOnline) {
           syncManager.pushToCloud({
@@ -1046,12 +1137,7 @@ export default function App() {
       }
 
       case 'scan_low_stock': {
-        const lowItems = inventoryItems.filter(i => i.stock <= i.minThreshold);
-        if (lowItems.length > 0) {
-          showToast(`⚠️ AI สแกนพบอะไหล่ใกล้หมด ${lowItems.length} รายการ กำลังเปิดคลังอะไหล่`, 'info');
-        } else {
-          showToast(`✅ สต็อกอะไหล่ทุกรายการยังอยู่ในเกณฑ์ปลอดภัยครับลูกพี่`, 'success');
-        }
+        runInventoryBotReview(true);
         setIsInventoryOpen(true);
         break;
       }
@@ -1243,7 +1329,7 @@ export default function App() {
       default:
         break;
     }
-  }, [activeJob, activeCase, customers, inventoryItems, messages, handleAddPendingItem, addCustomer, handleUpdateStock, handleAddInventoryItem, handleSyncAll, showToast, openInvoiceFromActiveJob]);
+  }, [activeJob, activeCase, customers, inventoryItems, messages, handleAddPendingItem, addCustomer, handleUpdateStock, handleAddInventoryItem, handleSyncAll, runInventoryBotReview, showToast, openInvoiceFromActiveJob]);
 
   const handleOpenTool = useCallback((toolName: string) => {
     executeGarageAction({
@@ -1329,39 +1415,58 @@ export default function App() {
       : null,
   }), [activeJob, inventoryItems, customers, appointmentCtx, lowStockCount]);
 
-  // Full local inventory is passed only to Local-0.1; aiService never puts this context in the API body.
-  const offlineStoreContext = useMemo(() => ({
-    appointments: appointmentCtx
-      ? {
-          today: appointmentCtx.stats.today,
-          overdue: appointmentCtx.stats.overdue,
-          next7Days: appointmentCtx.stats.next7Days,
-          upcoming: appointmentCtx.upcoming,
-        }
-      : null,
-    app: {
-      sync: {
-        isOnline,
-        pendingCount: pendingItems.filter((item) => item.status === 'sync_pending').length,
-        syncedCount: pendingItems.filter((item) => item.status === 'synced').length,
-        archivedCount: syncManager.getWeeklyAnalysis()?.staleArchivedCount ?? 0,
-        snapshotCount: syncManager.getSnapshotsSync().length,
-        conflictCount: syncManager.getConflictsSync().length,
-        centralKnowledgeCount: syncManager.getCentralKnowledge().length,
+  // Full local inventory and invoice-derived demand summaries are passed only to Local-0.1;
+  // aiService never puts this context or invoice history in the API body.
+  const offlineStoreContext = useMemo(() => {
+    const demandByItemId = new Map(inventoryDemandReport.items.map((item) => [item.itemId, item]));
+    return {
+      appointments: appointmentCtx
+        ? {
+            today: appointmentCtx.stats.today,
+            overdue: appointmentCtx.stats.overdue,
+            next7Days: appointmentCtx.stats.next7Days,
+            upcoming: appointmentCtx.upcoming,
+          }
+        : null,
+      app: {
+        sync: {
+          isOnline,
+          pendingCount: pendingItems.filter((item) => item.status === 'sync_pending').length,
+          syncedCount: pendingItems.filter((item) => item.status === 'synced').length,
+          archivedCount: syncManager.getWeeklyAnalysis()?.staleArchivedCount ?? 0,
+          snapshotCount: syncManager.getSnapshotsSync().length,
+          conflictCount: syncManager.getConflictsSync().length,
+          centralKnowledgeCount: syncManager.getCentralKnowledge().length,
+        },
+        inventory: {
+          totalItems: inventoryItems.length,
+          lowStockCount,
+          itemsComplete: true,
+          salesWindowDays: inventoryDemandReport.salesWindowDays,
+          targetCoverageDays: inventoryDemandReport.targetCoverageDays,
+          invoicesReviewed: inventoryDemandReport.invoicesReviewed,
+          invoicesWithRecordedDeductions: inventoryDemandReport.invoicesWithRecordedDeductions,
+          salesDataAvailable: inventoryDemandReport.salesDataAvailable,
+          categoryDemand: inventoryDemandReport.categoryDemand,
+          items: inventoryItems.map((item) => {
+            const demand = demandByItemId.get(item.id);
+            return {
+              name: item.name,
+              partNo: item.partNo,
+              category: item.category,
+              stock: item.stock,
+              minThreshold: item.minThreshold ?? 5,
+              soldUnitsInWindow: demand?.soldUnits ?? 0,
+              averageDailyDemand: demand?.averageDailyDemand ?? 0,
+              daysOfCover: demand?.daysOfCover ?? null,
+              suggestedOrderQty: demand?.suggestedOrderQty ?? 0,
+              isLowStock: demand?.isLowStock ?? item.stock <= (item.minThreshold ?? 5),
+            };
+          }),
+        },
       },
-      inventory: {
-        totalItems: inventoryItems.length,
-        lowStockCount,
-        itemsComplete: true,
-        items: inventoryItems.map((item) => ({
-          name: item.name,
-          partNo: item.partNo,
-          stock: item.stock,
-          minThreshold: item.minThreshold ?? 5,
-        })),
-      },
-    },
-  }), [appointmentCtx, inventoryItems, lowStockCount, pendingItems, isOnline]);
+    };
+  }, [appointmentCtx, inventoryItems, inventoryDemandReport, lowStockCount, pendingItems, isOnline]);
 
   const lastAssistantMsg = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant'), [messages]);
 
@@ -2235,6 +2340,14 @@ export default function App() {
         cloudSyncConnected={Boolean(syncManager.getShopInventoryPin())}
         isOnline={isOnline}
         lastSyncAt={syncManager.getInventoryLastSyncedAt()}
+        demandReport={inventoryDemandReport}
+        inventoryBotSettings={safeInventoryBotSettings}
+        inventoryBotLastRunAt={inventoryBotLastRunAt}
+        onUpdateInventoryBotSettings={(updates) => setInventoryBotSettings((prev) => ({
+          ...normalizeInventoryBotSettings(prev),
+          ...updates,
+        }))}
+        onRunInventoryBot={() => { runInventoryBotReview(true); }}
         onSendToChat={(prompt) => {
           setIsInventoryOpen(false);
           handleSendMessage(prompt);

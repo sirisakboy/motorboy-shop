@@ -78,6 +78,8 @@ jobs:
         run: |
           npm run test:bill
           npm run test:inventory
+          npm run test:inventory-planning
+          npm run test:offline
           npm run test:cf
           npm run test:express
           npm run test:cal

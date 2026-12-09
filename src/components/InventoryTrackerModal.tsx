@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Pencil, Trash2, Check, Camera, Eye, Cloud, CloudOff, RefreshCw } from 'lucide-react';
+import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Pencil, Trash2, Check, Camera, Eye, Cloud, CloudOff, RefreshCw, Bot, TrendingUp, Clock3 } from 'lucide-react';
 import { InventoryItem } from '../types';
+import type { InventoryBotSettings, InventoryDemandReport } from '../services/inventoryPlanning';
 import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import { getPendingPurchaseOrders, markPurchaseOrderDone } from '../services/autoBillService';
 // ภาพอะไหล่: ฟิลด์ใส่ภาพ (ย่อเองก่อนเก็บ) + กล่องดูภาพขยาย + ตัวตรวจงบพื้นที่ในเครื่องร้าน
@@ -23,6 +24,11 @@ interface InventoryTrackerModalProps {
   cloudSyncConnected: boolean;
   isOnline: boolean;
   lastSyncAt: string | null;
+  demandReport: InventoryDemandReport;
+  inventoryBotSettings: InventoryBotSettings;
+  inventoryBotLastRunAt?: string | null;
+  onUpdateInventoryBotSettings: (updates: Partial<InventoryBotSettings>) => void;
+  onRunInventoryBot: () => void;
   onSendToChat: (prompt: string) => void;
 }
 
@@ -39,6 +45,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   cloudSyncConnected,
   isOnline,
   lastSyncAt,
+  demandReport,
+  inventoryBotSettings,
+  inventoryBotLastRunAt,
+  onUpdateInventoryBotSettings,
+  onRunInventoryBot,
   onSendToChat,
 }) => {
   const [search, setSearch] = useState('');
@@ -155,6 +166,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
   const lastSyncLabel = lastSyncAt && Number.isFinite(Date.parse(lastSyncAt))
     ? new Date(lastSyncAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
     : 'ยังไม่มีข้อมูลซิงค์';
+  const lastBotRunLabel = inventoryBotLastRunAt && Number.isFinite(Date.parse(inventoryBotLastRunAt))
+    ? new Date(inventoryBotLastRunAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
+    : 'ยังไม่เคยตรวจ';
+  const demandRecommendationCount = demandReport.recommendations.filter((item) => item.suggestedOrderQty > 0).length;
 
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const lowStockCount = items.filter((item) => item.stock <= item.minThreshold).length;
@@ -277,25 +292,14 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             />
           </div>
           <button
-            onClick={() => {
-              const lowStockItems = items.filter(i => i.stock <= i.minThreshold);
-              const lowSummary = lowStockItems.length > 0
-                ? lowStockItems.map(i => `- ${i.name} (คงเหลือ ${i.stock} ชิ้น, จุดสั่งซื้อขั้นต่ำ ${i.minThreshold} ชิ้น | ${i.costPriceKnown === true ? 'ทุนจริง ฿' + i.costPrice : 'ยังไม่ยืนยันต้นทุน'})`).join('\n')
-                : 'ขณะนี้อะไหล่ทุกรายการในสต็อกยังอยู่ในระดับปกติ';
-              onSendToChat(
-                `วิเคราะห์สต็อกอะไหล่และวางแผนสั่งซื้อของเข้าร้าน:\n- รายการอะไหล่ที่ต่ำกว่าเกณฑ์ (${lowStockItems.length} รายการ):\n${lowSummary}\n\nกรุณาช่วยดำเนินการ:
-1) จัดลำดับความเร่งด่วนในการสั่งซื้อ (รายการไหนควรสั่งด่วนที่สุดเพื่อไม่ให้เสียโอกาสงานซ่อม)
-2) คำนวณจำนวนชิ้นที่ควรสั่งเติมให้พอดีกับความต้องการของอู่
-3) ประเมินงบประมาณจัดซื้อรวมโดยประมาณ และแนะนำแหล่งซื้อ/ยี่ห้อที่คุ้มค่า
-4) แนบ action card \`\`\`garage_action สำหรับการจัดการสต็อกหรือบันทึกบิลที่เกี่ยวข้องเพื่อให้กดยืนยันได้ทันทีครับ`
-              );
-              onClose();
-            }}
+            type="button"
+            aria-label="ตรวจยอดตัดจริงจากบิลในเครื่อง"
+            onClick={onRunInventoryBot}
             className="px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-bold rounded-xl flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            title="ให้ AI วิเคราะห์สต็อกและวางแผนสั่งของ"
+            title="คำนวณจากยอดตัดบิลจริงและเกณฑ์ขั้นต่ำในเครื่องนี้"
           >
             <img src={RCMB_MASCOT_AVATAR} alt="" className="w-6 h-6 rounded-full object-cover border border-amber-300/40" />
-            <span className="hidden sm:inline">ให้ AI แพลนสั่งของ</span>
+            <span className="hidden sm:inline">ตรวจยอดตัดจริง</span>
           </button>
           <button
             onClick={() => setIsAdding(!isAdding)}
@@ -428,6 +432,107 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             <span>{storageReport.warning}</span>
           </div>
         )}
+
+        {/* Deterministic offline inventory bot: recommendations only; never changes stock or creates POs. */}
+        <section className="mx-3 mt-3 rounded-2xl border border-violet-500/30 bg-violet-950/20 p-3 space-y-2.5" aria-label="ผู้ช่วยวิเคราะห์สต็อกออฟไลน์">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <span className="p-1.5 rounded-lg bg-violet-500/15 text-violet-300 border border-violet-400/20 shrink-0"><Bot className="w-4 h-4" /></span>
+              <div className="min-w-0">
+                <h4 className="text-xs font-black text-violet-100">บอทวิเคราะห์สต็อก · ทำงานออฟไลน์</h4>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                  ใช้ยอดตัดจริงจากบิลในเครื่องและเกณฑ์ขั้นต่ำ · ตรวจล่าสุด {lastBotRunLabel}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-pressed={inventoryBotSettings.enabled}
+              onClick={() => onUpdateInventoryBotSettings({ enabled: !inventoryBotSettings.enabled })}
+              className={`shrink-0 min-h-10 px-3 rounded-xl border text-[10px] font-bold transition ${inventoryBotSettings.enabled ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900 border-slate-700 text-slate-300'}`}
+            >
+              {inventoryBotSettings.enabled ? 'บอทเปิดอยู่' : 'เปิดบอท'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-[10px] text-slate-400">
+              ยอดย้อนหลัง
+              <select
+                value={inventoryBotSettings.salesWindowDays}
+                onChange={(e) => onUpdateInventoryBotSettings({ salesWindowDays: Number(e.target.value) })}
+                className="mt-1 w-full min-h-10 rounded-lg bg-slate-900 border border-slate-700 px-2 text-[11px] text-slate-100"
+              >
+                {[7, 30, 90].map((days) => <option key={days} value={days}>{days} วัน</option>)}
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">
+              เป้าสต็อก
+              <select
+                value={inventoryBotSettings.targetCoverageDays}
+                onChange={(e) => onUpdateInventoryBotSettings({ targetCoverageDays: Number(e.target.value) })}
+                className="mt-1 w-full min-h-10 rounded-lg bg-slate-900 border border-slate-700 px-2 text-[11px] text-slate-100"
+              >
+                {[7, 14, 30].map((days) => <option key={days} value={days}>{days} วัน</option>)}
+              </select>
+            </label>
+            <label className="text-[10px] text-slate-400">
+              ตรวจซ้ำทุก
+              <select
+                value={inventoryBotSettings.reviewEveryHours}
+                onChange={(e) => onUpdateInventoryBotSettings({ reviewEveryHours: Number(e.target.value) })}
+                disabled={!inventoryBotSettings.enabled}
+                className="mt-1 w-full min-h-10 rounded-lg bg-slate-900 border border-slate-700 px-2 text-[11px] text-slate-100 disabled:opacity-50"
+              >
+                {[6, 12, 24].map((hours) => <option key={hours} value={hours}>{hours} ชม.</option>)}
+              </select>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] leading-snug text-slate-400">
+              {inventoryBotSettings.enabled
+                ? 'ตรวจเมื่อเปิดแอป/ระหว่างเปิดค้างไว้เท่านั้น ไม่ทำงานเบื้องหลังเมื่อปิดแอป'
+                : 'บอทยังปิดอยู่ · เปิดเพื่อให้ตรวจตามรอบขณะเปิดแอป · ไม่ทำงานเบื้องหลังเมื่อปิดแอป'}
+            </p>
+            <button
+              type="button"
+              onClick={onRunInventoryBot}
+              className="shrink-0 min-h-10 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-[10px] font-bold inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> วิเคราะห์ตอนนี้
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-700/70 bg-slate-950/60 p-2.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-200">
+              <TrendingUp className="w-3.5 h-3.5 text-violet-300" />
+              <span>{demandReport.recommendations.length} รายการควรตรวจ · {demandRecommendationCount} รายการมีจำนวนเติมคำนวณได้</span>
+            </div>
+            {demandReport.recommendations.length > 0 ? (
+              <div className="mt-1.5 space-y-1.5">
+                {demandReport.recommendations.slice(0, 5).map((item) => (
+                  <div key={item.itemId} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 text-[10px]">
+                    <span className="min-w-0 truncate text-slate-200">{item.name}{item.partNo ? ` · ${item.partNo}` : ''}</span>
+                    <span className="shrink-0 text-slate-400 tabular-nums">
+                      เหลือ {item.stock} · ตัด {item.soldUnits}/{demandReport.salesWindowDays} วัน ·{' '}
+                      {item.suggestedOrderQty > 0 ? <strong className="text-amber-200">พิจารณาเติม {item.suggestedOrderQty}</strong> : <strong className="text-amber-200">ถึงเกณฑ์ขั้นต่ำ</strong>}
+                    </span>
+                  </div>
+                ))}
+                {demandReport.recommendations.length > 5 && <p className="text-[10px] text-slate-500">และอีก {demandReport.recommendations.length - 5} รายการ · เปิดตัวกรอง “ถึงจุดสั่งซื้อ” ด้านล่างเพื่อดูทั้งหมด</p>}
+              </div>
+            ) : demandReport.salesDataAvailable ? (
+              <p className="mt-1.5 text-[10px] text-emerald-200">ยังไม่พบรายการต่ำกว่าเกณฑ์หรือยอดเติมเกินเป้าสต็อก</p>
+            ) : (
+              <p className="mt-1.5 text-[10px] leading-snug text-amber-200/90">ยังไม่มีบิลในช่วงนี้ที่จับคู่ยอดตัดสต็อกได้ จึงไม่เดายอดขายหรือจำนวนซื้อ · {demandReport.lowStockCount} รายการถึงเกณฑ์ขั้นต่ำ</p>
+            )}
+            <p className="mt-2 pt-2 border-t border-slate-800 text-[9px] leading-snug text-slate-500 flex items-start gap-1">
+              <Clock3 className="w-3 h-3 shrink-0 mt-0.5" />
+              คำนวณตามสูตรที่ตรวจสอบได้ ไม่ใช่โมเดลสร้างคำตอบ · จำนวนเติม = max(ขั้นต่ำ, เฉลี่ยยอดตัด/วัน × เป้าสต็อก {demandReport.targetCoverageDays} วัน) − คงเหลือ; ไม่รวม lead time, MOQ, ฤดูกาล หรือสินค้านอกบิล · ไม่สร้าง PO/ไม่แก้สต็อกอัตโนมัติ
+            </p>
+          </div>
+        </section>
 
         {/* Inventory overview + quick filters */}
         <div className="px-4 pt-3 pb-2 border-b border-slate-800 bg-slate-950/20 space-y-3">

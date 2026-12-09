@@ -8,6 +8,8 @@
  * การอ่าน/เขียนข้อมูลกลางบน Cloud Sync ต้องใช้ PIN เจ้าของร้านจาก SHOP_INVENTORY_PIN
  */
 
+import { apiUrl } from './apiUrl';
+import { INVENTORY_SALES_HISTORY_MAX_DAYS, inventoryInvoiceTimestamp } from '../services/inventoryPlanning';
 import { PendingSyncItem } from '../types/job';
 import {
   db as dexieDb,
@@ -475,7 +477,7 @@ export class SyncManager {
 
     try {
       // Use a high revision to perform an auth-only read without downloading shared data.
-      const response = await fetch('/api/cloud-sync/pull?sinceRev=9007199254740991', {
+      const response = await fetch(apiUrl('/api/cloud-sync/pull?sinceRev=9007199254740991'), {
         headers: { [SHOP_INVENTORY_PIN_HEADER]: normalizedPin },
         cache: 'no-store',
       });
@@ -605,7 +607,7 @@ export class SyncManager {
       const startTime = performance.now();
       try {
         // Lightweight cache-busted ping to same-origin or head request
-        await fetch(window.location.href, { method: 'HEAD', cache: 'no-store' });
+        await fetch(apiUrl('/api/health'), { method: 'HEAD', cache: 'no-store' });
         pingLatencyMs = Math.round(performance.now() - startTime);
       } catch {
         pingLatencyMs = Math.round(performance.now() - startTime);
@@ -1051,6 +1053,29 @@ export class SyncManager {
   }
 
   /**
+   * Read locally archived invoices for offline stock-demand analysis. This does not purge archive
+   * rows; it returns only invoices inside the maximum 90-day demand horizon. The planner then applies
+   * the selected window to invoice.createdAt (falling back to updatedAt), never to archivedAt.
+   */
+  public async getArchivedInvoiceHistory(): Promise<PendingSyncItem[]> {
+    try {
+      if (!dexieDb) return [];
+      if (!dexieDb.isOpen()) await dexieDb.open();
+      const archived = await dexieDb.archivedJobs.where('type').equals('invoice').toArray();
+      const asOfMs = Date.now();
+      const cutoffMs = asOfMs - INVENTORY_SALES_HISTORY_MAX_DAYS * 24 * 60 * 60 * 1000;
+      return archived.filter((item) => {
+        if (item.type !== 'invoice') return false;
+        const invoiceAt = inventoryInvoiceTimestamp(item);
+        return Number.isFinite(invoiceAt) && invoiceAt >= cutoffMs && invoiceAt <= asOfMs;
+      });
+    } catch (err) {
+      console.warn('Could not read archived invoice history for local inventory analysis:', err);
+      return [];
+    }
+  }
+
+  /**
    * วิเคราะห์ข้อมูลเก่า + จัดระเบียบข้อมูลใหม่ทุกสัปดาห์ + สกัดข้อมูลกลางที่ไม่ระบุร้าน
    */
   public async runWeeklyHygiene(
@@ -1204,7 +1229,7 @@ export class SyncManager {
           ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}&inventory=1`
           : '/api/cloud-sync/pull?inventory=1';
 
-        const pullRes = await fetch(pullUrl, { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
+        const pullRes = await fetch(apiUrl(pullUrl), { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
 
         const remoteDatasets: Array<{
           inventoryItems?: InventoryItem[];
@@ -1340,7 +1365,7 @@ export class SyncManager {
             topSystems: (weeklyAnalysis?.topSystems || []).map((s) => s.label),
           },
         };
-        const pushRes = await fetch('/api/cloud-sync/push', {
+        const pushRes = await fetch(apiUrl('/api/cloud-sync/push'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...this.shopInventoryPinHeaders() },
           body: JSON.stringify(pushPayload),
@@ -1418,7 +1443,7 @@ export class SyncManager {
         'Content-Type': 'application/json',
         ...this.shopInventoryPinHeaders(),
       };
-      const res = await fetch('/api/cloud-sync/push', {
+      const res = await fetch(apiUrl('/api/cloud-sync/push'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1482,7 +1507,7 @@ export class SyncManager {
         : lastPullRev > 0
         ? `/api/cloud-sync/pull?sinceRev=${lastPullRev}`
         : '/api/cloud-sync/pull';
-      const res = await fetch(query, { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
+      const res = await fetch(apiUrl(query), { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
       if (!res.ok) {
         return { hasChanges: false, ...currentState, pulledAt: now };
       }

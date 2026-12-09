@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MotorBoy Shine</string>
+    <string name="title_activity_main">MotorBoy Shine</string>
+    <string name="package_name">com.motorboy.rcmb.shine</string>
+    <string name="custom_url_scheme">com.motorboy.rcmb.shine</string>
+</resources>

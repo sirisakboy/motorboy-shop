@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Settings,
@@ -324,7 +325,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setConnState((s) => ({ ...s, gemini: 'checking' }));
     try {
       // แนบคีย์ที่ตั้งไว้ในเครื่องไปด้วย (ถ้ามี) เซิร์ฟเวอร์จะได้ตอบตรงๆ ว่าเห็นคีย์จากเครื่องนี้ไหม
-      const res = await fetch('/api/health', { headers: keyHeaders(clientKey ?? getLocalGeminiKey()) });
+      const res = await fetch(apiUrl('/api/health'), { headers: keyHeaders(clientKey ?? getLocalGeminiKey()) });
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       const ready = Boolean(data?.ai?.geminiKeyConfigured ?? data?.voiceNote?.geminiReady);
@@ -381,7 +382,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const checkWorkers = useCallback(async () => {
     setConnState((s) => ({ ...s, workers: 'checking' }));
     try {
-      const res = await fetch('/api/health');
+      const res = await fetch(apiUrl('/api/health'));
       const data = res.ok ? await res.json() : null;
       const ready = Boolean(data?.ai?.workersAiReady);
       if (ready) {
@@ -406,7 +407,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const checkPublic = useCallback(async () => {
     setConnState((s) => ({ ...s, pollinations: 'checking', duckchat: 'checking' }));
     try {
-      const res = await fetch('/api/public-ai/status');
+      const res = await fetch(apiUrl('/api/public-ai/status'));
       const data = res.ok ? await res.json() : { providers: [] };
       const find = (id: string) => (data.providers || []).find((p: any) => p.id === id);
       const next: Partial<Record<ConnId, ConnState>> = {};

@@ -81,6 +81,45 @@ async function main() {
     /เหลือ 4 หน่วย/,
   );
 
+  const demandContext = {
+    app: {
+      inventory: {
+        totalItems: 1,
+        lowStockCount: 1,
+        itemsComplete: true,
+        salesWindowDays: 30,
+        targetCoverageDays: 14,
+        invoicesReviewed: 4,
+        invoicesWithRecordedDeductions: 3,
+        salesDataAvailable: true,
+        items: [{
+          name: 'น้ำมันเครื่อง 4T 0.8L', partNo: 'OIL-08', category: 'ของเหลว',
+          stock: 3, minThreshold: 5, soldUnitsInWindow: 12, averageDailyDemand: 0.4,
+          daysOfCover: 7.5, suggestedOrderQty: 3, isLowStock: true,
+        }],
+      },
+    },
+  };
+  const demandAnswer = await aiService.sendMessage({
+    message: 'สต็อกอะไรควรสั่งเพิ่ม',
+    isOnline: false,
+    offlineContext: demandContext,
+  });
+  assert.match(demandAnswer.fullText, /ใช้ 12 หน่วย\/30 วัน/);
+  assert.match(demandAnswer.fullText, /พิจารณาเติม 3 หน่วย/);
+  assert.equal(fetchCalls, 0, 'offline demand analysis must not call network');
+
+  const demandReviewCommand = await aiService.sendMessage({
+    message: 'ช่วยวิเคราะห์สต็อกและวางแผนสั่งซื้อ',
+    isOnline: false,
+    offlineContext: demandContext,
+  });
+  const demandReviewAction = parseActionFromText(demandReviewCommand.fullText).action;
+  assert.deepEqual(
+    [demandReviewAction?.type, demandReviewAction?.status, demandReviewAction?.data.includeDemandAnalysis],
+    ['scan_low_stock', 'pending_confirmation', true],
+  );
+
   const partialStockAnswer = await aiService.sendMessage({
     message: 'อะไหล่ไหนใกล้หมดบ้าง',
     isOnline: false,
@@ -127,7 +166,48 @@ async function main() {
   assert.equal(openToolAction?.status, 'pending_confirmation');
   assert.equal(fetchCalls, 0);
 
-  console.log('Offline Local-0.1 routing: inventory answers, pending-confirmation commands, honest sync status, and no-network behavior pass.');
+  let apiRequestUrl = '';
+  let apiRequestBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (input, init) => {
+    fetchCalls++;
+    apiRequestUrl = String(input);
+    apiRequestBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(
+      'data: {"meta":{"source":"gemini","model":"test-model"}}\n\n'
+        + 'data: {"response":"รับทราบ"}\n\n'
+        + 'data: [DONE]\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    );
+  }) as typeof fetch;
+  const onlineReply = await aiService.sendMessage({
+    message: 'สวัสดี',
+    isOnline: true,
+    offlineContext: {
+      ...offlineContext,
+      app: {
+        ...offlineContext.app,
+        inventory: {
+          ...demandContext.app.inventory,
+          invoiceHistory: [{
+            id: 'LOCAL_ARCHIVED_INVOICE_SENTINEL',
+            title: 'LOCAL_INVOICE_TITLE_SENTINEL',
+            details: 'LOCAL_INVOICE_DETAILS_SENTINEL',
+            customerName: 'LOCAL_CUSTOMER_SENTINEL',
+            deductedParts: [{ id: 'oil', name: 'น้ำมันเครื่อง', quantity: 99 }],
+          }],
+        },
+      },
+    } as any,
+  });
+  const serializedApiBody = JSON.stringify(apiRequestBody);
+  assert.equal(fetchCalls, 1, 'the generic online request reaches the API once');
+  assert.ok(apiRequestUrl.endsWith('/api/chat'));
+  assert.equal(onlineReply.fullText, 'รับทราบ');
+  assert.equal('offlineContext' in (apiRequestBody || {}), false, 'Local-0.1 context is not a /api/chat field');
+  assert.doesNotMatch(serializedApiBody, /LOCAL_(?:ARCHIVED_INVOICE|INVOICE_TITLE|INVOICE_DETAILS|CUSTOMER)_SENTINEL/);
+  assert.doesNotMatch(serializedApiBody, /invoiceHistory|deductedParts/);
+
+  console.log('Offline Local-0.1 routing: invoice-based demand, confirmation actions, no-network behavior, and online API privacy boundary pass.');
 }
 
 main()

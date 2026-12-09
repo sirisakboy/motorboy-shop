@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiUrl';
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Camera, Upload, Sparkles, Video, Loader2, AlertTriangle } from 'lucide-react';
 import {
@@ -43,7 +44,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
       }
 
       try {
-        const res = await fetch('/api/health');
+        const res = await fetch(apiUrl('/api/health'));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (cancelled) return;
