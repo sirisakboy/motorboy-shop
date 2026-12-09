@@ -1121,18 +1121,53 @@ class MainActivity : Activity() {
         return allowedHosts().any { allowed -> host == allowed || host.endsWith(".$allowed") }
     }
 
+    /** Configured shop URLs (saved URL and build-time default) used as permission-origin allowlist. */
+    private fun configuredWebPermissionOrigins(): List<Uri> = listOfNotNull(
+        prefs.getString(KEY_URL, null),
+        BuildConfig.SHOP_WEB_URL.takeIf { it.isNotBlank() },
+    ).mapNotNull { raw ->
+        try {
+            Uri.parse(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Return the effective port so an omitted default port equals its explicit origin spelling. */
+    private fun effectiveOriginPort(uri: Uri): Int? {
+        val explicitPort = uri.port
+        if (explicitPort >= 0) return explicitPort.takeIf { it <= 65535 }
+        return when (uri.scheme?.lowercase()) {
+            "https" -> 443
+            "http" -> 80
+            else -> null
+        }
+    }
+
     /**
-     * Permission prompts are stricter than navigation: exact configured host only.
-     * HTTPS is required, except explicitly supported private LAN hostnames.
+     * Permission prompts are stricter than navigation: match the configured origin tuple
+     * (scheme, host, and effective port), not merely a host or one of its subdomains.
+     * HTTPS is required, except explicitly configured private LAN hostnames may use HTTP.
      */
     private fun isTrustedWebPermissionOrigin(origin: Uri): Boolean {
+        val scheme = origin.scheme?.lowercase() ?: return false
         val host = origin.host?.lowercase() ?: return false
         if (origin.userInfo != null || host !in allowedHosts()) return false
-        return when (origin.scheme?.lowercase()) {
+
+        val schemeAllowed = when (scheme) {
             "https" -> true
             "http" -> listOf(".local", ".localhost", ".lan", ".home", ".internal")
                 .any { suffix -> host == suffix.removePrefix(".") || host.endsWith(suffix) }
             else -> false
+        }
+        if (!schemeAllowed) return false
+
+        val originPort = effectiveOriginPort(origin) ?: return false
+        return configuredWebPermissionOrigins().any { configured ->
+            configured.userInfo == null &&
+                configured.scheme?.lowercase() == scheme &&
+                configured.host?.lowercase() == host &&
+                effectiveOriginPort(configured) == originPort
         }
     }
 

@@ -154,7 +154,7 @@
 
 **และเพราะรอบนี้เราเติมสิทธิ์ + ความทนทานที่คาดว่าจะเป็นต้องใช้ไว้แล้ว** งานส่วนใหญ่ที่จะทำต่อจากนี้
 (จัดเลย์เอาต์ คอลัมน์ ขนาดตัวอักษร หน้าจอใหม่ ๆ ฟีเจอร์ใหม่ฝั่งเว็บ) **จะไม่ต้องออก APK อีก**
-`versionCode` ปัจจุบัน = **7** (`7.0-microphone-permission-gate`) — เพิ่ม shared gate ของ RECORD_AUDIO ระหว่าง WebView กับสะพานรู้จำเสียง native รุ่นเก่า และเปลี่ยนเริ่มฟังจากปุ่มแตะโดยตรง; เวอร์ชันเว็บปัจจุบันไม่เรียก bridge นี้แล้ว แต่ใช้ MediaRecorder + Cloudflare Whisper
+`versionCode` ปัจจุบัน = **8** (`8.0-microphone-origin-lock`) — ล็อกการ grant media permission ของ WebView ให้ตรง configured origin ทั้ง scheme/host/effective port; เวอร์ชันเว็บปัจจุบันใช้ MediaRecorder + Cloudflare Whisper
 
 ### 3.4 สิ่งที่ยัง **ไม่ครบ** ในฝั่ง shell (พูดตรง ๆ — ยังไม่ได้แก้)
 

@@ -37,7 +37,7 @@ APK ขอ `CAMERA` และ `RECORD_AUDIO` แบบ **on-demand** เท่�
 #### สิทธิ์ไมค์สามชั้น (ไม่ใช่การประกาศ permission ซ้ำ)
 
 - **เว็บ/PWA ใน Chrome:** สิทธิ์ของเว็บไซต์ (`motorboy-shop.pages.dev`) + สิทธิ์ Android ของแอป Chrome + สวิตช์ **Microphone access** ใน Android 12+; การอนุญาตชั้นหนึ่งไม่แทนอีกชั้น
-- **APK:** มี `RECORD_AUDIO` ใน manifest เพียงหนึ่งรายการ; WebView `PermissionRequest` เป็นการยืนยันว่า origin ร้านจะใช้ resource ไมค์ได้ ไม่ใช่ permission Android ตัวใหม่
+- **APK:** มี `RECORD_AUDIO` ใน manifest เพียงหนึ่งรายการ; WebView `PermissionRequest` เป็นการยืนยันว่า origin ร้านจะใช้ resource ไมค์ได้ ไม่ใช่ permission Android ตัวใหม่ และจะ grant เฉพาะ origin ที่ตรงกับ URL ที่ตั้งไว้ทั้ง scheme/host/effective port (พอร์ตหรือ subdomain ที่ไม่ได้ตั้งค่าไม่ได้สิทธิ์)
 - ฝั่งเว็บมี microphone lease ให้ speech capture, audio `getUserMedia` และ MediaRecorder ใช้ไมค์ทีละเจ้าก่อนเปิด API/permission prompt
 - **ไม่พึ่ง Google services บนเครื่อง:** โหมดคุยเสียง/มือเลอะบน Android อัดประโยคสั้นด้วย MediaRecorder แล้วส่งตรงไป `/api/voice-note/transcribe` โดยระบุ Workers AI Whisper; ไม่เรียก Android `SpeechRecognizer`, Google app หรือ Google Play services. ต้องมีอินเทอร์เน็ตและ binding `AI` ของ Cloudflare; เมื่อไม่มีเน็ต/Whisper ไม่พร้อม ระบบแจ้งข้อผิดพลาดแทนการพยายามติดตั้งแอป Google
 - สมุดโน้ตเสียงยังอัดด้วย MediaRecorder แล้วส่งไปถอดหลังปล่อยไมค์เหมือนเดิม; Android WebView ใช้ `FileReader` แปลงเสียงเพื่อรองรับ API เก่าที่ไม่มี `Blob.arrayBuffer()`
@@ -126,7 +126,7 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
    > `Build Android APK` → เลื่อนลง **Artifacts** → โหลด `motorboy-shell-debug-apk` (เก็บไว้ 7 วัน)
 3. ย้ายไฟล์เข้ามือถือแล้วแตะติดตั้ง (ต้องอนุญาต "ติดตั้งแอปจากแหล่งที่ไม่รู้จัก" ครั้งแรก)
 4. `versionCode` ต้องเพิ่มทุกครั้งที่แก้ shell — ไม่งั้นเครื่องจะติดตั้งทับรุ่นเดิมไม่ได้
-   (ปัจจุบัน `7` / `7.0-microphone-permission-gate`)
+   (ปัจจุบัน `8` / `8.0-microphone-origin-lock`)
 5. เปิดแอปครั้งแรก: ถ้า build มาด้วย `SHOP_WEB_URL` (CI ตั้งเป็นเว็บ production ของร้านไว้แล้ว) แอปจะเข้าเว็บให้ทันที
    ถ้าไม่ตั้ง จะมีหน้าให้พิมพ์ที่อยู่เว็บเองครั้งเดียว (บันทึกไว้ในเครื่อง)
 

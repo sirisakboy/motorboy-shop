@@ -39,8 +39,9 @@ android {
         //     จำกัด WebView ให้ grant เฉพาะ audio/video ของ origin ร้านที่เชื่อถือได้
         // 7 = รวมคำขอ RECORD_AUDIO จาก WebView และ legacy native speech bridge ไม่ให้ dialog ซ้อนกัน;
         //     live speech ฝั่งเว็บปัจจุบันใช้ MediaRecorder + Workers AI และไม่เรียก bridge นี้
-        versionCode = 7
-        versionName = "7.0-microphone-permission-gate"
+        // 8 = จำกัด WebView media permission ให้ตรง configured origin ทั้ง scheme/host/effective port
+        versionCode = 8
+        versionName = "8.0-microphone-origin-lock"
 
         buildConfigField("String", "SHOP_WEB_URL", "\"$shopWebUrl\"")
     }

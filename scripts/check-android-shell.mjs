@@ -332,10 +332,15 @@ export function checkAll(root = process.cwd()) {
     }
 
     const trustedOriginBlock = activitySource.match(/private fun isTrustedWebPermissionOrigin\([\s\S]*?\n    }/)?.[0] || '';
-    if (!trustedOriginBlock.includes('host !in allowedHosts()') || !trustedOriginBlock.includes('"https"') || !trustedOriginBlock.includes('"http"')) {
-      errors.push('WebView permission: origin ต้องตรงกับ host ที่ตั้งไว้ และจำกัด scheme เป็น HTTPS หรือ private LAN ที่อนุญาต');
+    const configuredOriginFlow = trustedOriginBlock.includes('host !in allowedHosts()') &&
+      trustedOriginBlock.includes('configuredWebPermissionOrigins().any') &&
+      trustedOriginBlock.includes('effectiveOriginPort(configured) == originPort') &&
+      activitySource.includes('private fun effectiveOriginPort(uri: Uri): Int?') &&
+      activitySource.includes('"https" -> 443') && activitySource.includes('"http" -> 80');
+    if (!configuredOriginFlow || !trustedOriginBlock.includes('"https"') || !trustedOriginBlock.includes('"http"')) {
+      errors.push('WebView permission: origin ต้องตรงกับ scheme/host/port ที่ตั้งไว้ และจำกัด HTTPS หรือ private LAN ที่อนุญาต');
     } else {
-      oks.push('WebView permission: origin ใช้ exact configured host และ scheme ที่อนุญาต');
+      oks.push('WebView permission: origin ใช้ scheme/host/effective port ที่ตรงกับ URL ตั้งค่า และจำกัด scheme ที่อนุญาต');
     }
 
     if (!activitySource.includes('override fun onPermissionRequestCanceled') ||
