@@ -4,9 +4,10 @@ import { speechService } from '../services/speechService';
 import { isVoiceConfirmation, matchVoiceCommand } from '../lib/voiceEngine';
 import { aiService } from '../services/aiService';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
-import { parseActionFromText } from '../services/garageActionEngine';
+import { createPendingOpenToolAction, parseActionFromText } from '../services/garageActionEngine';
 import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import { DialectMode, ActiveJob, GarageAction } from '../types';
+import type { OfflineCtx } from '../lib/offlineIsanAi';
 
 type CallConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
@@ -49,6 +50,7 @@ interface VoiceCallModalProps {
   onExecuteAction?: (action: GarageAction) => void;
   onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
   storeContext?: any;
+  offlineContext?: OfflineCtx;
   /** บอก AI ว่าช่างกำลังดูหน้าไหนอยู่ (ระบบเดียวกับมาสคอต: id/title/focus/facts) */
   screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
   isOnline?: boolean;
@@ -69,6 +71,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
   onExecuteAction,
   onLogExchange,
   storeContext,
+  offlineContext,
   screenContext,
   isOnline = true,
 }) => {
@@ -143,7 +146,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       return;
     }
 
-    // ===== ทางด่วนคำสั่งระบบ (กติกาเดียวกับโหมดมือเลอะ): คำสั่งชัด = ทำเลย 0 โทเค่น ไม่รอรอบ AI =====
+    // ===== ทางด่วนคำสั่งระบบ (กติกาเดียวกับโหมดมือเลอะ): คำสั่งเปิดเครื่องมือไม่เรียก AI แต่ยังรอยืนยัน =====
     const cmd = matchVoiceCommand(cleanQuery);
     if (cmd) {
       const cmdTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -159,17 +162,24 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
         return;
       }
       if (cmd.tool && onExecuteAction) {
-        setCallHistory((prev) => [...prev, { id: `usr-${Date.now()}`, role: 'user', text: cleanQuery, timestamp: cmdTime }]);
-        speechService.speak(`ได้ยิน "${cmd.matched}" — เปิดให้แล้วจ้า`, `vc-cmd-${Date.now()}`);
-        onExecuteAction({
-          id: `vc-cmd-${Date.now()}`,
-          type: 'open_tool',
-          title: `เปิดเครื่องมือ: ${cmd.tool}`,
-          status: 'executed',
-          data: { tool: cmd.tool },
-          timestamp: cmdTime,
-        });
-        return;
+        const action = createPendingOpenToolAction(
+          cmd.tool,
+          `คำสั่งเสียง "${cmd.matched}" — เปิดหลังจากลูกพี่ยืนยันเท่านั้น; ตอนนี้ยังไม่เปิด`,
+        );
+        if (action) {
+          const confirmText = dialect === 'isan'
+            ? `ได้ยิน "${cmd.matched}" — เตรียมการ์ดยืนยันไว้แล้วเด้อ กดการ์ดหรือพูดว่า "ตกลง" ก่อนจึงสิเปิดให้`
+            : `ได้ยิน "${cmd.matched}" — เตรียมการ์ดยืนยันไว้แล้วจ้า กดการ์ดหรือพูดว่า "ตกลง" ก่อนจึงจะเปิดให้นะคะ`;
+          setCallHistory((prev) => [
+            ...prev,
+            { id: `usr-${Date.now()}`, role: 'user', text: cleanQuery, timestamp: cmdTime },
+            { id: `ai-${Date.now()}`, role: 'assistant', text: confirmText, timestamp: cmdTime, action },
+          ]);
+          setPendingAction(action);
+          speechService.speak(confirmText, `vc-cmd-${Date.now()}`);
+          onLogExchange?.(cleanQuery, confirmText, action);
+          return;
+        }
       }
     }
 
@@ -213,6 +223,8 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
           ...storeContext,
           activeJob: activeJob || null,
         },
+        offlineContext,
+        isOnline,
         screenContext,
       });
 

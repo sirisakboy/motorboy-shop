@@ -1759,8 +1759,8 @@ async function main() {
       check('Local-0.1: ตอบการใช้แอปจากข้อมูลจริงในเครื่อง (เสียง/ซิงค์/สต็อก)', answerOfflineIsan('ตั้งค่าเสียงพูดช้า', { app: { speechRate: 1.35 } }).includes('1.35x') && answerOfflineIsan('ซิงค์ข้อมูลค้างบ่', { app: { sync: { pendingCount: 3, syncedCount: 5 } } }).includes('รอซิงค์ 3') && answerOfflineIsan('ควรสต็อกหมวดไหน', { app: { inventory: { totalItems: 120, lowStockCount: 7 } } }).includes('120'));
       check('Local-0.1: ไม่มีข้อมูลเครื่องมา → ห้ามมโนตัวเลข (ข้ามสาขาการใช้แอป)', !answerOfflineIsan('ตั้งค่าเสียงพูดช้า').includes('TTS Rate') && !answerOfflineIsan('ซิงค์ข้อมูลค้างบ่').includes('รอซิงค์'));
       const aiSvc = fs.readFileSync(new URL('../src/services/aiService.ts', import.meta.url), 'utf-8');
-      check('เบราว์เซอร์: ตอนไม่มีเน็ตใช้ Local-0.1 ตัวเดียวกับเซิร์ฟเวอร์ (ไม่ใช่ fallback ไทยกลางคนละตัว)', aiSvc.includes('answerOfflineIsan(message, {') && aiSvc.includes('model: OFFLINE_AI_MODEL') && !aiSvc.includes('รับทราบจ้าลูกพี่'));
-      check('เบราว์เซอร์: ยังบอกตรงๆ ว่าวิเคราะห์สื่อแนบไม่ได้ตอนออฟไลน์', aiSvc.includes("mediaAnalyzed: hasAttachedMedia ? false : undefined") && aiSvc.includes('mediaAttached: hasAttachedMedia'));
+      check('เบราว์เซอร์: ตอนไม่มีเน็ตใช้ Local-0.1 ตัวเดียวกับเซิร์ฟเวอร์และตอบจากบริบทในเครื่อง', aiSvc.includes('answerOfflineIsan(\n        message,\n        offlineCtx,') && aiSvc.includes('model: OFFLINE_AI_MODEL') && aiSvc.includes('isOnline !== false') && !aiSvc.includes('รับทราบจ้าลูกพี่'));
+      check('เบราว์เซอร์: ยังบอกตรงๆ ว่าวิเคราะห์สื่อแนบไม่ได้ตอนออฟไลน์', aiSvc.includes("mediaAnalyzed: hasAttachedMedia ? false : undefined") && aiSvc.includes('mediaAttached,') && aiSvc.includes('detectOfflineActionCard(message)'));
     }
 
     // 26.7 Express ต้องส่ง meta ทุกชั้นที่ตอบสำเร็จ (เดิมส่งเฉพาะชั้นออฟไลน์ → ป้ายบอกชั้นผิด/ค้าง)

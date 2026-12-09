@@ -30,6 +30,13 @@ export interface OfflineAppointments {
  * ข้อมูล "การใช้แอป/ในเครื่องร้าน" สำหรับตอบแบบออฟไลน์ — ตัวเลขต้องมาจากเครื่องจริงเท่านั้น
  * (ฝั่งเบราว์เซอร์ส่งมาได้ ฝั่งเซิร์ฟเวอร์ไม่มีข้อมูลนี้จึงไม่ต้องส่ง → คำตอบจะไม่มโนตัวเลข)
  */
+export interface OfflineInventoryItem {
+  name: string;
+  partNo?: string;
+  stock?: number;
+  minThreshold?: number;
+}
+
 export interface OfflineAppInfo {
   /** ความเร็วเสียงพูด (TTS rate) ที่ตั้งไว้ตอนนี้ */
   speechRate?: number;
@@ -44,8 +51,14 @@ export interface OfflineAppInfo {
     conflictCount?: number;
     centralKnowledgeCount?: number;
   };
-  /** คลังสินค้าในเครื่อง */
-  inventory?: { totalItems?: number; lowStockCount?: number };
+  /** คลังสินค้าในเครื่อง — `items` มาจาก local inventory เท่านั้น (ไม่ใช่ราคาตลาดออนไลน์) */
+  inventory?: {
+    totalItems?: number;
+    lowStockCount?: number;
+    items?: OfflineInventoryItem[];
+    /** false หากเป็นเพียงตัวอย่างบางส่วนจาก context ที่ส่งให้เซิร์ฟเวอร์ */
+    itemsComplete?: boolean;
+  };
   /** คิวงานนัดหมาย (ใช้กับสาขาคิวงาน) */
 }
 
@@ -115,6 +128,130 @@ function evIsan(): string {
 }
 
 /** สาขา "การใช้แอป/ข้อมูลในเครื่อง" — พอร์ตจาก fallback ฝั่งเบราว์เซอร์เดิมมาเป็นภาษาอีสาน */
+function inventoryLookupIsan(msg: string, app: OfflineAppInfo | null | undefined): string | null {
+  const inventory = app?.inventory;
+  if (!inventory) return null;
+
+  // Keep strategic stocking questions on the existing guidance branch instead of treating
+  // words like "ควร" or "หมวดไหน" as a part name. A low-stock question still uses the live list.
+  const lowStockIntent = /(?:ใกล้หมด|สต็อกต่ำ|ของหมด|เหลือน้อย|ต้องสั่ง|ต่ำกว่าเกณฑ์)/.test(msg);
+  if (!lowStockIntent && /(?:ควรสต็อก|สต็อกอะไร|สต็อกหมวดไหน|หมวดไหน|วางแผนรับของ|เปิดใหม่)/.test(msg)) return null;
+  if (/(?:ราคา|กี่บาท)/.test(msg)) return null;
+
+  const items = Array.isArray(inventory.items)
+    ? Array.from(new Map(inventory.items
+        .filter((item) => item && typeof item.name === 'string' && item.name.trim())
+        .map((item) => [norm(item.partNo || item.name), item])).values())
+    : [];
+  const totalItems = typeof inventory.totalItems === 'number' && Number.isFinite(inventory.totalItems) && inventory.totalItems >= 0
+    ? inventory.totalItems
+    : undefined;
+  const lowStockCount = typeof inventory.lowStockCount === 'number' && Number.isFinite(inventory.lowStockCount) && inventory.lowStockCount >= 0
+    ? inventory.lowStockCount
+    : undefined;
+  const lookup = msg.replace(
+    /(?:คลังอะไหล่|คลังสินค้า|สต็อก|สตอค|คลัง|อะไหล่|สินค้า|ของ|เหลือ|คงเหลือ|ยัง|อยู่|มี|จำนวน|เท่าไหร่|เท่าไร|กี่|ขวด|กระป๋อง|ชิ้น|อัน|ชุด|ลูก|เส้น|คู่|แผ่น|กล่อง|แพ็ค|ตัว|ไหม|มั้ย|หรือเปล่า|หรือไม่|ใกล้หมด|สต็อกต่ำ|ของหมด|เหลือน้อย|ต้องสั่ง|ต่ำกว่าเกณฑ์|รายการ|ทั้งหมด|อะไร|บ้าง|หน่อย|ช่วย|เช็ค|เช็ก|ตรวจสอบ|ดู|บอก|ในร้าน|ในคลัง|ร้าน|ครับ|ค่ะ|เด้อ|ที)/g,
+    '',
+  );
+  const listIntent = /(?:รายการ(?:สต็อก|อะไหล่)|อะไหล่ในคลัง|ของในคลัง|คลังมี(?:อะไร|รายการ)|มีอะไรในคลัง|อะไหล่มีอะไร|สต็อกทั้งหมด|สตอคทั้งหมด)/.test(msg);
+  const stockIntent = /(?:สต็อก|สตอค|คลัง|เหลือ|คงเหลือ|มี(?:อยู่|ไหม|มั้ย|กี่)|เช็ค|เช็ก|ตรวจสอบ|จำนวน|ใกล้หมด)/.test(msg);
+  const inventoryWord = /(?:สต็อก|สตอค|คลัง|อะไหล่|สินค้า)/.test(msg);
+  const itemMention = lookup.length >= 2 && items.some((item) => {
+    const name = norm(item.name);
+    const partNo = norm(item.partNo || '');
+    return name.includes(lookup) || lookup.includes(name) || (partNo && partNo.includes(lookup));
+  });
+  const inventoryIntent = lowStockIntent || listIntent || inventoryWord || (stockIntent && itemMention);
+  if (!inventoryIntent) return null;
+  // "เปิดคลังอะไหล่" is an app command, not a request to look up an item named "เปิด".
+  if (/^(?:เปิด|open|show)/.test(msg) && !lowStockIntent && !listIntent) return null;
+  const exactMatches = lookup.length >= 2
+    ? items.filter((item) => norm(item.name) === lookup || norm(item.partNo || '') === lookup)
+    : [];
+  const matches = exactMatches.length > 0
+    ? exactMatches
+    : lookup.length >= 2
+      ? items.filter((item) => {
+          const name = norm(item.name);
+          const partNo = norm(item.partNo || '');
+          return name.includes(lookup) || lookup.includes(name) || (partNo && partNo.includes(lookup));
+        })
+      : [];
+
+  const stockValue = (item: OfflineInventoryItem): number | null => {
+    return typeof item.stock === 'number' && Number.isFinite(item.stock) ? item.stock : null;
+  };
+  const thresholdValue = (item: OfflineInventoryItem): number => {
+    return typeof item.minThreshold === 'number' && Number.isFinite(item.minThreshold) ? item.minThreshold : 5;
+  };
+  const itemLine = (item: OfflineInventoryItem): string => {
+    const stock = stockValue(item);
+    const threshold = thresholdValue(item);
+    const status = stock === null ? 'ยังไม่มีจำนวนคงเหลือที่อ่านได้' : `เหลือ ${stock} หน่วยในระบบ${stock <= threshold ? ` (ใกล้หมด — เกณฑ์ขั้นต่ำ ${threshold})` : ` (เกณฑ์ขั้นต่ำ ${threshold})`}`;
+    return `• ${item.name}${item.partNo ? ` [${item.partNo}]` : ''}: ${status}`;
+  };
+
+  if (matches.length === 1 && stockIntent) {
+    return `ข้อมูลคลังในเครื่องร้านเด้อ:\n${itemLine(matches[0])}\nตัวเลขนี้อ่านจากสต็อกที่บันทึกไว้ในเครื่อง บ่ได้เชื่อมคลาวด์`;
+  }
+  if (matches.length > 1 && stockIntent) {
+    return `คำค้นนี้ตรงกับอะไหล่หลายรายการเด้อลูกพี่ อย่าเพิ่งเลือกตัดสต็อกผิดตัวเด้อ:\n${matches.slice(0, 8).map(itemLine).join('\n')}\nระบุชื่อเต็มหรือเบอร์อะไหล่ (Part No.) อีกนิด น้องสิหาให้ตรงรายการ`;
+  }
+
+  if (lowStockIntent) {
+    const lowItems = items.filter((item) => {
+      const stock = stockValue(item);
+      return stock !== null && stock <= thresholdValue(item);
+    });
+    if (lowItems.length === 0) {
+      if (inventory.itemsComplete === false && lowStockCount !== undefined && lowStockCount > 0) {
+        return `ข้อมูลคลังที่ส่งมาเห็นว่ามีของใกล้หมด ${lowStockCount} รายการ แต่รายชื่อที่แนบมายังไม่ครบเด้อ — กดเปิดคลังอะไหล่เพื่อดูรายการเต็มได้เลย`;
+      }
+      if (inventory.itemsComplete === false && items.length === 0 && lowStockCount === undefined) {
+        return `ตอนนี้คำขอนี้บ่มีรายชื่อหรือยอดสรุปสต็อกที่อ่านได้เด้อ น้องยังยืนยันจำนวนของใกล้หมดบ่ได้ — เปิดคลังอะไหล่บนเครื่องเพื่อดูข้อมูลจริงได้เลย`;
+      }
+      return `จากคลังในเครื่องร้าน ${inventory.itemsComplete === false ? 'ในรายการที่ตรวจได้' : ''} ยังบ่พบอะไหล่ต่ำกว่าเกณฑ์เด้อ (เกณฑ์ตั้งอยู่ในข้อมูลของแต่ละรายการ)`;
+    }
+    const countLabel = lowStockCount !== undefined
+      ? `${lowStockCount} รายการ`
+      : inventory.itemsComplete === false
+        ? `อย่างน้อย ${lowItems.length} รายการในข้อมูลที่เห็น`
+        : `${lowItems.length} รายการ`;
+    const partialNote = inventory.itemsComplete === false
+      ? '\n• รายชื่อที่แนบมาเป็นเพียงบางส่วน — เปิดคลังอะไหล่เพื่อดูรายการเต็ม'
+      : lowItems.length > 12
+        ? '\n• แสดง 12 รายการแรก — เปิดคลังอะไหล่เพื่อดูทั้งหมด'
+        : '';
+    return `อะไหล่ใกล้หมดจากคลังในเครื่อง ${countLabel} เด้อ:\n${lowItems.slice(0, 12).map(itemLine).join('\n')}${partialNote}`;
+  }
+
+  if (listIntent) {
+    if (items.length === 0) {
+      if (inventory.itemsComplete === false && totalItems === undefined) {
+        return `น้องเห็นเพียงบริบทสต็อกบางส่วน แต่ไม่มีรายชื่อหรือยอดรวมที่อ่านได้เด้อ กดเปิดคลังอะไหล่เพื่อดู/ค้นรายการจริงได้เลย`;
+      }
+      return inventory.itemsComplete === false
+        ? `น้องเห็นข้อมูลสรุปคลัง ${totalItems} รายการ แต่ไม่มีรายชื่ออะไหล่ครบในคำขอนี้เด้อ กดเปิดคลังอะไหล่เพื่อดู/ค้นรายการจริงได้เลย`
+        : `คลังอะไหล่ในเครื่องยังบ่มีรายการที่บันทึกไว้เด้อ`;
+    }
+    const shown = items.slice(0, 12);
+    const totalLabel = totalItems !== undefined
+      ? `${totalItems} รายการ`
+      : inventory.itemsComplete === false
+        ? 'บางส่วน'
+        : `${items.length} รายการ`;
+    return `รายการอะไหล่จากคลังในเครื่อง ${totalLabel} (แสดง ${shown.length} รายการแรก) เด้อ:\n${shown.map(itemLine).join('\n')}${(inventory.itemsComplete === false || items.length > shown.length) ? '\n• รายการที่แสดงอาจเป็นเพียงบางส่วน — เปิดคลังอะไหล่เพื่อดูทั้งหมด' : ''}`;
+  }
+
+  if (stockIntent && lookup.length >= 2) {
+    return inventory.itemsComplete === false
+      ? `ในรายการสต็อกที่น้องเห็นตอนนี้ยังบ่พบ "${lookup}" เด้อ (ข้อมูลที่ส่งมาเป็นเพียงบางส่วน) — เปิดคลังอะไหล่เพื่อค้นทั้งคลัง หรือระบุ Part No. ได้เลย`
+      : `ในคลังเครื่องนี้ยังบ่พบอะไหล่ชื่อ "${lookup}" เด้อลูกพี่ — ลองเช็คชื่อสะกดหรือเบอร์อะไหล่ในคลังอีกที`;
+  }
+
+  return null;
+}
+
 function appUsageIsan(msg: string, app: OfflineAppInfo): string | null {
   if (/(ตั้งค่าเสียง|เสียงตอบ|พูดช้า|พูดเร็ว|ความเร็วเสียง|tts)/.test(msg)) {
     const rate = typeof app.speechRate === 'number' ? app.speechRate : 1;
@@ -132,16 +269,26 @@ function appUsageIsan(msg: string, app: OfflineAppInfo): string | null {
   }
   if (app.sync && /(sync|ซิงค์|คลาวด์|dexie|indexeddb|ข้อมูลชนกัน|ออฟไลน์)/.test(msg)) {
     const s = app.sync;
+    const networkStatus = s.isOnline === false ? 'ออฟไลน์ (ข้อมูลใหม่ยังอยู่ใน IndexedDB เครื่องนี้)' : s.isOnline === true ? 'ออนไลน์' : 'ไม่ทราบ';
+    const cloudNote = s.isOnline === false
+      ? 'ตอนออฟไลน์ รายการที่รอซิงค์ยังไม่ได้ส่งขึ้น Cloud Sync — รอให้เน็ตกลับมาก่อนเด้อ'
+      : 'สถานะออนไลน์อย่างเดียวบ่ได้ยืนยันว่าซิงค์สำเร็จ — ตรวจผลล่าสุดในหน้าซิงค์เด้อ';
     return `สถานะข้อมูลในเครื่องร้านตอนนี้เด้อ:
-  • เครือข่าย: ${s.isOnline === false ? 'ออฟไลน์ (ข้อมูลลง IndexedDB ในเครื่อง)' : 'ออนไลน์'}
-  • คิวซิงค์: รอซิงค์ ${s.pendingCount ?? 0} รายการ · ซิงค์แล้ว ${s.syncedCount ?? 0} รายการ · ประวัติเก่าที่เก็บ ${s.archivedCount ?? 0} รายการ
+  • เครือข่าย: ${networkStatus}
+  • คิวส่งขึ้นคลาวด์: รอซิงค์ ${s.pendingCount ?? 0} รายการ · สถานะซิงค์แล้ว ${s.syncedCount ?? 0} รายการ · ประวัติเก่าที่เก็บ ${s.archivedCount ?? 0} รายการ
   • กันเขียนทับ: Snapshot ย้อนกลับ ${s.snapshotCount ?? 0} จุด · บันทึกข้อมูลชนกัน ${s.conflictCount ?? 0} รายการ
   • ความรู้กลางไร้ชื่อร้าน: ${s.centralKnowledgeCount ?? 0} หมวดหมู่
-  ข้อมูลทุกอย่างอยู่ในเครื่องร้านเป็นหลักเด้อ บ่ส่งขึ้นคลาวด์เองถ้าบ่กดซิงค์`;
+  ข้อมูลหลักยังอยู่ในเครื่องร้านเด้อ ${cloudNote}`;
   }
   if (app.inventory && /(เปิดใหม่|สต็อกอะไร|หมวดไหน|ควรสต็อก|วางแผนรับของ)/.test(msg)) {
     const inv = app.inventory;
-    return `แนวจัดสต็อกร้านซ่อมมอเตอร์ไซค์ (คลังในเครื่องตอนนี้ ${inv.totalItems ?? 0} รายการ, ใกล้หมด ${inv.lowStockCount ?? 0} รายการ) เด้อ:
+    const totalLabel = typeof inv.totalItems === 'number' && Number.isFinite(inv.totalItems) && inv.totalItems >= 0
+      ? `${inv.totalItems} รายการ`
+      : 'ไม่ทราบยอดรวม';
+    const lowStockLabel = typeof inv.lowStockCount === 'number' && Number.isFinite(inv.lowStockCount) && inv.lowStockCount >= 0
+      ? `${inv.lowStockCount} รายการ`
+      : 'ไม่ทราบจำนวน';
+    return `แนวจัดสต็อกร้านซ่อมมอเตอร์ไซค์ (คลังในเครื่องตอนนี้ ${totalLabel}, ใกล้หมด ${lowStockLabel}) เด้อ:
   📦 หมวดที่หมุนไวสุด (ราว 80% ของงานหน้าร้าน):
   1. น้ำมันเครื่อง 4T (0.8L/1.0L) + น้ำมันเฟืองท้าย
   2. ผ้าเบรกดิสก์หน้า/ผ้าเบรกดั้ม (Wave, Click, PCX)
@@ -173,11 +320,19 @@ function composeOfflineIsan(
   ctx?: OfflineCtx,
   knowledgeText?: string | null,
 ): { text: string; realShopData: boolean; topic: OfflineTopic } {
+  // Voice modes prepend the active repair context; strip that known prefix so a stock question
+  // still matches the item name instead of the bike/customer metadata.
+  const question = String(message || '').replace(/^\s*\[(?:รถที่กำลังซ่อมหน้าร้าน|ช่างกำลังซ่อมหน้าร้าน):[^\]]*\]\s*/i, '');
+  const msg = norm(question);
+
+  // คำถามสต็อกต้องยึดจำนวนในคลังร้านก่อนคลังศัพท์ชิ้นส่วนหรือคำแนะนำทั่วไป
+  const inventoryAnswer = inventoryLookupIsan(msg, ctx?.app);
+  if (inventoryAnswer) return { realShopData: true, topic: 'app-usage', text: inventoryAnswer };
+
   // คลังความรู้ชิ้นส่วนตอบได้ = ตอบเลย (อิงของจริงในเครื่อง ไม่เผาโควต้าคลาวด์)
   if (knowledgeText) {
     return { realShopData: true, topic: 'parts-knowledge', text: knowledgeText };
   }
-  const msg = norm(message);
 
   if (/(คิว|นัด|นัดหมาย|จอง)/.test(msg) && ctx?.appointments) {
     const a = ctx.appointments;

@@ -8,7 +8,9 @@ import { keyHeaders } from '../lib/apiKeyUtils';
 import { getLocalGeminiKey } from '../lib/apiKeyStore';
 // ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
+import type { OfflineCtx, OfflineInventoryItem } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
+import { detectOfflineActionCard } from './garageActionEngine';
 import type { VoicePhoneticContext } from './voiceTranslationBridge';
 import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases, shopPartSearchBlocked, fichePartSearchAliases } from '../lib/shopKnowledgeBridge';
 
@@ -49,6 +51,10 @@ export interface SendMessageOptions {
   config?: AIConfig;
   dialect?: DialectMode;
   storeContext?: any;
+  /** Context used only by Local-0.1 in this browser; never serialized to /api/chat. */
+  offlineContext?: OfflineCtx;
+  /** Current app/network state. `false` forces a local response without attempting fetch. */
+  isOnline?: boolean;
   syncContext?: any;
   centralKnowledge?: any[];
   /** หน้าจอ/ฟีเจอร์ที่ช่างเปิดอยู่ — ให้มาสคอตโฟกัสเรื่องนั้น (ไม่ล็อกหัวข้อ) */
@@ -63,6 +69,95 @@ export interface SendMessageOptions {
  * ตัดแท็กซ่อนทั้งหมดออกจากข้อความที่จะแสดง — รวมแท็กที่ยังสตรีมมาไม่จบ (<!--... ค้างท้ายข้อความ)
  * ไม่งั้นช่างจะเห็น "<!--SUGGESTIONS:[..." กระพริบกลางฟองแชทระหว่างสตรีม
  */
+function buildOfflineContext(
+  localContext: OfflineCtx | undefined,
+  storeContext: any,
+  syncContext: any,
+  mediaAttached: boolean,
+  speechRate: number,
+  conciseVoice: boolean,
+): OfflineCtx {
+  const stats = storeContext?.inventoryStats;
+  const rawItems = [
+    ...(Array.isArray(stats?.lowStock) ? stats.lowStock : []),
+    ...(Array.isArray(stats?.topItems) ? stats.topItems : []),
+  ];
+  const itemMap = new Map<string, OfflineInventoryItem>();
+  for (const raw of rawItems) {
+    if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) continue;
+    const item: OfflineInventoryItem = {
+      name: raw.name.trim(),
+      ...(typeof raw.partNo === 'string' ? { partNo: raw.partNo } : {}),
+      ...(typeof raw.stock === 'number' && Number.isFinite(raw.stock) ? { stock: raw.stock } : {}),
+      ...(typeof raw.minThreshold === 'number' && Number.isFinite(raw.minThreshold) ? { minThreshold: raw.minThreshold } : {}),
+    };
+    const key = (item.partNo || item.name).trim().toLowerCase();
+    if (key && !itemMap.has(key)) itemMap.set(key, item);
+  }
+
+  const localApp = localContext?.app;
+  const localInventory = localApp?.inventory;
+  const lowStockCount = typeof stats?.lowStockCount === 'number' && Number.isFinite(stats.lowStockCount) && stats.lowStockCount >= 0
+    ? stats.lowStockCount
+    : typeof stats?.lowCount === 'number' && Number.isFinite(stats.lowCount) && stats.lowCount >= 0
+      ? stats.lowCount
+      : undefined;
+  const totalItems = typeof stats?.totalItems === 'number' && Number.isFinite(stats.totalItems) && stats.totalItems >= 0
+    ? stats.totalItems
+    : undefined;
+  const localLowStockCount = typeof localInventory?.lowStockCount === 'number' && Number.isFinite(localInventory.lowStockCount) && localInventory.lowStockCount >= 0
+    ? localInventory.lowStockCount
+    : undefined;
+  const localTotalItems = typeof localInventory?.totalItems === 'number' && Number.isFinite(localInventory.totalItems) && localInventory.totalItems >= 0
+    ? localInventory.totalItems
+    : undefined;
+  const hasInventoryContext = Boolean(
+    localInventory && (
+      Array.isArray(localInventory.items) ||
+      localTotalItems !== undefined ||
+      localLowStockCount !== undefined
+    )
+  ) || Boolean(
+    stats && (
+      totalItems !== undefined ||
+      lowStockCount !== undefined ||
+      Array.isArray(stats.lowStock) ||
+      Array.isArray(stats.topItems)
+    )
+  );
+
+  return {
+    ...localContext,
+    appointments: localContext?.appointments ?? storeContext?.appointments ?? null,
+    mediaAttached,
+    app: {
+      ...localApp,
+      speechRate: localApp?.speechRate ?? speechRate,
+      conciseVoice: localApp?.conciseVoice ?? conciseVoice,
+      sync: localApp?.sync ?? (syncContext && typeof syncContext === 'object'
+        ? {
+            isOnline: syncContext.isOnline,
+            pendingCount: syncContext.pendingCount,
+            syncedCount: syncContext.syncedCount,
+            archivedCount: syncContext.archivedCount,
+            snapshotCount: syncContext.snapshotsCount ?? syncContext.snapshotCount,
+            conflictCount: syncContext.conflictsCount ?? syncContext.conflictCount,
+            centralKnowledgeCount: syncContext.centralKnowledgeCount,
+          }
+        : undefined),
+      inventory: hasInventoryContext
+        ? {
+            ...localInventory,
+            totalItems: localTotalItems ?? totalItems,
+            lowStockCount: localLowStockCount ?? lowStockCount,
+            items: localInventory?.items ?? Array.from(itemMap.values()),
+            itemsComplete: localInventory?.itemsComplete ?? Array.isArray(localInventory?.items),
+          }
+        : undefined,
+    },
+  };
+}
+
 export function stripHiddenTags(text: string, streaming = false): string {
   let out = (text || '').replace(/<!--(?:SUGGESTIONS|RECOMMENDED_PARTS|LEARN_MEMORY):[\s\S]*?-->/g, '');
   if (streaming) {
@@ -106,6 +201,8 @@ export const aiService = {
       config,
       dialect,
       storeContext,
+      offlineContext,
+      isOnline,
       syncContext,
       centralKnowledge,
       screenContext,
@@ -124,6 +221,8 @@ export const aiService = {
       videoClip ||
       (Array.isArray(videoFrames) && videoFrames.length > 0)
     );
+    const canReachNetwork = isOnline !== false && (typeof navigator === 'undefined' || navigator.onLine !== false);
+    let offlineDirectAction: ReturnType<typeof detectOfflineActionCard> = null;
     let resolvedMeta: AIResponseMeta = {
       source: config?.provider === 'public' ? 'backup_ai' : 'gemini',
       model: config?.provider === 'public' ? 'public-ai' : (config?.geminiModel || undefined),
@@ -135,6 +234,8 @@ export const aiService = {
     const promptMemories = aiMemoryService.getMemoriesForPrompt(message, activeBikeModel);
 
     try {
+      if (!canReachNetwork) throw new Error('Offline mode is active; using Local-0.1 without a network request');
+
       const mergedImages = [
         ...(image ? [image] : []),
         ...(Array.isArray(videoFrames) ? videoFrames.slice(0, 4) : []),
@@ -228,10 +329,10 @@ export const aiService = {
         throw new Error('Empty AI response');
       }
     } catch (err: any) {
-      console.warn('AI API stream error — ให้ Local-0.1 (AI ออฟไลน์ภาษาอีสานของร้าน) ตอบแทน:', err?.message || err);
+      if (canReachNetwork) {
+        console.warn('AI API stream error — ให้ Local-0.1 (AI ออฟไลน์ภาษาอีสานของร้าน) ตอบแทน:', err?.message || err);
+      }
 
-      // ชั้นท้ายสุด "ตัวเดียวกับเซิร์ฟเวอร์" — เดิมเป็น fallback ไทยกลางคนละตัว ทำให้ป้ายที่มาประกาศว่าเป็น
-      // Local-0.1 (อีสาน) ทั้งที่ข้อความไม่ใช่ และไม่บอกชื่อโมเดล Local-0.1 ด้วย
       resolvedMeta = {
         source: 'offline_isan',
         model: OFFLINE_AI_MODEL,
@@ -242,38 +343,33 @@ export const aiService = {
       };
       onMeta?.(resolvedMeta);
 
-      fullText = answerOfflineIsan(message, {
-        appointments: storeContext?.appointments || null,
-        mediaAttached: hasAttachedMedia,
-        // ตัวเลขเหล่านี้มาจากเครื่องร้านจริง (ห้ามมโน) — ไม่มีข้อมูลก็ไม่ต้องส่ง สาขานั้นจะข้ามตัวเอง
-        app: {
-          speechRate: speechService.getSpeechRate(),
-          conciseVoice: isConciseVoice,
-          sync: syncContext && typeof syncContext === 'object'
-            ? {
-                isOnline: syncContext.isOnline,
-                pendingCount: syncContext.pendingCount,
-                syncedCount: syncContext.syncedCount,
-                archivedCount: syncContext.archivedCount,
-                snapshotCount: syncContext.snapshotsCount ?? syncContext.snapshotCount,
-                conflictCount: syncContext.conflictsCount ?? syncContext.conflictCount,
-                centralKnowledgeCount: syncContext.centralKnowledgeCount,
-              }
-            : undefined,
-          inventory: storeContext?.inventoryStats
-            ? {
-                totalItems: storeContext.inventoryStats.totalItems,
-                lowStockCount: Array.isArray(storeContext.inventoryStats.lowStock)
-                  ? storeContext.inventoryStats.lowStock.length
-                  : storeContext.inventoryStats.lowCount,
-              }
-            : undefined,
-        },
-      },
-      groundedShopPartsAnswer(message, relevantFicheKnowledge(message)) ||
+      const offlineCtx = buildOfflineContext(
+        offlineContext,
+        storeContext,
+        syncContext,
+        hasAttachedMedia,
+        speechService.getSpeechRate(),
+        isConciseVoice,
+      );
+      fullText = answerOfflineIsan(
+        message,
+        offlineCtx,
+        groundedShopPartsAnswer(message, relevantFicheKnowledge(message)) ||
           groundedPartsAnswer(message, { store: defaultKnowledgeStore() }),
       );
       onChunk?.(fullText);
+    }
+
+    // A Local-0.1 response is generated in the browser/server, so direct shop commands can
+    // still become validated action cards even when no cloud model returned one. The card
+    // remains pending confirmation; mutations and tool opens never run automatically.
+    if (resolvedMeta.source === 'offline_isan' || resolvedMeta.source === 'offline_fallback') {
+      offlineDirectAction = detectOfflineActionCard(message);
+      if (offlineDirectAction) {
+        const actionLabel = offlineDirectAction.action.summary || offlineDirectAction.action.title;
+        fullText = `[AI ออฟไลน์ร้าน · ภาษาอีสาน · ${OFFLINE_AI_MODEL}]\nน้องตรวจคำสั่งในเครื่องร้านแล้วเด้อ: ${actionLabel}\nข้อมูลยังบ่เปลี่ยนจนกว่าลูกพี่กดยืนยันการ์ดนี้\n\n${offlineDirectAction.marker}`;
+        onChunk?.(fullText);
+      }
     }
 
     // --- Intelligent Parts Extraction (Strictly clean spare parts only) ---
@@ -282,7 +378,7 @@ export const aiService = {
     // ถ้าเทรวมเหมือนเดิม จะแยกไม่ออกว่าการ์ดใบไหนเป็นตัวเลือกของอะไหล่ชิ้นไหน → ขึ้นเป็นตั้ง ๆ ในแชท
     const partsByQuery: Array<{ label: string; query: string; parts: BigGoPart[] }> = [];
     const partsTagMatch = fullText.match(/<!--RECOMMENDED_PARTS:([\s\S]*?)-->/);
-    if (partsTagMatch) {
+    if (canReachNetwork && !offlineDirectAction && partsTagMatch) {
       try {
         const rawList = JSON.parse(partsTagMatch[1]);
         if (Array.isArray(rawList)) {
@@ -308,7 +404,7 @@ export const aiService = {
     }
 
     // 2. If no tag from AI, check ONLY if user explicitly asked to search or price spare parts
-    if (recommendedParts.length === 0) {
+    if (canReachNetwork && !offlineDirectAction && recommendedParts.length === 0) {
       const isAskingForParts = /(?:ราคา|อะไหล่|หาของ|สั่งซื้อ|เบิกอะไหล่|เช็คราคา|ขอราคา|มีของไหม|มีอะไหล่)/i.test(message);
       if (isAskingForParts) {
         const cleanUserPart = biggoService.cleanPartSearchQuery(message);
@@ -371,7 +467,7 @@ export const aiService = {
 
     // --- Persistent Local AI Memory Mapping (+ Pluggable Cloud Adapters) ---
     // Auto-detect, categorize, and map reusable shop/mechanic knowledge from chat
-    const learnedMemory = aiMemoryService.detectAndLearnFromChat(message, fullText, {
+    const learnedMemory = offlineDirectAction ? null : aiMemoryService.detectAndLearnFromChat(message, fullText, {
       bikeModel: storeContext?.activeJob?.bikeModel,
       customerName: storeContext?.activeJob?.customerName,
     });
