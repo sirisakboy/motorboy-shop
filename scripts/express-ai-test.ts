@@ -155,6 +155,22 @@ async function main() {
   appBase = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
   installFetchMock();
 
+  // Android live speech explicitly asks for Workers AI-only; local Express must explain that
+  // it has no Cloudflare AI binding rather than silently routing audio to Gemini.
+  {
+    const before = geminiCalls;
+    const response = await realFetch(`${appBase}/api/voice-note/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64: 'A'.repeat(200), mimeType: 'audio/webm', provider: 'workers-ai' }),
+    });
+    const data = await response.json() as any;
+    check('Express voice-note: provider=workers-ai แจ้ง 503 ว่า local server ไม่มี binding (ไม่ fallback ไป Gemini)', response.status === 503 && /Workers AI Whisper/.test(String(data.error)));
+    check('Express voice-note: workers-ai-only ไม่เรียก Gemini', geminiCalls === before);
+    const status = await (await realFetch(`${appBase}/api/voice-note/status`)).json() as any;
+    check('Express voice-note/status: แยก live cloud speech unavailable ออกจาก Gemini key พร้อมใช้งาน', status.geminiReady === true && status.cloudSpeechReady === false && /Workers AI Whisper/.test(String(status.cloudSpeechNote)));
+  }
+
   // ===== 1) ชั้น Gemini ตอบสำเร็จ → ต้องส่ง meta บอกชั้นและชื่อโมเดลจริง =====
   {
     geminiMode = 'ok';

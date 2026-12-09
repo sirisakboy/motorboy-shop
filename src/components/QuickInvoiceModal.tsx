@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { toBlob as htmlToImageToBlob } from 'html-to-image';
 import { domToBlob } from 'modern-screenshot';
+import { ANDROID_SAVE_PENDING, saveBlobToAndroidShell } from '../lib/androidShell';
 import { PendingSyncItem, Customer, InventoryItem } from '../types';
 import type { ActiveJob, DeductedPartRecord, PaymentMethod } from '../types/job';
 import { MOTORBOY_LOGO } from '../assets/logo';
@@ -957,6 +958,20 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
         const cleanCustomer = sanitizeFileToken(customerName, 'ลูกค้าหน้าร้าน');
         const cleanModel = sanitizeFileToken(bikeModel, 'รถ');
         const fileName = `ใบเสร็จ_บอยอะไหล่ยนต์_${invoiceNo}_${cleanCustomer}_${cleanModel}.png`;
+
+        // APK ส่ง Blob ตรงเข้าบริดจ์ native แทนการสร้าง blob: URL แล้ว fetch กลับมา
+        // การ fetch(blob:) ล้มเหลวได้ใน Android WebView บางรุ่น แม้การเรนเดอร์ภาพจะสำเร็จแล้ว
+        const shellPath = await saveBlobToAndroidShell(fileName, blob);
+        if (shellPath !== null) {
+          const pendingPermission = shellPath === ANDROID_SAVE_PENDING;
+          setToastMessage({
+            text: pendingPermission
+              ? 'กำลังขอสิทธิ์บันทึกภาพบิล…'
+              : `บันทึกรูปภาพบิลแล้วที่ ${shellPath} 🏍️✨`,
+            type: pendingPermission ? 'info' : 'success',
+          });
+          return;
+        }
 
         const url = URL.createObjectURL(blob);
         try {

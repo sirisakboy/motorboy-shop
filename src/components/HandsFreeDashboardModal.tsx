@@ -235,11 +235,12 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
 
     if (!speechService.isSupported()) {
       listeningActiveRef.current = false;
-      setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
+      setMicError('เบราว์เซอร์นี้ยังไม่รองรับการฟังเสียง — อัปเดตเบราว์เซอร์หรือ Android System WebView แล้วลองใหม่');
       setIsListening(false);
       return;
     }
 
+    let startErrorMessage: string | null = null;
     const started = speechService.startListening(
       (text, isFinal) => {
         setMicError(null);
@@ -256,6 +257,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         owner: 'hands-free',
         onError: (message) => {
           // หยุด auto-resume หลังสิทธิ์ถูกปฏิเสธ; แตะไมค์ใหม่ได้หลังแก้การตั้งค่า
+          startErrorMessage = message;
           listeningActiveRef.current = false;
           pttActiveRef.current = false;
           setIsPttHolding(false);
@@ -267,7 +269,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
 
     if (!started) {
       listeningActiveRef.current = false;
-      setMicError('เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองใหม่');
+      setMicError(startErrorMessage || 'เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองใหม่');
       setIsListening(false);
     }
   }, [isOpen, handleProcessCommand]);
@@ -280,7 +282,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   const handlePttStart = useCallback(() => {
     if (!isOpen || micModeRef.current !== 'push_to_talk' || pttActiveRef.current || processingLockRef.current) return;
     if (!speechService.isSupported()) {
-      setMicError('เบราว์เซอร์ไม่รองรับ Speech Recognition (แนะนำใช้ Google Chrome)');
+      setMicError('เบราว์เซอร์นี้ยังไม่รองรับการฟังเสียง — อัปเดตเบราว์เซอร์หรือ Android System WebView แล้วลองใหม่');
       return;
     }
 
@@ -297,6 +299,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     setIsPttHolding(true);
     setMicError(null);
 
+    let startErrorMessage: string | null = null;
     const started = speechService.startListening(
       (text, isFinal) => {
         setMicError(null);
@@ -318,6 +321,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         continuous: true,
         owner: 'hands-free',
         onError: (message) => {
+          startErrorMessage = message;
           pttActiveRef.current = false;
           setIsPttHolding(false);
           setIsListening(false);
@@ -330,7 +334,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       pttActiveRef.current = false;
       setIsPttHolding(false);
       setIsListening(false);
-      setMicError('เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองอีกครั้ง');
+      setMicError(startErrorMessage || 'เริ่มฟังเสียงไม่ได้ — ปิดการอัดเสียง/แอปอื่นที่ใช้ไมค์ แล้วตรวจสิทธิ์เว็บไซต์/Android ก่อนลองอีกครั้ง');
     }
   }, [isOpen, handleProcessCommand]);
 
@@ -338,7 +342,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
     if (!pttActiveRef.current) return;
     pttActiveRef.current = false;
     setIsPttHolding(false);
-    speechService.stopListening('hands-free');
+    // Flush the final remote-transcribed clip after the finger lifts; abort would discard it.
+    speechService.stopListening('hands-free', { flush: true });
 
     if (pttFlushTimerRef.current) clearTimeout(pttFlushTimerRef.current);
     pttFlushTimerRef.current = setTimeout(() => {

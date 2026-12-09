@@ -31,14 +31,14 @@ android {
         minSdk = 26
         targetSdk = 35
         // 4 = รุ่นทำให้ฟีเจอร์มือถือใช้ได้จริง: ถ่ายรูปจากในแอป, บันทึก/แชร์ไฟล์ส่งออก,
-        //     คำสั่งเสียงผ่านตัวรู้จำเสียงของเครื่อง, เว้นขอบจอ, ไม่รีโหลดตอนหมุนจอ
+        //     เว้นขอบจอ, ไม่รีโหลดตอนหมุนจอ (native speech bridge รุ่นเก่ายังอยู่แต่เว็บปัจจุบันไม่เรียก)
         // 5 = รุ่นตรวจซ้ำเชิงลึก: ล็อกสะพาน JS ให้เฉพาะเว็บร้าน, ลิงก์นอก/target=_blank เปิดเบราว์เซอร์จริง,
         //     WebView ตายแล้วไม่พังทั้งแอป, คืนสถานะหลังระบบฆ่า Activity, เมนูรีเฟรช/ล้างแคช (กด back ค้าง),
         //     ปิด auto-backup ข้อมูลลูกค้า และเพิ่ม VIBRATE สำหรับ haptics
         // 6 = ขอ CAMERA/RECORD_AUDIO เฉพาะตอนผู้ใช้เรียกฟีเจอร์, ไม่ขอตั้งแต่เปิดแอป,
         //     จำกัด WebView ให้ grant เฉพาะ audio/video ของ origin ร้านที่เชื่อถือได้
-        // 7 = รวมคำขอ RECORD_AUDIO จาก WebView และ SpeechRecognizer ไม่ให้เปิด Android permission dialog ซ้อนกัน,
-        //     และยกเลิกคำขอ SpeechRecognizer ที่ค้างเมื่อผู้ใช้ปิดไมค์/เปลี่ยนหน้า
+        // 7 = รวมคำขอ RECORD_AUDIO จาก WebView และ legacy native speech bridge ไม่ให้ dialog ซ้อนกัน;
+        //     live speech ฝั่งเว็บปัจจุบันใช้ MediaRecorder + Workers AI และไม่เรียก bridge นี้
         versionCode = 7
         versionName = "7.0-microphone-permission-gate"
 

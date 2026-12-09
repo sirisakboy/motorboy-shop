@@ -52,7 +52,7 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
-        <!-- บริการรู้จำเสียงของเครื่อง (SpeechRecognizer.isRecognitionAvailable ใช้หาบริการนี้) -->
+        <!-- Package visibility สำหรับ native SpeechRecognizer bridge รุ่นเก่า; เว็บปัจจุบันใช้ Cloudflare Whisper แทน -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

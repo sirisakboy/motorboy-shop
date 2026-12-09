@@ -140,7 +140,7 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 ตัว "แอป" ของร้านคือเว็บนี้เอง: เปิด https://motorboy-shop.pages.dev/ ใน Chrome → เมนู (⋮) → **"ติดตั้งแอป"/"เพิ่มลงในหน้าจอหลัก"**
 ไอคอนบนหน้าจอ = **โลโก้ AI Chat** ตัวเดียวกัน เปิดแล้วเต็มจอแบบ standalone และ **อัปเดทเองทุกครั้งที่เว็บ deploy** (service worker เป็น network-first)
 ฝั่ง iPhone: Safari → แชร์ → เพิ่มไปยังหน้าจอหน้าแรก · คู่มือ: [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 16
-เว็บ/PWA ใช้สิทธิ์เว็บไซต์ ส่วน Android ยังต้องเปิดสิทธิ์แอป Chrome/MotorBoy และสวิตช์ความเป็นส่วนตัวไมค์ด้วย; APK รวมคำขอ RECORD_AUDIO จาก WebView/SpeechRecognizer ไม่ให้ Android dialog ซ้อนกัน · หน้าเว็บให้ SpeechRecognition กับ audio getUserMedia ใช้ไมค์ทีละตัว; สมุดโน้ตใช้ MediaRecorder อย่างเดียวและถอดเสียงหลังหยุดอัด · โหมดมือเลอะ/สายเสียงรอให้แตะไมค์เองก่อน ไม่เปิดหลังเสียงต้อนรับแบบ async · UI เว้น safe-area ไม่ให้แถบนำทาง/gesture bar ทับ
+เว็บ/PWA ใช้สิทธิ์เว็บไซต์ ส่วน Android ยังต้องเปิดสิทธิ์แอป Chrome/MotorBoy และสวิตช์ความเป็นส่วนตัวไมค์ด้วย; APK ขอ RECORD_AUDIO ผ่าน WebView media capture แบบ on-demand · Android live speech ใช้ MediaRecorder + Cloudflare Workers AI Whisper ไม่ต้องมี Google Play services/Google speech app และต้องมีเน็ต · หน้าเว็บให้ speech capture กับ audio getUserMedia ใช้ไมค์ทีละตัว; สมุดโน้ตใช้ MediaRecorder อย่างเดียวและถอดเสียงหลังหยุดอัด · โหมดมือเลอะ/สายเสียงรอให้แตะไมค์เองก่อน ไม่เปิดหลังเสียงต้อนรับแบบ async · UI เว้น safe-area ไม่ให้แถบนำทาง/gesture bar ทับ
 
 ### สร้าง APK อัตโนมัติ (CI/CD)
 
@@ -151,7 +151,7 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 
 - ถ่ายรูปจากในแอปได้จริง (`capture="environment"` เปิดกล้องเลย ไม่ต้องออกไปถ่ายนอกแอปแล้วกลับมาเลือกรูป)
 - บันทึกรูปบิล/JSON ความจำ AI ลง `Download/MotorBoy` + **แชร์เข้า LINE/Messenger** ได้ (เดิมกดแล้วเงียบหาย)
-- คำสั่งเสียง/โหมดมือเลอะใช้ตัวรู้จำเสียงของเครื่อง (WebView ไม่มี Web Speech API เลย)
+- คำสั่งเสียง/โหมดมือเลอะบน Android ใช้ MediaRecorder + Cloudflare Workers AI Whisper; ไม่พึ่ง Android SpeechRecognizer, Google app หรือ Google Play services (ต้องมีอินเทอร์เน็ตและ Workers AI binding)
 - หมุนจอหรือเปลี่ยนขนาดตัวอักษรแล้ว**แอปไม่รีโหลด** (งานที่พิมพ์ค้างไม่หาย) + เว้นขอบจอตาม gesture bar/รอยบาก
 - ขอสิทธิ์เท่าที่ใช้จริง: เน็ต · สถานะเน็ต · ไมค์ · กล้อง (+สิทธิ์เก็บไฟล์เฉพาะ Android 9 ลงไป) และ**ไม่ขอสิทธิ์ตำแหน่งที่ตั้งตามนโยบายร้าน**
 

@@ -30,16 +30,17 @@
 | `RECORD_AUDIO` | สั่งงานด้วยเสียง, คุยเสียงกับน้องบอย, โน้ตเสียง, วิเคราะห์เสียงเครื่อง | เฉพาะตอนผู้ใช้เริ่มฟัง/อัดเสียง — ไม่ขอตอนเปิดแอป |
 | `CAMERA` | กล้องสดและถ่ายรูป/วิดีโอวินิจฉัย | เฉพาะตอนผู้ใช้เลือกถ่าย — เลือกไฟล์จากเครื่องไม่ขอสิทธิ์กล้อง |
 | `WRITE_EXTERNAL_STORAGE` **(สูงสุด API 28)** | บันทึกไฟล์ลง `Downloads/MotorBoy` บน Android 8–9 | เฉพาะตอนกดบันทึกบน Android รุ่นเก่า |
-| `MODIFY_AUDIO_SETTINGS` | รองรับการจัดการเสียงสำหรับการคุย/เล่นเสียงใน shell | สิทธิ์ปกติ ไม่มีกล่องถาม |
 | `VIBRATE` | haptics ยืนยันการกด/ยืนยัน/ยกเลิก | สิทธิ์ปกติ ไม่มีกล่องถาม |
 
-APK ขอ `CAMERA` และ `RECORD_AUDIO` แบบ **on-demand** เท่านั้น: ไม่มีป๊อปอัปตอนติดตั้งหรือเปิดแอปครั้งแรก, SpeechRecognizer ขอเฉพาะไมค์, การถ่ายรูปขอเฉพาะกล้อง WebView `getUserMedia` กับ SpeechRecognizer ใช้ Android runtime permission `RECORD_AUDIO` ตัวเดียวกันและต่อเข้าตัวประสานกลาง (ขณะ dialog เปิด คำขอที่ซ้ำจะรอผลเดิม ไม่เปิด dialog ชนกัน) หลังอนุญาตแล้ว Android จะแสดงสถานะตามปกติใน Settings และผู้ใช้ปิดสิทธิ์ได้ทุกเมื่อ
+APK ขอ `CAMERA` และ `RECORD_AUDIO` แบบ **on-demand** เท่านั้น: ไม่มีป๊อปอัปตอนติดตั้งหรือเปิดแอปครั้งแรก, การถ่ายรูปขอเฉพาะกล้อง และการอัด/คุยเสียงขอไมค์เมื่อเริ่มใช้ WebView `getUserMedia`/`MediaRecorder` เท่านั้น (ขณะ dialog เปิด คำขอที่ซ้ำจะรอผลเดิม ไม่เปิด dialog ชนกัน) หลังอนุญาตแล้ว Android จะแสดงสถานะตามปกติใน Settings และผู้ใช้ปิดสิทธิ์ได้ทุกเมื่อ
 
 #### สิทธิ์ไมค์สามชั้น (ไม่ใช่การประกาศ permission ซ้ำ)
 
 - **เว็บ/PWA ใน Chrome:** สิทธิ์ของเว็บไซต์ (`motorboy-shop.pages.dev`) + สิทธิ์ Android ของแอป Chrome + สวิตช์ **Microphone access** ใน Android 12+; การอนุญาตชั้นหนึ่งไม่แทนอีกชั้น
-- **APK:** มี `RECORD_AUDIO` ใน manifest เพียงหนึ่งรายการ; Android runtime permission เดียวนี้ถูกใช้ร่วมกันทั้ง WebView และ SpeechRecognizer ส่วน WebView `PermissionRequest` เป็นการยืนยันว่า origin ร้านจะใช้ resource ไมค์ได้ ไม่ใช่ permission Android ตัวใหม่
-- ฝั่งเว็บมี microphone lease ให้ SpeechRecognition กับ audio `getUserMedia` ใช้ไมค์ทีละเจ้าก่อนเปิด API/permission prompt; สมุดโน้ตใช้ MediaRecorder อย่างเดียวระหว่างอัด แล้วค่อยส่งเสียงไปถอดหลังปล่อยไมค์
+- **APK:** มี `RECORD_AUDIO` ใน manifest เพียงหนึ่งรายการ; WebView `PermissionRequest` เป็นการยืนยันว่า origin ร้านจะใช้ resource ไมค์ได้ ไม่ใช่ permission Android ตัวใหม่
+- ฝั่งเว็บมี microphone lease ให้ speech capture, audio `getUserMedia` และ MediaRecorder ใช้ไมค์ทีละเจ้าก่อนเปิด API/permission prompt
+- **ไม่พึ่ง Google services บนเครื่อง:** โหมดคุยเสียง/มือเลอะบน Android อัดประโยคสั้นด้วย MediaRecorder แล้วส่งตรงไป `/api/voice-note/transcribe` โดยระบุ Workers AI Whisper; ไม่เรียก Android `SpeechRecognizer`, Google app หรือ Google Play services. ต้องมีอินเทอร์เน็ตและ binding `AI` ของ Cloudflare; เมื่อไม่มีเน็ต/Whisper ไม่พร้อม ระบบแจ้งข้อผิดพลาดแทนการพยายามติดตั้งแอป Google
+- สมุดโน้ตเสียงยังอัดด้วย MediaRecorder แล้วส่งไปถอดหลังปล่อยไมค์เหมือนเดิม; Android WebView ใช้ `FileReader` แปลงเสียงเพื่อรองรับ API เก่าที่ไม่มี `Blob.arrayBuffer()`
 - โหมดมือเลอะ/สายเสียงเริ่มฟังจากการแตะปุ่มไมค์โดยตรง ไม่เริ่มหลังเสียงต้อนรับหรือการเชื่อมต่อแบบ async; ถ้าปฏิเสธจะแสดงทางแก้และหยุด auto-retry จนผู้ใช้แตะลองใหม่
 - ถ้าเบราว์เซอร์รายงานสิทธิ์ว่าอนุญาตแล้วแต่ยังเปิดไมค์ไม่ได้ ให้เปิดเว็บร้านตรงใน Chrome (ไม่ผ่าน iframe/หน้า preview) และตรวจสิทธิ์ Chrome/MotorBoy กับสวิตช์ privacy ของเครื่อง
 
@@ -71,10 +72,12 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 | ฟีเจอร์ของร้าน | WebView เดิม | ตอนนี้ |
 |---|---|---|
 | **ถ่ายรูปจากในแอป** (`capture="environment"` ในหน้าตรวจอะไหล่ / บันทึกอาการ / คลังผัง) | `FileChooserParams.createIntent()` **มองข้าม capture เสมอ** → เปิดคลังรูปแทน ช่างต้องออกไปถ่ายด้วยแอปกล้องก่อนแล้วค่อยกลับมาเลือกรูป | เปิดกล้องให้ตรง ๆ ผ่าน `ShellFileProvider` (เขียนเอง framework ล้วน ไม่เพิ่ม dependency) และเมื่อไม่ระบุ capture จะมีหน้าเลือกที่ให้ **ทั้งถ่ายใหม่และหยิบจากคลัง** ในหน้าเดียว |
+| **อัด/แนบวิดีโอ** | WebView อาจเปิดแต่คลังรูปและมองข้าม `capture` | `accept="video/*"` เปิด system picker พร้อม `ACTION_VIDEO_CAPTURE`; live camera ใช้ WebView `getUserMedia` ตามสิทธิ์กล้อง on-demand |
+| **แนบไฟล์เสียง** (`accept="audio/*"`) | WebView file chooser บางรุ่นไม่รักษา MIME filter และเปิดคลังทั่วไป | ส่ง MIME ที่หน้าเว็บร้องขอไป system picker; อ่านเฉพาะไฟล์ที่ช่างเลือก ไม่ขอ `READ_EXTERNAL_STORAGE` |
 | **บันทึกไฟล์ส่งออก** (รูปบิล PNG, ใบเสร็จ, JSON ความจำ AI) | WebView ไม่มี download listener สำหรับ `blob:` / `data:` → **กดแล้วเงียบ หายไปเฉย ๆ ทั้งที่แอปโชว์ว่า "บันทึกแล้ว"** | ชั้น `androidShell.ts` ดักคลิก `a[download]` → แปลงเป็น base64 → shell เขียนลง `Download/MotorBoy/` (MediaStore บน Android 10+, โฟลเดอร์สาธารณะบน Android 8–9) แล้ว toast บอกที่เก็บจริง |
 | **แชร์บิลเข้า LINE / Messenger** | ไม่มี Web Share API → `navigator.canShare` เป็น undefined → ได้แค่พรีวิวรูปในแอป | `navigator.share({files})` ถูกเติมให้ด้วย `ACTION_SEND` + `content://` → แชร์รูปบิลออกนอกแอปได้จริง |
 | **คัดลอกรูป / ข้อความ** | `navigator.clipboard.write` (รูป) ไม่มี, `writeText` มักถูกปฏิเสธ | `copyImageBase64` (วางใน LINE ได้) และ `copyText` เป็น fallback เมื่อ API ของเบราว์เซอร์ล้มเหลว |
-| **สั่งงานด้วยเสียง / โหมดมือเลอะ** | **WebView ไม่มี Web Speech API เลย** → ทั้ง 11 จุดตายสนิท ใช้ได้เฉพาะบน Chrome เดสก์ท็อป | ใช้ `SpeechRecognizer` ของเครื่อง แล้วส่งผลกลับมาเป็น event หน้าตาเหมือน `SpeechRecognitionEvent` (`resultIndex` / `results[].isFinal` / `[j].transcript`) โค้ดเดิมฝั่งเว็บจึงทำงานได้โดยไม่ต้องแก้ · โหมด continuous ฟังต่อเองเมื่อไม่ได้ยินเสียง · หยุดฟังเสมอเมื่อแอปเข้าเบื้องหลัง (ไมค์ไม่ค้าง) |
+| **สั่งงานด้วยเสียง / โหมดมือเลอะ** | **WebView ไม่มี Web Speech API เลย** → ทั้ง 11 จุดตายสนิท; `SpeechRecognizer` ของ Android ยังต้องพึ่ง service provider ที่ติดตั้งไว้ และบางเครื่องต้องมี Google app | Android ใช้ `MediaRecorder` + ตรวจช่วงเงียบเพื่อแบ่งประโยค แล้วส่งไป Cloudflare Workers AI Whisper แบบ cloud-only; ไม่มี Google on-device speech, Google app หรือ Google Play services. Transcript กลับเข้าโค้ดเดิมเป็น `SpeechRecognitionEvent` และฟังต่อจนหยุด/AI พูดตอบ. ต้องมีเน็ตและ binding `AI` พร้อม |
 | **หมุนจอ / เปลี่ยนขนาดตัวอักษร** | Activity ถูกสร้างใหม่ → **WebView รีโหลดทั้งแอป งานที่พิมพ์ค้างหายหมด** | ประกาศ `configChanges` ครบ → ไม่รีโหลด และปรับ `textZoom` ตามขนาดฟอนต์ที่ผู้ใช้ตั้งไว้ในเครื่อง (85–150%) |
 | **ขอบจอ (Android 15)** | targetSdk 35 บังคับ edge-to-edge → UI มุดใต้แถบสถานะ/gesture bar | shell เว้น padding ตาม `systemBars` + `displayCutout` ให้เองชั้นหนึ่ง |
 | **เน็ตหลุด / เปิดเว็บไม่ได้** | หน้าขาวค้าง | หน้าจอบอกอาการเป็นภาษาไทย แยกกรณี "ยังต่อเน็ตไม่ได้" กับ "ที่อยู่เว็บผิด" มีปุ่ม **ลองใหม่ / เปิดในเบราว์เซอร์แทน / เปลี่ยนที่อยู่เว็บ** |
@@ -227,7 +230,7 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 1. block comment ซ้อนกัน / ปิดไม่ครบ ในไฟล์ Kotlin ทุกไฟล์ของ `app/src/main/java/com/example/motorboy/`
 2. ชื่อเมธอด `RecognitionListener` พิมพ์ผิด (พร้อมบอกว่าที่ถูกคือชื่ออะไร) และ implement ไม่ครบ 9 เมธอดบังคับ
 3. authority ของ FileProvider ตรงกันทั้งสองฝั่ง (`${applicationId}.shellfile` ใน manifest ↔ `authorityFor()` ใน Kotlin)
-4. สิทธิ์ที่โค้ดเรียกใช้จริงประกาศไว้ใน manifest ครบ (รวมกฎ `SpeechRecognizer` → ต้องมี `RECORD_AUDIO`
+4. สิทธิ์ที่โค้ดเรียกใช้จริงประกาศไว้ใน manifest ครบ (รวม WebView `getUserMedia`/MediaRecorder → ต้องมี `RECORD_AUDIO`
    และ `ACTION_IMAGE_CAPTURE` → ต้องมี `CAMERA`)
 5. แท็ก XML ใน `AndroidManifest.xml` ปิดครบ (เคยพังเพราะคอมเมนต์ XML คั่นกลางรายการ attribute)
    และไฟล์ `@xml/...` ที่ manifest อ้างต้องมีจริง

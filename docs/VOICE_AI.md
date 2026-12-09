@@ -9,8 +9,9 @@
 
 | งาน | ชั้นที่ 1 (ฟรี/ในเครื่อง) | ชั้นที่ 2 | ชั้นที่ 3 | ล้มทุกชั้น |
 | --- | --- | --- | --- | --- |
-| **ฟังคำสั่ง/คำถาม (STT เร็ว)** | Web Speech API (`SpeechRecognition`) — 0 โทเค่น 0 โควต้า | — | — | บอกตรง ๆ ว่าไมค์/เบราว์เซอร์ไม่รองรับ |
-| **ถอดเสียงคลิปโน้ต (STT ช้า)** | — | Gemini transcribe (ถ้ามีคีย์) | **Workers AI `whisper-large-v3-turbo`** (ไม่ต้องมีคีย์ กิน Neurons ฟรี) | 502 + รายชื่อชั้นที่ลอง (`tried`) |
+| **ฟังคำสั่ง/คำถามบน Android (STT)** | MediaRecorder เก็บประโยคสั้น + ตรวจจับช่วงเงียบ | **Workers AI `whisper-large-v3-turbo` แบบ cloud-only** | — | แจ้งตรง ๆ เมื่ออินเทอร์เน็ตหรือ Cloudflare AI ไม่พร้อม; ไม่พึ่ง Google Play services/Google app/Google on-device speech |
+| **ฟังคำสั่งบนเบราว์เซอร์อื่น** | Web Speech API (`SpeechRecognition`) ถ้ามี | — | — | บอกตรง ๆ ว่าไมค์/เบราว์เซอร์ไม่รองรับ |
+| **ถอดเสียงคลิปโน้ต (STT ช้า)** | — | Gemini transcribe (ถ้ามีคีย์) | Workers AI `whisper-large-v3-turbo` (ไม่ต้องมีคีย์ กิน Neurons ฟรี) | 502 + รายชื่อชั้นที่ลอง (`tried`) |
 | **พูดตอบ (TTS)** | `speechSynthesis` ของเครื่อง + เลือกเสียงไทยด้วยคะแนน + หั่นท่อนภาษาไทย | — | — | ป้ายเตือน "เครื่องนี้ไม่มีเสียงไทย" (ไม่แอบให้เสียงอังกฤษอ่านไทย) |
 | **คำสั่งในระบบ** | **ทางด่วน `matchVoiceCommand`** — เปิดคลัง/บิล/สแกน/ผัง/ปฏิทิน/สมุด/โทร/สำรอง · ทวนซ้ำ · วางสาย → ทำทันที **0 โทเค่น** | ไม่ตรงคำสั่งค่อยเข้าแคสเคด AI | — | — |
 
@@ -19,8 +20,10 @@
 
 ## 2) การใช้ไมโครโฟนแบบไม่ซ้อน
 
-- `SpeechRecognition`/SpeechRecognizer และ audio `getUserMedia` ใช้ page-level lease เดียวกัน: ระหว่าง prompt หรือกำลังฟัง/อัดอยู่จะไม่เปิด API ไมค์ตัวที่สอง และปล่อย lease เมื่อ recognition จบหรือ MediaStream ถูกหยุด
-- สมุดโน้ตใช้ `MediaRecorder` อย่างเดียวระหว่างอัด; หยุดและปล่อย stream ก่อนส่ง blob ไปถอดด้วย Gemini/Workers AI Whisper
+- Speech capture และ audio `getUserMedia` ใช้ page-level lease เดียวกัน: ระหว่าง prompt หรือกำลังฟัง/อัดอยู่จะไม่เปิด API ไมค์ตัวที่สอง และปล่อย lease เมื่อ recognition จบหรือ MediaStream ถูกหยุด
+- Android ใช้ `MediaRecorder` + VAD (หยุดคลิปหลังเงียบ 750 ms, เพดาน 7 วินาทีต่อคลิป) แล้วส่ง `provider: workers-ai` ไป Whisper โดยตรง — ไม่เรียก Android `SpeechRecognizer` หรือ Google cloud/on-device speech
+- ปล่อยปุ่มกดค้างของ Walkie-Talkie/โหมดมือเลอะจะสั่งหยุดแบบ flush, รอ transcript คลิปสุดท้าย แล้วค่อยส่งแชท; การยกเลิก gesture ใช้ abort และทิ้งคลิป
+- สมุดโน้ตใช้ `MediaRecorder` อย่างเดียวระหว่างอัด; หยุดและปล่อย stream ก่อนส่ง blob ไปถอดด้วย Gemini/Workers AI Whisper. Android 8.1 ใช้ `FileReader` แทน `Blob.arrayBuffer()` ที่ WebView รุ่นเก่าอาจไม่มี
 - ถ้าถอดเสียงทุกชั้นไม่สำเร็จ ให้ลองใหม่หรือพิมพ์โน้ตเอง; ไม่เริ่ม SpeechRecognition อัตโนมัติหลังอัด เพราะการเริ่มไมค์รอบสองอาจถูกปฏิเสธจาก browser/WebView และทำให้ผู้ใช้สับสน
 - กล้องที่ขอ `{ audio: false }` ไม่จองไมค์; Android `RECORD_AUDIO` ยังเป็น runtime permission เดียวที่ขอเมื่อ feature ไมค์เริ่มใช้งาน
 
@@ -28,7 +31,7 @@
 
 | ลิมิต | ค่า (แผนฟรี) | ผลต่อการออกแบบสายเสียง |
 | --- | --- | --- |
-| Pages Functions requests | 100,000 คำขอ/วัน |Endpoint เสียงนับรวม — จึงมี rate limit เดิม 10 ครั้ง/10 นาที/ไอพี และ**แคชผลถอดเสียง 10 นาที**ต่อลายเซ็นเสียง (กดซ้ำไม่ยิงคำขอใหม่) |
+| Pages Functions requests | 100,000 คำขอ/วัน | Endpoint เสียงนับรวม — จำกัด 60 ครั้ง/10 นาที/ไอพีเพื่อรองรับประโยคสั้นในสายเสียง และ**แคชผลถอดเสียง 10 นาที**ต่อลายเซ็นเสียง (คลิปซ้ำไม่ยิงโมเดลใหม่) |
 | Workers AI | โควต้า **Neurons/วัน** ของแผนฟรี | whisper ใช้ชั้นนี้ — แคช + rate limit เดิมคุมการเผา · เลือกตระกูล `turbo` (ถูกกว่า large-v3 เต็ม) · ไม่มีคีย์ Gemini ก็ทำงานได้ |
 | Workers CPU time | **10 ms/คำขอ** (แผนฟรี) | ตัวถอด JSON เสียงเป็นอาเรย์ตัวเลขกิน CPU ใน isolate → **เพดานเสียงดิบเข้า whisper = 300,000 ไบต์** (`WHISPER_MAX_RAW_BYTES`) เกินนี้ข้ามชั้น whisper แบบบอกเหตุผล · ลองอินพุตแบบ base64 string ก่อน (เบาต่อ isolate) แล้วค่อย bytes array |
 | ขนาดคำขอ | เพดานเดิมของสายถอดเสียง ~15MB (`TRANSCRIBE_MAX_RAW_BYTES`) | เกิน = 413 พร้อมข้อความไทยชวนอัดสั้นลง (ปัดขึ้นเสมอ กันตกช่องว่างตรงเพดาน) |

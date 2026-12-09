@@ -178,3 +178,21 @@ export function speechErrorThai(
       return null;
   }
 }
+
+/** ข้อความเฉพาะตอน SpeechRecognition.start() ปฏิเสธแบบ synchronous */
+export function speechStartErrorThai(err: unknown): string {
+  const name = (err as { name?: string } | null)?.name ?? '';
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+    return `ยังไม่ได้อนุญาตสิทธิ์ไมโครโฟนสำหรับฟังเสียงพูด — ${permissionHelpThai('microphone')}`;
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'ไมโครโฟนกำลังถูกใช้งานในฟีเจอร์อื่นหรือแอปอื่นอยู่ — หยุดการอัด/ฟังเดิมก่อน แล้วลองใหม่';
+  }
+  if (name === 'InvalidStateError') {
+    return 'ระบบรู้จำเสียงกำลังเริ่มหรือหยุดอยู่ — รอสักครู่แล้วแตะเปิดไมค์อีกครั้ง';
+  }
+  if (name === 'AbortError') {
+    return 'การเริ่มฟังเสียงถูกยกเลิก — แตะเปิดไมค์อีกครั้งเพื่อลองใหม่';
+  }
+  return 'ระบบรู้จำเสียงเริ่มทำงานไม่ได้ — ปิดการอัดเสียงหรือแอปอื่นที่ใช้ไมค์ แล้วลองใหม่';
+}

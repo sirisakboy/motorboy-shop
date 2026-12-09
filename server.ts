@@ -1954,6 +1954,9 @@ app.get('/api/voice-note/status', (req, res) => {
   res.json({
     primary: 'gemini',
     geminiReady: Boolean(gemini.key),
+    whisperReady: false,
+    cloudSpeechReady: false,
+    cloudSpeechNote: 'โหมดคุยเสียง Android ใช้ Cloudflare Workers AI Whisper ซึ่งไม่มีในเซิร์ฟเวอร์ Express นี้',
     // 'client' = คีย์ที่ตั้งในเมนูตั้งค่าของเครื่องนี้ · 'server' = คีย์ของเซิร์ฟเวอร์
     geminiKeySource: gemini.source || undefined,
     // แคสเคดโมเดลถอดเสียงสายฟรีที่ระบบจะลองเรียงให้เอง (ที่เดียวกับฝั่ง Functions)
@@ -1966,7 +1969,13 @@ app.get('/api/voice-note/status', (req, res) => {
 
 app.post('/api/voice-note/transcribe', async (req, res) => {
   try {
-    const { audioBase64, mimeType } = req.body || {};
+    const { audioBase64, mimeType, provider } = req.body || {};
+    if (provider === 'workers-ai') {
+      res.status(503).json({
+        error: 'เซิร์ฟเวอร์ Express นี้ไม่มี Cloudflare Workers AI Whisper — โหมดคุยเสียง Android ต้องใช้เว็บร้านที่ deploy บน Cloudflare Pages',
+      });
+      return;
+    }
     if (typeof audioBase64 !== 'string' || audioBase64.length < 100) {
       res.status(400).json({ error: 'เสียงสั้นหรือว่างเกินไปจ้าลูกพี่' });
       return;

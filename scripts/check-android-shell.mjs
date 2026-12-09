@@ -26,7 +26,7 @@ export const KT_DIR = 'app/src/main/java/com/example/motorboy';
 export const MANIFEST = 'app/src/main/AndroidManifest.xml';
 export const GRADLE_APP = 'app/build.gradle.kts';
 
-/** ชื่อเมธอดจริงของ android.speech.RecognitionListener (พิมพ์ผิดตัวเดียว = บิลด์พังทั้งรอบ) */
+/** ชื่อเมธอดจริงของ legacy android.speech.RecognitionListener (พิมพ์ผิดตัวเดียว = บิลด์พังทั้งรอบ); live speech ใช้ cloud shim */
 export const RECOGNITION_LISTENER_METHODS = [
   'onReadyForSpeech',
   'onBeginningOfSpeech',
@@ -121,7 +121,7 @@ export function missingPermissions(ktSrc = '', manifestSrc = '') {
   const kt = String(ktSrc ?? '');
   const manifest = String(manifestSrc ?? '');
   const used = new Set([...kt.matchAll(/Manifest\.permission\.([A-Z_]+)/g)].map((m) => m[1]));
-  // SpeechRecognizer ต้องมี RECORD_AUDIO เสมอ แม้โค้ดจะไม่เอ่ย Manifest.permission.RECORD_AUDIO
+  // Native SpeechRecognizer bridge รุ่นเก่ายังต้องประกาศ RECORD_AUDIO แม้โค้ดไม่เอ่ย permission constant
   if (/SpeechRecognizer/.test(kt)) used.add('RECORD_AUDIO');
   if (/Intent\(MediaStore\.ACTION_(IMAGE|VIDEO)_CAPTURE\)/.test(kt)) used.add('CAMERA');
   const declared = new Set([...manifest.matchAll(/android\.permission\.([A-Z_]+)/g)].map((m) => m[1]));
@@ -282,30 +282,42 @@ export function checkAll(root = process.cwd()) {
     }
 
     const activitySource = ktAll;
+    const androidShellSource = read('src/lib/androidShell.ts') || '';
+    const cloudSpeechSource = read('src/services/cloudSpeechRecognition.ts') || '';
+    const providerIndependentSpeech = androidShellSource.includes('w.SpeechRecognition = CloudSpeechRecognition') &&
+      androidShellSource.includes('w.webkitSpeechRecognition = CloudSpeechRecognition') &&
+      cloudSpeechSource.includes('new MediaRecorder(') &&
+      cloudSpeechSource.includes("transcribeVoiceNote(blob, mimeType, 'workers-ai')") &&
+      !androidShellSource.includes('.startSpeech(') && !androidShellSource.includes('.stopSpeech(');
+    if (!providerIndependentSpeech) {
+      errors.push('Android live speech ต้องติดตั้ง MediaRecorder + Workers AI Whisper shim และห้ามเรียก native SpeechRecognizer bridge');
+    } else {
+      oks.push('Android live speech ใช้ MediaRecorder + Workers AI Whisper เท่านั้น (ไม่เรียก native SpeechRecognizer bridge)');
+    }
+
     const onCreateStart = activitySource.indexOf('override fun onCreate(savedInstanceState: Bundle?)');
     const onCreateEnd = activitySource.indexOf('private fun applySystemBarInsets()', onCreateStart);
     const onCreateBlock = onCreateStart >= 0 && onCreateEnd > onCreateStart ? activitySource.slice(onCreateStart, onCreateEnd) : '';
-    const speechBlock = activitySource.match(/private fun startSpeechInternal[\s\S]*?(?=\n    private fun restartSpeech)/)?.[0] || '';
-    const webPermissionBlock = activitySource.match(/private fun handleWebPermissionRequest[\s\S]*?(?=\n    private fun requestRemainingWebPermissions)/)?.[0] || '';
     const webPermissionCoordinator = activitySource.match(/private fun requestRemainingWebPermissions[\s\S]*?(?=\n    private fun handleWebPermissionRequest|\n    override fun onRequestPermissionsResult)/)?.[0] || '';
     const lazyPermissionFlow = Boolean(onCreateBlock) && !/requestPermissions\s*\(/.test(onCreateBlock) &&
-      speechBlock.includes('Manifest.permission.RECORD_AUDIO') && speechBlock.includes('requestMicrophonePermission') && !speechBlock.includes('Manifest.permission.CAMERA') &&
+      activitySource.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') &&
+      webPermissionCoordinator.includes('requestMicrophonePermission') &&
       activitySource.includes('params.isCaptureEnabled') && activitySource.includes('startActivityForResult(cameraIntents[0], REQ_FILE_PICKER)') &&
       !activitySource.includes('requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAPTURE_PERMISSION)');
     if (!lazyPermissionFlow) {
-      errors.push('CAMERA/RECORD_AUDIO ต้องขอเมื่อใช้ฟีเจอร์เท่านั้น: ไม่เด้งตอนเปิดแอป, SpeechRecognizer ใช้ไมค์อย่างเดียว, กล้อง WebView ขอเฉพาะ resource ที่เรียก');
+      errors.push('CAMERA/RECORD_AUDIO ต้องขอเมื่อ WebView เรียกใช้ฟีเจอร์เท่านั้น: ไม่เด้งตอนเปิดแอป และกล้องขอเฉพาะ resource ที่เรียก');
     } else {
       oks.push('CAMERA/RECORD_AUDIO ขอเมื่อใช้ฟีเจอร์ — ไม่มี prompt ตอนเปิดแอป; แอปกล้องภายนอกจัดการสิทธิ์ capture ของตัวเอง');
     }
 
-    const sharedMicrophoneGate = activitySource.includes('private fun requestMicrophonePermission(') &&
+    const webMicrophoneGate = activitySource.includes('private fun requestMicrophonePermission(') &&
       activitySource.includes('pendingMicrophonePermissionCallbacks.add(onResult)') && activitySource.includes('microphonePermissionRequestInFlight') &&
-      activitySource.includes('REQ_MIC_PERMISSION') && speechBlock.includes('requestMicrophonePermission') &&
-      webPermissionCoordinator.includes('requestMicrophonePermission') && !speechBlock.includes('requestPermissions(');
-    if (!sharedMicrophoneGate) {
-      errors.push('WebView getUserMedia และ SpeechRecognizer ต้องใช้ coordinator RECORD_AUDIO เดียวกันเพื่อกัน prompt ซ้อน/ชน callback');
+      activitySource.includes('REQ_MIC_PERMISSION') && webPermissionCoordinator.includes('requestRemainingWebPermissions(request)') &&
+      webPermissionCoordinator.includes('requestMicrophonePermission');
+    if (!webMicrophoneGate) {
+      errors.push('WebView getUserMedia ต้องใช้ coordinator RECORD_AUDIO แบบ on-demand เดียว เพื่อกัน prompt ซ้อน/ชน callback');
     } else {
-      oks.push('WebView getUserMedia และ SpeechRecognizer ใช้ Android RECORD_AUDIO prompt กลางร่วมกัน (มี in-flight guard)');
+      oks.push('WebView getUserMedia ใช้ Android RECORD_AUDIO coordinator แบบ on-demand (มี in-flight guard)');
     }
 
     const webPermissionFlow = activitySource.includes('PermissionRequest.RESOURCE_AUDIO_CAPTURE') &&
