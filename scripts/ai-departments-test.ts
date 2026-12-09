@@ -241,6 +241,23 @@ async function main() {
     const p = offlineIsanProbe('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 1, next7Days: 3, upcoming: ['คุณสมชาย'] } });
     return p.grounded === true && p.topic === 'appointments' && p.text.includes('2 คิว');
   })());
+  check('Local-0.1: ถามจำนวนของ/ของใกล้หมด → อ่านสต็อกจริงในเครื่องและไม่เดาตัวเลข', (() => {
+    const ctx = { app: { inventory: {
+      totalItems: 2,
+      lowStockCount: 1,
+      itemsComplete: true,
+      items: [
+        { name: 'น้ำมันเครื่อง 4T 0.8L', partNo: 'OIL-08', stock: 4, minThreshold: 5 },
+        { name: 'หัวเทียน NGK', partNo: 'NGK-01', stock: 8, minThreshold: 2 },
+      ],
+    } } };
+    const stock = offlineIsanProbe('สต็อกน้ำมันเครื่องเหลือกี่ขวด', ctx);
+    const low = answerOfflineIsan('อะไหล่ไหนใกล้หมดบ้าง', ctx);
+    const missing = offlineIsanProbe('สต็อกกรองอากาศเหลือกี่ชิ้น', ctx);
+    return stock.grounded && stock.realShopData && stock.topic === 'app-usage' && stock.text.includes('เหลือ 4 หน่วย')
+      && low.includes('อะไหล่ใกล้หมดจากคลังในเครื่อง 1 รายการ') && low.includes('น้ำมันเครื่อง 4T 0.8L')
+      && missing.realShopData && missing.text.includes('ยังบ่พบอะไหล่ชื่อ');
+  })());
   check('ถามแนวราคาอาการรถ → grounded จากบิลจริงของร้าน (ไม่ใช่การเดาของโมเดล)', (() => {
     const p = offlineIsanProbe('ไฟติดแต่บิดไม่ไป');
     return p.grounded === true && p.topic === 'bill-price' && /\d{2,}/.test(p.text);
@@ -277,6 +294,21 @@ async function main() {
     check('แผนกรู้เรื่องร้าน: ตอบจากข้อมูลจริงในเครื่อง (คิว 4 คิว) โดย "ไม่เรียก AI คลาวด์เลย" = ไม่เผาโควต้า', aiCalls === 0 && text.includes('4 คิว'), `aiCalls=${aiCalls}`);
     check('แผนกรู้เรื่องร้าน: meta บอกแผนก + บอกว่า grounded/topic อะไร (UI โชว์ได้ ไม่ต้องเดา)',
       metas[0]?.department === 'shop' && metas[0]?.departmentName === 'เรื่องร้าน' && metas[0]?.grounded === true && metas[0]?.offlineTopic === 'appointments', JSON.stringify(metas[0]));
+  }
+  {
+    let aiCalls = 0;
+    const envAi = { ...envBase, AI: { run: async () => { aiCalls++; return { response: 'คำตอบจาก Workers AI' }; } } };
+    const res: any = await chat(makeCtx(envAi, {
+      message: 'สต็อกน้ำมันเครื่องเหลือกี่ขวด',
+      storeContext: { inventoryStats: {
+        totalItems: 2,
+        lowStock: [{ name: 'น้ำมันเครื่อง 4T 0.8L', partNo: 'OIL-08', stock: 4, minThreshold: 5 }],
+        topItems: [{ name: 'หัวเทียน NGK', partNo: 'NGK-01', stock: 8, minThreshold: 2 }],
+      } },
+    }));
+    const { text, metas } = await readSse(res);
+    check('Functions: ถามสต็อกตอบจำนวนในเครื่องก่อน โดยไม่เรียก AI และรายงาน grounded',
+      aiCalls === 0 && text.includes('เหลือ 4 หน่วย') && metas[0]?.grounded === true && metas[0]?.offlineTopic === 'app-usage', JSON.stringify(metas[0]));
   }
   {
     let aiCalls = 0;

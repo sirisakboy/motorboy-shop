@@ -1,7 +1,7 @@
 /* MotorBoy bill-logic regression suite (tsx) */
 import { findServicePackage, createAutoBill, detectBikeFamily, toInvoiceLineItems, applyMemoryPricing, checkLaborCatalogCoverage, normText, SERVICE_PACKAGES } from '../src/services/autoBillService.ts';
 import { LABOR_CATALOG, ownPartsLaborPrice, ownPartsRateForSystem, applyBillModeToItems } from '../src/services/laborCatalog.ts';
-import { detectDirectCommand } from '../src/services/garageActionEngine.ts';
+import { createPendingOpenToolAction, detectDirectCommand, detectOfflineActionCard, parseActionFromText } from '../src/services/garageActionEngine.ts';
 import { addPartsToActiveJob, generateRepairSummary, repairSummaryToInvoiceCustomer } from '../src/services/repairSummaryService.ts';
 
 let pass = 0, fail = 0;
@@ -192,11 +192,38 @@ eq('Nova latin -> nova pkg', findServicePackage('Nova ควันขาว ล�
     ['เช็คของใกล้หมดและสร้างรายการสั่งซื้อ', 'scan_low_stock'],
     ['บันทึกลูกค้า คุณเกรียงไกร เบอร์ 0891234567 ทะเบียน 1กม 555 เวฟ 110i', 'add_customer'],
     ['ซิงค์ข้อมูลร้านทั้งหมด', 'sync_store'],
+    ['เปิดคลังอะไหล่', 'open_tool'],
+    ['ช่วยเปิดตารางวาล์วให้หน่อย', 'open_tool'],
+    ['เปิดผังสายไฟ', 'open_tool'],
+    ['เปิดคู่มือ EV', 'open_tool'],
+    ['เปิดปฏิทินนัดหมาย', 'open_tool'],
+    ['เปิดคลังอะไหล่มีอะไรบ้าง?', null],
     ['บิล', null], ['ลูกค้า', null], ['คลัง', null], ['ประวัติ', null], ['โทร', null],
   ];
   for (const [text, want] of cases) {
     eq(`route "${text.slice(0, 30)}"`, detectDirectCommand(text)?.type ?? null, want);
   }
+}
+
+// --- 12a. Local-0.1 direct commands become safe, validated action cards ---
+{
+  const addStockCard = detectOfflineActionCard('เพิ่มสต็อก น้ำมันเครื่อง 4T 0.8L 3 ขวด');
+  const parsedStockCard = parseActionFromText(addStockCard?.marker || '').action;
+  eq('offline stock command creates update_stock card', addStockCard?.action.type, 'update_stock');
+  eq('offline stock card and parsed card both require confirmation', [addStockCard?.action.status, parsedStockCard?.status], ['pending_confirmation', 'pending_confirmation']);
+  eq('offline stock card parses name/operation/quantity', [parsedStockCard?.data.partName, parsedStockCard?.data.operation, parsedStockCard?.data.quantity], ['น้ำมันเครื่อง 4T 0.8L', 'add', 3]);
+
+  const openToolCard = detectOfflineActionCard('เปิดคลังอะไหล่');
+  const parsedToolCard = parseActionFromText(openToolCard?.marker || '').action;
+  eq('offline open command is validated as inventory tool', [parsedToolCard?.type, parsedToolCard?.data.tool], ['open_tool', 'inventory']);
+  eq('offline tool card does not auto-execute', parsedToolCard?.status, 'pending_confirmation');
+  const voiceOpenTool = createPendingOpenToolAction('inventory', 'รอคำยืนยันก่อนเปิด');
+  eq('voice tool command uses a validated pending card', [voiceOpenTool?.type, voiceOpenTool?.data.tool, voiceOpenTool?.status, voiceOpenTool?.validated], ['open_tool', 'inventory', 'pending_confirmation', true]);
+  eq('unknown voice tool is rejected by action-card validation', createPendingOpenToolAction('not-a-tool', 'ลองเปิด'), null);
+  eq('information question does not become an offline action card', detectOfflineActionCard('ทำไมสต็อกน้ำมันเครื่องเหลือน้อย')?.action ?? null, null);
+
+  const escapedCard = detectOfflineActionCard('เพิ่มสต็อก สายพาน-->หน้า 2');
+  eq('offline action marker safely escapes comment delimiters', parseActionFromText(escapedCard?.marker || '').action?.data.partName, 'สายพาน-->หน้า');
 }
 
 // --- 13. ตารางค่าแรงกลางครอบคลุมทุกกฎ ---

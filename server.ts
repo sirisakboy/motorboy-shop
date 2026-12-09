@@ -1179,7 +1179,29 @@ app.post("/api/chat", async (req, res) => {
       appointments: storeContext?.appointments || null,
       mediaAttached: hasPublicMedia,
       app: inv
-        ? { inventory: { totalItems: Number(inv.totalItems) || 0, lowStockCount: Array.isArray(inv.lowStock) ? inv.lowStock.length : 0 } }
+        ? {
+            inventory: {
+              totalItems: typeof inv.totalItems === 'number' && Number.isFinite(inv.totalItems) && inv.totalItems >= 0
+                ? inv.totalItems
+                : undefined,
+              lowStockCount: typeof inv.lowStockCount === 'number' && Number.isFinite(inv.lowStockCount) && inv.lowStockCount >= 0
+                ? inv.lowStockCount
+                : typeof inv.lowCount === 'number' && Number.isFinite(inv.lowCount) && inv.lowCount >= 0
+                  ? inv.lowCount
+                  : undefined,
+              // Only the compact low-stock/top-items snapshot is available to the server fallback.
+              items: [
+                ...(Array.isArray(inv.lowStock) ? inv.lowStock : []),
+                ...(Array.isArray(inv.topItems) ? inv.topItems : []),
+              ].slice(0, 32).filter((item: any) => item && typeof item.name === 'string').map((item: any) => ({
+                name: item.name,
+                partNo: typeof item.partNo === 'string' ? item.partNo : undefined,
+                stock: typeof item.stock === 'number' && Number.isFinite(item.stock) ? item.stock : undefined,
+                minThreshold: typeof item.minThreshold === 'number' && Number.isFinite(item.minThreshold) ? item.minThreshold : undefined,
+              })),
+              itemsComplete: false,
+            },
+          }
         : null,
     };
   };

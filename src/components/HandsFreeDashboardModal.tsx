@@ -21,8 +21,9 @@ import { speechService } from '../services/speechService';
 import { matchVoiceCommand } from '../lib/voiceEngine';
 import { aiService } from '../services/aiService';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
-import { parseActionFromText } from '../services/garageActionEngine';
+import { createPendingOpenToolAction, parseActionFromText } from '../services/garageActionEngine';
 import { ActiveJob, GarageAction, DialectMode } from '../types';
+import type { OfflineCtx } from '../lib/offlineIsanAi';
 
 interface HandsFreeDashboardModalProps {
   isOpen: boolean;
@@ -34,6 +35,8 @@ interface HandsFreeDashboardModalProps {
   onLogExchange?: (userText: string, aiText: string, action?: GarageAction) => void;
   onOpenTool?: (toolName: string) => void;
   storeContext?: any;
+  offlineContext?: OfflineCtx;
+  isOnline?: boolean;
   /** บอก AI ว่าช่างกำลังดูหน้าไหนอยู่ (ระบบเดียวกับมาสคอต: id/title/focus/facts) */
   screenContext?: { id: string; title: string; focus: string; facts: string[] } | null;
 }
@@ -48,6 +51,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
   onLogExchange,
   onOpenTool,
   storeContext,
+  offlineContext,
+  isOnline,
   screenContext,
 }) => {
   const [isListening, setIsListening] = useState(false);
@@ -129,9 +134,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
       return;
     }
 
-    // ===== ทางด่วนคำสั่งระบบ (voiceEngine): ฟังรู้เรื่องว่าเป็นคำสั่ง = ทำทันทีไม่ผ่านรอบ AI =====
-    // มติลูกพี่รอบเสียง: "ใช้ผ่านโมเดล AI 100% บางทีดีเลย์และเพิ่มโทเค่น" — ประโยคที่เป็นคำสั่งในระบบ
-    // (เปิดคลัง/เปิดบิล/สแกน/ผัง/ปฏิทิน/สมุัด/โทร/สำรอง · ทวนซ้ำ · วางสาย) ทำในเครื่องได้ 0 โทเค่น
+    // ===== ทางด่วนคำสั่งระบบ (voiceEngine): คำสั่งเปิดเครื่องมือไม่ต้องเรียก AI แต่ต้องยืนยันก่อน =====
+    // คำสั่งทวนซ้ำ/วางสายทำได้ทันที; การเปิดเครื่องมือยังสร้าง action card รอช่างยืนยันเสมอ
     const cmd = matchVoiceCommand(text);
     if (cmd) {
       if (cmd.intent === 'repeat_last') {
@@ -143,13 +147,21 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         onClose();
         return;
       }
-      if (cmd.tool && onOpenTool) {
-        const confirmText = dialect === 'isan'
-          ? `ได้ยิน "${cmd.matched}" — เปิดให้แล้วเด้อครับ`
-          : `ได้ยิน "${cmd.matched}" — เปิดให้แล้วจ้า`;
-        speechService.speak(confirmText, `hf-cmd-${Date.now()}`);
-        onOpenTool(cmd.tool);
-        return;
+      if (cmd.tool && onExecuteAction) {
+        const action = createPendingOpenToolAction(
+          cmd.tool,
+          `คำสั่งเสียง "${cmd.matched}" — เปิดหลังจากลูกพี่ยืนยันเท่านั้น; ตอนนี้ยังไม่เปิด`,
+        );
+        if (action) {
+          const confirmText = dialect === 'isan'
+            ? `ได้ยิน "${cmd.matched}" — น้องเตรียมการ์ดยืนยันไว้แล้วเด้อ กดปุ่มหรือพูดว่า "ตกลง" ก่อน น้องจึงสิเปิดให้`
+            : `ได้ยิน "${cmd.matched}" — เตรียมการ์ดยืนยันไว้แล้วจ้า กดปุ่มหรือพูดว่า "ตกลง" ก่อนจึงจะเปิดให้นะคะ`;
+          setPendingAction(action);
+          setAiAnswer(confirmText);
+          speechService.speak(confirmText, `hf-cmd-${Date.now()}`);
+          onLogExchange?.(text, confirmText, action);
+          return;
+        }
       }
     }
 
@@ -173,6 +185,8 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
           ...storeContext,
           activeJob: activeJob || null,
         },
+        offlineContext,
+        isOnline,
         screenContext,
       });
 

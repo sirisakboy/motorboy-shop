@@ -1311,6 +1311,7 @@ export default function App() {
     } : null,
     inventoryStats: {
       totalItems: inventoryItems.length,
+      lowStockCount,
       lowStock: inventoryItems.filter((i) => i.stock <= (i.minThreshold ?? 5)).map((i) => ({
         name: i.name,
         partNo: i.partNo,
@@ -1326,7 +1327,41 @@ export default function App() {
           upcoming: appointmentCtx.upcoming,
         }
       : null,
-  }), [activeJob, inventoryItems, customers, appointmentCtx]);
+  }), [activeJob, inventoryItems, customers, appointmentCtx, lowStockCount]);
+
+  // Full local inventory is passed only to Local-0.1; aiService never puts this context in the API body.
+  const offlineStoreContext = useMemo(() => ({
+    appointments: appointmentCtx
+      ? {
+          today: appointmentCtx.stats.today,
+          overdue: appointmentCtx.stats.overdue,
+          next7Days: appointmentCtx.stats.next7Days,
+          upcoming: appointmentCtx.upcoming,
+        }
+      : null,
+    app: {
+      sync: {
+        isOnline,
+        pendingCount: pendingItems.filter((item) => item.status === 'sync_pending').length,
+        syncedCount: pendingItems.filter((item) => item.status === 'synced').length,
+        archivedCount: syncManager.getWeeklyAnalysis()?.staleArchivedCount ?? 0,
+        snapshotCount: syncManager.getSnapshotsSync().length,
+        conflictCount: syncManager.getConflictsSync().length,
+        centralKnowledgeCount: syncManager.getCentralKnowledge().length,
+      },
+      inventory: {
+        totalItems: inventoryItems.length,
+        lowStockCount,
+        itemsComplete: true,
+        items: inventoryItems.map((item) => ({
+          name: item.name,
+          partNo: item.partNo,
+          stock: item.stock,
+          minThreshold: item.minThreshold ?? 5,
+        })),
+      },
+    },
+  }), [appointmentCtx, inventoryItems, lowStockCount, pendingItems, isOnline]);
 
   const lastAssistantMsg = useMemo(() => [...messages].reverse().find((m) => m.role === 'assistant'), [messages]);
 
@@ -1550,7 +1585,8 @@ export default function App() {
 
       // ถ่ายรูปอะไหล่ส่งเข้าแชท → ค้นร้านที่ขายของหน้าตาเดียวกันจาก BigGo Open API (มีรูป+ราคาจริง)
       // ยิงขนานไปกับ AI เสมอ: ถ้า BigGo ล่ม/ช้า แชทก็ยังตอบได้ตามปกติ (มี timeout ในตัว + ไม่เดาราคา)
-      const marketGroupsPromise = imageToSend
+      const canSearchMarket = isOnline && (typeof navigator === 'undefined' || navigator.onLine !== false);
+      const marketGroupsPromise = imageToSend && canSearchMarket
         ? biggoService.searchMarketGroupsFromImage(imageToSend).catch((err) => ({
             groups: [] as BigGoPartOfferGroup[],
             note: `ค้นรูปผ่าน BigGo ไม่ได้: ${String(err)}`,
@@ -1611,6 +1647,7 @@ export default function App() {
             : null,
           inventoryStats: {
             totalItems: inventoryItems.length,
+            lowStockCount,
             lowStock: inventoryItems.filter(i => i.stock <= (i.minThreshold ?? 5)).slice(0, 20).map(i => ({
               name: i.name,
               partNo: i.partNo,
@@ -1628,6 +1665,8 @@ export default function App() {
             })),
           },
         },
+        offlineContext: offlineStoreContext,
+        isOnline,
         onMeta: (meta) => {
           setMessages((prev) =>
             prev.map((msg) =>
@@ -1752,7 +1791,7 @@ export default function App() {
       setChatFailed(true);
       showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
     }
-  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, showToast, mascotMode, openMascotBubble, mascotScreen]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, offlineStoreContext, showToast, mascotMode, openMascotBubble, mascotScreen]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -2258,6 +2297,7 @@ export default function App() {
         onExecuteAction={executeGarageAction}
         onLogExchange={handleLogVoiceExchange}
         storeContext={voiceStoreContext}
+        offlineContext={offlineStoreContext}
         screenContext={mascotScreen}
         isOnline={isOnline}
       />
@@ -2280,6 +2320,8 @@ export default function App() {
         onLogExchange={handleLogVoiceExchange}
         onOpenTool={handleOpenTool}
         storeContext={voiceStoreContext}
+        offlineContext={offlineStoreContext}
+        isOnline={isOnline}
         screenContext={mascotScreen}
       />
 

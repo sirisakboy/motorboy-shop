@@ -221,12 +221,61 @@ function getActionDefaultTitle(actionType: string): string {
   }
 }
 
+const DIRECT_OPEN_TOOL_TARGETS: Array<{ tool: string; title: string; aliases: string[] }> = [
+  { tool: 'inventory', title: 'คลังอะไหล่', aliases: ['คลังอะไหล่', 'คลังสินค้า', 'คลังสต็อก', 'สต็อกอะไหล่', 'คลัง', 'สต็อก', 'สตอค', 'inventory', 'stock'] },
+  { tool: 'customers', title: 'ฐานข้อมูลลูกค้า', aliases: ['ฐานข้อมูลลูกค้า', 'รายชื่อลูกค้า', 'ลูกค้า', 'customers', 'customer'] },
+  { tool: 'history', title: 'ประวัติงานซ่อม', aliases: ['ประวัติงานซ่อม', 'ประวัติซ่อม', 'ประวัติงาน', 'ประวัติ', 'history'] },
+  { tool: 'calendar', title: 'ปฏิทินนัดหมาย', aliases: ['ปฏิทินนัดหมาย', 'ปฏิทิน', 'นัดหมาย', 'คิวงาน', 'calendar', 'appointment'] },
+  { tool: 'invoice', title: 'ระบบบิล', aliases: ['หน้าบิล', 'ระบบบิล', 'ใบเสนอราคา', 'บิล', 'invoice', 'bill'] },
+  { tool: 'valve_specs', title: 'ตารางสเปกวาล์ว', aliases: ['ตารางสเปกวาล์ว', 'ตารางวาล์ว', 'สเปกวาล์ว', 'ตั้งวาล์ว', 'วาล์ว', 'valve specs', 'valve'] },
+  { tool: 'wiring', title: 'ผังวงจรไฟฟ้า', aliases: ['ผังสายไฟ', 'แผนผังสายไฟ', 'วงจรไฟฟ้า', 'สายไฟ', 'wiring diagram', 'wiring'] },
+  { tool: 'parts_diagram', title: 'ผังอะไหล่', aliases: ['ผังระเบิดอะไหล่', 'ไดอะแกรมอะไหล่', 'ผังอะไหล่', 'parts diagram', 'fiche', 'ผัง', 'diagram'] },
+  { tool: 'ev_manual', title: 'คู่มือซ่อมรถไฟฟ้า', aliases: ['คู่มือซ่อมจักรยานไฟฟ้า', 'คู่มือจักรยานไฟฟ้า', 'คู่มือรถไฟฟ้า', 'คู่มืออีไบค์', 'คู่มือ ev', 'ev manual', 'ebike', 'ev'] },
+  { tool: 'sound_analyzer', title: 'เครื่องมือวิเคราะห์เสียง', aliases: ['เครื่องมือวิเคราะห์เสียง', 'วิเคราะห์เสียงเครื่องยนต์', 'วิเคราะห์เสียง', 'ตรวจเสียงเครื่องยนต์', 'sound analyzer', 'sound'] },
+  { tool: 'part_inspector', title: 'เครื่องมือตรวจอะไหล่', aliases: ['สแกนตรวจสภาพอะไหล่', 'กล้องตรวจอะไหล่', 'ตรวจสภาพอะไหล่', 'ตรวจอะไหล่', 'part inspector', 'inspector'] },
+  { tool: 'notebook', title: 'สมุดจดงาน', aliases: ['สมุดโน้ตเสียง', 'สมุดโน๊ตเสียง', 'สมุดโน้ต', 'สมุดโน๊ต', 'สมุดจดงาน', 'สมุดจด', 'โน้ต', 'โน๊ต', 'notebook'] },
+  { tool: 'voice_call', title: 'ระบบโทรสายด่วน', aliases: ['ระบบโทรสายด่วน', 'โทรสายด่วน', 'สายด่วน', 'โทร', 'voice call', 'call'] },
+  { tool: 'hands_free', title: 'โหมดมือเลอะ', aliases: ['โหมดมือเลอะ', 'แฮนด์ฟรี', 'hands free', 'hands-free'] },
+  { tool: 'backup', title: 'สำรองข้อมูลในเครื่อง', aliases: ['สำรองข้อมูล', 'ข้อมูลสำรอง', 'สแนปช็อต', 'backup', 'drive'] },
+  { tool: 'tool_maintenance', title: 'คู่มือบำรุงรักษาเครื่องมือ', aliases: ['บำรุงรักษาเครื่องมือ', 'ดูแลเครื่องมือช่าง', 'เครื่องมือช่าง', 'tool maintenance'] },
+  { tool: 'ai_memory', title: 'คลังความจำ AI', aliases: ['คลังความจำ ai', 'คลังความจำ', 'ความจำ ai', 'ai memory', 'memory'] },
+];
+
+export function createPendingOpenToolAction(tool: string, summary: string): GarageAction | null {
+  const normalizedTool = typeof tool === 'string' ? tool.trim().toLowerCase() : '';
+  if (!normalizedTool || !VALID_OPEN_TOOLS.has(normalizedTool)) return null;
+  return validateAndNormalizeAction({
+    type: 'open_tool',
+    title: `เปิดเครื่องมือ: ${normalizedTool}`,
+    summary,
+    data: { tool: normalizedTool },
+  });
+}
+
+function detectOpenToolCommand(text: string): { tool: string; title: string } | null {
+  const match = text.trim().match(/^(?:(?:ขอ|ช่วย)\s*)?(?:เปิด|open|show)\s*(.+?)[.!?。]*$/i);
+  if (!match) return null;
+
+  const target = match[1]
+    .replace(/(?:\s*(?:ให้หน่อย|หน่อย|ที|ด้วย|ได้ไหม|ได้มั้ย|ได้หรือไม่|ครับ|ค่ะ|จ้า|เด้อ|please))+$/i, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  const compactTarget = target.replace(/\s+/g, '');
+  const command = DIRECT_OPEN_TOOL_TARGETS.find((entry) =>
+    entry.aliases.some((alias) => alias.replace(/\s+/g, '').toLowerCase() === compactTarget),
+  );
+  return command && VALID_OPEN_TOOLS.has(command.tool) ? { tool: command.tool, title: command.title } : null;
+}
+
 /**
  * Detect direct user voice/text commands that ask AI to manage/execute shop actions immediately.
  * Returns action with status 'pending_confirmation' for user review.
  */
 export function detectDirectCommand(text: string): GarageAction | null {
   if (!text) return null;
+  // The new-case wizard already saved these jobs; this longer prompt asks for diagnosis, not a second intake.
+  if (/(?:กรุณาช่วยดำเนินการอย่างเป็นระบบ|วิเคราะห์สาเหตุหลักที่เป็นไปได้|แนบ action card)/i.test(text)) return null;
 
   // Clean up any markdown bold bullet template wrappers if present e.g. `- **รับรถ**: สั่ง "..."`
   let cleaned = text.trim();
@@ -235,6 +284,19 @@ export function detectDirectCommand(text: string): GarageAction | null {
   }
   const trimmed = cleaned.replace(/[\*"]+$/, '').trim() || text.trim();
   const lower = trimmed.toLowerCase();
+
+  const openTool = detectOpenToolCommand(trimmed);
+  if (openTool) {
+    return {
+      id: `act-${Date.now()}`,
+      type: 'open_tool',
+      title: `เปิด${openTool.title}`,
+      status: 'pending_confirmation',
+      summary: `เปิด${openTool.title}ในแอปหลังจากลูกพี่ยืนยัน (เครื่องมือนี้ใช้ข้อมูลในเครื่องได้เด้อ)`,
+      data: { tool: openTool.tool },
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+  }
 
   // กฎเหล็ก: ถ้าเป็นคำถาม, ปรึกษาอาการ, บริบทผังอะไหล่, หรือถามสเปกช่าง (ตั้งวาล์ว, ขันปอนด์, ทอร์ค) ห้ามสร้าง Action Card เด็ดขาด!
   // ยกเว้นถ้าขึ้นต้นด้วยคำสั่งระบบร้านชัดเจน เช่น รับรถ, ออกบิล, เปิดบิล, ทำใบเสนอราคา, ตัดสต็อก, บันทึกลูกค้า, ซิงค์, สแกนสต็อก
@@ -316,7 +378,7 @@ export function detectDirectCommand(text: string): GarageAction | null {
   }
 
   // 4. Stock deduction / addition command: ต้องขึ้นต้นด้วยกริยาเบิก/ตัดสต็อก
-  const stockMatch = trimmed.match(/^(?:ตัดสต็อก|เบิกอะไหล่|เบิก|ลดสต็อก|เพิ่มสต็อก|รับเข้า)\s+([^\d]+?)\s*(\d+)\s*(?:ชิ้น|อัน|กระป๋อง|ขวด|ชุด|ลูก)?$/i);
+  const stockMatch = trimmed.match(/^(?:ตัดสต็อก|เบิกอะไหล่|เบิก|ลดสต็อก|เพิ่มสต็อก|รับเข้า)\s+(.+?)\s+(\d+)\s*(?:ชิ้น|อัน|กระป๋อง|ขวด|ชุด|ลูก|เส้น|คู่|แผ่น|กล่อง|แพ็ค|ตัว)?$/i);
   if (stockMatch) {
     const isAdd = trimmed.includes('เพิ่มสต็อก') || trimmed.includes('รับเข้า');
     const partName = stockMatch[1].trim();
@@ -468,4 +530,31 @@ export function detectDirectCommand(text: string): GarageAction | null {
   }
 
   return null;
+}
+
+/**
+ * Build a safely-escaped, validated action marker for Local-0.1's direct-command fallback.
+ * The consuming chat UI still parses the marker into a pending-confirmation action card;
+ * this helper never executes a shop mutation or opens a tool.
+ */
+export function detectOfflineActionCard(text: string): { action: GarageAction; marker: string } | null {
+  const commandText = String(text || '')
+    .replace(/^\s*\[(?:รถที่กำลังซ่อมหน้าร้าน|ช่างกำลังซ่อมหน้าร้าน):[^\]]*\]\s*/i, '')
+    .trim();
+  const detected = detectDirectCommand(commandText);
+  if (!detected) return null;
+  const action = validateAndNormalizeAction(detected);
+  if (!action) return null;
+
+  const payload = JSON.stringify({
+    type: action.type,
+    title: action.title,
+    summary: action.summary,
+    data: action.data,
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/--/g, '\\u002d\\u002d');
+
+  return { action, marker: `<!--GARAGE_ACTION:${payload}-->` };
 }
