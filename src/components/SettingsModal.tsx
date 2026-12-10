@@ -95,7 +95,7 @@ const CONNECTIONS: ConnDef[] = [
     id: 'gemini',
     provider: 'gemini',
     name: 'Google Gemini',
-    hint: 'ตัวหลัก: วิเคราะห์รูป + ถอดเสียง',
+    hint: 'เลือกเป็นสายหลักได้ · วิเคราะห์รูป/ถอดเสียงเมื่อมีคีย์',
     Icon: Sparkles,
     tile: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
     needsKey: true,
@@ -160,6 +160,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveAIConfig,
 }) => {
   const provider: AIProvider = aiConfig.provider || 'gemini';
+  const activeAiRouteName = provider === 'gemini'
+    ? 'Google Gemini'
+    : 'ไม่ใช้ Gemini · Workers AI / Public AI ตามแผนก';
   const [selectedDialect, setSelectedDialect] = useState<DialectMode>(aiConfig.dialect || speechService.getDialect());
   const [speechRate, setSpeechRate] = useState<number>(speechService.getSpeechRate());
   const [conciseVoice, setConciseVoice] = useState<boolean>(speechService.getConciseVoiceMode());
@@ -360,16 +363,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setConnNote((n) => ({
           ...n,
           gemini: isServiceAccountError
-            ? 'คีย์ GEMINI_API_KEY ไม่ผ่านการยืนยันตัวตน (401: Service Account ถูกลบหรือปิดใช้งาน) — ระบบสลับไปใช้ AI สำรองให้อัตโนมัติแล้ว'
-            : 'คีย์ GEMINI_API_KEY ไม่ถูกต้องหรือถูกปฏิเสธ (400/401/403) — กรุณาตรวจสอบคีย์ใน Settings > Secrets',
+            ? 'คีย์ Gemini ไม่ผ่านการยืนยันตัวตน — คำขออาจใช้ชั้นสำรองตามแผน แต่ค่าผู้ให้บริการที่เลือกจะไม่เปลี่ยนเอง'
+            : 'คีย์ Gemini ไม่ถูกต้องหรือถูกปฏิเสธ — คำขออาจใช้ชั้นสำรองตามแผน แต่ค่าผู้ให้บริการที่เลือกจะไม่เปลี่ยนเอง',
         }));
       } else {
         setConnState((s) => ({ ...s, gemini: 'ok' }));
         const fromClient = data?.ai?.geminiKeySource === 'client';
         setConnNote((n) => ({
           ...n,
-          gemini: (fromClient ? 'ใช้คีย์ที่ลูกพี่ตั้งไว้ในเครื่องนี้ — ' : 'เซิร์ฟเวอร์ตอบสนอง และ') +
-            'พร้อมใช้งาน Gemini (' + ((data?.ai?.chatModels || [])[0] || 'gemini-4-hydrogen') + ')',
+          gemini: (fromClient ? 'พบคีย์ที่ตั้งไว้ในเครื่องนี้ — ' : 'พบคีย์ฝั่งเซิร์ฟเวอร์ — ') +
+            'health endpoint ตอบแล้ว แต่ยังไม่ได้ทดสอบให้โมเดลสร้างคำตอบ' +
+            ((data?.ai?.chatModels || [])[0] ? ` (โมเดลที่ประกาศ: ${data.ai.chatModels[0]})` : ''),
         }));
       }
     } catch {
@@ -502,6 +506,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  /** เลือก Gemini ทันที โดยคงคีย์ โมเดล ภาษา และค่าตั้งค่าอื่นของเครื่องไว้ครบ */
+  const handleUseGeminiAsPrimary = () => {
+    if (!onSaveAIConfig) return;
+    onSaveAIConfig({ ...aiConfig, provider: 'gemini', dialect: selectedDialect });
+    setEditing(null);
+    setSavedTick(false);
+  };
+
   const handleClearKey = () => {
     const cleared = clearLocalGeminiKey();
     onSaveAIConfig?.({ ...aiConfig, geminiApiKey: undefined });
@@ -558,7 +570,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     switch (st) {
       case 'ok':
-        return { dot: 'bg-emerald-400', cls: 'text-emerald-400', text: 'เชื่อมต่อแล้ว', extra: model };
+        return {
+          dot: 'bg-emerald-400',
+          cls: 'text-emerald-400',
+          text: c.id === 'gemini' ? 'พบคีย์' : 'ตรวจสถานะผ่าน',
+          extra: model,
+        };
       case 'nokey':
         return c.id === 'workers'
           ? { dot: 'bg-slate-500', cls: 'text-slate-400', text: 'ไม่มีในรันไทม์นี้', extra: '' }
@@ -638,8 +655,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>
                   <h2 className="text-xl sm:text-2xl font-bold tracking-tight">เชื่อมต่อ AI</h2>
                   <p className="text-[13px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
-                    เลือกผู้ให้บริการ AI ที่ผู้ช่วยของร้านจะใช้ตอบ ตัวที่ใช้งานอยู่มีกรอบสีฟ้า
+                    กรอบสีฟ้าคือค่าผู้ให้บริการที่เลือกอยู่; จุดเขียวบอกเพียงว่าตรวจพบคีย์/ปลายทางตอบ ไม่ได้ยืนยันว่าโมเดลจะตอบคำถามนี้หรือเป็นตัวหลัก
                   </p>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="สาย AI ที่เลือก"
+                  data-testid="active-ai-route"
+                  data-provider={provider}
+                  className={`rounded-xl border p-3 space-y-2 ${provider === 'public'
+                    ? 'border-amber-400/40 bg-amber-500/5'
+                    : 'border-cyan-400/30 bg-cyan-500/5'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">สายที่เลือกใน Settings</span>
+                    <span aria-live="polite" className="text-sm font-bold text-[var(--color-text-primary)]">{activeAiRouteName}</span>
+                  </div>
+                  {provider === 'public' ? (
+                    <p className="text-[11px] leading-relaxed text-amber-200/90">
+                      ค่า provider=public จะข้าม Gemini; ระบบเลือก Workers AI / Public AI ตามแผนกและสิ่งที่รันไทม์มี บางงานถามข้อมูลจริงในเครื่องก่อนหรือไม่ใช้แชทสาธารณะ
+                      Pollinations กับ DuckDuckGo อยู่ในชั้น Public เดียวกัน
+                    </p>
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
+                      ค่า provider=gemini เลือก Gemini เป็นสายหลักเมื่อแผนกใช้ได้; บางงานตอบจากข้อมูลในเครื่องก่อน
+                      คำขออาจใช้ชั้นสำรอง แต่จะไม่เปลี่ยนค่าที่เลือกเอง และถ้าจบที่ Local-0.1 จะแสดงเหตุผลใต้ป้ายคำตอบ
+                    </p>
+                  )}
+                  {provider === 'public' && onSaveAIConfig && (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        data-testid="select-gemini-primary"
+                        onClick={handleUseGeminiAsPrimary}
+                        className="min-h-12 px-4 py-3 rounded-lg border border-cyan-400/50 bg-cyan-500/10 text-cyan-200 text-[12px] font-bold hover:bg-cyan-500/20 cursor-pointer"
+                      >
+                        เลือก Google Gemini เป็นตัวหลัก
+                      </button>
+                      {connState.gemini === 'nokey' && (
+                        <p className="text-[10px] leading-relaxed text-[var(--color-text-secondary)]">
+                          Health endpoint ยังไม่พบคีย์ Gemini — ตั้งคีย์ได้ที่การ์ด Google Gemini ด้านล่าง; การเลือกสายนี้ไม่เปลี่ยนคีย์หรือทดสอบการสร้างคำตอบ
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* แผนก AI ของร้าน — แยกงานให้ AI ตัวที่เก่งจริงทำ (ไม่ใช่สายเดียวทุกคำถาม)

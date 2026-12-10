@@ -373,7 +373,22 @@ async function main() {
     liveCheckSrc.includes('แผนก AI') && liveCheckSrc.includes("includes('public-ai')"));
   check('หน้าตั้งค่าโชว์ตารางแผนกให้เจ้าของร้านเห็น (ไม่ต้องอ่านโค้ด)',
     settingsSrc.includes('AI_DEPARTMENTS.map') && settingsSrc.includes('แผนก AI ของร้าน'));
+  check('หน้าตั้งค่าระบุ provider ที่เลือกจากค่า Settings แยกจากผลตรวจคีย์/ปลายทาง',
+    settingsSrc.includes('data-testid="active-ai-route"') && settingsSrc.includes('data-provider={provider}')
+      && settingsSrc.includes('กรอบสีฟ้าคือค่าผู้ให้บริการที่เลือกอยู่') && settingsSrc.includes('ไม่ได้ยืนยันว่าโมเดลจะตอบคำถามนี้หรือเป็นตัวหลัก'));
+  check('ปุ่มแตะครั้งเดียวเลือก Gemini โดยคงค่าอื่นไว้ ไม่ต้องเปิด editor ก่อน',
+    settingsSrc.includes('data-testid="select-gemini-primary"') && settingsSrc.includes('onClick={handleUseGeminiAsPrimary}')
+      && settingsSrc.includes('min-h-12 px-4 py-3')
+      && /onSaveAIConfig\(\{ \.\.\.aiConfig, provider: 'gemini', dialect: selectedDialect \}\)/.test(settingsSrc));
+  check('ป้าย Gemini รายงานแค่ตรวจพบคีย์ ไม่อ้างว่าทดสอบการสร้างคำตอบแล้ว',
+    settingsSrc.includes("c.id === 'gemini' ? 'พบคีย์' : 'ตรวจสถานะผ่าน'")
+      && settingsSrc.includes('ยังไม่ได้ทดสอบให้โมเดลสร้างคำตอบ'));
   check('ป้ายใต้ฟองแชทบอกชื่อแผนกที่ตอบ', badgeSrc.includes('department?: string') && badgeSrc.includes('แผนก{department}'));
+  check('เหตุผล Local-0.1 ที่ได้จาก SSE ถูกเก็บและแสดงใต้ป้ายคำตอบ',
+    badgeSrc.includes('ai-src-fallback-reason') && badgeSrc.includes('เหตุผลที่ใช้ Local-0.1:')
+      && read('../src/components/chat/aiSourceBadge.css').includes('.ai-src-fallback-reason')
+      && read('../src/services/aiService.ts').includes('departmentNote: parsed.meta.departmentNote')
+      && read('../src/App.tsx').includes('aiNotice: meta.reason || meta.departmentNote'));
   check('ตารางแผนกถูกอ้างจากที่เดียวจริง (ไม่มีใครคัดลำดับชั้นไป hard-code ซ้ำ)', (() => {
     const dupes = [chatSrc, serverSrc].filter((src) => /'gemini',\s*'workers-ai',\s*'public-ai',\s*'offline-isan'/.test(src));
     return dupes.length === 0;
