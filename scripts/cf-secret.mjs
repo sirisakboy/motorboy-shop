@@ -7,16 +7,17 @@
  *      พอวางลงไปตรงๆ จะได้คีย์เพี้ยนที่ตั้งสำเร็จแต่ใช้ไม่ได้ — AI จะเงียบโดยไม่บอกสาเหตุ
  *   2) คีย์ของเจ้าอื่น (OpenAI / Anthropic / GitHub) หรือ OAuth code วางผิดช่องได้
  *      ตั้งไปแล้วไม่เกิดอะไรขึ้น เสียเวลาไล่หาว่าทำไม AI ไม่ตอบ
- *   3) ถ้าส่งคีย์เป็น argument ของคำสั่ง มันจะโผล่ใน `ps` และ shell history ของเครื่อง
+ *   3) ห้ามรับคีย์จาก command-line argument เพราะอาจค้างใน `ps` และ shell history
  *   4) คีย์ต้องไม่ถูกเขียนลงไฟล์ใด ๆ ใน repo เด็ดขาด (จะหลุดขึ้น git)
  *
- * สคริปต์นี้จึง: รับคีย์จาก env/argument/stdin/ถามแบบซ่อนตัวอักษร → ล้าง escape → ตรวจว่าเป็น
- * คีย์ Gemini จริงไหม → ส่งเข้า wrangler ทาง stdin (ไม่โผล่ใน ps) → ตรวจว่าตั้งสำเร็จ → เตือนให้ deploy ใหม่
+ * สคริปต์นี้จึง: รับคีย์จาก environment ที่ inject อย่างปลอดภัย/stdin/ถามแบบซ่อนตัวอักษร และปฏิเสธ
+ * positional argument → ล้าง escape → ตรวจว่าเป็นคีย์ Gemini จริงไหม → ส่งเข้า wrangler ทาง stdin
+ * (ไม่โผล่ใน ps) → ตรวจว่าตั้งสำเร็จ → เตือนให้ deploy ใหม่
  *
  * คำสั่ง:
- *   npm run cf:secret:gemini                  # ถามคีย์แบบซ่อนตัวอักษร
+ *   npm run cf:secret:gemini                  # ถามคีย์แบบซ่อนตัวอักษร (แนะนำ)
  *   npm run cf:secret:gemini -- --dry-run     # ตรวจรูปแบบอย่างเดียว ไม่ส่งขึ้น Cloudflare
- *   GEMINI_API_KEY=<คีย์> npm run cf:secret:gemini
+ *   # งานอัตโนมัติ: inject GEMINI_API_KEY จาก secret manager เป็น environment (อย่าพิมพ์ค่า inline ใน shell)
  *   npm run cf:secret:biggo                   # ตั้งใบรับรอง BigGo Open API ทั้งคู่ (client_id + client_secret)
  *   npm run cf:secret:biggo -- --dry-run      # ตรวจรูปแบบอย่างเดียว ไม่ส่งขึ้น Cloudflare
  *   npm run cf:secret:list                    # ดูว่าตั้ง secret อะไรไว้บ้าง (ชื่อเท่านั้น ไม่โชว์ค่า)
@@ -337,17 +338,18 @@ async function main() {
     await runBiggoSecrets({ dryRun, yes });
     return;
   }
+  if (positional) {
+    process.stderr.write('❌ ไม่รับคีย์ผ่าน command-line argument เพราะอาจรั่วใน process list หรือ shell history\n');
+    process.stderr.write('   ใช้ `npm run cf:secret:gemini` เพื่อวางคีย์แบบซ่อน หรือส่งค่าทาง stdin/secret manager แทน\n');
+    process.exit(2);
+  }
 
   process.stdout.write(`\n🔐 ตั้ง ${SECRET_NAME} ให้ project "${PROJECT_NAME}"\n`);
   warnIfSecretInRepo(root);
 
-  // 1) หาคีย์จาก env → argument → stdin (ท่อมา) → ถามแบบซ่อน
+  // 1) หาคีย์จาก environment ที่ inject, stdin (ท่อมา), หรือถามแบบซ่อน
   let raw = process.env[SECRET_NAME] || '';
   let source = `env ${SECRET_NAME}`;
-  if (!raw && positional) {
-    raw = positional;
-    source = 'argument';
-  }
   if (!raw && !process.stdin.isTTY) {
     raw = readStdinAll();
     source = 'stdin (ท่อมา)';
