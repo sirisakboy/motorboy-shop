@@ -1,14 +1,9 @@
 name: Web CI - Typecheck, Bill/Cloudflare Tests & Build
 
+# Automatic push/PR code checks are disabled; use Run workflow for a manual check.
+# Production deployment stays automatic via deploy-pages.yml, including its release checks.
 on:
-  push:
-    branches: [ 'feat/pricing-engine-foundation', 'feat/inventory-cloud-sync', 'fix/inventory-cloud-sync-rebased', 'rcmb-shop' ]
-  # push เข้า main ไม่รันซ้ำที่นี่ — deploy-pages รันเทสต์+บิลด์+health check ครบในตัวอยู่แล้ว
-  # (มติ 2026-11-12: ลดรันซ้ำซ้อน = ประหยัดนาที Actions + เน็ต/ดิสก์ตอนติดตั้งแพคเกจ)
-  pull_request:
-    branches: [ main, master, 'feat/inventory-d1-foundation', 'feat/inventory-cloud-sync', 'fix/voice-device-permissions' ]
-  workflow_dispatch: 
-
+  workflow_dispatch: {}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

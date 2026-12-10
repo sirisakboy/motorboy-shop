@@ -124,7 +124,7 @@ jobs:
           APK=""
           APK_OK=""
           RUN_ID=""
-          # 1) push นี้แตะโค้ด Android ไหม → ถ้าแตะจะมีรอบบิลด์ APK ของ commit เดียวกัน ให้รอเอาตัวนั้นเลย
+          # 1) มี manual APK build ของ commit ที่กำลัง deploy อยู่แล้วไหม → ถ้ามี ให้รอเอา artifact ตัวนั้นก่อน
           RUN_ID=$(gh run list --workflow=build-apk.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null)
           if [ -n "$RUN_ID" ]; then
             echo "เจอรอบบิลด์ APK ของ commit นี้ (run $RUN_ID) — รอให้จบ (สูงสุด ~8 นาที)"
