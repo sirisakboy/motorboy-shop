@@ -1,43 +1,9 @@
+# Manual-only APK build: use Actions → Build Android APK (Capacitor Shine) → Run workflow when needed.
+# Automatic push/pull_request builds are disabled; web deployment remains automatic via deploy-pages.yml.
 name: Build Android APK (Capacitor Shine)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'functions/**'
-      - 'assets/**'
-      - 'android/**'
-      - 'capacitor.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vite.config.ts'
-      - 'index.html'
-      - '.nvmrc'
-      - 'scripts/build-capacitor-web.mjs'
-      - 'scripts/check-capacitor-android.mjs'
-      - 'scripts/capacitor-app-test.ts'
-      - '.github/workflows/build-capacitor-apk.yml'
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'functions/**'
-      - 'assets/**'
-      - 'android/**'
-      - 'capacitor.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vite.config.ts'
-      - 'index.html'
-      - '.nvmrc'
-      - 'scripts/build-capacitor-web.mjs'
-      - 'scripts/check-capacitor-android.mjs'
-      - 'scripts/capacitor-app-test.ts'
-      - '.github/workflows/build-capacitor-apk.yml'
-  workflow_dispatch:
-
+  workflow_dispatch: {}
 concurrency:
   group: build-capacitor-apk-${{ github.ref }}
   cancel-in-progress: true

@@ -1,51 +1,11 @@
-# สร้าง APK อัตโนมัติเมื่อแตะโค้ด Android + กดรันเองได้จากแท็บ Actions (workflow_dispatch)
-#
-# ทำไมต้องมี: shell Android เป็นเพียง WebView เปิดเว็บร้าน — โค้ดแทบไม่เปลี่ยน
-# แต่ตอนเปลี่ยน (เช่น เพิ่มสิทธิ์/แก้ไอคอน/แก้ WebView) ไม่ควรต้องบิลด์มือบนเครื่องใดเครื่องหนึ่ง
-# CI ออก APK เป็น artifact ให้โหลดไปติดตั้งได้ทันที และ build ทดสอบบน PR ก่อน merge เสมอ
-# สำคัญที่สุด: เครื่อง dev ไม่มี JDK/Gradle → **CI เป็นที่เดียวที่คอมไพล์ Kotlin ได้จริง**
-#
-# ประหยัดโควตา: ใส่ paths filter ไว้ จึงบิลด์เฉพาะ commit ที่แตะโค้ด Android/Gradle จริง
-# (งานฝั่งเว็บล้วน ๆ จะไม่แตะ workflow นี้เลย — และงานฝั่งเว็บก็ไม่ต้องออก APK ใหม่ด้วย)
-#
-# ผลลัพธ์: artifact ชื่อ motorboy-shell-debug-apk (app-debug.apk) เก็บ 7 วัน (มติ 2026-11-12 ประหยัดโควตาพื้นที่)
-# หมายเหตุ: เป็น debug build (เซ็นด้วย debug keystore อัตโนมัติ) ติดตั้ง sideload ได้เลย —
-#           ถ้าวันหนึ่งต้องการขึ้น store ค่อยเพิ่ม signing config ของ release ทีหลัง
-#
-# ประวัติ: เปิด trigger อัตโนมัติคืนในรอบตรวจ shell Android (versionCode 6, 2026-11-12)
-#          และคง manual dispatch ไว้สำหรับ build/test APK บน branch ที่กำลังทำงาน
-#          รุ่น 7 รวม permission dialog ของไมค์จาก WebView/SpeechRecognizer ไม่ให้ซ้อนกัน
-#          (workflow เดิมชื่อ android-ci.yml ถูกลบทิ้ง — เป็นงานซ้ำที่พังทุกครั้งที่ step setup-android)
+# Manual-only APK build: run Actions → Build Android APK (WebView shell) → Run workflow when needed.
+# Automatic push/pull_request builds are disabled; manual runs still perform shell checks and the Gradle build.
+# Artifact: motorboy-shell-debug-apk (app-debug.apk), retained for 7 days.
+# This is a debug build for sideloading; add release signing before publishing to a store.
 name: Build Android APK (WebView shell)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew'
-      - 'gradlew.bat'
-      - 'gradle/wrapper/**'
-      - 'scripts/check-android-shell.mjs'
-      - '.github/workflows/build-apk.yml'
-  pull_request:
-    paths:
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - 'gradle.properties'
-      - 'gradlew'
-      - 'gradlew.bat'
-      - 'gradle/wrapper/**'
-      - 'scripts/check-android-shell.mjs'
-      - '.github/workflows/build-apk.yml'
   workflow_dispatch: {}
-
 concurrency:
   group: build-apk-${{ github.ref }}
   cancel-in-progress: true
