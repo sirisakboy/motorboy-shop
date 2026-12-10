@@ -1871,7 +1871,10 @@ async function main() {
         const env = { DB: db, GEMINI_API_KEY: KEY_OK };
         const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สวัสดี' } })));
         check('chat: โควต้าฟรีหมด (429) → ยิงครั้งเดียวแล้วตัดทั้งชั้น ไม่ลองครบทุกโมเดล', calls === 1, `calls=${calls}`);
-        check('chat: 429 แล้วร้านยังได้คำตอบจาก Local-0.1', parseMeta(sse.raw)[0]?.source === 'offline_isan' && sse.texts.join('').includes('Local-0.1'));
+        const localMeta = parseMeta(sse.raw)[0];
+        check('chat: 429 แล้วร้านยังได้คำตอบจาก Local-0.1', localMeta?.source === 'offline_isan' && sse.texts.join('').includes('Local-0.1'));
+        check('chat: Local-0.1 meta ส่งเหตุผลที่ UI แสดงใต้ป้าย',
+          typeof localMeta?.reason === 'string' && /ชั้นออนไลน์|คลังความรู้ในเครื่องร้าน/.test(localMeta.reason));
         const before = calls;
         await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ถามอีกข้อ' } })));
         check('chat: ข้อความถัดไประหว่างช่วงพักไม่ยิง Gemini ซ้ำ (ประหยัดโควต้าฟรี + ได้คำตอบไวขึ้น)', calls === before, `calls=${calls} before=${before}`);

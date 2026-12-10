@@ -37,6 +37,32 @@
 .ai-src-rank { font-size: 10px; opacity: 0.85; white-space: nowrap; }
 .ai-src-model { font-size: 10px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* เหตุผลที่จบด้วย Local-0.1 อยู่ตรงใต้ป้าย — ต้องอ่านได้บนหัวแชทแคบ 360dp */
+.ai-src-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(250px, 58vw);
+}
+.ai-src-stack .ai-src-badge { max-width: 100%; }
+.ai-src-fallback-reason {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-radius: 7px;
+  background: rgba(120, 53, 15, 0.18);
+  color: #fde7b0;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ai-src-fallback-label { font-weight: 700; color: #fcd34d; }
+
 .tone-emerald .ai-src-name { color: #6ee7b7; }
 .tone-emerald .ai-src-pose-wrap { box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.55); }
 .tone-violet .ai-src-name { color: #c4b5fd; }
