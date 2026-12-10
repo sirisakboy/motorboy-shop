@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { attr, elementsByClass, firstBoldText, firstImgSrc } from '../functions/_fiche.ts';
+import { attr, decodeEntities, elementsByClass, firstBoldText, firstImgSrc } from '../functions/_fiche.ts';
 
 // Attribute names must match exactly, not as a suffix of data-* attributes.
 assert.equal(attr('<img data-src="/wrong.png" src="/diagram.png">', 'src'), '/diagram.png');
@@ -7,6 +7,13 @@ assert.equal(attr('<div data-id="wrong" id="partImage">', 'id'), 'partImage');
 assert.equal(attr("<a data-href='/wrong' href='/right'>", 'href'), '/right');
 assert.equal(attr('<img src=/unquoted.png>', 'src'), '/unquoted.png');
 assert.equal(attr('<img data-src="/wrong.png">', 'src'), '');
+
+// Numeric entities (including the hexadecimal Thai names returned by PSS) become plain text.
+assert.equal(decodeEntities('&#xE1D;&#xE32; / &#3613;&#3634;'), 'ฝา / ฝา');
+assert.equal(attr('<input value="&#xE1D;&#xE32;">', 'value'), 'ฝา');
+assert.equal(firstBoldText('<b>&#xE1D;&#xE32;</b>'), 'ฝา');
+assert.equal(decodeEntities('&amp;#xE1D;'), '&#xE1D;'); // one pass; never recursively decode.
+assert.equal(decodeEntities('&#0; &#x110000; &#xD800;'), '� � �');
 
 // The Cloudflare parser must match the same arbitrary elements as Cheerio's .class selector.
 const html = [

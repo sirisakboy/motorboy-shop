@@ -784,6 +784,8 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const qim = fs.readFileSync('src/components/QuickInvoiceModal.tsx', 'utf8');
   const pvl = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
   const mo = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
+  const ficheCss = fs.readFileSync('src/index.css', 'utf8');
+  const ficheViewer = fs.readFileSync('src/components/parts/DiagramZoomViewer.tsx', 'utf8');
 
   check('R1 ป้ายสถานะหัวโมดัลบิลต้อง nowrap ทั้งเม็ด + แถวหัวข้อ wrap ได้ (กันpillหักกลางคำเป็น "โซเชีย ล")',
     qim.includes('whitespace-nowrap text-[10px] font-bold px-2 py-0.5 rounded-full border')
@@ -824,6 +826,18 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('R7 มาสคอตต้องซ่อนตัวเองขณะโมดัลเต็มจอ/lightbox เปิด (กันตัวลอยทับฟอร์มบน WebView เก่า)',
     mo.includes('VEIL_SELECTOR') && mo.includes('if (veiled) return null;')
     && mo.includes('div.fixed.inset-0:not([data-mascot-may-show="true"])') && mo.includes('MutationObserver'));
+  check('R8 เปิดแผง Cloud/กล้องบนมือถือแล้วซ่อนมาสคอตที่เคยบังปุ่ม (ปิดแผงแล้วกลับมาได้)',
+    pvl.includes("data-mascot-may-show={showMobileTools ? 'false' : 'true'}")
+    && pvl.includes('id="oem-mobile-tools"'));
+  check('R9 เปิดผังจากรายการที่เลื่อนอยู่แล้วต้องเริ่มหน้า viewer จากด้านบน ไม่ค้าง offset เดิม',
+    pvl.includes('scroller.scrollTop = 0;') && pvl.includes('scroller.scrollLeft = 0;')
+    && pvl.includes('useLayoutEffect(() => {'));
+  check('R10 ผัง OEM บนมือถือถูกจำกัดให้เต็มความกว้างคอลัมน์และตัด overflow แนวนอน',
+    pvl.includes('fiche-tab-scroll flex-1 w-full min-w-0 max-w-full')
+    && ficheCss.includes('.fiche-tab-scroll') && ficheCss.includes('.fiche-viewer-panel > * { width: 100%'));
+  check('R11 ตัวดูผังต้อง mount รูปก่อนมี fit เพื่ออ่าน natural dimensions และแสดง retry เมื่อโหลดล้มเหลว',
+    ficheViewer.includes('Always mount the image') && ficheViewer.includes('onError={() =>')
+    && ficheViewer.includes('ลองโหลดภาพอีกครั้ง'));
 }
 
 // ─── หมวด S: ช่องทางรับเงิน TrueMoney (QR ประทับบนสลิป + ปุ่มพับได้ + ตั้งค่าลิงก์) ───

@@ -286,9 +286,19 @@ code,
 }
 
 
-/* OEM fiche responsive workspace — structural layout only.
-   Interaction/state and the existing DiagramZoomViewer engine remain untouched. */
+/* OEM fiche responsive workspace — constrain its scroll area, cards, and viewer to the modal width.
+   DiagramZoomViewer keeps its existing gesture/zoom behavior. */
+.fiche-tab-scroll {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 .fiche-diagram-workspace {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
@@ -304,7 +314,7 @@ code,
   min-height: 0;
 }
 
-.fiche-diagram-workspace > * { min-width: 0; }
+.fiche-diagram-workspace > * { min-width: 0; max-width: 100%; }
 .fiche-diagram-header { grid-area: header; }
 .fiche-symptom-panel { grid-area: symptom; min-width: 0; }
 .fiche-viewer-panel { grid-area: viewer; min-width: 0; }
@@ -312,7 +322,8 @@ code,
 .fiche-ai-panel { grid-area: ai; min-width: 0; }
 .fiche-ai-response { grid-area: response; min-width: 0; }
 .fiche-parts-panel { grid-area: parts; min-width: 0; }
-.fiche-viewer-panel > * { min-width: 0; }
+.fiche-viewer-panel { width: 100%; min-width: 0; max-width: 100%; }
+.fiche-viewer-panel > * { width: 100%; min-width: 0; max-width: 100%; }
 
 @media (min-width: 768px) {
   .fiche-diagram-workspace {
@@ -374,11 +385,20 @@ code,
 .fiche-parts-sheet-toggle { display: none; }
 
 @media (max-width: 767px) {
+  .fiche-tab-scroll,
+  .fiche-diagram-workspace {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
   .fiche-parts-panel {
     position: fixed;
     z-index: 40;
     left: 0.5rem;
     right: 0.5rem;
+    width: auto;
+    max-width: calc(100vw - 1rem);
     bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
     max-height: min(72dvh, 620px);
     padding: 0.625rem;
@@ -425,6 +445,10 @@ code,
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
+}
+
+@media (max-width: 359px) {
+  .fiche-page-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {

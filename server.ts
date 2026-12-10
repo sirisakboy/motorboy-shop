@@ -19,6 +19,7 @@ import { load as cheerioLoad } from 'cheerio';
 import { POPULAR_PARTS_CATALOG } from "./src/services/biggoService.ts";
 import { base64ToBytes, biggoConfigured, biggoSearchByImage, BigGoApiError } from "./src/lib/biggoOpenApi";
 import { PssError, pssFailure, pssParseArray, PSS_TIMEOUT_MS } from "./functions/_fiche.ts";
+import { decodeHtmlEntities } from "./src/lib/htmlEntities.ts";
 import crypto from "crypto";
 import { checkShopInventoryPin, SHOP_INVENTORY_PIN_HEADER } from "./src/lib/shopInventoryPin.ts";
 import {
@@ -1683,7 +1684,7 @@ app.get('/api/parts/fiche/models', async (_req, res) => {
     const candidates = upstreamModels.filter((m: any) => m && String(m.Value ?? '') !== '00000');
     const list = candidates
       .filter((m: any) => m.Value != null && String(m.Value).trim() && typeof m.Text === 'string' && m.Text.trim())
-      .map((m: any) => ({ id: String(m.Value), name: String(m.Text).trim() }));
+      .map((m: any) => ({ id: String(m.Value), name: decodeHtmlEntities(String(m.Text)).trim() }));
     if (candidates.length > 0 && list.length === 0) {
       throw new PssError('invalid_data', 'ต้นทางส่งรายการรุ่นรถมา แต่ไม่มีรหัส/ชื่อรุ่นที่อ่านได้');
     }
@@ -1725,7 +1726,7 @@ app.get('/api/parts/fiche/search', async (req, res) => {
         productId: String(m.PRODUCT_ID || ''),
         brandId: String(m.BRAND_ID || ''),
         partNo: String(m.PART_NO ?? '').trim(),
-        name: String(m.PART_NAME || ''),
+        name: decodeHtmlEntities(String(m.PART_NAME || '')),
         qty: Number.isFinite(Number(m.QTY_USE)) && Number(m.QTY_USE) > 0 ? Number(m.QTY_USE) : 1,
         price: pssMoney(m, ['PRO_PRICE', 'PRICE', 'PRICEX', 'PRICE5']),
         retailPrice: pssMoney(m, ['PRICE5', 'PRICE', 'PRO_PRICE']),
@@ -1773,11 +1774,11 @@ app.get('/api/parts/fiche/matches', async (req, res) => {
         brandId: String(m.BRAND_ID || ''),
         modelId: String(m.MODEL_ID || ''),
         lineNo: String(m.MODEL_LINE_NO || ''),
-        modelName: String(m.MODEL_MARKET_NAME || ''),
+        modelName: decodeHtmlEntities(String(m.MODEL_MARKET_NAME || '')),
         year: String(m.MODEL_YEAR || ''),
         pageId: String(m.PAGE_ID || ''),
         pageNo: Number(m.PAGE_NO) || 0,
-        pageName: [m.DESC1, m.DESC2].filter((d: any) => typeof d === 'string' && d).join(' / '),
+        pageName: decodeHtmlEntities([m.DESC1, m.DESC2].filter((d: any) => typeof d === 'string' && d).join(' / ')),
       }));
     const out = { matches };
     pssCache.set(key, { at: Date.now(), data: out });
@@ -1936,7 +1937,7 @@ app.get('/api/parts/fiche/diagram', async (req, res) => {
         return {
           marker: String(m.PICTURE_ID ?? '').trim(),
           partNo: String(m.PART_NO ?? '').trim(),
-          name: String(m.PART_NAME || ''),
+          name: decodeHtmlEntities(String(m.PART_NAME || '')),
           qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
         };
       });
