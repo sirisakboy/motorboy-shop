@@ -75,23 +75,6 @@ export type AIProvider = 'gemini' | 'public';
 export type AISourceType = 'gemini' | 'workers_ai' | 'backup_ai' | 'offline_isan' | 'offline_fallback';
 export type DialectMode = 'auto' | 'isan' | 'central';
 
-export type InventoryStockMode = 'add' | 'deduct' | 'set';
-export type InventoryAutoPriceMode = 'fill_missing' | 'catalog';
-
-/** One reviewed mutation inside an inventory action card. */
-export interface InventoryMutationOperation {
-  partName: string;
-  stockMode?: InventoryStockMode;
-  quantity?: number;
-  unit?: string;
-  category?: string;
-  sellPrice?: number;
-  servicePrice?: number;
-  /** fill_missing preserves existing shop prices; catalog explicitly reapplies the local shop price list. */
-  autoPrice?: InventoryAutoPriceMode;
-  createIfMissing?: boolean;
-}
-
 export type GarageActionType =
   | 'create_job'
   | 'create_invoice'

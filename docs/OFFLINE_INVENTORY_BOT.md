@@ -19,19 +19,7 @@ The offline chat also accepts questions such as:
 - `สต็อกอะไรควรสั่งเพิ่ม`
 - `หมวดไหนขายดี`
 
-To create a review action card, try `วิเคราะห์สต็อกและวางแผนสั่งซื้อ` or `เช็คของใกล้หมด`. **Demand forecasts and review recommendations are advisory only**; they never mutate stock or create purchase orders.
-
-## Confirmed inventory edits from chat
-
-The online assistant can propose one action containing up to 20 inventory operations. The offline command parser supports explicit stock batches and simple category/price edits, for example:
-
-- `เพิ่มสต็อก น้ำมันเครื่อง 4T 0.8L 3 ขวด และ ผ้าเบรก Wave 110i -2 ชิ้น`
-- `เปลี่ยนหมวดหมู่ของ ยางในจักรยาน เป็น จักรยาน · ยางใน; ตั้งราคาขายของ ผ้าเบรก Wave 110i เป็น 95 บาท`
-- `ตั้งราคาพร้อมบริการของ ผ้าเบรก Wave 110i เป็น 140 บาท`
-
-Every edit stays pending until the owner confirms its action card. The card shows the matched item/Part No., current-to-proposed stock, category, selling price, and combined service price. Use a Part No. or full name if a short name matches multiple items; ambiguous matches are skipped. A missing item requested with **add stock** is visibly marked as a new item in the preview and is created only after confirmation; deductions and metadata-only edits never create missing items. Explicit prices/categories are applied only when requested. Standard prices come only from the shop's local price list when the user explicitly asks for that list; market prices and purchase cost are never invented or changed by the inventory action. The service price is the combined selling total with installation/service included.
-
-After a confirmed edit, the app verifies and uses an owner PIN already held in the current tab to sync the inventory. If no PIN is available, it opens the Cloud Sync PIN card; connecting there syncs the updated inventory. Updates remain saved locally if the device is offline or Cloud Sync is unavailable; retry manually from Cloud Sync, or the app retries on reconnection when a PIN is already saved. Customers, pending bills, and part photos remain device-local under the existing sync boundary.
+To create a review action card, try `วิเคราะห์สต็อกและวางแผนสั่งซื้อ` or `เช็คของใกล้หมด`. Shop-changing actions such as adding or deducting stock still require the user to confirm the card.
 
 ## What the numbers mean
 

@@ -1,6 +1,5 @@
 import { createAutoBill, toInvoiceLineItems, OWN_PARTS_WARRANTY, type BillMode } from './autoBillService';
-import { GarageAction, GarageActionType, type InventoryMutationOperation, type InventoryStockMode } from '../types';
-import { parseOfflineInventoryUpdate } from './inventoryCommandParser';
+import { GarageAction, GarageActionType } from '../types';
 
 /** รายการบิล 1 บรรทัด — ต้องเป็น object เสมอ (ห้ามส่ง string) */
 export interface InvoiceLineItem {
@@ -90,97 +89,11 @@ export function validateAndNormalizeAction(parsed: any): GarageAction | null {
   }
 
   if (actionType === 'update_stock') {
-    const normalizeOperation = (raw: any): InventoryMutationOperation | null => {
-      if (!raw || typeof raw !== 'object') return null;
-      const partName = typeof raw.partName === 'string' ? raw.partName.trim().slice(0, 120) : '';
-      if (!partName) return null;
-
-      const modeValue = raw.stockMode ?? raw.operation;
-      const stockMode = modeValue === 'add' || modeValue === 'deduct' || modeValue === 'set'
-        ? modeValue as InventoryStockMode
-        : undefined;
-      if (modeValue !== undefined && !stockMode) return null;
-
-      const parseFiniteNumber = (value: unknown): number | null => {
-        if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-        if (typeof value !== 'string' || !value.trim()) return null;
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : null;
-      };
-
-      let quantity: number | undefined;
-      if (stockMode) {
-        const parsedQuantity = parseFiniteNumber(raw.quantity);
-        if (parsedQuantity === null || parsedQuantity < 0 || parsedQuantity > 999_999) return null;
-        quantity = Math.floor(parsedQuantity);
-        if (stockMode !== 'set' && quantity < 1) return null;
-      } else if (raw.quantity !== undefined) {
-        return null;
-      }
-
-      const readPrice = (value: unknown): number | undefined | null => {
-        if (value === undefined) return undefined;
-        const parsed = parseFiniteNumber(value);
-        return parsed !== null && parsed >= 0 && parsed <= 10_000_000 ? parsed : null;
-      };
-      const sellPrice = readPrice(raw.sellPrice);
-      const servicePrice = readPrice(raw.servicePrice);
-      if (sellPrice === null || servicePrice === null) return null;
-
-      const category = typeof raw.category === 'string' ? raw.category.trim().slice(0, 80) : undefined;
-      if (raw.category !== undefined && (!category || typeof raw.category !== 'string')) return null;
-      const autoPrice = raw.autoPrice === 'catalog'
-        ? 'catalog'
-        : raw.autoPrice === 'fill_missing' || raw.autoPrice === true
-          ? 'fill_missing'
-          : undefined;
-      if (raw.autoPrice !== undefined && !autoPrice) return null;
-      const hasMutation = Boolean(stockMode || category || sellPrice !== undefined || servicePrice !== undefined || autoPrice);
-      if (!hasMutation) return null;
-
-      if (raw.createIfMissing !== undefined && typeof raw.createIfMissing !== 'boolean') return null;
-      const unit = typeof raw.unit === 'string' ? raw.unit.trim().slice(0, 16) : undefined;
-      return {
-        partName,
-        stockMode,
-        quantity,
-        unit: unit || undefined,
-        category: category || undefined,
-        sellPrice,
-        servicePrice,
-        autoPrice,
-        createIfMissing: raw.createIfMissing === true || (raw.createIfMissing !== false && stockMode === 'add'),
-      };
-    };
-
-    if (rawData.operations !== undefined) {
-      if (!Array.isArray(rawData.operations) || rawData.operations.length < 1 || rawData.operations.length > 20) return null;
-      const operations = rawData.operations.map(normalizeOperation);
-      if (operations.some((operation) => !operation)) return null;
-      rawData.operations = operations;
-      delete rawData.partName;
-      delete rawData.operation;
-      delete rawData.quantity;
-    } else {
-      const partName = typeof rawData.partName === 'string' ? rawData.partName.trim() : '';
-      if (!partName || partName.length > 120) return null;
-      // Keep the legacy single-item schema compatible with older model responses and saved cards.
-      const legacyMode = rawData.stockMode ?? rawData.operation
-        ?? (rawData.category !== undefined || rawData.sellPrice !== undefined || rawData.servicePrice !== undefined || rawData.autoPrice !== undefined ? undefined : 'deduct');
-      const operation = normalizeOperation({ ...rawData, partName, stockMode: legacyMode });
-      if (!operation) return null;
-      rawData.partName = operation.partName;
-      if (operation.stockMode) rawData.operation = operation.stockMode;
-      else delete rawData.operation;
-      if (operation.quantity !== undefined) rawData.quantity = operation.quantity;
-      else delete rawData.quantity;
-      if (operation.category !== undefined) rawData.category = operation.category;
-      if (operation.sellPrice !== undefined) rawData.sellPrice = operation.sellPrice;
-      if (operation.servicePrice !== undefined) rawData.servicePrice = operation.servicePrice;
-      if (operation.autoPrice !== undefined) rawData.autoPrice = operation.autoPrice;
-      if (operation.unit !== undefined) rawData.unit = operation.unit;
-      if (operation.createIfMissing) rawData.createIfMissing = true;
-    }
+    const partName = typeof rawData.partName === 'string' ? rawData.partName.trim() : '';
+    if (!partName || partName.length > 120) return null;
+    rawData.partName = partName;
+    rawData.operation = rawData.operation === 'add' ? 'add' : 'deduct';
+    rawData.quantity = Math.max(1, Math.min(999, Math.floor(toPositiveFinite(rawData.quantity, 1) || 1)));
   }
 
   if (actionType === 'create_invoice') {
@@ -388,7 +301,7 @@ export function detectDirectCommand(text: string): GarageAction | null {
   // กฎเหล็ก: ถ้าเป็นคำถาม, ปรึกษาอาการ, บริบทผังอะไหล่, หรือถามสเปกช่าง (ตั้งวาล์ว, ขันปอนด์, ทอร์ค) ห้ามสร้าง Action Card เด็ดขาด!
   // ยกเว้นถ้าขึ้นต้นด้วยคำสั่งระบบร้านชัดเจน เช่น รับรถ, ออกบิล, เปิดบิล, ทำใบเสนอราคา, ตัดสต็อก, บันทึกลูกค้า, ซิงค์, สแกนสต็อก
   const isInventoryReviewPrefix = /^(?:(?:ช่วย|รบกวน)\s*)?(?:(?:วิเคราะห์|ประเมิน|วางแผน).{0,40}(?:สต็อก|สตอค|คลัง|ยอดขาย|ยอดใช้|ความต้องการ|ของใกล้หมด|สั่งซื้อ)|(?:ตรวจ|เช็ค|เช็ก|สแกน).{0,40}(?:สต็อก|สตอค|คลัง|ยอดใช้|ของใกล้หมด|ของหมด))/i.test(trimmed);
-  const isShopVerbPrefix = /^(?:รับรถ|เปิดเคส|เปิดงานซ่อม|ออกบิล|เปิดบิล|ทำใบเสนอราคา|คิดเงิน|ตัดสต็อก|เบิกอะไหล่|เบิก|ลดสต็อก|เพิ่มสต็อก|เติมสต็อก|รับเข้า|ตั้งสต็อก|กำหนดสต็อก|เปลี่ยนหมวดหมู่|ตั้งหมวดหมู่|กำหนดหมวดหมู่|ปรับหมวดหมู่|เปลี่ยนหมวด|ตั้งหมวด|ปรับหมวด|ตั้งราคาขาย|เปลี่ยนราคาขาย|ปรับราคาขาย|ตั้งราคาพร้อม|เปลี่ยนราคาพร้อม|ปรับราคาพร้อม|ตั้งราคาติดตั้ง|ตั้งราคาหน้าร้าน|เปลี่ยนราคาหน้าร้าน|ปรับราคาหน้าร้าน|ใช้ราคามาตรฐาน|ตั้งราคามาตรฐาน|สแกนสต็อก|เช็คของใกล้หมด|เช็คสต็อกต่ำ|สั่งของเพิ่มสต็อก|เปลี่ยนสถานะ|อัปเดตสถานะ|ปรับสถานะ|บันทึกลูกค้า|เพิ่มลูกค้า|ซิงค์)/.test(trimmed) || isInventoryReviewPrefix;
+  const isShopVerbPrefix = /^(?:รับรถ|เปิดเคส|เปิดงานซ่อม|ออกบิล|เปิดบิล|ทำใบเสนอราคา|คิดเงิน|ตัดสต็อก|เบิกอะไหล่|เบิก|ลดสต็อก|เพิ่มสต็อก|รับเข้า|สแกนสต็อก|เช็คของใกล้หมด|เช็คสต็อกต่ำ|สั่งของเพิ่มสต็อก|เปลี่ยนสถานะ|อัปเดตสถานะ|ปรับสถานะ|บันทึกลูกค้า|เพิ่มลูกค้า|ซิงค์)/.test(trimmed) || isInventoryReviewPrefix;
 
   if (
     /(\?|ช่วย|ไหม|มั้ย|ยังไง|เท่าไหร่|อะไร|ทำไม|รบกวน|สอบถาม|วิธี|ขั้นตอน|สเปก|บริบท|ผัง|วาล์ว|ทอร์ค|ปอนด์|แรงขัน|ขัน|คู่มือ|ตาราง|ฟิลเลอร์)/i.test(trimmed) &&
@@ -467,49 +380,24 @@ export function detectDirectCommand(text: string): GarageAction | null {
     };
   }
 
-  // 4. Explicit inventory edits: batch stock, category, selling price and service price.
-  // Every parsed operation still becomes a pending-confirmation card; nothing runs in the offline parser.
-  const inventoryOperations = parseOfflineInventoryUpdate(trimmed);
-  if (inventoryOperations?.length) {
-    const singleStockOperation = inventoryOperations.length === 1
-      && inventoryOperations[0].stockMode
-      && inventoryOperations[0].quantity !== undefined
-      && inventoryOperations[0].category === undefined
-      && inventoryOperations[0].sellPrice === undefined
-      && inventoryOperations[0].servicePrice === undefined
-      && inventoryOperations[0].autoPrice === undefined;
-    const operationSummary = inventoryOperations.map((operation) => {
-      const stock = operation.stockMode === 'add'
-        ? `เพิ่ม ${operation.quantity}${operation.unit ? ` ${operation.unit}` : ' ชิ้น'}`
-        : operation.stockMode === 'deduct'
-          ? `ตัด ${operation.quantity}${operation.unit ? ` ${operation.unit}` : ' ชิ้น'}`
-          : operation.stockMode === 'set'
-            ? `ตั้งคงเหลือ ${operation.quantity}${operation.unit ? ` ${operation.unit}` : ' ชิ้น'}`
-            : '';
-      return [
-        operation.partName,
-        stock,
-        operation.category && `หมวด ${operation.category}`,
-        operation.sellPrice !== undefined && `ขาย ฿${operation.sellPrice.toLocaleString()}`,
-        operation.servicePrice !== undefined && `พร้อมบริการ ฿${operation.servicePrice.toLocaleString()}`,
-        operation.autoPrice && 'ราคาจากตารางร้าน',
-      ].filter(Boolean).join(' · ');
-    });
-    const actionData = singleStockOperation
-      ? {
-          partName: inventoryOperations[0].partName,
-          operation: inventoryOperations[0].stockMode,
-          quantity: inventoryOperations[0].quantity,
-          unit: inventoryOperations[0].unit,
-        }
-      : { operations: inventoryOperations };
+  // 4. Stock deduction / addition command: ต้องขึ้นต้นด้วยกริยาเบิก/ตัดสต็อก
+  const stockMatch = trimmed.match(/^(?:ตัดสต็อก|เบิกอะไหล่|เบิก|ลดสต็อก|เพิ่มสต็อก|รับเข้า)\s+(.+?)\s+(\d+)\s*(?:ชิ้น|อัน|กระป๋อง|ขวด|ชุด|ลูก|เส้น|คู่|แผ่น|กล่อง|แพ็ค|ตัว)?$/i);
+  if (stockMatch) {
+    const isAdd = trimmed.includes('เพิ่มสต็อก') || trimmed.includes('รับเข้า');
+    const partName = stockMatch[1].trim();
+    const qty = parseInt(stockMatch[2], 10) || 1;
+
     return {
       id: `act-${Date.now()}`,
       type: 'update_stock',
-      title: `ปรับข้อมูลคลัง ${inventoryOperations.length} รายการ`,
+      title: isAdd ? `เพิ่มสต็อก: ${partName} (+${qty})` : `ตัดสต็อก: ${partName} (-${qty})`,
       status: 'pending_confirmation',
-      summary: `ตรวจรายการก่อนยืนยัน: ${operationSummary.slice(0, 4).join(' | ')}${operationSummary.length > 4 ? ` และอีก ${operationSummary.length - 4} รายการ` : ''}`.slice(0, 320),
-      data: actionData,
+      summary: `${isAdd ? 'รับอะไหล่เข้าคลัง' : 'เบิกตัดสต็อกอะไหล่'} ${partName} จำนวน ${qty} รายการ`,
+      data: {
+        partName,
+        operation: isAdd ? 'add' : 'deduct',
+        quantity: qty,
+      },
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
   }
