@@ -303,6 +303,7 @@ export const aiService = {
               model: parsed.meta.model,
               mediaAnalyzed: parsed.meta.mediaAnalyzed,
               reason: parsed.meta.reason,
+              departmentNote: parsed.meta.departmentNote,
             };
             onMeta?.(resolvedMeta);
           } else if (parsed.response) {
@@ -503,7 +504,7 @@ export const aiService = {
       aiSource: resolvedMeta.source,
       aiModel: resolvedMeta.model,
       mediaAnalyzed: resolvedMeta.mediaAnalyzed,
-      aiNotice: resolvedMeta.reason,
+      aiNotice: resolvedMeta.reason || resolvedMeta.departmentNote,
     };
   },
 

@@ -316,7 +316,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
 
           {msg.role === 'assistant' && msg.mediaAnalyzed === false && (
             <div className="mb-3 px-2.5 py-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-snug">
-              ⚠️ ยังไม่ได้วิเคราะห์รูปภาพ / วิดีโอ / เสียงที่แนบมาโดยอัตโนมัติ{msg.aiNotice ? ` (${msg.aiNotice})` : ''}
+              ⚠️ ยังไม่ได้วิเคราะห์รูปภาพ / วิดีโอ / เสียงที่แนบมาโดยอัตโนมัติ
+              {msg.aiNotice && msg.aiSource !== 'offline_isan' && msg.aiSource !== 'offline_fallback' ? ` (${msg.aiNotice})` : ''}
             </div>
           )}
 

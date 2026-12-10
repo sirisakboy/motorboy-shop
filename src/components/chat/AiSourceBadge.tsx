@@ -74,7 +74,7 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
   const persona = personaForMeta({ source, mediaAnalyzed });
   const stars = '★'.repeat(persona.rank) + '☆'.repeat(4 - persona.rank);
 
-  return (
+  const badge = (
     <span className={`ai-src-badge tone-${persona.tone}`} title={notice || persona.note}>
       <span className="ai-src-pose-wrap">
         {/* key = poseKey: เปลี่ยนท่า = node ใหม่ = แอนิเมชัน pop เล่นใหม่ทุกครั้ง */}
@@ -94,4 +94,19 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
       </span>
     </span>
   );
+  const isLocalSource = source === 'offline_isan' || source === 'offline_fallback';
+  const fallbackReason = isLocalSource ? notice?.trim() : '';
+
+  if (fallbackReason) {
+    return (
+      <span className="ai-src-stack ai-src-stack-fallback" data-testid="ai-fallback-source">
+        {badge}
+        <span className="ai-src-fallback-reason" role="note" aria-live="polite">
+          <span className="ai-src-fallback-label">เหตุผลที่ใช้ Local-0.1:</span> {fallbackReason}
+        </span>
+      </span>
+    );
+  }
+
+  return badge;
 };
