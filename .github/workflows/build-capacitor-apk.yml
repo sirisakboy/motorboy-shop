@@ -122,11 +122,22 @@ jobs:
               tail -n 160 "$GRADLE_LOG"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            GRADLE_TAIL="$(tail -c 12000 "$GRADLE_LOG")"
-            GRADLE_TAIL="${GRADLE_TAIL//'%'/'%25'}"
-            GRADLE_TAIL="${GRADLE_TAIL//$'\r'/'%0D'}"
-            GRADLE_TAIL="${GRADLE_TAIL//$'\n'/'%0A'}"
-            echo "::notice title=Gradle assembleDebug output::$GRADLE_TAIL"
+            FAILURE_SUMMARY="$(awk '
+              /^FAILURE: Build failed with an exception\./ { capture=1 }
+              capture && /^\* Try:/ { exit }
+              capture {
+                print
+                chars += length($0) + 1
+                if (chars >= 3000) exit
+              }
+            ' "$GRADLE_LOG")"
+            if [[ -z "$FAILURE_SUMMARY" ]]; then
+              FAILURE_SUMMARY="$(tail -n 30 "$GRADLE_LOG")"
+            fi
+            FAILURE_SUMMARY="${FAILURE_SUMMARY//'%'/'%25'}"
+            FAILURE_SUMMARY="${FAILURE_SUMMARY//$'\r'/'%0D'}"
+            FAILURE_SUMMARY="${FAILURE_SUMMARY//$'\n'/'%0A'}"
+            echo "::error title=Gradle assembleDebug failure::$FAILURE_SUMMARY"
           fi
           exit "$GRADLE_EXIT"
 

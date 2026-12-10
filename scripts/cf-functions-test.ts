@@ -1570,10 +1570,11 @@ async function main() {
     check('Capacitor build มี artifact/แอป ID แยก และ trigger อัตโนมัติบน push main + PR + manual',
       capacitorApkWf.includes('motorboy-shine-capacitor-debug-apk') && capacitorAppGradle.includes('com.motorboy.rcmb.shine')
       && capacitorApkWf.includes('push:') && capacitorApkWf.includes('pull_request:') && capacitorApkWf.includes('workflow_dispatch:'));
-    check('Capacitor Gradle failure ใส่ error tail ใน GitHub job summary/annotation และคง exit code ล้มเหลว',
+    check('Capacitor Gradle failure ใส่ error summary ที่ไม่ติด stack trace ใน annotation และคง exit code ล้มเหลว',
       capacitorApkWf.includes('tee "$GRADLE_LOG"') && capacitorApkWf.includes('tail -n 160 "$GRADLE_LOG"')
       && capacitorApkWf.includes('>> "$GITHUB_STEP_SUMMARY"')
-      && capacitorApkWf.includes('::notice title=Gradle assembleDebug output::')
+      && capacitorApkWf.includes('FAILURE: Build failed with an exception')
+      && capacitorApkWf.includes('::error title=Gradle assembleDebug failure::')
       && capacitorApkWf.includes('exit "$GRADLE_EXIT"'));
     check('trigger บิลด์ APK เดิมกรองด้วย paths ทั้ง push และ PR (แก้ shell ต้องบิลด์; workflow Capacitor แยกตรวจเว็บด้วย)',
       (apkWf.match(/'app\/\*\*'/g) || []).length >= 2 && apkWf.includes('workflow_dispatch'));
