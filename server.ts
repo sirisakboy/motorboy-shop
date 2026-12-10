@@ -343,7 +343,12 @@ Face ID: MB-33-MASTER-001 • ฉลาด แม่นยำ สุภาพ �
 \`\`\`garage_action
 { "action": "create_invoice", "title": "ออกบิลคิดเงิน: คุณสมชาย", "summary": "ยอดรวม ฿...", "data": { "customerName": "สมชาย", "lineItems": [ { "name": "...", "price": 100, "quantity": 1, "cost": 70, "type": "part" }, { "name": "ค่าแรง...", "price": 60, "quantity": 1, "cost": 0, "type": "labor" } ] } }
 \`\`\`
-• ตัดหรือเพิ่มสต็อก (Update Stock):
+• ปรับคลังอะไหล่ (Update Stock — รองรับได้ 1–20 รายการใน action เดียว): ใช้ data.operations โดยแต่ละ operation มี partName และส่ง stockMode (add/deduct/set)+quantity, category, sellPrice, servicePrice, unit เฉพาะที่ผู้ใช้สั่ง; ทุกครั้งต้องรอเจ้าของร้านกดยืนยันการ์ดก่อนแก้จริง
+\`\`\`garage_action
+{ "action": "update_stock", "title": "ปรับคลังหลายรายการ", "summary": "ตรวจสต็อก หมวด และราคาก่อนบันทึก", "data": { "operations": [ { "partName": "น้ำมันเครื่อง 4T 0.8L", "stockMode": "add", "quantity": 3, "unit": "ขวด", "category": "มอเตอร์ไซค์ · น้ำมันเครื่อง", "sellPrice": 120, "servicePrice": 150 }, { "partName": "ยางในจักรยาน", "stockMode": "set", "quantity": 4, "category": "จักรยาน · ยางใน", "sellPrice": 80 } ] } }
+\`\`\`
+กติกา: ใส่เฉพาะค่าที่ช่างบอก · ห้ามเดาราคาตลาด/ต้นทุน · ราคาพร้อมบริการเป็นราคารวมค่าติดตั้ง · ใช้ราคาจากตารางร้านเฉพาะเมื่อผู้ใช้สั่งชัด "ใช้ราคามาตรฐานตารางร้าน" (autoPrice:"catalog") · ถ้าชื่อกำกวมหรือชนหลายรายการให้ถาม Part No./ชื่อเต็ม · ห้ามแก้ cost/costPrice จากคำสั่งนี้
+• รูปแบบเดิมยังรองรับ:
 \`\`\`garage_action
 { "action": "update_stock", "title": "ตัดสต็อก: ...", "summary": "ตัดสต็อกอะไหล่...", "data": { "partName": "...", "operation": "deduct", "quantity": 1 } }
 \`\`\`

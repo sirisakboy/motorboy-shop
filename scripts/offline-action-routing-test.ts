@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { aiService } from '../src/services/aiService.ts';
-import { parseActionFromText } from '../src/services/garageActionEngine.ts';
+import { detectDirectCommand, parseActionFromText } from '../src/services/garageActionEngine.ts';
 import { answerOfflineIsan } from '../src/lib/offlineIsanAi.ts';
 import type { AIResponseMeta } from '../src/services/aiService.ts';
 
@@ -67,6 +67,51 @@ async function main() {
     ['update_stock', 'ผ้าเบรก Wave 110i', 'deduct', 2],
   );
   assert.equal(deductAction?.status, 'pending_confirmation');
+
+  const batchStockCommand = await aiService.sendMessage({
+    message: 'เพิ่มสต็อก น้ำมันเครื่อง 4T 0.8L 3 ขวด และ ผ้าเบรก Wave 110i -2 ชิ้น',
+    isOnline: false,
+    offlineContext,
+  });
+  const batchStockAction = parseActionFromText(batchStockCommand.fullText).action;
+  assert.equal(batchStockAction?.type, 'update_stock');
+  assert.equal(batchStockAction?.status, 'pending_confirmation');
+  assert.deepEqual(
+    batchStockAction?.data.operations?.map((operation: any) => [operation.partName, operation.stockMode, operation.quantity, operation.unit]),
+    [['น้ำมันเครื่อง 4T 0.8L', 'add', 3, 'ขวด'], ['ผ้าเบรก Wave 110i', 'deduct', 2, 'ชิ้น']],
+  );
+
+  const setStockCommand = await aiService.sendMessage({
+    message: 'ตั้งสต็อก น้ำมันเครื่อง 4T 0.8L 8 ขวด',
+    isOnline: false,
+    offlineContext,
+  });
+  const setStockAction = parseActionFromText(setStockCommand.fullText).action;
+  assert.deepEqual(
+    [setStockAction?.type, setStockAction?.data.operation, setStockAction?.data.quantity, setStockAction?.status],
+    ['update_stock', 'set', 8, 'pending_confirmation'],
+  );
+
+  assert.equal(detectDirectCommand('จัดคลังน้ำมันเครื่องกับยางนอกให้เหมาะสม'), null,
+    'ambiguous/free-form inventory requests must remain outside the mutation path');
+  assert.equal(detectDirectCommand('ตั้งสต็อก น้ำมันเครื่อง 4T 0.8L 1000000 ขวด'), null,
+    'unsupported out-of-range quantities must not be clamped into a different command');
+
+  const batchCategoryAndPriceCommand = await aiService.sendMessage({
+    message: 'เปลี่ยนหมวดหมู่ของ ยางในจักรยาน เป็น จักรยาน · ยางใน; ตั้งราคาขายของ ผ้าเบรก Wave 110i เป็น 95 บาท; ตั้งราคาพร้อมบริการของ ผ้าเบรก Wave 110i เป็น 140 บาท',
+    isOnline: false,
+    offlineContext,
+  });
+  const batchCategoryAndPriceAction = parseActionFromText(batchCategoryAndPriceCommand.fullText).action;
+  assert.deepEqual(
+    batchCategoryAndPriceAction?.data.operations?.map((operation: any) => [operation.partName, operation.category, operation.sellPrice, operation.servicePrice]),
+    [
+      ['ยางในจักรยาน', 'จักรยาน · ยางใน', undefined, undefined],
+      ['ผ้าเบรก Wave 110i', undefined, 95, undefined],
+      ['ผ้าเบรก Wave 110i', undefined, undefined, 140],
+    ],
+  );
+  assert.equal(batchCategoryAndPriceAction?.status, 'pending_confirmation');
 
   const inventoryAnswer = await aiService.sendMessage({
     message: 'สต็อกน้ำมันเครื่องเหลือกี่ขวด',
