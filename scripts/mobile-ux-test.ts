@@ -25,7 +25,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PartImageField } from '../src/components/parts/PartImageField';
 import { PartImageViewer } from '../src/components/parts/PartImageViewer';
 import { InventoryTrackerModal } from '../src/components/InventoryTrackerModal';
-import { GarageActionCard } from '../src/components/chat/GarageActionCard';
 import { SyncNotification } from '../src/components/SyncNotification';
 import { classifyInventoryCategory } from '../src/lib/inventoryTaxonomy';
 import { matchesInventoryModel, normalizeCompatibleModels } from '../src/lib/inventoryFitment';
@@ -332,13 +331,6 @@ check('J5 App: กด "ยืนยัน + เปิดบิล" = เดิ�
 check('J6 App: ไม่มีเรื่องรออนุมัติ → กดอะไรก็ไม่เกิด (กันกดค้าง/กดซ้ำ)', app.includes('if (!action) return; // กันกดซ้ำ/กดค้างหลังตัดสินไปแล้ว'));
 check('J7 App: ส่ง approval เข้าทั้งกล่องข้อความและแชทเต็ม', (app.match(/approval=\{mascotApproval\}/g) || []).length === 2 && (app.match(/onApprovalPress=\{handleApprovalPress\}/g) || []).length === 2);
 check('J8 App: กดปุ่มแล้วบอกผลด้วย toast (นิ้วเปียกกดก็รู้ว่าโดน)', (app.match(/showToast\(/g) || []).length >= 2 && app.includes("showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success')"));
-check('J9 App: หลังยืนยันการแก้คลัง ใช้ PIN เดิมตรวจและซิงค์ทันที; ไม่มี PIN เปิดการ์ด Cloud Sync; ออฟไลน์เก็บรอลองซ้ำ',
-  app.includes('const syncInventoryMutation = useCallback(async (updatedItems: InventoryItem[]) =>')
-  && app.includes('syncManager.verifyShopInventoryPin(ownerPin)')
-  && app.includes('await handleSyncAll(undefined, updatedItems)')
-  && app.includes("setIsSyncModalOpen(true);")
-  && app.includes('void syncInventoryMutation(result.nextItems)')
-  && app.includes('inventoryNeedsCloudSyncRef.current && syncManager.getShopInventoryPin()'));
 
 // =====================================================================
 // E. เกณฑ์ทัชมือถือ (มือเปียก/เลอะน้ำมัน)
@@ -695,37 +687,6 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
     && modalHtml.includes('กรองประเภทอะไหล่') && modalHtml.includes('ทุนยังไม่ยืนยัน')
     && inventorySource.includes('onSyncInventory') && !inventorySource.includes('inventoryOutbox'));
-  check('Q10g คลังบนมือถือ: แถบหัว/ค้นหาคงที่ ส่วนฟอร์ม-บอท-รายการอยู่ในสกรอลล์เดียวและเว้น safe-area ด้านล่าง',
-    inventorySource.includes('flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar')
-    && inventorySource.includes('pb-[calc(1rem+env(safe-area-inset-bottom))]')
-    && inventorySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto')
-    && modalHtml.includes('overscroll-contain')
-    && !inventorySource.includes('flex-1 overflow-y-auto custom-scrollbar p-4 space-y-2.5'));
-
-  const batchInventoryCardHtml = renderToStaticMarkup(React.createElement(GarageActionCard, {
-    action: {
-      id: 'inventory-batch-preview', type: 'update_stock', title: 'ปรับคลัง 2 รายการ', status: 'pending_confirmation', timestamp: '10:30',
-      data: { operations: [
-        { partName: '06455-KVB-901', stockMode: 'deduct', quantity: 2, unit: 'ชุด', category: 'มอเตอร์ไซค์ · เบรก', sellPrice: 95, servicePrice: 140 },
-        { partName: 'ยางนอกจักรยาน (เส้น)', stockMode: 'add', quantity: 3, unit: 'เส้น', createIfMissing: true, category: 'จักรยาน · ยางนอก', sellPrice: 200 },
-      ] },
-    },
-    inventoryItems: [mkItem({ servicePrice: 145 })],
-  }));
-  check('Q10h การ์ดปรับคลัง: แสดงทุก operation, สินค้าที่จับคู่/รายการใหม่, ค่าก่อน→หลัง หมวดและราคาก่อนยืนยัน',
-    batchInventoryCardHtml.includes('รายการที่จะตรวจและปรับ (2)')
-    && batchInventoryCardHtml.includes('06455-KVB-901')
-    && batchInventoryCardHtml.includes('3 → 1')
-    && batchInventoryCardHtml.includes('มอเตอร์ไซค์ · เบรก')
-    && batchInventoryCardHtml.includes('฿200 → ฿95')
-    && batchInventoryCardHtml.includes('฿145 → ฿140')
-    && batchInventoryCardHtml.includes('สร้างรายการใหม่')
-    && batchInventoryCardHtml.includes('ยังไม่เปลี่ยนข้อมูลจนกว่าจะกดยืนยัน'));
-  check('Q10i หลังยืนยันผ่านการ์ดเร็ว/แถวมาสคอต: การ์ดตาม action.status, กันยืนยันซ้ำ และคงตัวอย่างก่อน→หลังเดิมไม่คำนวณเพิ่มรอบสอง',
-    card.includes("action.status === 'executed'\n    ? 'confirmed'")
-    && card.includes('decisionRef.current !== \'pending\'')
-    && card.includes('lastPendingInventoryPreviewRef.current = currentInventoryPreview')
-    && card.includes("action.status === 'executed' ? lastPendingInventoryPreviewRef.current"));
 
   // --- Q11-Q13 การต่อสายจริงในไฟล์ (กันคนถอดออกเงียบ ๆ) ---
   const invSrc = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');

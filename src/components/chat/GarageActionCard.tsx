@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { GarageAction, InventoryItem } from '../../types';
+import React, { useState } from 'react';
+import { GarageAction } from '../../types';
 import { coerceInvoiceLineItems } from '../../services/repairSummaryService';
-import { applyInventoryMutationOperations, inventoryOperationsFromActionData } from '../../services/inventoryBotActions';
 import {
   Wrench,
   FileText,
@@ -67,7 +66,6 @@ function getInvoicePreview(data: any): { parts: InvoiceLinePreview[]; labors: In
 
 interface GarageActionCardProps {
   action: GarageAction;
-  inventoryItems?: InventoryItem[];
   onConfirm?: (action: GarageAction) => void;
   onCancel?: (actionId: string) => void;
   onUndo?: (actionId: string) => void;
@@ -111,7 +109,6 @@ const TOOL_LABELS: Record<string, string> = {
 
 export const GarageActionCard: React.FC<GarageActionCardProps> = ({
   action,
-  inventoryItems = [],
   onConfirm,
   onCancel,
   onUndo,
@@ -121,50 +118,9 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
   const [decision, setDecision] = useState<'pending' | 'confirmed' | 'cancelled'>(
     action.status === 'executed' ? 'confirmed' : action.status === 'cancelled' ? 'cancelled' : 'pending'
   );
-  const decisionRef = useRef(decision);
-  const [inventoryPreviewSnapshot, setInventoryPreviewSnapshot] = useState<ReturnType<typeof applyInventoryMutationOperations> | null>(null);
-  const lastPendingInventoryPreviewRef = useRef<ReturnType<typeof applyInventoryMutationOperations> | null>(null);
   const { type, title, summary, data, timestamp } = action;
-  const inventoryOperations = useMemo(
-    () => type === 'update_stock' ? inventoryOperationsFromActionData(data) : [],
-    [type, data],
-  );
-  const effectiveDecision = action.status === 'executed'
-    ? 'confirmed'
-    : action.status === 'cancelled'
-      ? 'cancelled'
-      : decision;
-  const currentInventoryPreview = useMemo(() => {
-    if (type !== 'update_stock') return null;
-    const isPendingPreview = action.status === 'pending_confirmation' && effectiveDecision === 'pending';
-    const isCancelledPreview = action.status === 'cancelled' && effectiveDecision === 'cancelled';
-    if (!isPendingPreview && !isCancelledPreview) return null;
-    let previewId = 0;
-    return applyInventoryMutationOperations(inventoryItems, inventoryOperations, {
-      now: 'preview',
-      idFactory: () => `preview-${previewId++}`,
-    });
-  }, [type, action.status, effectiveDecision, inventoryItems, inventoryOperations]);
 
-  useEffect(() => {
-    const nextDecision = action.status === 'executed'
-      ? 'confirmed'
-      : action.status === 'cancelled'
-        ? 'cancelled'
-        : 'pending';
-    decisionRef.current = nextDecision;
-    setDecision(nextDecision);
-  }, [action.id, action.status]);
-
-  useEffect(() => {
-    if (action.status === 'pending_confirmation' && effectiveDecision === 'pending' && currentInventoryPreview) {
-      lastPendingInventoryPreviewRef.current = currentInventoryPreview;
-    }
-  }, [action.status, effectiveDecision, currentInventoryPreview]);
-
-  const inventoryPreview = inventoryPreviewSnapshot
-    ?? (action.status === 'executed' ? lastPendingInventoryPreviewRef.current : currentInventoryPreview ?? lastPendingInventoryPreviewRef.current);
-  const isPending = effectiveDecision === 'pending';
+  const isPending = decision === 'pending';
   const isInvoiceAction = type === 'create_invoice';
   const isOpenToolAction = type === 'open_tool';
   const isCompletedJob = type === 'update_job_status' && (data as { status?: string })?.status === 'completed';
@@ -173,25 +129,17 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
   const hasDetailedLines = !!preview && (preview.parts.length > 0 || preview.labors.length > 0);
 
   const handleConfirm = () => {
-    if (action.status !== 'pending_confirmation' || decisionRef.current !== 'pending') return;
-    decisionRef.current = 'confirmed';
     setDecision('confirmed');
-    if (type === 'update_stock') setInventoryPreviewSnapshot(currentInventoryPreview);
     onConfirm?.(action);
   };
 
   const handleConfirmAndInvoice = () => {
-    if (action.status !== 'pending_confirmation' || decisionRef.current !== 'pending') return;
-    decisionRef.current = 'confirmed';
     setDecision('confirmed');
     onConfirmAndInvoice?.(action);
   };
 
   const handleCancel = () => {
-    if (action.status !== 'pending_confirmation' || decisionRef.current !== 'pending') return;
-    decisionRef.current = 'cancelled';
     setDecision('cancelled');
-    if (type === 'update_stock') setInventoryPreviewSnapshot(currentInventoryPreview);
     onCancel?.(action.id);
   };
 
@@ -220,8 +168,8 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
   };
 
   const getBorderColor = () => {
-    if (effectiveDecision === 'cancelled') return 'border-slate-500/40 bg-slate-950/20 opacity-60';
-    if (effectiveDecision === 'confirmed') {
+    if (decision === 'cancelled') return 'border-slate-500/40 bg-slate-950/20 opacity-60';
+    if (decision === 'confirmed') {
       switch (type) {
         case 'create_job': return 'border-emerald-500/40 bg-emerald-950/20';
         case 'create_invoice': return 'border-amber-500/40 bg-amber-950/20';
@@ -255,7 +203,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
                   <Clock className="w-3 h-3 text-amber-400 animate-pulse" />
                   <span className="text-amber-300">AI เสนอรายการนี้ - รอการยืนยันจากลูกพี่</span>
                 </>
-              ) : effectiveDecision === 'confirmed' ? (
+              ) : decision === 'confirmed' ? (
                 <>
                   <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                   <span>ยืนยันแล้ว • {timestamp}</span>
@@ -276,7 +224,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
             <Clock className="w-3 h-3" />
             รอยืนยัน
           </span>
-        ) : effectiveDecision === 'confirmed' ? (
+        ) : decision === 'confirmed' ? (
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 shrink-0">
             <CheckCircle2 className="w-3 h-3 text-emerald-400" />
             ดำเนินการแล้ว
@@ -418,61 +366,14 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
       )}
 
       {type === 'update_stock' && data && (
-        <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] space-y-2.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="text-[10px] text-slate-400 block">รายการที่จะตรวจและปรับ ({inventoryOperations.length})</span>
-              <span className="text-[10px] text-amber-200">ยังไม่เปลี่ยนข้อมูลจนกว่าจะกดยืนยัน</span>
-            </div>
-            <span className="text-[10px] text-slate-400">ต้นทุนจริงจะไม่ถูกแก้จากคำสั่งนี้</span>
+        <div className="mt-2.5 p-2.5 rounded-xl bg-[var(--color-surface)]/80 border border-[var(--color-border)] flex items-center justify-between text-xs">
+          <div>
+            <span className="text-[10px] text-slate-400 block">อะไหล่ที่จัดการ:</span>
+            <span className="font-bold text-sky-300">{data.partName}</span>
+            <span className="ml-2 font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-200">
+              {data.operation === 'deduct' ? `-${data.quantity}` : `+${data.quantity}`} ชิ้น
+            </span>
           </div>
-
-          {inventoryOperations.length > 0 ? (
-            <div className="space-y-2">
-              {inventoryOperations.map((operation, index) => {
-                const change = inventoryPreview?.changes.find((entry) => entry.operationIndex === index);
-                const issue = inventoryPreview?.issues.find((entry) => entry.operationIndex === index);
-                const before = change?.before || issue?.before;
-                const after = change?.after || issue?.before;
-                const amount = (value: number | undefined) => value === undefined ? '—' : `฿${value.toLocaleString()}`;
-                const stockLabel = operation.stockMode === 'add'
-                  ? `เพิ่ม ${operation.quantity ?? 0}${operation.unit ? ` ${operation.unit}` : ' ชิ้น'}`
-                  : operation.stockMode === 'deduct'
-                    ? `ตัด ${operation.quantity ?? 0}${operation.unit ? ` ${operation.unit}` : ' ชิ้น'}`
-                    : operation.stockMode === 'set'
-                      ? `ตั้งคงเหลือ ${operation.quantity ?? 0}${operation.unit ? ` ${operation.unit}` : ' ชิ้น'}`
-                      : 'ไม่เปลี่ยนจำนวน';
-                return (
-                  <div key={`${operation.partName}-${index}`} className="min-w-0 rounded-xl border border-slate-700/80 bg-slate-950/70 p-2.5 space-y-1.5">
-                    <div className="flex flex-wrap items-start justify-between gap-1.5">
-                      <div className="min-w-0">
-                        <div className="font-bold text-sky-200 break-words">{after?.name || operation.partName}</div>
-                        {after?.partNo && <div className="text-[10px] text-slate-500 font-mono">Part No. {after.partNo}</div>}
-                      </div>
-                      {change?.created && <span className="shrink-0 rounded-full px-2 py-0.5 bg-emerald-500/10 border border-emerald-500/30 text-[10px] text-emerald-200">สร้างรายการใหม่</span>}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
-                      <div>สต็อก: {before ? `${before.stock} → ${after?.stock}` : after ? `สร้างใหม่ ${after.stock}` : stockLabel}</div>
-                      <div>หมวด: {before?.category || '—'} → {after?.category || operation.category || '—'}</div>
-                      <div>ราคาขาย: {amount(before?.sellPrice)} → {amount(after?.sellPrice ?? operation.sellPrice)}</div>
-                      <div>พร้อมบริการ: {amount(before?.servicePrice)} → {amount(after?.servicePrice ?? operation.servicePrice)}</div>
-                    </div>
-                    {operation.autoPrice && <div className="text-[10px] text-amber-200">ราคา/หมวดจากตารางร้าน: {operation.autoPrice === 'catalog' ? 'ใช้แทนตามคำขอ' : 'เติมเฉพาะช่องว่าง'}</div>}
-                    {issue && <div className="text-[10px] leading-relaxed text-rose-200">ยังไม่ดำเนินการ: {issue.message}</div>}
-                    {change?.shortfall && <div className="text-[10px] text-amber-200">คงเหลือหลังตัด: 0 · ขอ {change.shortfall.requested} แต่มี {change.shortfall.available} หน่วย</div>}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="text-[11px] text-rose-200">ไม่พบข้อมูลรายการที่จะปรับในคำสั่งนี้</div>
-          )}
-
-          {!!inventoryPreview?.warnings.length && (
-            <div className="space-y-1 border-t border-slate-700 pt-2 text-[10px] leading-relaxed text-amber-200">
-              {inventoryPreview.warnings.map((warning, index) => <div key={index}>• {warning}</div>)}
-            </div>
-          )}
         </div>
       )}
 
@@ -545,7 +446,7 @@ export const GarageActionCard: React.FC<GarageActionCardProps> = ({
       )}
 
       {/* Undo Trigger for recent executed mutation */}
-      {!isPending && effectiveDecision === 'confirmed' && canUndo && onUndo && (
+      {!isPending && decision === 'confirmed' && canUndo && onUndo && (
         <div className="mt-2.5 pt-2.5 border-t border-[var(--color-border)]/60 flex justify-end">
           <button
             type="button"

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { ChatMessage, BigGoPart, BigGoPartOfferGroup, InventoryItem } from '../../types';
+import { ChatMessage, BigGoPart, BigGoPartOfferGroup } from '../../types';
 import {
   Volume2,
   ShoppingBag,
@@ -37,7 +37,6 @@ const MEMORY_CATEGORY_LABELS: Record<string, string> = {
 
 interface AIChatAnalyzerProps {
   messages: ChatMessage[];
-  inventoryItems?: InventoryItem[];
   loading: boolean;
   onSpeak: (text: string, messageId?: string) => void;
   onAddToInvoice?: (part: BigGoPart, includeService?: boolean) => void;
@@ -67,7 +66,6 @@ interface AIChatAnalyzerProps {
 
 export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   messages,
-  inventoryItems = [],
   loading,
   onSpeak,
   onAddToInvoice,
@@ -448,7 +446,6 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {msg.action && (
             <GarageActionCard
               action={msg.action}
-              inventoryItems={inventoryItems}
               onConfirm={onConfirmAction}
               onCancel={onCancelAction}
               onUndo={onUndoAction}

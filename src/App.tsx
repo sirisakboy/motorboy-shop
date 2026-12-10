@@ -19,7 +19,6 @@ import { AIChatAnalyzer } from './components/chat/AIChatAnalyzer';
 import { JobPartsTracker } from './components/chat/JobPartsTracker';
 import { ChatInputBar } from './components/chat/ChatInputBar';
 import { parseActionFromText } from './services/garageActionEngine';
-import { applyInventoryMutationOperations, inventoryOperationsFromActionData } from './services/inventoryBotActions';
 import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
 import { syncManager } from './lib/syncManager';
 import { syncLocalGeminiKey } from './lib/apiKeyStore';
@@ -309,7 +308,6 @@ export default function App() {
     restoreItems: restoreInventoryItems,
     adjustStockBatch,
   } = useInventory();
-  const inventoryNeedsCloudSyncRef = useRef(false);
 
   const refreshArchivedInvoiceHistory = useCallback(async () => {
     const archived = await syncManager.getArchivedInvoiceHistory();
@@ -384,10 +382,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [safeInventoryBotSettings.enabled, safeInventoryBotSettings.reviewEveryHours, inventoryBotLastRunAt, runInventoryBotReview]);
 
-  const handleSyncAll = useCallback(async (
-    customAccount?: { email: string; name: string; role: string },
-    inventoryOverride?: InventoryItem[],
-  ) => {
+  const handleSyncAll = useCallback(async (customAccount?: { email: string; name: string; role: string }) => {
     // ไม่มีระบบล็อกอิน: ซิงค์ในนาม "ช่างประจำเครื่อง" ของเครื่องนี้เสมอ
     const activeAccount = customAccount || {
       email: 'local-device',
@@ -398,7 +393,7 @@ export default function App() {
 
     const result = await syncManager.syncAllWithCloud({
       customers,
-      inventoryItems: inventoryOverride ?? inventoryItems,
+      inventoryItems,
       pendingItems,
       isOnline,
     });
@@ -409,10 +404,7 @@ export default function App() {
     if (result.weeklyHygieneRan) await refreshArchivedInvoiceHistory();
 
     if (result.cloudConnected) {
-      inventoryNeedsCloudSyncRef.current = false;
       aiMemoryService.syncWithAdapters().catch(() => {});
-    } else if (inventoryNeedsCloudSyncRef.current) {
-      setIsSyncModalOpen(true);
     }
 
     showToast(
@@ -428,52 +420,9 @@ export default function App() {
         archivedCount={result.weeklyAnalysis?.staleArchivedCount || 0}
         revision={result.pushedRevision}
       />,
-      result.cloudConnected ? 'success' : result.requiresAuth ? 'info' : 'warning'
+      result.requiresAuth ? 'info' : 'success'
     );
   }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, refreshArchivedInvoiceHistory, showToast]);
-
-  const syncInventoryMutation = useCallback(async (updatedItems: InventoryItem[]) => {
-    inventoryNeedsCloudSyncRef.current = true;
-    const ownerPin = syncManager.getShopInventoryPin();
-    if (!ownerPin) {
-      setIsSyncModalOpen(true);
-      showToast('📦 บันทึกการเปลี่ยนแปลงไว้ในเครื่องแล้ว · ใส่ PIN เจ้าของร้านในการ์ด Cloud Sync เพื่อซิงค์คลัง', 'info');
-      return;
-    }
-
-    if (!isOnline) {
-      setIsSyncModalOpen(true);
-      showToast('📦 บันทึกการเปลี่ยนแปลงไว้ในเครื่องแล้ว · ออฟไลน์จึงยังซิงค์ไม่ได้; PIN เดิมจะคงอยู่และลองซิงค์เมื่อกลับมาออนไลน์', 'warning');
-      return;
-    }
-
-    const pinStatus = await syncManager.verifyShopInventoryPin(ownerPin);
-    if (pinStatus === 'connected') {
-      await handleSyncAll(undefined, updatedItems);
-      return;
-    }
-
-    if (pinStatus === 'invalid') {
-      syncManager.clearShopInventoryPin();
-      setIsSyncModalOpen(true);
-      showToast('🔐 PIN เจ้าของร้านเดิมใช้ไม่ได้แล้ว · เปลี่ยนสต็อกไว้ในเครื่องก่อน กรุณาใส่ PIN ใหม่เพื่อซิงค์', 'warning');
-      return;
-    }
-
-    if (pinStatus === 'offline') {
-      setIsSyncModalOpen(true);
-      showToast('📦 บันทึกในเครื่องแล้ว · ติดต่อ Cloud ไม่ได้ชั่วคราว; เก็บ PIN ไว้และจะลองซิงค์เมื่อออนไลน์', 'warning');
-      return;
-    }
-
-    setIsSyncModalOpen(true);
-    const reason = pinStatus === 'not_configured'
-      ? 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า Cloud Sync'
-      : pinStatus === 'rate_limited'
-        ? 'ตรวจ PIN ถี่เกินไป กรุณารอสักครู่'
-        : 'ตรวจสอบ Cloud Sync ไม่สำเร็จ';
-    showToast(`📦 บันทึกในเครื่องแล้ว · ${reason}; เปิดการ์ด Cloud Sync เพื่อตรวจสอบ`, 'warning');
-  }, [handleSyncAll, isOnline, showToast]);
 
   const handleClearPendingItem = async (id: string) => {
     await syncManager.removeOfflineItem(id);
@@ -715,16 +664,12 @@ export default function App() {
     const wasOffline = !prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
     if (wasOffline && isOnline) {
-      if (inventoryNeedsCloudSyncRef.current && syncManager.getShopInventoryPin()) {
-        syncInventoryMutation(inventoryItems).catch(() => {});
-        return;
-      }
       const hasPending = pendingItems.some((i) => i.status === 'sync_pending');
-      if (inventoryNeedsCloudSyncRef.current || hasPending || syncManager.shouldRunWeeklyHygiene()) {
+      if (hasPending || syncManager.shouldRunWeeklyHygiene()) {
         handleSyncAll().catch(() => {});
       }
     }
-  }, [isOnline, pendingItems, inventoryItems, handleSyncAll, syncInventoryMutation]);
+  }, [isOnline, pendingItems, handleSyncAll]);
 
   const speakText = useCallback((text: string, messageId?: string) => {
     speechService.speak(text, messageId);
@@ -1141,59 +1086,53 @@ export default function App() {
       }
 
       case 'update_stock': {
-        const operations = inventoryOperationsFromActionData(action.data);
-        if (!operations.length) {
-          showToast('⚠️ การ์ดนี้ไม่มีรายการปรับคลังที่ถูกต้อง จึงยังไม่เปลี่ยนข้อมูล', 'warning');
+        const { partName, operation = 'deduct', quantity: rawQty = 1 } = action.data;
+        // กันจำนวนติดลบ/ไม่ใช่ตัวเลขจาก AI — อย่างน้อย 1 ชิ้นเสมอ
+        const quantity = Math.max(1, Math.floor(Number(rawQty) || 1));
+        // AI อาจส่งชื่ออะไหล่ว่าง/ไม่ใช่ข้อความ — ห้ามเดา (ชื่อว่างจะ match อะไหล่ตัวแรกแล้วตัดสต็อกผิดตัว)
+        const needle = typeof partName === 'string' ? partName.trim().toLowerCase() : '';
+        if (!needle) {
+          showToast('⚠️ AI ไม่ได้ระบุชื่ออะไหล่ จึงยังไม่แตะสต็อก', 'info');
           break;
         }
+        // ตรงเป๊ะก่อน แล้วค่อยหาแบบมีคำนี้อยู่ในชื่อ
+        const targetItem =
+          inventoryItems.find(i => (i.name || '').toLowerCase() === needle || (i.partNo || '').toLowerCase() === needle) ||
+          inventoryItems.find(i => (i.name || '').toLowerCase().includes(needle) || (i.partNo || '').toLowerCase().includes(needle));
 
-        const result = applyInventoryMutationOperations(inventoryItems, operations);
-        if (!result.changes.length) {
-          const details = result.issues.slice(0, 2).map((issue) => issue.message).join(' · ');
-          showToast(details || '⚠️ ไม่พบรายการคลังที่ยืนยันได้ จึงยังไม่เปลี่ยนข้อมูล', 'warning');
-          break;
+        if (targetItem) {
+          const prevStock = targetItem.stock;
+          const targetId = targetItem.id;
+          const targetName = targetItem.name;
+          const newStock = operation === 'deduct'
+            ? Math.max(0, targetItem.stock - quantity)
+            : targetItem.stock + quantity;
+          handleUpdateStock(targetItem.id, newStock);
+          setLastActionUndo({
+            actionId: action.id,
+            label: `คืนสต็อก ${targetName} เป็น ${prevStock}`,
+            restore: () => handleUpdateStock(targetId, prevStock),
+          });
+          showToast(
+            `📦 ${operation === 'deduct' ? 'ตัดสต็อก' : 'เพิ่มสต็อก'} ${targetItem.name}: คงเหลือ ${newStock} ชิ้น`,
+            'success'
+          );
+        } else {
+          if (operation === 'add') {
+            handleAddInventoryItem({
+              name: partName,
+              partNo: `PART-${Date.now().toString().slice(-4)}`,
+              category: 'ทั่วไป',
+              stock: quantity,
+              minThreshold: 2,
+              costPrice: 0,
+              sellPrice: 0,
+            });
+            showToast(`📦 AI เพิ่มรายการอะไหล่ใหม่: ${partName} (${quantity} ชิ้น)`, 'success');
+          } else {
+            showToast(`⚠️ AI ไม่พบอะไหล่ชื่อ "${partName}" ในคลังเพื่อตัดสต็อก`, 'info');
+          }
         }
-
-        setInventoryItems(result.nextItems);
-        const originalById = new Map<string, InventoryItem | null>();
-        for (const change of result.changes) {
-          if (!originalById.has(change.itemId)) originalById.set(change.itemId, change.created ? null : change.before || null);
-        }
-        const changedNames = result.changes.map((change) => change.after.name);
-        const uniqueChangedNames = Array.from(new Set(changedNames));
-        const undoLabel = `คืนข้อมูลคลัง ${uniqueChangedNames.slice(0, 3).join(', ')}${uniqueChangedNames.length > 3 ? ` และอีก ${uniqueChangedNames.length - 3} รายการ` : ''}`;
-        setLastActionUndo({
-          actionId: action.id,
-          label: undoLabel,
-          restore: () => {
-            const restoredAt = new Date().toISOString();
-            const restoredItems = result.nextItems
-              .filter((item) => !originalById.has(item.id) || originalById.get(item.id) !== null)
-              .map((item) => {
-                const original = originalById.get(item.id);
-                return original ? { ...original, updatedAt: restoredAt } : item;
-              });
-            for (const [id, original] of originalById) {
-              if (original && !restoredItems.some((item) => item.id === id)) {
-                restoredItems.unshift({ ...original, updatedAt: restoredAt });
-              }
-            }
-            setInventoryItems(restoredItems);
-            void syncInventoryMutation(restoredItems);
-          },
-        });
-
-        const issueSummary = result.issues.length
-          ? ` · ข้าม ${result.issues.length} รายการที่จับคู่ไม่ชัด/ไม่มีในคลัง`
-          : '';
-        const shortfallSummary = result.warnings.filter((warning) => warning.includes('ตัด')).length;
-        const updatedSummary = uniqueChangedNames.slice(0, 4).join(', ')
-          + (uniqueChangedNames.length > 4 ? ` และอีก ${uniqueChangedNames.length - 4} รายการ` : '');
-        showToast(
-          `📦 อัปเดตคลัง ${uniqueChangedNames.length} รายการแล้ว: ${updatedSummary}${issueSummary}${shortfallSummary ? ` · ตัดสต็อกไม่ครบ ${shortfallSummary} รายการ` : ''}`,
-          result.issues.length || result.warnings.length ? 'warning' : 'success',
-        );
-        void syncInventoryMutation(result.nextItems);
         break;
       }
 
@@ -1390,7 +1329,7 @@ export default function App() {
       default:
         break;
     }
-  }, [activeJob, activeCase, customers, inventoryItems, messages, handleAddPendingItem, addCustomer, setInventoryItems, handleSyncAll, syncInventoryMutation, runInventoryBotReview, showToast, openInvoiceFromActiveJob]);
+  }, [activeJob, activeCase, customers, inventoryItems, messages, handleAddPendingItem, addCustomer, handleUpdateStock, handleAddInventoryItem, handleSyncAll, runInventoryBotReview, showToast, openInvoiceFromActiveJob]);
 
   const handleOpenTool = useCallback((toolName: string) => {
     executeGarageAction({
@@ -1668,7 +1607,7 @@ export default function App() {
     haptic(HAPTIC_CONFIRM_MS);
     void executeGarageAction(action);
     markActionStatus(action.id, 'executed');
-    if (action.type !== 'update_stock') showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
+    showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
   }, [pendingApprovalAction, markActionStatus, showToast, handleConfirmAndInvoice, executeGarageAction]);
 
   // Send Chat Message Handler (Unified with Gemini + BigGo + Multimodal Audio/Video)
@@ -2709,7 +2648,6 @@ export default function App() {
           ) : (
                 <AIChatAnalyzer
                 messages={messages}
-                inventoryItems={inventoryItems}
                 loading={loading}
                 onSpeak={speakText}
                 onAddToInvoice={handleAddPartToInvoice}
@@ -2729,7 +2667,7 @@ export default function App() {
                         : msg
                     )
                   );
-                  if (action.type !== 'update_stock') showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
+                  showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
                 }}
                 onCancelAction={(actionId) => {
                   // Update the message's action status to cancelled
