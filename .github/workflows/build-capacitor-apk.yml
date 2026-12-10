@@ -122,6 +122,11 @@ jobs:
               tail -n 160 "$GRADLE_LOG"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            GRADLE_TAIL="$(tail -c 12000 "$GRADLE_LOG")"
+            GRADLE_TAIL="${GRADLE_TAIL//'%'/'%25'}"
+            GRADLE_TAIL="${GRADLE_TAIL//$'\r'/'%0D'}"
+            GRADLE_TAIL="${GRADLE_TAIL//$'\n'/'%0A'}"
+            echo "::notice title=Gradle assembleDebug output::$GRADLE_TAIL"
           fi
           exit "$GRADLE_EXIT"
 
