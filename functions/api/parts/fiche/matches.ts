@@ -1,6 +1,7 @@
 // GET /api/parts/fiche/matches — ผังของพาร์ทนี้อยู่รุ่น/หน้าไหนบ้าง
 import { json, type Handler } from '../../../_shared';
 import { pssFetchText, pssParseArray, pssFailure, cacheGet, cacheSet } from '../../../_fiche';
+import { decodeHtmlEntities } from '../../../../src/lib/htmlEntities';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const q = new URL(request.url).searchParams;
@@ -37,7 +38,7 @@ export const onRequestGet: Handler = async ({ request }) => {
         brandId: String(m.BRAND_ID || ''),
         modelId: String(m.MODEL_ID || ''),
         lineNo: String(m.MODEL_LINE_NO || ''),
-        modelName: String(m.MODEL_MARKET_NAME || ''),
+        modelName: decodeHtmlEntities(String(m.MODEL_MARKET_NAME || '')),
         year: String(m.MODEL_YEAR || ''),
         pageId: String(m.PAGE_ID || ''),
         pageNo: Number(m.PAGE_NO) || 0,

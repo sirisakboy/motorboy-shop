@@ -110,6 +110,8 @@ export const DiagramZoomViewer = forwardRef<DiagramZoomViewerHandle, DiagramZoom
     const [t, setT] = useState<Point>({ x: 0, y: 0 });
     const [fullscreen, setFullscreen] = useState(false);
     const [ready, setReady] = useState(false);
+    const [imageLoadError, setImageLoadError] = useState(false);
+    const [imageRetryKey, setImageRetryKey] = useState(0);
 
     const pointers = useRef(new Map<number, Point>());
     const gesture = useRef<Gesture>({
@@ -126,6 +128,23 @@ export const DiagramZoomViewer = forwardRef<DiagramZoomViewerHandle, DiagramZoom
     zoomRef.current = zoom;
     const tRef = useRef(t);
     tRef.current = t;
+
+    useLayoutEffect(() => {
+      setReady(false);
+      setImageLoadError(false);
+      setNatural({ w: 0, h: 0 });
+      setZoom(1);
+      setT({ x: 0, y: 0 });
+    }, [src]);
+
+    const retryFailedImage = () => {
+      setImageLoadError(false);
+      setReady(false);
+      setNatural({ w: 0, h: 0 });
+      setZoom(1);
+      setT({ x: 0, y: 0 });
+      setImageRetryKey((key) => key + 1);
+    };
 
     // ---------- วัดขนาดกรอบ (รวมตอนหมุนจอ/คีย์บอร์ดเด้ง/เข้าเต็มจอ) ----------
     useLayoutEffect(() => {
@@ -461,41 +480,63 @@ export const DiagramZoomViewer = forwardRef<DiagramZoomViewerHandle, DiagramZoom
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
         >
-          {loading || !ready || !fit ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-600 bg-white">
+          {/* Always mount the image so the browser can report its natural dimensions.
+              Gating this <img> on `fit > 0` creates a deadlock: fit itself needs those dimensions. */}
+          <div
+            className="absolute left-0 top-0 will-change-transform"
+            style={{
+              width: baseW > 0 ? baseW : frame.w,
+              height: baseH > 0 ? baseH : frame.h,
+              transform: `translate3d(${t.x}px, ${t.y}px, 0) scale(${zoom})`,
+              transformOrigin: '0 0',
+              '--dz-inv': String(invScale),
+            } as React.CSSProperties}
+          >
+            <img
+              key={imageRetryKey}
+              src={src}
+              alt={alt}
+              draggable={false}
+              className="w-full h-full block select-none pointer-events-none"
+              style={{ WebkitUserDrag: 'none' } as React.CSSProperties}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                  setImageLoadError(false);
+                  setReady(true);
+                  setNatural({ w: img.naturalWidth, h: img.naturalHeight });
+                  onImageSize?.(img.naturalWidth, img.naturalHeight);
+                } else {
+                  setReady(false);
+                  setImageLoadError(true);
+                }
+              }}
+              onError={() => {
+                setReady(false);
+                setImageLoadError(true);
+                setNatural({ w: 0, h: 0 });
+              }}
+            />
+            {/* จุดหมายเลข: ฝั่งผู้เรียกส่งเข้ามา ใช้ left/top เป็น % ของรูป + scale(var(--dz-inv)) */}
+            {fit > 0 ? children : null}
+          </div>
+
+          {imageLoadError ? (
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-900 px-4 text-center text-slate-100" role="alert">
+              <span className="text-sm font-bold">โหลดภาพผังไม่สำเร็จ</span>
+              <span className="text-xs text-slate-300">ตรวจการเชื่อมต่อ แล้วลองโหลดภาพอีกครั้ง</span>
+              <button
+                type="button"
+                onClick={retryFailedImage}
+                className="min-h-10 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+              >
+                ลองโหลดภาพอีกครั้ง
+              </button>
+            </div>
+          ) : loading || !ready || !fit ? (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-slate-600 bg-white/95">
               <Loader2 className="w-8 h-8 animate-spin text-amber-500" />
               <span className="text-xs">{loadingLabel}</span>
-            </div>
-          ) : null}
-
-          {fit > 0 ? (
-            <div
-              className="absolute left-0 top-0 will-change-transform"
-              style={{
-                width: baseW,
-                height: baseH,
-                transform: `translate3d(${t.x}px, ${t.y}px, 0) scale(${zoom})`,
-                transformOrigin: '0 0',
-                '--dz-inv': String(invScale),
-              } as React.CSSProperties}
-            >
-              <img
-                src={src}
-                alt={alt}
-                draggable={false}
-                className="w-full h-full block select-none pointer-events-none"
-                style={{ WebkitUserDrag: 'none' } as React.CSSProperties}
-                onLoad={(e) => {
-                  const img = e.currentTarget;
-                  setReady(true);
-                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                    setNatural({ w: img.naturalWidth, h: img.naturalHeight });
-                    onImageSize?.(img.naturalWidth, img.naturalHeight);
-                  }
-                }}
-              />
-              {/* จุดหมายเลข: ฝั่งผู้เรียกส่งเข้ามา ใช้ left/top เป็น % ของรูป + scale(var(--dz-inv)) */}
-              {children}
             </div>
           ) : null}
 

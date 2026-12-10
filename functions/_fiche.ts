@@ -1,6 +1,7 @@
 // ตัวช่วยสำหรับผังอะไหล่แท้ (PSS / suparat.net) บน Pages Functions
 // ใช้ร่วมกับ server.ts แต่ตัด cheerio ออก — แกะ attribute แบบเบาโดยอิง markup ที่คาดไว้ของหน้า PSS
 // (Workers bundle ต้องเล็กและไม่มี dependency หนัก; ทุกจุดที่อ่านไม่ได้ต้องรายงานข้อมูลจริง ไม่ฟันธงว่า markup เปลี่ยน)
+import { decodeHtmlEntities } from '../src/lib/htmlEntities';
 
 export const PSS_BASE = 'https://www.suparat.net/pssretail/';
 
@@ -196,15 +197,7 @@ export function attr(tag: string, name: string): string {
   return decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
 }
 
-export function decodeEntities(s: string): string {
-  return s
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&nbsp;/gi, ' ');
-}
+export const decodeEntities = decodeHtmlEntities;
 
 /** ดึงช่วง HTML ของ element ตาม class แล้วคืนรายการแท็กเปิด + เนื้อใน (best effort สำหรับ div/li ที่ไม่ซ้อนกันลึก) */
 export function elementsByClass(html: string, className: string, tag = '*'): Array<{ open: string; inner: string }> {

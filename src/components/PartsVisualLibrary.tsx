@@ -1,5 +1,5 @@
 import { apiUrl } from '../lib/apiUrl';
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useLayoutEffect } from 'react';
 import { RCMB_MASCOT_AVATAR } from '../assets/logo';
 import {
   X,
@@ -528,7 +528,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div data-mascot-may-show="true" className="fixed inset-0 z-90 flex items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
+    <div data-mascot-may-show={showMobileTools ? 'false' : 'true'} className="fixed inset-0 z-90 flex items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-xs">
       <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] sm:max-w-5xl flex flex-col shadow-2xl overflow-hidden">
         {/* Compact mobile header: keep the workspace visible; secondary actions live in the tools drawer. */}
         <div className="px-3 py-2 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/60">
@@ -1590,6 +1590,17 @@ export const FicheTab: React.FC<{
     }
   }, []);
 
+  const ficheScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Replacing a long, scrolled page list with the diagram used to retain the old scroll offset.
+  // That left the viewer clipped partway down on mobile; always show the new workspace from its top.
+  useLayoutEffect(() => {
+    const scroller = ficheScrollRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = 0;
+    scroller.scrollLeft = 0;
+  }, [diagram?.imageDataUrl]);
+
   // Mobile parts sheet: Escape closes it without touching diagram/viewer state.
   useEffect(() => {
     if (!isPartsSheetOpen) return;
@@ -2089,7 +2100,10 @@ ${partsList}${manualText}`;
   };
 
   return (
-    <div className="flex-1 overflow-y-auto custom-scrollbar p-3 sm:p-4 flex flex-col space-y-3">
+    <div
+      ref={ficheScrollRef}
+      className="fiche-tab-scroll flex-1 w-full min-w-0 max-w-full overflow-x-hidden overflow-y-auto custom-scrollbar p-3 sm:p-4 flex flex-col space-y-3"
+    >
       {/* Mode Bar */}
       <div className="flex items-center justify-between gap-2 bg-slate-950/70 p-2 rounded-xl border border-slate-800">
         <div className="flex gap-1.5 flex-1 max-w-sm">
@@ -2181,10 +2195,10 @@ ${partsList}${manualText}`;
 
       {/* ================= DIAGRAM VIEW ================= */}
       {diagram ? (
-        <div className="fiche-diagram-workspace space-y-3">
+        <div className="fiche-diagram-workspace w-full min-w-0 max-w-full space-y-3">
           {/* Breadcrumb & Top Bar */}
-          <div className="fiche-diagram-header flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
-            <div className="flex items-center gap-1.5 text-xs">
+          <div className="fiche-diagram-header w-full min-w-0 max-w-full flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -2200,17 +2214,17 @@ ${partsList}${manualText}`;
               {selectedModel && (
                 <>
                   <span className="text-slate-600">/</span>
-                  <span className="text-slate-400">{selectedModel.name}</span>
+                  <span className="min-w-0 break-words text-slate-400">{selectedModel.name}</span>
                 </>
               )}
               <span className="text-slate-600">/</span>
-              <span className="text-amber-400 font-bold flex items-center gap-1">
-                <MapIcon className="w-3.5 h-3.5" /> {diagram.title}
+              <span className="min-w-0 max-w-full flex-1 break-words [overflow-wrap:anywhere] text-amber-400 font-bold flex items-center gap-1">
+                <MapIcon className="w-3.5 h-3.5 shrink-0" /> {diagram.title}
               </span>
             </div>
 
             {/* Prev / Next Page and Zoom Controls */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
               {prevPage && (
                 <button
                   type="button"
@@ -2290,9 +2304,10 @@ ${partsList}${manualText}`;
           </div>
 
           {/* ตัวดูผังอะไหล่: จีบ 2 นิ้วซูม / ลากเลื่อน / แตะ 2 ครั้ง / เต็มจอ — ออกแบบสำหรับจอแคบ 360dp ก่อน */}
-          <section className="fiche-viewer-panel min-w-0" aria-label="แผนภาพผังอะไหล่">
+          <section className="fiche-viewer-panel w-full min-w-0 max-w-full" aria-label="แผนภาพผังอะไหล่">
           <DiagramZoomViewer
             ref={viewerRef}
+            className="w-full max-w-full"
             src={diagram.imageDataUrl}
             alt={diagram.title}
             loading={diagramLoading}
@@ -3084,7 +3099,7 @@ ${partsList}${manualText}`;
                 </div>
 
                 {/* Category filters */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setSectionFilter('ALL')}
@@ -3139,14 +3154,14 @@ ${partsList}${manualText}`;
                   <span>กำลังดึงรายการผังระเบิดทั้งหมด...</span>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[46vh] overflow-y-auto custom-scrollbar p-1">
+                <div className="fiche-page-grid grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[46vh] min-w-0 max-w-full overflow-y-auto custom-scrollbar p-1">
                   {filteredPages.map((page) => (
                     <button
                       key={`${page.pageNo}-${page.pageId}`}
                       type="button"
                       disabled={diagramLoading || loading}
                       onClick={() => void handleOpenPageDiagram(page.pageNo)}
-                      className="bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 rounded-xl p-2.5 text-left transition cursor-pointer group flex flex-col justify-between space-y-2 hover:shadow-lg hover:shadow-amber-500/10"
+                      className="min-w-0 max-w-full bg-slate-900/90 border border-slate-800 hover:border-amber-500/60 rounded-xl p-2.5 text-left transition cursor-pointer group flex flex-col justify-between space-y-2 hover:shadow-lg hover:shadow-amber-500/10"
                     >
                       <div className="space-y-1.5">
                         <div className="aspect-video w-full rounded-lg overflow-hidden bg-white/95 border border-slate-800 flex items-center justify-center p-1 group-hover:scale-[1.02] transition">
@@ -3167,7 +3182,7 @@ ${partsList}${manualText}`;
                           </span>
                           <span className="text-[10px] text-slate-500">หน้า {page.pageNo}</span>
                         </div>
-                        <h5 className="font-bold text-xs text-white group-hover:text-amber-400 transition line-clamp-2 leading-tight">
+                        <h5 className="min-w-0 break-words [overflow-wrap:anywhere] font-bold text-xs text-white group-hover:text-amber-400 transition line-clamp-2 leading-tight">
                           {page.name}
                         </h5>
                       </div>

@@ -1,6 +1,7 @@
 // GET /api/parts/fiche/diagram — ผังระเบิด 1 หน้า: ภาพ base64 + รายการพาร์ท + พิกัดจิ้ม (เหมือนฝั่ง Express)
 import { json, type Handler } from '../../../_shared';
 import { pssFetchText, pssParseArray, pssFailure, PssError, cacheGet, cacheSet, findTags, attr, elementById } from '../../../_fiche';
+import { decodeHtmlEntities } from '../../../../src/lib/htmlEntities';
 
 export const onRequestGet: Handler = async ({ request }) => {
   const q = new URL(request.url).searchParams;
@@ -51,7 +52,7 @@ export const onRequestGet: Handler = async ({ request }) => {
         return {
           marker: String(m.PICTURE_ID ?? '').trim(),
           partNo: String(m.PART_NO ?? '').trim(),
-          name: String(m.PART_NAME || ''),
+          name: decodeHtmlEntities(String(m.PART_NAME || '')),
           qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
         };
       });
