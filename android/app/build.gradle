@@ -8,7 +8,8 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI run numbers keep APK versionCodes monotonic; Play Store signing can be added separately later.
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+        def githubRunNumber = System.getenv('GITHUB_RUN_NUMBER') ?: '1'
+        versionCode(Integer.parseInt(githubRunNumber))
         versionName "1.0.0-shine"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

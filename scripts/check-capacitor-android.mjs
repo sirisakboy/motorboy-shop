@@ -66,7 +66,8 @@ requireText(androidBridgeChromeClient, /android\.webkit\.resource\.VIDEO_CAPTURE
 
 requireText(oldAppGradle, /applicationId\s*=\s*"com\.aistudio\.motorboy\.rxmtkp"/, 'The original WebView-shell application ID remains intact.', 'The existing WebView APK identity has changed or is missing.');
 requireText(appGradle, /applicationId\s+["']com\.motorboy\.rcmb\.shine["']/, 'Capacitor application ID is distinct from the original APK.', 'android/app/build.gradle must use com.motorboy.rcmb.shine.');
-requireText(appGradle, /versionCode\s+\(System\.getenv\('GITHUB_RUN_NUMBER'\)/, 'CI assigns monotonically increasing APK version codes.', 'Capacitor APK versionCode should track the GitHub Actions run number.');
+requireText(appGradle, /githubRunNumber\s*=\s*System\.getenv\('GITHUB_RUN_NUMBER'\)\s*\?:\s*'1'/, 'CI run number is normalized before setting the APK version code.', 'Read GITHUB_RUN_NUMBER with a local-build fallback before assigning the Capacitor APK version.');
+requireText(appGradle, /versionCode\(Integer\.parseInt\(githubRunNumber\)\)/, 'CI assigns monotonically increasing APK version codes without chaining a conversion onto the setter.', 'Pass a parsed integer to versionCode with explicit method parentheses to avoid a null result from Groovy method chaining.');
 requireText(variablesGradle, /compileSdkVersion\s*=\s*36/, 'Android project compiles against SDK 36.', 'Capacitor 8 Android project must compile against SDK 36.');
 requireText(read('android/gradle/wrapper/gradle-wrapper.properties'), /gradle-8\.14\.3-/, 'Gradle wrapper is pinned to Capacitor 8 compatible Gradle 8.14.3.', 'Expected Gradle wrapper 8.14.3 for the generated Capacitor Android project.');
 
