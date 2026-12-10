@@ -14,6 +14,7 @@
  * รัน: npm run test:key
  */
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import {
   GEMINI_KEY_RE as UI_KEY_RE,
   KEY_HEADER,
@@ -572,6 +573,15 @@ async function main() {
     check('package.json มีสคริปต์ npm run test:key', pkg.scripts['test:key'] === 'tsx scripts/ai-key-test.ts');
     check('cf:release รันชุดเทสต์คีย์ก่อน deploy ทุกครั้ง', read('scripts/cf-update.mjs').includes("'test:key'"));
     check('CI รันชุดเทสต์คีย์', read('.github/workflows/web-ci.yml').includes('npm run test:key'));
+    const argvProbe = spawnSync(process.execPath, ['scripts/cf-secret.mjs', GOOD_KEY], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH || '', HOME: process.env.HOME || '', GEMINI_API_KEY: '' },
+    });
+    const argvOutput = `${argvProbe.stdout || ''}${argvProbe.stderr || ''}`;
+    check('cf:secret:gemini ปฏิเสธคีย์ที่ส่งผ่าน command-line argument', argvProbe.status === 2 && /argument/i.test(argvOutput));
+    check('cf:secret:gemini ไม่เรียก Wrangler เมื่อปฏิเสธคีย์จาก argument', !/wrangler pages secret put/i.test(argvOutput));
+    const secretScript = read('scripts/cf-secret.mjs');
+    check('cf:secret:gemini ไม่มี fallback ที่อ่านคีย์จาก positional argument', !secretScript.includes('raw = positional'));
     const docs = read('docs/DEPLOY_CLOUDFLARE.md') + read('README.md');
     check('เอกสารบอกวิธีใส่คีย์ผ่านเมนูตั้งค่า', /เมนูตั้งค่า/.test(docs) && /x-gemini-key/.test(docs));
     check('เอกสารบอกชัดว่าคีย์ในเครื่องถูกใช้ก่อนคีย์เซิร์ฟเวอร์', /ก่อน/.test(docs) && /localStorage/.test(docs));
