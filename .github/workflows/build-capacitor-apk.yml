@@ -109,7 +109,21 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain
+          GRADLE_LOG="$RUNNER_TEMP/capacitor-assemble-debug.log"
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain 2>&1 | tee "$GRADLE_LOG"
+          GRADLE_EXIT="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$GRADLE_EXIT" -ne 0 ]]; then
+            {
+              echo '## Gradle assembleDebug failure details'
+              echo "Command: :app:assembleDebug (exit code $GRADLE_EXIT)"
+              echo '```text'
+              tail -n 160 "$GRADLE_LOG"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$GRADLE_EXIT"
 
       - name: Summarize APK and checksums
         shell: bash
