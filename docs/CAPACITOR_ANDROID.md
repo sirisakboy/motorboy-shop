@@ -43,9 +43,9 @@ npm run android:capacitor:build
 
 ## CI/CD อัตโนมัติ
 
-`.github/workflows/build-capacitor-apk.yml` ทำงานอัตโนมัติเมื่อ pull request เปลี่ยนไฟล์เว็บ/API/Android ที่เกี่ยวข้อง
-และเมื่อ push เข้า `main`; สั่ง build เองได้จาก Actions → **Build Android APK (Capacitor Shine)** → Run workflow
-เมื่อผ่านแล้ว ดาวน์โหลด artifact `motorboy-shine-capacitor-debug-apk` จากหน้า run ได้ (เก็บ 7 วัน)
+`.github/workflows/build-capacitor-apk.yml` เป็น manual-only (ไม่มี trigger อัตโนมัติบน push/PR)
+สั่ง build จาก Actions → **Build Android APK (Capacitor Shine)** → Run workflow
+เมื่อผ่านแล้ว ดาวน์โหลด artifact `motorboy-shine-capacitor-debug-apk` จากหน้า run ได้ (เก็บ 7 วัน); auto-deploy เว็บจาก `main` ยังทำงานแยกตามปกติ
 
 CI สร้าง **debug APK สำหรับ sideload** ไม่ได้ publish เข้า Play Store และยังไม่มี release signing key
 เลข `versionCode` เพิ่มตาม GitHub Actions run number; debug keystore ของ runner อาจต่างกันในแต่ละ run

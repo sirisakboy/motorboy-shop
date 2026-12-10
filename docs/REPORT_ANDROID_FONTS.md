@@ -484,8 +484,7 @@ build ผ่าน · เกต `cf:release`/CI/deploy-pages รันเทส�
 5. แท็ก XML ใน manifest ปิดครบ (เคยพังเพราะคอมเมนต์ XML คั่นกลางรายการ attribute) + ไฟล์ `@xml/...` ที่อ้างต้องมีจริง
 6. อ่าน versionCode/versionName ได้ (มือถือติดตั้งทับไม่ได้ถ้า versionCode ไม่เพิ่ม) และไม่มี `app/src/main/assets` มาบังอัปเดต
 
-ต่อเข้า CI สองที่: `build-apk.yml` รัน **ก่อน** gradle (พังตั้งแต่ 20 วินาทีแรก ไม่ต้องเสียโควตารอบละนาที)
-และ `web-ci.yml` รันทุก PR (ถูกมากจนไม่คุ้มจะข้าม) · ล็อกผลด้วย `npm run test:cf` หมวด 32 (10 ข้อ)
+นโยบายปัจจุบัน: Web CI และ APK builds เป็น manual-only. `build-apk.yml` ยังรัน `android:check` **ก่อน** Gradle เมื่อสั่งจาก Actions; `web-ci.yml` กด Run workflow ได้ตามต้องการ. `deploy-pages.yml` ยังคง auto-deploy บน `main` พร้อม release tests ของตัวเอง. ล็อก trigger ด้วย `npm run test:cf`
 
 ### 12.3 ตัวเลือกอะไหล่ในแชท: 1 รายการ = ไม่เกิน 4 ร้าน + เปิดทีละรายการ
 
@@ -547,4 +546,4 @@ build ผ่าน · เกต `cf:release`/CI/deploy-pages รันเทส�
 **ผลตรวจรอบนี้:** lint (`tsc --noEmit`) สะอาด · เทสต์ **9 ชุด 1,561 รายการ ผ่านหมด 0 ล้มเหลว**
 (cf **519** · biggo **133** · bill 205 · key 194 · ev 197 · **ux 119** · cal 91 · express 22 · dept 81) ·
 build ผ่าน · ด่าน `npm run android:check` ผ่านทั้ง 8 ข้อ · เกต CI/deploy ยังรันเทสต์ **8 ชุด** เท่าเดิม
-(ด่าน Android อยู่ใน `web-ci.yml` + `build-apk.yml` ไม่ใช่ชุด release ของ Pages)
+(การตรวจ shell/Gradle แบบเต็มอยู่ใน manual workflows `web-ci.yml` + `build-apk.yml`; Pages release ยังมีชุด regression tests ของ shell Android)

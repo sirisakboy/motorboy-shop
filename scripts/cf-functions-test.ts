@@ -281,6 +281,14 @@ function check(name: string, cond: boolean, detail = '') {
   }
 }
 
+function workflowEvents(source: string): string[] {
+  const start = source.indexOf('\non:\n');
+  if (start < 0) return [];
+  const end = source.indexOf('\nconcurrency:', start);
+  if (end < 0) return [];
+  return [...source.slice(start + 1, end).matchAll(/^  ([a-z_]+):/gm)].map((match) => match[1]);
+}
+
 async function main() {
   const db = new FakeD1();
   const envNoAi = { DB: db, APP_NAME: 'MotorBoy', GEMINI_MODEL: 'gemini-2.5-flash' };
@@ -1363,8 +1371,8 @@ async function main() {
     const wf = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ deploy ทำงานตอน push เข้า main เท่านั้น (ไม่ deploy จาก branch อื่น)', /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(wf));
     const webCi = fs.readFileSync(new URL('../.github/workflows/web-ci.yml', import.meta.url), 'utf-8');
-    check('เวิร์กโฟลว์ Web CI ตรวจ pull request เข้า main และไม่ deploy production',
-      /pull_request:\s*\n\s*branches:\s*\[[^\]]*\bmain\b[^\]]*\]/.test(webCi)
+    check('เวิร์กโฟลว์ Web CI ปิด auto push/PR แต่คง manual dispatch และไม่ deploy production',
+      JSON.stringify(workflowEvents(webCi)) === JSON.stringify(['workflow_dispatch'])
       && !webCi.includes('wrangler pages deploy dist --project-name motorboy-shop'));
     check('workflow_dispatch จากสาขาอื่นต้อง skip งาน production; deploy job จำกัด refs/heads/main', wf.includes("if: github.ref == 'refs/heads/main'"));
     check('เวิร์กโฟลว์กัน deploy ซ้อนกัน (concurrency group)', wf.includes('concurrency:') && wf.includes('group: deploy-pages-main'));
@@ -1552,12 +1560,11 @@ async function main() {
     }
   }
 
-  // ===== 23) CI/CD สร้าง APK อัตโนมัติ (GitHub Actions + Gradle root ครบชุด) =====
+  // ===== 23) CI/CD สร้าง APK ได้ด้วยมือเท่านั้น (GitHub Actions + Gradle root ครบชุด) =====
   {
     const apkWf = fs.readFileSync(new URL('../.github/workflows/build-apk.yml', import.meta.url), 'utf-8');
-    check('เวิร์กโฟลว์ APK สร้างตอน push เข้า main + ตอน PR แตะโค้ด Android (เทสต์ก่อน merge)',
-      /branches:\s*\[main\]/.test(apkWf)
-      && apkWf.includes('pull_request:') && apkWf.includes("'app/**'"));
+    check('WebView shell APK workflow ปิด auto push/PR และคง manual dispatch',
+      JSON.stringify(workflowEvents(apkWf)) === JSON.stringify(['workflow_dispatch']));
     check('เวิร์กโฟลว์ APK ใช้ JDK21 + SDK ที่มากับ runner (ANDROID_HOME) + Gradle ตรงเวอร์ชัน', apkWf.includes("java-version: '21'") && apkWf.includes('ANDROID_HOME') && apkWf.includes('gradle/actions/setup-gradle@v4'));
     check('เวิร์กโฟลว์ APK ฝังที่อยู่เว็บร้านลง build และอัปโหลด artifact 7 วัน (มติประหยัดโควตา 2026-11-12)', apkWf.includes('SHOP_WEB_URL: https://motorboy-shop.pages.dev/') && apkWf.includes('retention-days: 7') && apkWf.includes('if-no-files-found: error'));
     // Keep the original shell pipeline intact, and give the Capacitor alternative its own
@@ -1567,17 +1574,18 @@ async function main() {
     check('มี workflow แยก 2 ตัวสำหรับ WebView shell และ Capacitor Shine; ไม่มี android-ci.yml ซ้ำ',
       wfFiles.includes('build-apk.yml') && wfFiles.includes('build-capacitor-apk.yml') && !wfFiles.includes('android-ci.yml') && wfFiles.filter((f) => /android|apk/i.test(f)).length === 2);
     const capacitorAppGradle = fs.readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf-8');
-    check('Capacitor build มี artifact/แอป ID แยก และ trigger อัตโนมัติบน push main + PR + manual',
+    check('Capacitor build มี artifact/แอป ID แยก และปิด auto push/PR โดยคง manual dispatch',
       capacitorApkWf.includes('motorboy-shine-capacitor-debug-apk') && capacitorAppGradle.includes('com.motorboy.rcmb.shine')
-      && capacitorApkWf.includes('push:') && capacitorApkWf.includes('pull_request:') && capacitorApkWf.includes('workflow_dispatch:'));
+      && JSON.stringify(workflowEvents(capacitorApkWf)) === JSON.stringify(['workflow_dispatch']));
     check('Capacitor Gradle failure ใส่ error summary ที่ไม่ติด stack trace ใน annotation และคง exit code ล้มเหลว',
       capacitorApkWf.includes('tee "$GRADLE_LOG"') && capacitorApkWf.includes('tail -n 160 "$GRADLE_LOG"')
       && capacitorApkWf.includes('>> "$GITHUB_STEP_SUMMARY"')
       && capacitorApkWf.includes('FAILURE: Build failed with an exception')
       && capacitorApkWf.includes('::error title=Gradle assembleDebug failure::')
       && capacitorApkWf.includes('exit "$GRADLE_EXIT"'));
-    check('trigger บิลด์ APK เดิมกรองด้วย paths ทั้ง push และ PR (แก้ shell ต้องบิลด์; workflow Capacitor แยกตรวจเว็บด้วย)',
-      (apkWf.match(/'app\/\*\*'/g) || []).length >= 2 && apkWf.includes('workflow_dispatch'));
+    check('manual APK workflow ยังสั่งตรวจ shell ก่อน build และแนบ artifact ได้',
+      apkWf.includes('npm run android:check') && apkWf.includes('motorboy-shell-debug-apk')
+      && apkWf.includes('workflow_dispatch: {}'));
     check('job สรุปผลพิมพ์ versionCode/versionName + สิทธิ์ที่ประกาศไว้ (เช็กจาก log ได้ว่า artifact คือรุ่นไหน)',
       apkWf.includes('versionCode') && apkWf.includes('versionName') && apkWf.includes('android.permission'));
     const settings = fs.readFileSync(new URL('../settings.gradle.kts', import.meta.url), 'utf-8');

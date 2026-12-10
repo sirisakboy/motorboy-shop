@@ -720,7 +720,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
 | `docs/REPORT_ANDROID_FONTS.md` | รายงานตรวจฟอนต์ + สิทธิ์ Android และ shell ปัจจุบัน (versionCode 8): หลักฐาน build, สิทธิ์ที่ขอ/ไม่ขอ และคิวงานต่อ |
-| `.github/workflows/build-apk.yml` | CI บิลด์ APK (Gradle + JDK21) — trigger อัตโนมัติเมื่อแตะ `app/**` + สั่งเองได้ผ่าน workflow_dispatch |
+| `.github/workflows/build-apk.yml` | บิลด์ APK (Gradle + JDK21) แบบ manual ผ่าน workflow_dispatch; ไม่มี trigger push/PR อัตโนมัติ |
 | `scripts/calendar-logic-test.ts` | ชุดเทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ รันออฟไลน์ (เวลาไทย, ที่สำรอง localStorage, กฎ pending_confirmation, PII ไม่หลุด) |
 | `src/services/appointmentService.ts` | คิวนัดหมายงานซ่อมในเครื่องร้าน (Dexie → localStorage สำรอง) — ทำขึ้นแทน Google Calendar |
 | `functions/api/[[path]].ts` | จับ `/api/*` ที่ไม่มีอยู่จริง → ตอบ JSON 404 (กัน SPA fallback ส่ง HTML ให้ fetch) |

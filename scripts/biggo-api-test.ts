@@ -8,7 +8,7 @@
  *  3. functions/api/parts/biggo.ts (GET) — รูปตอบ { configured, query, items }
  *  4. server.ts (Express mirror) — GET รูปเดียวกัน + POST not_configured ตอนไม่มี env
  *  5. UI/CI — แท็บแคตตาล็อกมีปุ่มถ่ายรูปราคาตลาด, โมดัลอยู่เหนือมาสคอต (z-90/z-95 > z-85),
- *     จอ ≤480px ย่อมาสคอต, build-apk.yml เปิดอัตโนมัติเฉพาะ commit ที่แตะโค้ด Android (ประหยัดโควตา)
+ *     จอ ≤480px ย่อมาสคอต, build-apk.yml สั่ง build ด้วยมือจาก Actions ได้
  *
  * ความปลอดภัย: ทุกเทสต์ตรวจว่า client_secret ห้ามหลุดในคำตอบ/ล็อกเด็ดขาด
  *
@@ -458,10 +458,9 @@ async function main() {
   }
 
   const apkYml = fs.readFileSync('.github/workflows/build-apk.yml', 'utf8');
-  check('CI: build-apk.yml บิลด์อัตโนมัติเมื่อ push เข้า main และเปิด PR โดยกรอง paths เฉพาะโค้ด Android',
-    /^on:\s*\n\s*push:\s*\n\s*branches: \[main\]/m.test(apkYml)
-    && /pull_request:[\s\S]*?paths:/.test(apkYml)
-    && (apkYml.match(/'app\/\*\*'/g) || []).length >= 1);
+  check('CI: build-apk.yml ปิด auto push/PR และคง manual workflow_dispatch',
+    /^on:\s*\n\s*workflow_dispatch:\s*\{\s*\}/m.test(apkYml)
+    && !/^  push:/m.test(apkYml) && !/^  pull_request:/m.test(apkYml));
   check('CI: ยังสั่งบิลด์ APK เองได้จากแท็บ Actions (workflow_dispatch) และไม่มีเวิร์กโฟลว์ Android ซ้ำซ้อน', apkYml.includes('workflow_dispatch') && !fs.existsSync('.github/workflows/android-ci.yml'));
 
   const serverCode = fs.readFileSync('server.ts', 'utf8');
