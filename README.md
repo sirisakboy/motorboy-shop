@@ -3,7 +3,7 @@
 ผู้ช่วย AI เฉพาะทางสำหรับช่างซ่อมรถจักรยานยนต์ **และจักรยานไฟฟ้า (E-Bike) รุ่นทั่วไป 350W** วิเคราะห์อาการเสีย ถอดรหัสไฟเครื่องยนต์กระพริบ PGM-FI / Y-MJET, สเปกแรงขันน็อต (Torque), ระยะตั้งวาล์ว, ค่ามาตรฐานระบบไฟ 48V ของรถไฟฟ้า, ฐานข้อมูลลูกค้า, ระบบคลังอะไหล่ และระบบออกบิล/ใบเสร็จ
 
 ## Features
-- **น้องซิ่ง AI (Gemini + Poolside หลักคู่กัน / Offline Hybrid)**: ผู้ช่วยช่างสาวอัจฉริยะ วิเคราะห์อาการเสียและแนะนำแนวทางแก้ไขทีละสเต็ป
+- **RCMB AI ผู้ช่วยช่าง (เลือกชั้นตามชนิดงาน)**: ใช้ Gemini, Workers AI, แหล่งสำรอง และ Local-0.1 ตาม capability/availability ของแต่ละงาน; ช่วยวิเคราะห์และแนะนำขั้นตอนซ่อม
 - **สเปก & ถอดรหัส FI โค้ด**: ค้นหารหัสไฟเครื่องยนต์กระพริบ, ตารางแรงขันน็อต (Torque Spec), ระยะตั้งวาล์ว และการอ่านสภาพสีหัวเทียน
 - **คู่มือช่าง (Knowledge Base)**: ขั้นตอนการวิเคราะห์ระบบไฟชาร์จ, แก้ปัญหารถสายพาน CVT ออกตัวสั่น, การวัดแรงดันปั๊มติ๊ก, และระบบหม้อน้ำ Overheat
 - **ฐานข้อมูลลูกค้า & ประวัติซ่อม**: จัดการรายชื่อลูกค้า ทะเบียนรถ และบันทึกประวัติการซ่อมพร้อมรายการอะไหล่และค่าแรง (Local Room Database)
@@ -42,8 +42,8 @@ npm run dev          # Express + เว็บ ที่ http://localhost:3000 (P
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
 npm run test:inventory # เทสต์ merge สต็อกข้ามอุปกรณ์และ tombstones
-npm run test:cf        # เทสต์ Cloudflare Functions ออฟไลน์ 648 ข้อ (สาย AI 4 ชั้น + PIN/D1 sync + ด่าน deploy + ด่าน shell Android + สายเสียง + คลังความรู้)
-npm run test:dept    # เทสต์ "แผนก AI ของร้าน" ออฟไลน์ 82 ข้อ (งานไหนให้ AI ตัวไหนตอบ)
+npm run test:cf        # เทสต์ Cloudflare Functions ออฟไลน์ 663 ข้อ ณ audit 2026-11-12 (สาย AI + PIN/D1 sync + ด่าน deploy + Android + เสียง + คลังความรู้)
+npm run test:dept    # เทสต์ "แผนก AI ของร้าน" ออฟไลน์ 88 ข้อ ณ audit 2026-11-12 (งานไหนให้ AI ตัวไหนตอบ)
 npm run cf:ai:check  # ตรวจสาย AI + สายเสียงบน production จริง (Workers AI binding / คีย์ Gemini / ชั้นถอดเสียงที่พร้อม / TTS) — ไทยล้วน
 npm run cf:fiche:check  # ตรวจ "ผังอะไหล่แท้ OEM" ทั้งสายกับเซิร์ฟเวอร์จริง (พังขั้นไหน เพราะอะไร แก้ยังไง)
 npm run android:check   # ด่าน shell Android แบบไม่ต้องมี JDK (จับบั๊กที่เคยทำ CI บิลด์ APK พังทั้งรอบ)
@@ -76,7 +76,7 @@ npm run build        # ได้ dist/ สำหรับ deploy
 | 💬 ช่างคุย | อาการเสีย/ศัพท์ช่าง/ทั่วไป | แคสเคด v2 ครบ 4 ชั้นเหมือนเดิม |
 
 ใต้ฟองแชททุกคำตอบมีชิปบอกว่า **แผนกไหนตอบ** · การ์ด "แผนก AI ของร้าน" อยู่ในแอปที่ **ตั้งค่า → เชื่อมต่อ AI**
-· ตารางและเหตุผลฉบับเต็ม: [docs/AI_DEPARTMENTS.md](docs/AI_DEPARTMENTS.md) · ล็อกด้วย `npm run test:dept` (82 ข้อ)
+· ตารางและเหตุผลฉบับเต็ม: [docs/AI_DEPARTMENTS.md](docs/AI_DEPARTMENTS.md) · ล็อกด้วย `npm run test:dept` (88 ข้อ ณ audit 2026-11-12)
 
 ### แคสเคด AI v2 — ไม่มีวันเงียบ
 
@@ -113,7 +113,7 @@ npm run cf:secret:gemini               # ถ้าจะให้ทุกเค
 npm run cf:deploy                      # อีกรอบเพื่อให้คีย์มีผล
 ```
 
-ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รันเทสต์ 9 ชุด รวมคลังซิงค์ → build → deploy):
+ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รัน release tests 12 ชุด รวมคลังซิงค์ → build → deploy):
 
 ```bash
 npm run cf:release
@@ -127,12 +127,12 @@ npm run cf:release
 npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อน -> ตรวจสิทธิ์ Pages/D1 จริง -> เก็บเป็น GitHub secret
 ```
 
-หลังตั้งเสร็จ ทุก push เข้า main จะ: เทสต์ 9 ชุด + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
+หลังตั้งเสร็จ ทุก push เข้า main จะรัน regression gates ใน `deploy-pages.yml` + lint -> build -> มิกเรต D1 -> deploy ขึ้น Pages -> health check
 (เวิร์กโฟลว์ `.github/workflows/deploy-pages.yml` — ยังไม่มีโทเคนจะข้ามการ deploy อย่างสุภาพพร้อมบอกวิธีตั้ง)
 
 ### สาขาทดลอง AI สำหรับโค้ด
 
-สาขา `rcmb-shop` ไม่รัน Web CI อัตโนมัติเมื่อ push; หากต้องการตรวจ ให้เลือก Actions → Web CI → Run workflow. Production deploy ยังจำกัด `main` และ `deploy-pages.yml` จะข้ามงาน deploy หากสั่ง workflow_dispatch จากสาขาอื่น. Cloudflare Preview ของ `rcmb-shop` ปิดไว้ใน Dashboard เพราะ D1 ID ซ้ำกับ production; จนกว่าจะมี D1 ทดสอบแยก ให้ตรวจด้วย Web CI แบบ manual
+Web CI เป็น manual-only; หากต้องการตรวจให้เลือก Actions → Web CI → Run workflow. `deploy-pages.yml` รับ push เข้า `main` และ manual dispatch เฉพาะ ref `main`; ref อื่นจะถูกข้าม. การเปิด Cloudflare Preview เป็นการตั้งค่าภายนอก repo: ตรวจ Dashboard ก่อน และอย่าเปิด preview ให้ branch ที่ผูก D1 production จนกว่าจะเตรียม D1 ทดสอบแยก
 ผู้ช่วย AI ในเว็บปัจจุบันไม่มีสิทธิ์อ่าน/เขียน Git หรือไฟล์ source code โดยตรง; การให้แก้โค้ดอัตโนมัติต้องใช้ code agent แยกใน sandbox และ GitHub App ที่จำกัดเขียนได้เฉพาะ branch พร้อมเก็บ credential เป็น secret — ห้ามฝัง token ใน browser หรือ API สาธารณะ และคงการ merge เข้า `main` ให้คนตรวจเอง
 
 ### ติดตั้งเป็นแอปบนมือถือ (PWA — ไม่ต้องออก APK ใหม่)
@@ -142,9 +142,9 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 ฝั่ง iPhone: Safari → แชร์ → เพิ่มไปยังหน้าจอหน้าแรก · คู่มือ: [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 16
 เว็บ/PWA ใช้สิทธิ์เว็บไซต์ ส่วน Android ยังต้องเปิดสิทธิ์แอป Chrome/MotorBoy และสวิตช์ความเป็นส่วนตัวไมค์ด้วย; APK ขอ RECORD_AUDIO ผ่าน WebView media capture แบบ on-demand · Android live speech ใช้ MediaRecorder + Cloudflare Workers AI Whisper ไม่ต้องมี Google Play services/Google speech app และต้องมีเน็ต · หน้าเว็บให้ speech capture กับ audio getUserMedia ใช้ไมค์ทีละตัว; สมุดโน้ตใช้ MediaRecorder อย่างเดียวและถอดเสียงหลังหยุดอัด · โหมดมือเลอะ/สายเสียงรอให้แตะไมค์เองก่อน ไม่เปิดหลังเสียงต้อนรับแบบ async · UI เว้น safe-area ไม่ให้แถบนำทาง/gesture bar ทับ
 
-### สร้าง APK อัตโนมัติ (CI/CD)
+### สร้าง APK แบบ manual (GitHub Actions)
 
-แตะโค้ด Android (`app/`) แล้ว push/เปิด PR → GitHub Actions บิลด์ `app-debug.apk` ให้เป็น artifact (ฝัง URL ร้านไว้ เปิดแล้วเข้าทันที) · ดู [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 17
+การบิลด์ APK เป็น manual-only: ไปที่ Actions → **Build Android APK (WebView shell)** → Run workflow; ไม่มี trigger อัตโนมัติเมื่อ push/เปิด PR. ส่วนเว็บยัง deploy อัตโนมัติจาก `main` · ดู [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) หัวข้อ 17
 
 **แอป Android = WebView shell ที่เติมความสามารถซึ่ง WebView ไม่มีให้ครบ** (รายละเอียด + ตารางสิทธิ์ ↔ ฟีเจอร์:
 **[docs/ANDROID_SHELL.md](docs/ANDROID_SHELL.md)**)
@@ -157,7 +157,7 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 
 ### จอมือถือแคบ (ออกแบบจาก 360dp ก่อน)
 
-- **แถบเมนูด้านล่าง 5 ปุ่ม** (งานร้าน · ผังอะไหล่ · เปิดเคส · มือเลอะ · เมนู) — ไม่ต้องเปิดลิ้นชักทุกครั้งที่สลับงาน
+- **แถบเมนูด้านล่าง 5 ช่อง** (ผู้ช่วย AI · หน้าร้าน · โทร AI · คลังอะไหล่ · เมนู); เปิดเคส/มือเลอะอยู่แผงเคส ส่วนผังอะไหล่และเครื่องมืออื่นอยู่ในเมนู
 - **ค้นราคาตลาดด้วยรูปถ่าย (BigGo Open API ใบรับรองทางการของร้าน)**: แท็บแคตตาล็อกราคาตลาด → ถ่ายรูปอะไหล่ใบเดียว
   เจอสินค้าจริงทั้งตลาดในแอป — **รูปจริง ราคาจริง ร้านจริง** เรียงของถูกสุดก่อน โฆษณา/ของหมดอยู่ท้าย · ลิงก์ต้นทางมีให้เป็นตัวเลือก
   ไม่ต้องโยกออกไปเว็บนอกให้เสี่ยง · secret (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET`) อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น
@@ -172,12 +172,12 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
   **ยืนยัน / ยกเลิก** ขึ้นมาให้กดก่อนเสมอ — ปุ่มจริงจะ**กินช่องคำถามด่วนเท่าจำนวนปุ่มที่มีตอนนั้น** (งานทั่วไป 2 ปุ่ม ·
   งานออกบิล/ปิดงาน 3 ปุ่ม) คำถามด่วนที่เหลือคงไว้เหมือนเดิม และ**พอกดแล้วแถวคืนสถานะเป็นคำถามด่วนชุดเดิม** ·
   ปุ่มสูง ≥48px เว้นระยะชัด มีไอคอน+ข้อความกำกับ ไม่พึ่งสีเดียว — ออกแบบสำหรับ**มือเปียก/เลอะน้ำมันหน้างาน**
-  ตรรกะอยู่ที่ `src/lib/approvalQuickRow.ts` ล็อกด้วย `npm run test:ux` (187 ข้อ — รวมกติกาฟอนต์ไทย แผงเคส และกติกาหนึ่งการกระทำ=ปุ่มเดียวต่อจอ) · ดูแนวทางเต็มใน `docs/MOBILE_UX_GUIDELINE.md`
+  ตรรกะอยู่ที่ `src/lib/approvalQuickRow.ts` ล็อกด้วย `npm run test:ux` (237 ข้อ ณ audit 2026-11-12 — รวมกติกาฟอนต์ไทย แผงเคส และกติกาหนึ่งการกระทำ=ปุ่มเดียวต่อจอ) · ดูแนวทางเต็มใน `docs/MOBILE_UX_GUIDELINE.md`
 - **ป้าย "เคสที่กำลังตรวจเช็ค" = แผงควบคุมเคส (ไม่ใช่ป้ายโชว์สถานะเฉย ๆ)**: เห็นอยู่ทุกจอด้านบนสุด —
   ปุ่มเปิดเคส**ปุ่มเดียวต่อสถานะ** (ไม่มีเคส = ปุ่มประเชิญเปิดเคส · มีเคส = **เปิดเคส · เลือกรุ่นรถ**) ·
   ปุ่มเปิดบิล**ปุ่มเดียว** = แถบสรุปงานจริง "อะไหล่ N · ค่าแรง M · รวม ฿X · ดูบิล ›" (บิลว่างก็ยังโชว์ ชวนเพิ่มรายการ) ·
   โหมดมือเลอะอยู่ป้ายนี้ปุ่มเดียว · จอแคบ 360dp ปุ่มหลักยืดเต็มแถว ปุ่มรองย่อเป็นไอคอน 44dp (มี title กำกับ)
-- **กติกา "หนึ่งการกระทำ = ปุ่มเดียวต่อจอ" (มติลูกพี่ 2026-11-30 รอบ 2)**: แถบล่างมือถือเหลือ**แถวเดียว 5 ช่อง**
+- **กติกา "หนึ่งการกระทำ = ปุ่มเดียวต่อจอ" (ในข้อความระบุ 2026-11-30 รอบ 2 — หลังวัน audit 2026-11-12; ยังไม่ยืนยันวันที่/หลักฐาน):** แถบล่างมือถือเหลือ**แถวเดียว 5 ช่อง**
   (ผู้ช่วย AI · หน้าร้าน · โทร AI · คลังอะไหล่ · เมนู — ลบแถบซ้อนแถวที่ 2 และแท็บเปิดเคส/มือเลอะที่ซ้ำกับป้าย) ·
   สแกน = หัวจอที่เดียว · อย่างอื่นรวมใน "เมนู" · ล็อกด้วย `test:ux` หมวด O/P + จดกติกาใน `docs/MOBILE_UX_GUIDELINE.md` ต้นแบบที่ 3
   · ลองกดเองได้ที่ `/?mascot-demo` (preset `approval`)

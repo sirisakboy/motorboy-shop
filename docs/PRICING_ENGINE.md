@@ -34,7 +34,10 @@ A shared, versioned pricing engine for parts, labor, repair services, packages, 
 - Keep effective-dated policy versions; historical invoices retain the version and snapshot used at the time.
 - No production migration, no UI changes, no inventory import, and no changes to existing offline data in this foundation PR.
 
-## Verified Thailand reference snapshot (checked 4 December 2026)
+## Thailand reference snapshot (unverified at this audit)
+
+> The source heading says “checked 4 December 2026”, which is after the audit date 2026-11-12. This audit did not validate the external tax, wage, or utility references. Treat the values below as a draft snapshot, not as current verified policy; confirm the official source, effective date, jurisdiction, and shop profile before using them in pricing or tax work.
+
 These are dated reference values, not shop-specific expense records:
 
 - Minimum wage table: effective 1 July 2025 under Wage Committee Notification No. 14. Rates are province/district-specific: 400 THB/day in Bangkok, Chachoengsao, Chonburi, Phuket and Rayong (plus Koh Samui); 380 in Mueang Chiang Mai and Hat Yai; 372 in Nakhon Pathom, Nonthaburi, Pathum Thani, Samut Prakan and Samut Sakhon; other provincial groups range from 337 to 359 THB/day. Special hotel and service-venue rules must not be applied to an ordinary repair shop without checking the legal category.

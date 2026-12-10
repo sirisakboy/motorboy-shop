@@ -449,19 +449,19 @@ npm run test:key     # คีย์ AI ที่ใส่เองในเม�
 npm run test:express # ยิง HTTP จริงเข้า Express (server.ts): AI cascade, PIN-protected inventory push/pull, LWW, tombstones
                      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา, สตรีมขาดกลางทางไม่ทำคำตอบซ้ำ, เคารพ provider ที่ร้านเลือก,
                      # ทุกชั้นล่มได้ Local-0.1 ภาษาอีสาน + mediaAnalyzed=false ตอนแนบสื่อ
-npm run test:ux      # 229 ข้อ: ต้นแบบ UI/UX มือถือ + กติกาฟอนต์ไทย + แผงเคสด้านบน — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
+npm run test:ux      # 237 ข้อ ณ audit 2026-11-12: ต้นแบบ UI/UX มือถือ + กติกาฟอนต์ไทย + แผงเคสด้านบน — ปุ่ม ยืนยัน/ยกเลิก กินช่องคำถามด่วนเท่าจำนวนปุ่มจริง,
                      # คำถามด่วนที่เหลือคงเดิม, กดแล้วคืนแถวเหมือนก่อนกด, กันกดซ้ำ/กด id มั่ว,
                      # ปุ่มอนุมัติสูง ≥48px + gap-2 + ไอคอน/ข้อความกำกับ (มือเปียก เลอะน้ำมัน ก็กดไม่พลาด),
                      # สั่นยืนยันจังหวะกด (ยืนยัน/ยกเลิกคนละจังหวะ) และ **กติกาฟอนต์ไทย 16 ข้อ** — ต้องโฮสต์เอง
                      # (ห้าม Google Fonts CDN), ห้ามอ้างชื่อฟอนต์ที่ไม่ได้โหลด, ทุกสแตก mono/display ต้องมีฟอนต์ไทย
-npm run test:dept    # 84 ข้อ: "แผนก AI ของร้าน" — แยกงานให้ AI ตัวที่เก่งจริงทำ: ตาราง 7 แผนกไม่ขัดแย้งกันเอง,
+npm run test:dept    # 88 ข้อ ณ audit 2026-11-12: "แผนก AI ของร้าน" — แยกงานให้ AI ตัวที่เก่งจริงทำ: ตาราง 7 แผนกไม่ขัดแย้งกันเอง,
                      # แยกแผนกจากคำถามช่างจริง (รวมเคสหลอก "โซ่ตึงเท่าไหร่" ที่ต้องไม่กลายเป็นงานราคา),
                      # แผนกงานเงิน/ราคา/EV/รูป/ข้อมูลร้าน ต้องไม่มีแชทสาธารณะในแผนแม้ความสามารถครบ,
                      # "ถามเครื่องก่อน" ยอมรับเฉพาะคำตอบที่อิงของจริง (grounded) ไม่งั้นยกให้คลาวด์,
                      # และยิง handler จริงพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียก AI คลาวด์เลย
 npm run test:biggo   # 133 ข้อ: สาย BigGo Open API ใบรับรองทางการ — โทเคน client_credentials, ค้นด้วยรูป (v4),
                      # กฎห้ามการ์ดไร้รูป/ราคา 0, โฆษณา/ของหมดเรียงท้าย, แคช 10 นาทีต่อลายนิ้วมือรูป,
-                     # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต, CI บิลด์ APK เปิดอัตโนมัติเฉพาะโค้ด Android
+                     # secret ห้ามหลุดในคำตอบ/ล็อก, เลเยอร์โมดัลทับมาสคอต; APK build เป็น manual-only
 npm run lint         # ตรวจ type รวม functions/ และ scripts/
 ```
 
@@ -561,13 +561,11 @@ npm run cf:d1:apply
 npm run cf:deploy
 ```
 
-### 7.1 ถ้าเชื่อม Cloudflare Pages กับ GitHub ไว้ (Git integration)
+### 7.1 Cloudflare Pages Git integration (ทางเลือก/legacy — ตรวจ Dashboard ก่อนใช้)
 
-project `motorboy-shop` ถูกเชื่อมกับ repo นี้แล้ว — ทุกครั้งที่ push ขึ้น GitHub
-Cloudflare จะ **build บนเครื่องของมันเอง** แล้ว deploy ให้ โดยไม่ต้องรันอะไรในเครื่องร้านเลย
-(ดูได้จาก check ชื่อ **"Cloudflare Pages"** ที่ขึ้นใต้ commit บน GitHub)
+สถานะ Git integration เป็นค่าภายนอก repo จึงยืนยันจากไฟล์ใน branch นี้ไม่ได้. เส้นทาง production ที่เอกสารนี้แนะนำคือ GitHub Actions `deploy-pages.yml` ใน §7.2 ซึ่งใช้ direct upload; ส่วนนี้เป็นคู่มือ legacy สำหรับกรณีที่เจ้าของตั้งใจเปิด Git integration หลังตรวจ Dashboard แล้วเท่านั้น. ถ้าเปิดพร้อม Actions อาจมีสองทางปล่อย production แข่งกัน และ Git integration ไม่รัน gates/migration/แนบ APK ของ workflow ใน repo; ก่อนเปลี่ยนค่าให้ยืนยันการตั้งค่าจริงและเลือกเส้นทางเดียว
 
-**ต้องตั้งใน Cloudflare dashboard ให้ตรงนี้** (Pages → motorboy-shop → Settings → Builds & deployments):
+**เฉพาะเมื่อจงใจใช้ Git integration:** ตั้งใน Cloudflare dashboard (Pages → motorboy-shop → Settings → Builds & deployments):
 
 | ช่อง | ค่าที่ต้องใส่ |
 |---|---|
@@ -586,18 +584,17 @@ Cloudflare จะ **build บนเครื่องของมันเอง
 - `database_id` **ไม่ใช่ความลับ** (เป็นแค่หมายเลขฐานข้อมูล ต้องล็อกอินบัญชี Cloudflare ถึงจะเข้าถึงได้)
   ของที่ห้ามหลุดคือ `GEMINI_API_KEY` เท่านั้น ซึ่งตั้งผ่าน `npm run cf:secret:gemini` ไม่เคยอยู่ใน repo
 
-**สองโหมดนี้ใช้ด้วยกันได้ แต่ควรรู้ว่าอันไหนเป็นตัวปล่อยขึ้น production:**
+**อย่าให้หลายโหมดปล่อย production แข่งกัน; เลือกเส้นทางเดียวและยืนยันการตั้งค่าจริงใน Dashboard:**
 
-| โหมด | ใคร build | ใช้เมื่อไหร่ |
+| โหมด | ใคร build/deploy | ใช้เมื่อไหร่ |
 |---|---|---|
-| Git integration | Cloudflare (จาก repo) | merge/push ขึ้น `main` แล้วปล่อยให้ deploy เอง — สะดวกที่สุด ไม่ต้องเปิดเทอร์มินัล |
-| Direct Upload (`npm run cf:deploy`) | เครื่องร้าน | อยาก deploy ของที่ยังไม่ push, หรือเน็ตฝั่ง Cloudflare มีปัญหา, หรืออยากคุมจังหวะเอง |
+| GitHub Actions (`deploy-pages.yml`) | GitHub Actions runner + Wrangler direct upload | เส้นทาง production แนะนำ: push `main` หรือสั่ง manual บน `main`; รัน regression gates, migration และ health check |
+| Git integration (ทางเลือก) | Cloudflare Dashboard | เฉพาะเมื่อเจ้าของตั้งใจเปิดและตรวจแล้วว่าไม่ชนกับ Actions |
+| Direct Upload (`npm run cf:deploy`) | เครื่องร้าน | งานที่ยังไม่ push/ต้องคุมจังหวะเอง; อ่านหมายเหตุเรื่อง preflight ใน §17.2 |
 
-Production branch ยังคงเป็น `main` และได้ URL `https://motorboy-shop.pages.dev` ตามเดิม โดยปกติ Cloudflare Git integration จะสร้าง Preview URL ให้ branch อื่น (`https://<hash>.motorboy-shop.pages.dev`) แต่ตั้งค่าใน Cloudflare Dashboard ให้ยกเว้น `rcmb-shop` แล้ว เพราะ `wrangler.toml` ผูก D1 ID เดียวกับ production — branch นี้จึงใช้ GitHub Web CI ตรวจโค้ดเท่านั้น ไม่สร้าง Cloudflare Preview Deployment อัตโนมัติ
+Production URL ที่คาดหวังคือ `https://motorboy-shop.pages.dev`; production branch, Git integration และ preview exclusions เป็นการตั้งค่าภายนอก repo จึงต้องตรวจใน Cloudflare Dashboard ก่อนใช้งาน. อย่าเปิด Preview ให้ branch ทดสอบที่ใช้ D1 ID เดียวกับ production จนกว่าจะเตรียม D1 แยกและผูก environment ให้ถูกต้อง
 
-ข้อยกเว้นนี้เป็นการตั้งค่าภายนอก repo; อย่าเปิด Preview ให้ branch ทดสอบอีกจนกว่าจะเตรียม D1 แยกจาก production และผูก environment ให้ถูกต้อง
-
-**ถ้า check "Cloudflare Pages" ขึ้น failure:** กดลิงก์ *View logs* ใน check นั้น (พาไป dashboard) แล้วไล่ตามนี้
+**เฉพาะกรณีเลือก Git integration แล้ว build ใน Cloudflare ล้มเหลว:** ตรวจ log ของ Pages build ใน Dashboard แล้วไล่ตามนี้ (ไม่ใช่ log ของ GitHub Actions `deploy-pages.yml`)
 
 1. `database_id` ใน `wrangler.toml` เป็น placeholder อยู่หรือเปล่า → ใส่ค่าจริงแล้ว commit
 2. Build command / Build output directory ตั้งถูกไหม (`npm run build` / `dist`)
@@ -608,10 +605,7 @@ Production branch ยังคงเป็น `main` และได้ URL `htt
 
 ### 7.2 Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions — แนะนำ)
 
-Git integration ของ Cloudflare Pages ตั้งค่า build จากใน repo ไม่ได้ (Build command/output dir อยู่บน dashboard อย่างเดียว)
-และแดงค้างมาตลอด — เราจึงย้ายหน้าที่ deploy ไปให้ GitHub Actions แทน: **push เข้า main = เทสต์ระบบ → lint → build →
-มิกเรต D1 (เฉพาะที่ยังไม่ apply) → deploy ขึ้น Pages → health check** ทั้งหมดอัตโนมัติ
-ไฟล์: `.github/workflows/deploy-pages.yml`
+เส้นทาง production ที่กำหนดใน repo คือ GitHub Actions ซึ่งใช้ Wrangler direct upload; trigger จริงใน `.github/workflows/deploy-pages.yml` คือ `push` เข้า `main` และ `workflow_dispatch` (job ยอมทำงานเฉพาะ `refs/heads/main`). เมื่อมี `CLOUDFLARE_API_TOKEN` workflow จะรัน regression tests + lint → build → migration D1 → แนบ artifact APK ล่าสุดที่ผ่านเมื่อหาได้ → deploy → health check. Workflow นี้ไม่ทำงานอัตโนมัติบน PR; สถานะ Git integration บน Cloudflare เป็นการตั้งค่าภายนอกและต้องตรวจใน Dashboard
 
 ตั้งครั้งเดียวจบ (รันในเครื่องที่มีสิทธิ์ Cloudflare + ลงชื่อ `gh` ไว้แล้ว เช่นเครื่อง Kali):
 
@@ -626,20 +620,14 @@ npm run cf:ci:setup -- --dry-run   # ตรวจโทเคนอย่าง�
 หลังตั้งเสร็จ: ยังไม่ได้ตั้ง token เวิร์กโฟลว์จะ "ข้ามการ deploy อย่างสุภาพ" พร้อมบอกวิธีตั้ง (ไม่แดงมั่ว)
 ตั้งแล้วทุก push เข้า main ขึ้น production เอง — ดูสดๆ ที่ GitHub → Actions
 
-> เช็ค "Cloudflare Pages" (Git integration) ที่แดงค้างเป็นเส้นทางเก่าที่ไม่ได้ใช้แล้ว
-> ปิดได้ที่ Cloudflare dashboard → Pages → Settings → Builds & deployments → **Disconnect Git**
-> (ปิดแล้วเหลือ Actions เป็นตัวdeployตัวเดียว สถานะเขียว/แดงอ่านง่ายกว่าเดิม)
+> GitHub Actions เป็น production path ที่เอกสารนี้แนะนำ. การมี/ไม่มี check ชื่อ "Cloudflare Pages" ขึ้นกับ Git integration ภายนอก repo; ตรวจสถานะใน Dashboard ก่อนเปลี่ยนการตั้งค่า และอย่าถือว่า workflow ใน repo ยืนยันสถานะนั้น
 
 ## 8. ผูกโดเมนของตัวเอง (ถ้ามี)
 
 Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็บ **Custom domains** → **Set up a custom domain**
 → ใส่โดเมน (เช่น `shop.motorboy.dev`) → ถ้าโดเมนอยู่ Cloudflare แล้ว DNS จะตั้งให้อัตโนมัติ
 
-หรือจะ deploy ผ่าน Git ก็ตั้งได้ในแท็บ **Build & deployments**:
-- Build command: `npm ci && npm run build`
-- Build output directory: `dist`
-- ต้องเพิ่ม `GEMINI_API_KEY` ใน **Settings → Environment variables → Secret** ด้วย
-  (ไม่งั้น build บน Cloudflare จะไม่มีคีย์ และ AI จะตกลงไป Workers AI)
+การ deploy ปกติใช้ GitHub Actions ตาม §7.2 และไม่ต้องตั้ง Git build integration. หากตั้งใจใช้ Git integration แทน ให้กำหนด Build command `npm ci && npm run build`, output `dist` และ Node 22 ในแท็บ **Build & deployments**; runtime secret ไม่ใช่ build input. สำหรับเส้นทาง Actions ให้เก็บ `GEMINI_API_KEY` เป็น GitHub Actions secret (ถ้าต้องการ) เพื่อให้ workflow ตั้งเป็น Pages secret ตอน deploy
 
 ---
 
@@ -714,9 +702,9 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `.cf.local.json` | **มีเฉพาะในเครื่อง ไม่ขึ้น repo** — เก็บ `database_id` ของ D1 ประจำเครื่องนี้ (ใช้ override ค่าที่ commit ไว้ใน `wrangler.toml` ตอน fork ไปใช้ฐานอื่น) |
 | `.nvmrc` | ล็อก Node 22 ให้ Cloudflare Pages build ฝั่งคลาวด์ตรงกับ CI (กันพังแบบไม่ซ้ำรอย) |
 | `src/lib/aiDepartments.ts` | **ตารางแบ่งแผนก AI ของร้าน (แหล่งเดียว)** — งานเงิน/ราคา/EV/รูป/เรื่องร้าน/ถอดเสียง/คุยทั่วไป ใช้ลำดับชั้นคนละชุดกัน พร้อมเหตุผลภาษาไทยของชั้นที่ถูกข้าม · pure module ใช้ร่วมกันทั้ง Functions/Express/เบราว์เซอร์ |
-| `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 84 ข้อ รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
-| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 650 ข้อ รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์ + แยก HTTP 0 ของเครื่องตรวจจาก network 502 ของ API, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด พร้อมเทสต์พฤติกรรม 6 เคสของหน้านั้น, หมวด 35 สายเสียง: การเลือกเสียงไทย/การหั่นท่อนอ่าน/ทางด่วนคำสั่งเสียง/เพดาน whisper 300KB + แคชผลถอดเสียง, หมวด 36 คลังความรู้ชิ้นส่วน: คำปากตลาด→ชิ้นที่ใช่/การบันทึกผังแท้กับความเข้าใจออนไลน์เป็นฐานออฟไลน์/กันคำกำกวมและคำสั่งโดนแย่งตอบ, หมวด 37 ผังชิ้นส่วนแยกชนิดเครื่องยนต์ 2 จังหวะ/4 จังหวะ/AT (รวมชิ้นที่รถชนิดนั้นไม่มี) + ข้อเท็จจริงที่แนบเข้าพรอมต์ออนไลน์ + ด่านตรวจผลจากตลาด + ลำดับแหล่งความจริง + ตัวแปลกลาง/Custom Terminology) |
-| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 229 ข้อ รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`, หมวด Q ภาพอะไหล่ในคลัง: ย่อรูปก่อนเก็บ/เพดานต่อรูป/งบพื้นที่+ป้ายเตือน/การ์ดภาพ+ปุ่มดูภาพ≥48px/กล่องขยายปิดได้ 3 ทาง/ภาพไม่ขึ้นคลาวด์และไม่หายตอน merge, หมวด R การ์ดจอแคบจากรีวิวจอจริง: pill หัวโมดัลหักทั้งเม็ด/ปุ่มคุมเหลือไอคอน+aria-label/แถวแท็บสูงเท่ากัน/chip สรุปงาน clamp 60 ตัว/คำวินิจฉัยห้ามซ้ำหัวเรื่อง/มาสคอตซ่อนตอนโมดัลเต็มจอเปิด, หมวด S ช่องทางรับเงิน TrueMoney: QR ออฟไลน์บนสลิป+quiet zone/ปุ่มพับได้ในโมดัลบิล/ลิงก์แก้ได้ที่ตั้งค่า/เซฟในเครื่องไม่ขึ้นคลาวด์/เหตุผลไทยเมื่อเซฟพลาด, หมวด T Thai QR พร้อมเพย์ฝังยอด: แปลงเบอร์/เช็คซัม 13 หลัก/TLV+CRC16 ตามมาตรฐานไทย/fallback ทรูมันนี่/ไม่ฝังเลขใครเป็นค่าเริ่มต้น, หมวด U ดัชนีค่าแรงอิงรายได้: ตารางเงินเดือนราชการ append-only/ดัชนีคูณเฉพาะราคาแนะนำใหม่/บิลเก่าไม่ย้อนแก้/ปัด 5 บาท/ไม่อิงรายจ่าย, หมวด V ลำดับแชทกลับด้าน: ค่าเริ่มต้นท้ายขึ้นบน/auto-scroll ตามลำดับ/ปุ่มสลับ ≥48px/ห้าม mutate state, หมวด W พจนานุกรมร้าน ช่าง = AI: รหัสไบนารี 12 บิต append-only/ไทย-อังกฤษตรงคำ/กฎทอง 4 ข้อ/แตะไม่ต้องพิมพ์) |
+| `scripts/ai-departments-test.ts` | ชุดเทสต์แผนก AI 88 ข้อ ณ audit 2026-11-12 รันออฟไลน์ (`npm run test:dept`) — รวมการยิง handler จริงเพื่อพิสูจน์ว่าคำถามคิวงานตอบจากเครื่องโดยไม่เรียกคลาวด์ |
+| `scripts/cf-functions-test.ts` | ชุดเทสต์ Functions + สคริปต์ deploy 663 ข้อ ณ audit 2026-11-12 รันออฟไลน์ (สาย AI 4 ชั้น, กฎซิงค์, rate limit, ความเป็นส่วนตัว, ตรรกะ retry, การจำแนก error, ลำดับความปลอดภัยของ cf:update, สิทธิ์และความสามารถของแอป Android + เลย์เอาต์จอ 360dp, ตัวตรวจใบรับรอง BigGo, คำสั่งตั้ง secret ต้องเป็นแบบ Pages, ด่านกัน deploy dist เก่าทับของใหม่, ตรวจฟอนต์ไทยบน production หลัง deploy ล็อกว่า binding Workers AI ต้องประกาศไว้ใน `wrangler.toml`, ทั้ง 2 รันไทม์ต้องใช้ตารางแผนก AI ชุดเดียวกัน, ด่าน shell Android แบบไม่ต้องมี JDK และรูป error ของผังอะไหล่แท้ที่ต้องเหมือนกันทั้งสองรันไทม์ + แยก HTTP 0 ของเครื่องตรวจจาก network 502 ของ API, การแนบ APK ตัวล่าสุดไปกับเว็บ + MIME และคำสั่งห้ามแคชของไฟล์นั้น + หน้ากลาง /apk.html ที่ตรวจชนิดไฟล์ก่อนเสนอปุ่มโหลด พร้อมเทสต์พฤติกรรม 6 เคสของหน้านั้น, หมวด 35 สายเสียง: การเลือกเสียงไทย/การหั่นท่อนอ่าน/ทางด่วนคำสั่งเสียง/เพดาน whisper 300KB + แคชผลถอดเสียง, หมวด 36 คลังความรู้ชิ้นส่วน: คำปากตลาด→ชิ้นที่ใช่/การบันทึกผังแท้กับความเข้าใจออนไลน์เป็นฐานออฟไลน์/กันคำกำกวมและคำสั่งโดนแย่งตอบ, หมวด 37 ผังชิ้นส่วนแยกชนิดเครื่องยนต์ 2 จังหวะ/4 จังหวะ/AT (รวมชิ้นที่รถชนิดนั้นไม่มี) + ข้อเท็จจริงที่แนบเข้าพรอมต์ออนไลน์ + ด่านตรวจผลจากตลาด + ลำดับแหล่งความจริง + ตัวแปลกลาง/Custom Terminology) |
+| `scripts/mobile-ux-test.ts` | ชุดเทสต์ต้นแบบ UI/UX มือถือ 237 ข้อ ณ audit 2026-11-12 รันออฟไลน์ (กฎแถวคำถามด่วน + ปุ่มอนุมัติ ยืนยัน/ยกเลิก, จำนวนปุ่มตามชนิดงานจริง, กดแล้วคืนแถวเดิม, กันกดซ้ำ, เกณฑ์ปุ่ม ≥48px สำหรับมือเปียก, สั่นยืนยัน haptics, **กติกาฟอนต์ไทย/อังกฤษ 20 ข้อ** — โฮสต์เอง/ไม่มีฟอนต์ผี/ทุกสแตก mono+display มีฟอนต์ไทย/CSP `font-src 'self' data:`, หมวด Q ภาพอะไหล่ในคลัง: ย่อรูปก่อนเก็บ/เพดานต่อรูป/งบพื้นที่+ป้ายเตือน/การ์ดภาพ+ปุ่มดูภาพ≥48px/กล่องขยายปิดได้ 3 ทาง/ภาพไม่ขึ้นคลาวด์และไม่หายตอน merge, หมวด R การ์ดจอแคบจากรีวิวจอจริง: pill หัวโมดัลหักทั้งเม็ด/ปุ่มคุมเหลือไอคอน+aria-label/แถวแท็บสูงเท่ากัน/chip สรุปงาน clamp 60 ตัว/คำวินิจฉัยห้ามซ้ำหัวเรื่อง/มาสคอตซ่อนตอนโมดัลเต็มจอเปิด, หมวด S ช่องทางรับเงิน TrueMoney: QR ออฟไลน์บนสลิป+quiet zone/ปุ่มพับได้ในโมดัลบิล/ลิงก์แก้ได้ที่ตั้งค่า/เซฟในเครื่องไม่ขึ้นคลาวด์/เหตุผลไทยเมื่อเซฟพลาด, หมวด T Thai QR พร้อมเพย์ฝังยอด: แปลงเบอร์/เช็คซัม 13 หลัก/TLV+CRC16 ตามมาตรฐานไทย/fallback ทรูมันนี่/ไม่ฝังเลขใครเป็นค่าเริ่มต้น, หมวด U ดัชนีค่าแรงอิงรายได้: ตารางเงินเดือนราชการ append-only/ดัชนีคูณเฉพาะราคาแนะนำใหม่/บิลเก่าไม่ย้อนแก้/ปัด 5 บาท/ไม่อิงรายจ่าย, หมวด V ลำดับแชทกลับด้าน: ค่าเริ่มต้นท้ายขึ้นบน/auto-scroll ตามลำดับ/ปุ่มสลับ ≥48px/ห้าม mutate state, หมวด W พจนานุกรมร้าน ช่าง = AI: รหัสไบนารี 12 บิต append-only/ไทย-อังกฤษตรงคำ/กฎทอง 4 ข้อ/แตะไม่ต้องพิมพ์) |
 | `src/lib/approvalQuickRow.ts` | ตรรกะแถวคำถามด่วน + ปุ่มอนุมัติ (pure function ใช้ร่วมกันทั้งกล่องข้อความมาสคอตและแชทเต็ม) |
 | `docs/MOBILE_UX_GUIDELINE.md` | แนวทาง UI/UX มือถือของร้าน + **กติกาฟอนต์ 5 ข้อ** + คิวหน้าจอที่จะไล่ปรับตามแนวทางเดียวกัน |
 | `docs/REPORT_ANDROID_FONTS.md` | รายงานตรวจฟอนต์ + สิทธิ์ Android และ shell ปัจจุบัน (versionCode 8): หลักฐาน build, สิทธิ์ที่ขอ/ไม่ขอ และคิวงานต่อ |
@@ -766,7 +754,7 @@ npm run cf:check                             # ตรวจความพร้
 npm run test:bill                            # เทสต์ตรรกะบิล/ค่าแรง 229 ข้อ (ออฟไลน์)
 npm run test:inventory                       # เทสต์ inventory sync/LWW/tombstone 21 ข้อ (ออฟไลน์)
 npm run test:cf                              # เทสต์ Functions + PIN-protected Cloud Sync + scripts/deploy + AI/voice + knowledge base (ออฟไลน์)
-npm run test:dept                            # เทสต์แผนก AI ของร้าน 84 ข้อ (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
+npm run test:dept                            # เทสต์แผนก AI ของร้าน 88 ข้อ ณ audit 2026-11-12 (ออฟไลน์) — งานไหนให้ AI ตัวไหนตอบ
 npm run test:cal                             # เทสต์ปฏิทินนัดหมายงานซ่อม 91 ข้อ (ออฟไลน์)
 npm run test:ev                              # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W 197 ข้อ (ออฟไลน์)
 npm run cf:ai:check                            # ตรวจสาย AI บน production จริง (Workers AI / คีย์ Gemini / แคสเคด) — ไทยล้วน
@@ -893,12 +881,12 @@ npx wrangler d1 export motorboy-db --remote --output=backup.sql
   (เบราว์เซอร์ปกติค่า inset = 0 ไม่เห็นความต่าง)
 - สิทธิ์อื่น: ตำแหน่งที่ตั้ง `geolocation=()` ปิดถาวรตามนโยบายความเป็นส่วนตัว · คลิปบอร์ด/อัปโหลดไฟล์ใช้ได้ปกติใน PWA
 
-## 17. สร้าง APK อัตโนมัติด้วย CI/CD (GitHub Actions)
+## 17. สร้าง APK ด้วย workflow แบบ manual (GitHub Actions)
 
-shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI สร้าง APK ให้เอง — ไม่ต้องบิลด์มือบนเครื่องไหนอีก:
+shell Android (`app/` = WebView เปิดเว็บร้าน) มี workflow สำหรับบิลด์ APK เมื่อผู้ใช้สั่ง; ไม่แก้ trigger policy ในรอบเอกสารนี้:
 
-- **ทริกเกอร์:** เวิร์กโฟลว์ APK เปิดใช้งานอยู่; บิลด์เมื่อ push เข้า `main` หรือเปิด/อัปเดต PR ที่แตะ `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` · สั่งเองได้ทุกเมื่อผ่าน `workflow_dispatch` ใน Actions → *Build Android APK* → Run workflow
-  (มี paths filter จึงไม่กินโควตาตอนแก้ฝั่งเว็บอย่างเดียว — และงานฝั่งเว็บก็ไม่ต้องออก APK ใหม่อยู่แล้ว เพราะ shell ไม่มีเว็บฝังไว้)
+- **ทริกเกอร์:** `.github/workflows/build-apk.yml` เป็น `workflow_dispatch` เท่านั้น — ไม่มี auto-build เมื่อ push เข้า `main` หรือเปิด/อัปเดต PR. ไปที่ Actions → *Build Android APK* → Run workflow เมื่อต้องการ artifact
+  workflow นี้ manual-only ไม่มี paths filter หรือ auto-build เมื่อแก้โค้ด Android; shell โหลดเว็บจาก URL จึงไม่ต้องออก APK ใหม่เมื่อแก้เว็บ
   ลบ `android-ci.yml` ซึ่งเป็นเวิร์กโฟลว์ Android ซ้ำซ้อน (พังทุกครั้งที่ step ติดตั้ง SDK · รันทุก PR โดยไม่กรอง path · ไม่อัปโหลด artifact) ทิ้งแล้ว และล็อกด้วยเทสต์ว่าห้ามกลับมาซ้ำอีก
 - **สิ่งที่รัน:** JDK 21 → Android SDK ที่ติดมากับ runner ubuntu-latest (license รับไว้แล้ว) → Gradle 8.11.1 → `gradle :app:assembleDebug`
   โดยฝัง `SHOP_WEB_URL=https://motorboy-shop.pages.dev/` ลง buildConfig → เปิดแอปแล้วเข้าร้านทันที
@@ -920,9 +908,7 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
 
 - เปิดในมือถือ → ดาวน์โหลด → แตะไฟล์เพื่อติดตั้ง (ทับของเดิมได้เลยเพราะเซ็นด้วยคีย์ debug ตัวเดิม)
 - `public/sw.js` (v3) กันไม่ให้ service worker แคชไฟล์ `.apk` — ไม่งั้นช่างจะได้ตัวเก่าค้างไปติดตั้ง
-- CI ทำอย่างไร: งาน `deploy-pages.yml` ดูว่ามีรอบบิลด์ APK ของ commit เดียวกันไหม (แตะ `app/**` จะบิลด์) —
-  มีก็รอให้จบแล้วเอาตัวนั้น · ไม่มี (งานเว็บล้วน) หรือรอบนั้นพัง ก็ถอยไปใช้รอบล่าสุดบน `main` ที่บิลด์ผ่าน
-  แล้ว `cp` เข้า `dist/motorboy.apk` ก่อนอัปโหลด → **ไฟล์ไบนารีไม่ถูกคอมมิตเข้า repo เลย** (เทสต์หมวด 34 ล็อกไว้)
+- งาน `deploy-pages.yml` ไม่ได้สั่ง build APK เอง: จะใช้ artifact จาก manual build ของ commit ที่กำลัง deploy ถ้ามีและผ่าน; ถ้าไม่มี/ไม่ผ่าน จะถอยไป artifact ล่าสุดที่ผ่านบน `main` และหากยังไม่มีจึงใช้รอบล่าสุดที่ผ่านจาก branch อื่น พร้อมบอก branch/commit ใน job summary. หากต้องการให้ APK ตรงกับ commit ที่ deploy ให้สั่ง `Build Android APK` ด้วยมือบน commit นั้นก่อน → workflow คัดลอกเข้า `dist/motorboy.apk` → **ไฟล์ไบนารีไม่ถูกคอมมิตเข้า repo** (เทสต์หมวด 34 ล็อกไว้)
 - ขั้นแนบ APK **ห้ามทำให้ deploy พังเด็ดขาด**: หา APK ไม่เจอก็ deploy เว็บต่อตามปกติ และขั้นนี้จบด้วย `exit 0` เสมอ
 - หัวไฟล์ (`public/_headers`) ตั้ง **เฉพาะ `Cache-Control: max-age=0, must-revalidate`** ให้ `/apk.html`, `/apk-check.js`
   และ `/motorboy.apk` — ช่างจึงไม่โหลดตัวเก่าค้างไปติดตั้ง
@@ -945,10 +931,10 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
 | ทาง | ทำอย่างไร |
 | --- | --- |
 | **ผ่าน GitHub (ไม่ต้องมีเครื่อง)** | แท็บ **Actions** → เวิร์กโฟลว์ *"Deploy to Cloudflare Pages (push เข้า main)"* → **Run workflow** → branch `main` → Run (เปิด `workflow_dispatch` ไว้แล้ว) |
-| **ผ่านเครื่องร้าน** | `npm run cf:deploy` (เทสต์ระบบ + บิลด์ + deploy + health check) หรือ `npm run cf:release` |
-| **อัตโนมัติ** | push เข้า `main` → เวิร์กโฟลว์เดียวกันรันเองทุกครั้ง |
+| **ผ่านเครื่องร้าน** | `npm run cf:release` (release tests 12 ชุด → build → preflight/direct upload) หรือ `npm run build` แล้ว `npm run cf:deploy` สำหรับ direct upload หลังผ่าน preflight |
+| **อัตโนมัติ** | push เข้า `main` → `deploy-pages.yml` ทำงานเมื่อมี `CLOUDFLARE_API_TOKEN`; manual dispatch ก็ต้องเลือก `main` |
 
-ทุกทางใช้ด่านชุดเดียวกัน: **ตกเทสต์ข้อเดียว = ไม่ deploy** และจบด้วย health check `/api/health` บน production
+เส้นทางเหล่านี้ไม่เหมือนกัน: GitHub Actions รัน regression suite, lint, build, migration D1, deploy และ health check; `cf:release` รัน release tests 12 ชุดและ build ก่อน deploy แต่ไม่ใช่ workflow/migration เดียวกัน; `cf:deploy` ตรวจ deploy-readiness แล้วอัปโหลด `dist/` โดยตรง แต่ไม่รัน release test suite หรือ migration D1 เอง
 
 > ยังไม่มี `CLOUDFLARE_API_TOKEN` ใน GitHub secrets = เวิร์กโฟลว์จะ **ข้ามอย่างสุภาพ** (job เขียว แต่ไม่ deploy)
 > และพิมพ์บอกไว้ใน log ว่าต้องทำอะไร — ไม่แดงมั่วให้ตกใจ
@@ -994,17 +980,10 @@ shell Android (`app/` = WebView เปิดเว็บร้าน) มี CI 
   (ทางนี้เคยขึ้น 🚫 *Build failed* ทุก push — check "Cloudflare Pages" แดงคา PR ทุกใบ)
 - ย้อนกลับไป deploy เก่าที่รู้ว่าดี: แดชบอร์ด → **Deployments** → เลือก deployment → เมนู **⋯** → *Rollback / Promote to production*
   → production กลับเป็นของรอบนั้นทันที ไม่ต้อง build ไม่ต้อง push
-- **สิ่งที่วัดได้จริงจากรอบ 2026-11-30:** check "Cloudflare Pages" ที่โผล่บน commit ของร้าน **ไม่ใช่** งานของ GitHub Actions
-  แต่มันขึ้นตามว่า deploy รอบนั้นอัปโหลดขึ้น Cloudflare สำเร็จไหม — commit `1040e47` (มี `[build]`) แดงทั้งสองทางพร้อมกัน
-  พอถอดออกใน `f94a089` / `07b037e` เขียวทั้งคู่ ภายในไม่กี่วินาทีของกันและกัน
-  → ถ้าแดชบอร์ดเชื่อม Git integration ไว้จริง (ดูที่ Workers & Pages → motorboy-shop → Settings → Builds)
-  แปลว่าตอนนี้มี **สองทาง deploy ชนกัน** และของรอบที่เสร็จทีหลังจะทับรอบก่อน
-- **ข้อควรระวัง (อ่านก่อนใช้สองทางพร้อมกัน):** ทางแดชบอร์ด **ไม่แนบ APK** และไม่รันด่านเทสต์/migrate D1
-  → ถ้าให้ทั้งสองทาง deploy พร้อมกัน ของรอบที่ deploy ทีหลังจะทับ และ `/motorboy.apk` อาจหายไปจนกว่ารอบ Actions จะ deploy ใหม่
-  (หน้า `/apk.html` จะบอกตรง ๆ ว่ายังไม่มีไฟล์ พร้อมทางออก — ไม่พังเงียบ)
-  **แนะนำ:** ตั้ง secret ตามข้อ 17.3 แล้ว **Disconnect** Git integration ในแดชบอร์ด ให้เหลือทางเดียวที่มีด่านครบ
+- **บันทึกสถานะที่ระบุวันที่ 2026-11-30 (ยังไม่ยืนยัน ณ audit 2026-11-12):** เนื้อหาเดิมกล่าวถึง check "Cloudflare Pages" และการตั้ง Git integration แต่ลงวันที่หลังวัน audit จึงไม่ใช่หลักฐานว่า Dashboard ปัจจุบันเปิด Git integration หรือมีสองทาง deploy. ให้ตรวจสถานะใน Cloudflare Dashboard ก่อนดำเนินการ; ข้อเท็จจริงที่ตรวจได้จาก repo คือ `deploy-pages.yml` ใช้ GitHub Actions + Wrangler direct upload
+- **ข้อควรระวังหากตั้งใจใช้ Git integration:** การ build/deploy จาก Dashboard ไม่ได้แนบ APK และไม่ได้รัน gates/migration ของ `deploy-pages.yml`; หากใช้พร้อม Actions การ deploy ทีหลังอาจเขียนทับ `/motorboy.apk`. GitHub Actions เป็นเส้นทางแนะนำ แต่ตรวจ Dashboard ก่อนเปลี่ยน/ปิด Git integration และให้เหลือ production deploy path เพียงทางเดียว
 - Gradle root ครบชุดใน repo: `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`
   (คู่เวอร์ชันล็อกที่เดียวในแคตตาล็อก: AGP 8.8.2 + Kotlin 2.1.10 จับคู่ Gradle 8.11.1 ในเวิร์กโฟลว์) · สัญญาทั้งหมดล็อกด้วยเทสต์หัวข้อ 23
 
 > หลักการใช้จริง: PWA คือทางหลัก (อัปเดทเองทุก deploy) — APK มีไว้สำหรับเครื่องที่ต้องการ
-> runtime permission ระดับแอปหรือทางลัดบนหน้าจอ; ไมค์/กล้องจะถามเฉพาะตอนใช้ฟีเจอร์นั้น และ CI ออก APK ให้เอง
+> runtime permission ระดับแอปหรือทางลัดบนหน้าจอ; ไมค์/กล้องจะถามเฉพาะตอนใช้ฟีเจอร์นั้น. APK build เป็น manual-only; workflow deploy เว็บแนบ artifact ล่าสุดที่ผ่านเมื่อหาได้
