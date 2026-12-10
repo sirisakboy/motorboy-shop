@@ -132,7 +132,7 @@ npm run cf:ci:setup     # ถามโทเคน Cloudflare แบบซ่อ
 
 ### สาขาทดลอง AI สำหรับโค้ด
 
-เมื่อมีสาขา `rcmb-shop` ทุก push จะรัน Web CI ครบชุด แต่ไม่ deploy; production deploy จำกัด `main` เท่านั้น แม้กด `workflow_dispatch` จากสาขาอื่นก็จะข้ามงาน deploy (`.github/workflows/web-ci.yml`, `deploy-pages.yml`). Cloudflare Preview ของ `rcmb-shop` ปิดไว้ใน Dashboard เพราะตอนนี้ D1 ID ซ้ำกับ production; จนกว่าจะมี D1 ทดสอบแยก ให้ตรวจ branch นี้ผ่าน GitHub CI เท่านั้น
+สาขา `rcmb-shop` ไม่รัน Web CI อัตโนมัติเมื่อ push; หากต้องการตรวจ ให้เลือก Actions → Web CI → Run workflow. Production deploy ยังจำกัด `main` และ `deploy-pages.yml` จะข้ามงาน deploy หากสั่ง workflow_dispatch จากสาขาอื่น. Cloudflare Preview ของ `rcmb-shop` ปิดไว้ใน Dashboard เพราะ D1 ID ซ้ำกับ production; จนกว่าจะมี D1 ทดสอบแยก ให้ตรวจด้วย Web CI แบบ manual
 ผู้ช่วย AI ในเว็บปัจจุบันไม่มีสิทธิ์อ่าน/เขียน Git หรือไฟล์ source code โดยตรง; การให้แก้โค้ดอัตโนมัติต้องใช้ code agent แยกใน sandbox และ GitHub App ที่จำกัดเขียนได้เฉพาะ branch พร้อมเก็บ credential เป็น secret — ห้ามฝัง token ใน browser หรือ API สาธารณะ และคงการ merge เข้า `main` ให้คนตรวจเอง
 
 ### ติดตั้งเป็นแอปบนมือถือ (PWA — ไม่ต้องออก APK ใหม่)

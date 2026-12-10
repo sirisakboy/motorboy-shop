@@ -107,12 +107,10 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 
 ## 4. ติดตั้ง APK
 
-1. CI (`.github/workflows/build-apk.yml`) บิลด์ APK ให้เองเมื่อ **push เข้า main** หรือ **เปิด/อัปเดต PR** ที่แตะ
-   `app/**`, `gradle/**`, `build.gradle.kts`, `settings.gradle.kts` (มี paths filter จึงไม่บิลด์ตอนแก้ฝั่งเว็บอย่างเดียว
-   — งานฝั่งเว็บก็ไม่ต้องออก APK ใหม่ด้วย) และสั่งเองได้ทุกเมื่อที่ **Actions → Build Android APK → Run workflow**
-   > trigger อัตโนมัติและ `workflow_dispatch` เปิดใช้งานอยู่; APK จะ build บน PR ที่แตะไฟล์ Android, push เข้า `main` หรือสั่งจาก Actions ได้
-   > และลบ `android-ci.yml` (เวิร์กโฟลว์ Android ซ้ำซ้อนที่พังทุกครั้งที่ step ติดตั้ง SDK และไม่อัปโหลด artifact) ทิ้ง
-   > เทสต์ล็อกไว้ว่าห้ามมีเวิร์กโฟลว์ Android สองตัวอีก
+1. APK build เป็นแบบ manual-only: ไปที่ **Actions → Build Android APK (WebView shell) → Run workflow** เมื่อต้องการ APK ใหม่
+   workflow จะรัน `android:check` ก่อน Gradle แล้วอัปโหลด artifact `motorboy-shell-debug-apk` (เก็บ 7 วัน)
+   ไม่มีการ build อัตโนมัติเมื่อ push/เปิด PR; ส่วนเว็บยัง deploy อัตโนมัติจาก `main` ผ่าน `deploy-pages.yml`
+   workflow เดิม `android-ci.yml` ถูกลบเพราะซ้ำและบิลด์ไม่สำเร็จ; เทสต์ล็อกไว้ว่าห้ามมี workflow Android ซ้ำ
 2. **โหลด APK (ทางที่สะดวกสุด — ลิงก์เดียว เปิดในมือถือได้เลย ไม่ต้องล็อกอิน GitHub):**
 
    **https://motorboy-shop.pages.dev/motorboy.apk**
@@ -239,10 +237,7 @@ Android 10 (API 29) ขึ้นไปบันทึกไฟล์ลง `Down
 6. อ่าน `versionCode`/`versionName` จาก `app/build.gradle.kts` ได้ (มือถือติดตั้งทับไม่ได้ถ้า versionCode ไม่เพิ่ม)
 7. ไม่มี `app/src/main/assets` มาฝังเว็บเก่าบังอัปเดต (นโยบายร้าน: แก้เว็บแล้วไม่ต้องออก APK ใหม่)
 
-**ต่อเข้า CI สองที่:**
-
-- `.github/workflows/build-apk.yml` — รัน**ก่อน** gradle (พังตั้งแต่ 20 วินาทีแรก ไม่ต้องเสียโควตารอบละนาที)
-- `.github/workflows/web-ci.yml` — รันทุก PR (ถูกมากจนไม่คุ้มจะข้าม)
-
-ผลของด่านถูกล็อกไว้ด้วย `npm run test:cf` หมวด 32 (10 ข้อ) ซึ่งรวมฟิกซ์เชอร์ของบั๊กจริงทั้งสองตัว:
+**การตรวจปัจจุบัน:** `web-ci.yml` และ APK builds เป็น manual-only; เลือก Run workflow จาก Actions เมื่อต้องการตรวจหรือสร้าง APK
+manual APK build ยังรัน `android:check` ก่อน Gradle · `deploy-pages.yml` คง auto-deploy บน `main` และ release test suite ก่อน deploy
+ผลของด่านถูกล็อกไว้ด้วย `npm run test:cf` ซึ่งรวมฟิกซ์เชอร์ของบั๊กจริงทั้งสองตัว:
 ป้อนโค้ดที่เคยพังให้ด่านตรวจ แล้วต้องฟ้องออกมาถูกชนิด

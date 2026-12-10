@@ -175,7 +175,7 @@ npm run cf:fiche:check -- --json                         # ดูคำตอบ
 
 | # | เรื่อง | ทำไมยังพิสูจน์ไม่ได้จากที่นี่ | พิสูจน์ยังไง |
 |---|---|---|---|
-| 3.1 | บิลด์ APK ผ่านจริง | แซนด์บ็อกซ์ไม่มี JDK/Gradle/kotlinc — Kotlin คอมไพล์ได้จริงที่เดียวคือ CI | หลัง merge ให้ดู workflow `build-apk.yml` ต้อง ✅ และออก artifact `motorboy-shell-debug-apk` (ด่าน `npm run android:check` ผ่านในเครื่องแล้ว) |
+| 3.1 | บิลด์ APK ผ่านจริง | แซนด์บ็อกซ์ไม่มี JDK/Gradle/kotlinc — Kotlin คอมไพล์ได้จริงที่เดียวคือ GitHub Actions | สั่ง `build-apk.yml` ด้วยมือจาก Actions → Run workflow แล้วตรวจว่าได้ artifact `motorboy-shell-debug-apk` (ด่าน `npm run android:check` ผ่านในเครื่องแล้ว) |
 | 3.2 | ผังอะไหล่แท้กับต้นทางจริง | แซนด์บ็อกซ์เข้าถึง production URL ไม่ได้ (ตัวตรวจได้ HTTP 0); ผล Express ในเครื่องที่ได้ HTTP 502 `reason: network` ก็เกิดจาก sandbox ออกไป PSS ไม่ได้ จึงยังยืนยันสถานะ production หรือ parser ไม่ได้ | รัน `npm run cf:fiche:check` จากเครื่อง/runner ที่เข้าถึง `motorboy-shop.pages.dev` ได้; HTTP 0 คือยังตรวจไม่ถึงแอป, ส่วน HTTP 502 `reason: network` คือ API ตอบแล้วแต่ process ต่อ PSS ไม่ได้ |
 | 3.3 | ค้นรูปผ่าน BigGo ในแชท end-to-end | ต้องมีใบรับรอง BigGo บนเซิร์ฟเวอร์ + รูปอะไหล่จริง | `npm run cf:biggo:check -- <รูปอะไหล่จริง.jpg>` แล้วถ่ายรูปลงแชท → ต้องเห็นกลุ่ม "อะไหล่จากรูปที่ถ่าย" 4 ร้านพร้อมรูป |
 | 3.4 | ตัวเลือกอะไหล่ในแชทบน production | deploy ยังไม่ขึ้น (รอ merge) | เปิดแชทถาม "ราคาโซ่ wave 110i" → ต้องเห็นกลุ่มตัวเลือก 4 ร้าน และพอกดเลือกแล้วรายการถัดไปค่อยโผล่ |
