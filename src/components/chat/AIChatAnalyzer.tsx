@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { ChatMessage, BigGoPart, BigGoPartOfferGroup } from '../../types';
+import { ChatMessage, BigGoPart, BigGoPartOfferGroup, InventoryItem } from '../../types';
 import {
   Volume2,
   ShoppingBag,
@@ -37,6 +37,7 @@ const MEMORY_CATEGORY_LABELS: Record<string, string> = {
 
 interface AIChatAnalyzerProps {
   messages: ChatMessage[];
+  inventoryItems?: InventoryItem[];
   loading: boolean;
   onSpeak: (text: string, messageId?: string) => void;
   onAddToInvoice?: (part: BigGoPart, includeService?: boolean) => void;
@@ -66,6 +67,7 @@ interface AIChatAnalyzerProps {
 
 export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
   messages,
+  inventoryItems = [],
   loading,
   onSpeak,
   onAddToInvoice,
@@ -314,7 +316,8 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
 
           {msg.role === 'assistant' && msg.mediaAnalyzed === false && (
             <div className="mb-3 px-2.5 py-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-snug">
-              ⚠️ ยังไม่ได้วิเคราะห์รูปภาพ / วิดีโอ / เสียงที่แนบมาโดยอัตโนมัติ{msg.aiNotice ? ` (${msg.aiNotice})` : ''}
+              ⚠️ ยังไม่ได้วิเคราะห์รูปภาพ / วิดีโอ / เสียงที่แนบมาโดยอัตโนมัติ
+              {msg.aiNotice && msg.aiSource !== 'offline_isan' && msg.aiSource !== 'offline_fallback' ? ` (${msg.aiNotice})` : ''}
             </div>
           )}
 
@@ -446,6 +449,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {msg.action && (
             <GarageActionCard
               action={msg.action}
+              inventoryItems={inventoryItems}
               onConfirm={onConfirmAction}
               onCancel={onCancelAction}
               onUndo={onUndoAction}

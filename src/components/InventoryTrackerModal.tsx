@@ -220,9 +220,9 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-xs">
-      <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] max-w-3xl flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-slate-900 border border-slate-800 rounded-none sm:rounded-2xl w-full h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh] max-w-3xl flex flex-col min-h-0 shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-3 py-2 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-2">
+        <div className="shrink-0 px-3 py-2 sm:p-4 border-b border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20 shrink-0">
               <Package className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -241,11 +241,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
         </div>
 
         {/* PR Cloud Sync: the shop-owner PIN protects the shared inventory snapshot/tombstones. */}
-        <button type="button" onClick={() => setShowCloudTools((value) => !value)} aria-expanded={showCloudTools} aria-controls="inventory-cloud-tools" className="sm:hidden min-h-9 px-3 border-b border-slate-800 bg-slate-950/60 text-[11px] text-slate-300 inline-flex items-center justify-between gap-2">
+        <button type="button" onClick={() => setShowCloudTools((value) => !value)} aria-expanded={showCloudTools} aria-controls="inventory-cloud-tools" className="sm:hidden shrink-0 min-h-9 px-3 border-b border-slate-800 bg-slate-950/60 text-[11px] text-slate-300 inline-flex items-center justify-between gap-2">
           <span>{cloudSyncConnected && isOnline ? '● Cloud Sync พร้อมใช้' : !isOnline ? '● ออฟไลน์ · บันทึกในเครื่อง' : '● ยังไม่เชื่อมต่อ Cloud Sync'}</span>
           <span className="text-sky-300">{showCloudTools ? 'ซ่อน' : 'จัดการคลาวด์'}</span>
         </button>
-        <div id="inventory-cloud-tools" className={`${showCloudTools ? 'flex' : 'hidden sm:flex'} px-3 py-2 sm:px-4 sm:py-2.5 border-b border-slate-800 bg-slate-950/50 flex-wrap items-center gap-2`}>
+        <div id="inventory-cloud-tools" className={`${showCloudTools ? 'flex' : 'hidden sm:flex'} shrink-0 px-3 py-2 sm:px-4 sm:py-2.5 border-b border-slate-800 bg-slate-950/50 flex-wrap items-center gap-2`}>
           <div className="flex-1 min-w-[150px] flex items-start gap-2">
             {cloudSyncConnected && isOnline
               ? <Cloud className="w-4 h-4 mt-0.5 text-emerald-400 shrink-0" />
@@ -280,7 +280,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
         </div>
 
         {/* Search & Action bar */}
-        <div className="p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">
+        <div className="shrink-0 p-3 border-b border-slate-800 bg-slate-950/40 flex gap-2">
           <div className="flex-1 relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -310,6 +310,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           </button>
         </div>
 
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pb-[calc(1rem+env(safe-area-inset-bottom))]">
         {/* Add form */}
         {isAdding && (
           <form onSubmit={handleAddNew} className="p-4 bg-slate-850 border-b border-slate-700 space-y-3">
@@ -572,7 +573,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
         </div>
 
         {/* Item List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-2.5">
+        <div className="p-4 space-y-2.5">
           {/* ใบสั่งซื้อค้าง — กดดู/สั่ง/ปิดงานได้ตรงนี้ */}
           <button
             type="button"
@@ -935,6 +936,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
               </div>
             );
           })}
+        </div>
         </div>
       </div>
 

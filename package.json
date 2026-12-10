@@ -11,6 +11,7 @@
     "test:bill": "tsx scripts/bill-logic-test.ts",
     "test:offline": "tsx scripts/offline-action-routing-test.ts",
     "test:inventory": "tsx scripts/inventory-sync-test.ts",
+    "test:inventory-bot": "tsx scripts/inventory-bot-actions-test.ts",
     "test:inventory-planning": "tsx scripts/inventory-planning-test.ts",
     "test:cf": "tsx scripts/cf-functions-test.ts",
     "test:express": "tsx scripts/express-ai-test.ts",
