@@ -64,8 +64,24 @@ legacyStorage.setItem(MASCOT_WARDROBE_STORAGE_KEY, JSON.stringify({
   manualLookId: '02-long-sleeve-pro',
 }));
 const migratedLegacy = readWardrobeState(legacyStorage);
-assert.equal(migratedLegacy.selectedLookId, '02-racing-team-v2', 'old slot-02 state should migrate to the new approved look');
+assert.equal(migratedLegacy.selectedLookId, '02-racing-team-v2', 'old slot-02 state should migrate to the new candidate');
 assert.ok(!legacyStorage.getItem(MASCOT_WARDROBE_STORAGE_KEY)?.includes('02-long-sleeve-pro'));
+
+const legacyAutoStorage = new MemoryStorage();
+legacyAutoStorage.setItem(MASCOT_WARDROBE_STORAGE_KEY, JSON.stringify({
+  ...createDefaultWardrobeState(),
+  selectedLookId: '02-long-sleeve-pro',
+  manualLookId: null,
+  locked: false,
+  dailyRotationEnabled: true,
+  rotationDate: '2026-11-11',
+  lastAutoLookId: '02-long-sleeve-pro',
+}));
+const migratedLegacyAuto = readWardrobeState(legacyAutoStorage);
+assert.equal(migratedLegacyAuto.selectedLookId, '02-racing-team-v2');
+assert.equal(migratedLegacyAuto.state.dailyRotationEnabled, false, 'legacy v2 auto state should be frozen instead of claiming a one-look rotation');
+assert.equal(migratedLegacyAuto.state.manualLookId, '02-racing-team-v2');
+assert.equal(migratedLegacyAuto.state.locked, true);
 
 const manuallySelected = chooseManualWardrobeLook(storage, '10-mourning');
 assert.equal(manuallySelected.selectedLookId, '10-mourning', 'special looks can be previewed manually');

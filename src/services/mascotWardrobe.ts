@@ -136,7 +136,7 @@ function parseState(value: string | null): WardrobeState | null {
       (parsed.lastAutoLookId !== null && !lastAutoLookId) ||
       (parsed.dailyRotationEnabled === true && (parsed.locked === true || parsed.manualLookId !== null))
     ) return null;
-    return {
+    const state: WardrobeState = {
       version: 1,
       selectedLookId,
       manualLookId,
@@ -145,6 +145,10 @@ function parseState(value: string | null): WardrobeState | null {
       rotationDate: parsed.rotationDate ?? null,
       lastAutoLookId,
     };
+    if (state.dailyRotationEnabled && getDailyPoolForVersion(getMascotVersionForLook(state.selectedLookId)).length < 2) {
+      return { ...state, manualLookId: state.selectedLookId, locked: true, dailyRotationEnabled: false };
+    }
+    return state;
   } catch {
     return null;
   }
@@ -162,8 +166,8 @@ export function readWardrobeState(storage: WardrobeStorage | null): WardrobeResu
     if (!parsed) {
       return { state: fallback, selectedLookId: fallback.selectedLookId, storageAvailable: false, persisted: false, message: 'ข้อมูลชุดในเครื่องอ่านไม่ได้ — ปิดการหมุนอัตโนมัติเพื่อความปลอดภัย' };
     }
-    if (raw.includes('"02-long-sleeve-pro"') && !saveState(storage, parsed)) {
-      return { state: fallback, selectedLookId: fallback.selectedLookId, storageAvailable: false, persisted: false, message: 'ย้ายข้อมูลชุดเดิมในเครื่องไม่สำเร็จ — ปิดการหมุนอัตโนมัติ' };
+    if (raw !== JSON.stringify(parsed) && !saveState(storage, parsed)) {
+      return { state: fallback, selectedLookId: fallback.selectedLookId, storageAvailable: false, persisted: false, message: 'ปรับข้อมูลชุดเดิมในเครื่องไม่สำเร็จ — ปิดการหมุนอัตโนมัติ' };
     }
     return { state: parsed, selectedLookId: parsed.selectedLookId, storageAvailable: true, persisted: true };
   } catch {
