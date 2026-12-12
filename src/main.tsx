@@ -55,6 +55,9 @@ if (import.meta.env.PROD && typeof navigator !== 'undefined') {
   });
 }
 
+// หน้าตรวจ wardrobe แบบ local-only (ภาพ bundle ในแอป, ไม่มี API): เปิดด้วย /?mascot-wardrobe
+const isMascotWardrobe = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mascot-wardrobe');
+const MascotWardrobeManager = React.lazy(() => import('./components/mascot/MascotWardrobeManager'));
 // หน้ารวมทุกสถานะของมาสคอต (UI ล้วน ไม่ต่อ backend): เปิดด้วย /?mascot-demo
 const isMascotDemo = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mascot-demo');
 const MascotDemo = React.lazy(() => import('./components/mascot/mascot.demo'));
@@ -63,7 +66,11 @@ const rootElement = document.getElementById('root');
 if (rootElement) {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
-      {isMascotDemo ? (
+      {isMascotWardrobe ? (
+        <React.Suspense fallback={null}>
+          <MascotWardrobeManager />
+        </React.Suspense>
+      ) : isMascotDemo ? (
         <React.Suspense fallback={null}>
           <MascotDemo />
         </React.Suspense>

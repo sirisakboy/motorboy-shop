@@ -59,6 +59,7 @@
     "test:pricing": "tsx scripts/pricing-engine-test.ts",
     "test:pricing-api": "tsx scripts/pricing-api-test.ts",
     "test:mascot": "tsx scripts/mascot-capabilities-test.ts",
+    "test:mascot-wardrobe": "tsx scripts/mascot-wardrobe-test.ts",
     "test:new-case-wizard": "tsx scripts/new-case-wizard-test.ts"
   },
   "dependencies": {
