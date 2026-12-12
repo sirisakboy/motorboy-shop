@@ -17,10 +17,23 @@ export type MascotVisualState =
   /** ไม่เรนเดอร์อะไรเลย (เช่น ระหว่างโหมดโทร / เปิดแชทเต็ม) */
   | 'hidden';
 
-/**
- * ท่าทางของตัวละคร — ปกติเลือกเองจากสถานะ:
- * กำลังคิด → think · ผิดพลาด → alert · เตือน/ออฟไลน์ → tired · กำลังคุย → explain · มีคำตอบใหม่ → happy · อื่นๆ → idle
- */
+/** สถานะ/กิจกรรมที่บอกผู้ใช้ว่ามาสคอตกำลังทำอะไร */
+export type MascotActivity =
+  | 'idle'
+  | 'welcome'
+  | 'explain'
+  | 'think'
+  | 'working'
+  | 'scanning'
+  | 'connecting'
+  | 'waiting'
+  | 'success'
+  | 'alert'
+  | 'error'
+  | 'tired'
+  | 'happy';
+
+/** ภาพท่าทางหลักที่มี asset จริง — หลาย activity ใช้ภาพเดียวกันโดยตั้งใจ */
 export type MascotPose = 'idle' | 'explain' | 'think' | 'alert' | 'tired' | 'happy';
 
 /** ระดับการเน้น — มีข้อความ/ไอคอนกำกับเสมอ ไม่ใช้สีอย่างเดียว */
@@ -51,6 +64,8 @@ export interface MascotBubbleProps {
   /** ป้ายบอกโหมด AI จริง (เช่น AI สำรอง / โหมดออฟไลน์ / อ่านไฟล์สื่อไม่ได้) */
   sourceNotice?: string;
   isBusy: boolean;
+  /** สถานะที่ adapter ยืนยันได้; หากไม่ส่งมาจะอนุมานจาก isBusy/accent/state */
+  activity?: MascotActivity;
   stats?: MascotStat[];
   /** ทางลัดคำถามของหน้านี้ (ไม่ตายตัว — ส่งมาจากภายนอก) */
   suggestions?: string[];

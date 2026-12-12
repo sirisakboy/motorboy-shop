@@ -27,10 +27,17 @@
   height: 100%;
   width: auto;
   filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.55));
-  animation: mascot-float 7s var(--m-ease) infinite;
+  animation: mascot-float 8s var(--m-ease) infinite;
   pointer-events: none;
   user-select: none;
 }
+.mascot-character[data-motion='processing'] img {
+  animation: mascot-processing-breathe 6s var(--m-ease) infinite;
+}
+.mascot-character[data-motion='waiting'] img {
+  animation: mascot-wait-breathe 9s var(--m-ease) infinite;
+}
+.mascot-character[data-motion='static'] img { animation: none; }
 /* ชุดท่าทาง: ซ้อนทุกท่าไว้ที่เดียวกัน แล้วสลับด้วย opacity */
 .mascot-character img.mascot-pose {
   position: absolute;
@@ -43,6 +50,63 @@
   outline-offset: 2px;
   border-radius: 12px;
 }
+.mascot-activity-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--m-accent) 28%, var(--m-line));
+  border-left: 2px solid var(--m-accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--m-card) 75%, transparent);
+  color: var(--m-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.mascot-activity-beacon,
+.mascot-activity-led {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--m-accent);
+}
+.mascot-activity-beacon { box-shadow: 0 0 0 2px color-mix(in srgb, var(--m-accent) 16%, transparent); }
+.mascot-activity-led {
+  background: rgba(23, 19, 10, 0.68);
+  animation: mascot-led-breathe 3.6s ease-in-out infinite;
+}
+.mascot-activity-track {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 3px;
+  margin-left: auto;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--m-ink-2) 22%, transparent);
+}
+.mascot-activity-track > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: inherit;
+  background: var(--m-accent);
+  opacity: 0.75;
+  animation: mascot-status-glide 3.4s ease-in-out infinite;
+}
+.mascot-activity-pill {
+  border: 1px solid color-mix(in srgb, var(--m-accent) 32%, var(--m-line));
+  background: rgba(10, 12, 17, 0.82);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+}
+.mascot-alert-beacon { box-shadow: 0 0 0 2px color-mix(in srgb, var(--m-accent) 18%, transparent); }
+.mascot-speaking-icon { opacity: 0.9; }
 
 .mascot-bubble-card {
   width: 100%;
@@ -69,7 +133,23 @@
 
 @keyframes mascot-float {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-5px); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes mascot-processing-breathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-1.5px) scale(1.004); }
+}
+@keyframes mascot-wait-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1px); }
+}
+@keyframes mascot-status-glide {
+  0%, 100% { left: 0; opacity: 0.5; }
+  50% { left: 65%; opacity: 0.9; }
+}
+@keyframes mascot-led-breathe {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
 }
 @keyframes mascot-bubble-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -80,7 +160,8 @@
   .mascot-character,
   .mascot-character img,
   .mascot-bubble-card,
-  .mascot-root * {
+  .mascot-root *,
+  .mascot-panel * {
     animation: none !important;
     transition: none !important;
   }

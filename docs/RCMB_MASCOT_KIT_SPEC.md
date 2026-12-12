@@ -1,6 +1,6 @@
 # RCMB Mascot Kit — portable character, wardrobe & daily look spec
 
-> **สถานะ:** มีภาพ candidate ครบ 10 ลุคและหน้า lookbook/selector แบบ local-only ที่ `/?mascot-wardrobe`; ลุค 02 ใช้ reference ใหม่เป็น candidate ของ RCMB mascot v2 และทำต่อทีละลุค; ภาพยังเป็นท่าเดียว ไม่ครบ matrix 6 poses × 10 outfits จึงยังไม่เปลี่ยนมาสคอตจริง
+> **สถานะ:** มีภาพ candidate ครบ 10 ลุคและหน้า lookbook/selector แบบ local-only ที่ `/?mascot-wardrobe`; production v1 ใช้ภาพท่าหลัก 6 ภาพกับ activity labels 13 สถานะ; ลุค 02 เป็น candidate ของ mascot v2 จาก reference ใหม่และยังมีภาพเดียว ไม่ครบ matrix 6 poses × 10 outfits จึงยังไม่เปิด v2 ใน production
 > **Review gate:** ลุค 02 ยังเป็น candidate รอ review/pose matrix; ลุค 03 (แขนดูคล้ายรอยสัก), 06 (พื้นหลัง checkerboard ติดภาพ) และ 08 (มีสัญลักษณ์คล้ายมงกุฎ) ถูกทำเครื่องหมายรอตรวจ; ชุดพิเศษ 08–10 ยังไม่มี calendar mapping
 > **Brand use:** RCMB เป็น character core ที่ใช้ร่วมได้หลายโปรเจกต์; MotorBoy Shop เป็นหนึ่ง adapter ไม่ใช่ที่อยู่ของตัวละครทั้งหมด
 > **App UI prompt:** [`MASCOT_UI_PROMPT.md`](MASCOT_UI_PROMPT.md) · **Master mobile redesign:** [`FULL_SYSTEM_AUDIT_PLAN.md`](FULL_SYSTEM_AUDIT_PLAN.md)
@@ -83,7 +83,29 @@ Catalog มีลุคปกติ 7 ชุด แต่การ preview rotat
 | `tired` | offline/ขอโทษ | ไหล่ลดลงเล็กน้อยและสีหน้าขอโทษ; สื่อว่าระบบออฟไลน์โดยไม่ทำให้ผู้ใช้รู้สึกผิด |
 | `happy` | มีผลสำเร็จ | thumbs-up และยิ้มอบอุ่นแบบพอดี; ไม่ฉลองเกินเรื่องการเงิน |
 
-**Asset rule:** ก่อนเปิดหมุน 7 ชุดปกติและ 3 ชุด event จริง ต้องมี `outfitId × poseId` ครบทุกคู่ที่ UI จะเรียก หรือมี fallback ใน event family เดียวกันที่ตั้งใจและผ่านรีวิว; ห้ามเอาหน้าหรือเสื้อคนละชุดมาซ้อนกันให้เห็นรอยต่อ
+### Activity state ที่ UI แสดง
+
+`MascotActivity` เป็นสถานะงาน/คำบอกผู้ใช้ ส่วน `MascotPose` คือภาพท่าทางจริง — v1 ใช้ภาพ fallback 6 ภาพที่มีอยู่โดยเจตนา เพื่อไม่สร้าง art style หรือ identity ใหม่โดยไม่ได้ review:
+
+| Activity | ข้อความ | ภาพ pose ที่ใช้ | motion |
+|---|---|---|---|
+| `idle` | พร้อมใช้งาน | `idle` | ลอยเบา ๆ |
+| `welcome` | ทักทาย | `happy` | พักนิ่ง |
+| `explain` | อธิบาย | `explain` | พักนิ่ง |
+| `think` | กำลังคิด | `think` | หายใจเบามาก |
+| `working` | กำลังประมวลผล | `think` | หายใจเบามาก |
+| `scanning` | กำลังตรวจสอบ | `think` | หายใจเบามาก |
+| `connecting` | กำลังเชื่อมต่อ | `think` | หายใจเบามาก |
+| `waiting` | รอการตอบสนอง | `idle` | ลอยช้ามาก + status bar |
+| `success` | สำเร็จ | `happy` | แสดงสั้น 1.8 วินาที ไม่มี bounce |
+| `alert` | แจ้งเตือน | `alert` | คงที่ |
+| `error` | เกิดข้อผิดพลาด | `alert` | คงที่ |
+| `tired` | พักผ่อน | `tired` | พักนิ่ง |
+| `happy` | ดีใจ | `happy` | พักนิ่ง |
+
+เริ่มคำขอออนไลน์ด้วย `connecting`, ไฟล์แนบด้วย `scanning`; เมื่อได้ metadata ให้ `working`/`think`, เมื่อมีข้อความให้ `explain`, ถ้าไม่มี token/activity ต่อ 6.5 วินาทีให้ `waiting`, สำเร็จชั่วคราวเป็น `success`, ข้อผิดพลาดเป็น `error`. ไม่มีเปอร์เซ็นต์ progress ที่แต่งขึ้น; bar ที่เคลื่อนเบา ๆ หมายถึงยังรอผล ไม่ได้อ้างเปอร์เซ็นต์จริง. ปิด motion ทั้งหมดเมื่อ `prefers-reduced-motion: reduce`.
+
+**Asset rule:** ก่อนเปิดหมุน 7 ชุดปกติและ 3 ชุด event จริง ต้องมี `outfitId × poseId` ครบทุกคู่ที่ UI จะเรียก หรือมี fallback ใน event family เดียวกันที่ตั้งใจและผ่านรีวิว; activity label ไม่ได้แปลว่ามีภาพ pose ใหม่. ห้ามเอาหน้าหรือเสื้อคนละชุดมาซ้อนกันให้เห็นรอยต่อ
 
 ## 5. Daily rotation — 7 ชุดสุ่มวันปกติ + 3 ชุดตามปฏิทิน
 

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { MascotOverlay } from './MascotOverlay';
-import type { MascotAccent, MascotPose, MascotVisualState } from './mascot.types';
+import { MASCOT_ACTIVITY_ORDER, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
+import type { MascotActivity, MascotAccent, MascotPose, MascotVisualState } from './mascot.types';
 import { RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from '../../assets/logo';
 import { approvalPromptForAction, pressQuickRowApproval, quickRowState } from '../../lib/approvalQuickRow';
 import type { GarageAction } from '../../types/chat';
@@ -40,6 +41,7 @@ const MascotDemo: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [seed, setSeed] = useState(0);
   const [pose, setPose] = useState<MascotPose | 'auto'>('auto');
+  const [activity, setActivity] = useState<MascotActivity | 'auto'>('auto');
   const [log, setLog] = useState<string[]>([]);
   const say = (t: string) => setLog((l) => [t, ...l].slice(0, 6));
   /** กดปุ่มอนุมัติแล้ว = ตัดสินใจจบ → แถวคืนเป็นคำถามด่วนชุดเดิม (เลือก preset เดิมอีกครั้งเพื่อขอดูใหม่) */
@@ -47,7 +49,10 @@ const MascotDemo: React.FC = () => {
 
   const state: MascotVisualState =
     preset === 'idle' ? 'idle' : preset === 'minimized' ? 'minimized' : preset === 'quiet' ? 'quiet' : preset === 'hidden' ? 'hidden' : 'talking';
-  const accent: MascotAccent = preset === 'warning' ? 'warning' : preset === 'critical' ? 'critical' : 'normal';
+  const activityAccent: MascotAccent = activity === 'error' ? 'critical' : activity === 'alert' || activity === 'tired' ? 'warning' : 'normal';
+  const presetAccent: MascotAccent = preset === 'warning' ? 'warning' : preset === 'critical' ? 'critical' : 'normal';
+  const accent: MascotAccent = presetAccent !== 'normal' ? presetAccent : activity === 'auto' ? 'normal' : activityAccent;
+  const isBusyActivity = activity !== 'auto' && ['think', 'working', 'scanning', 'connecting', 'waiting'].includes(activity);
   const pool = [
     'ควรสั่ง ผ้าเบรกหน้า Wave เพิ่มกี่ชิ้น',
     'จัดลำดับของใกล้หมด 4 รายการ',
@@ -95,8 +100,30 @@ const MascotDemo: React.FC = () => {
           </button>
         ))}
       </div>
-      <h2 className="font-kanit-display text-base mt-6">ท่าทาง</h2>
-      <p className="text-xs text-[#A7A4B8] mt-0.5">auto = เลือกจากสถานะ (คิด → think, ผิดพลาด → alert, ออฟไลน์ → tired, คุย → explain, มีคำตอบใหม่ → happy)</p>
+      <h2 className="font-kanit-display text-base mt-6">สถานะมาสคอต</h2>
+      <p className="text-xs text-[#A7A4B8] mt-0.5 max-w-xl">
+        สถานะงานใช้ภาพท่า v1 ที่มีอยู่เป็น fallback และแสดงป้าย/แถบรอแบบเบา ๆ; ไม่มีเปอร์เซ็นต์ progress ปลอม และเคารพ prefers-reduced-motion
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2 max-w-xl" role="group" aria-label="เลือกสถานะมาสคอตสำหรับ preview">
+        {(['auto', ...MASCOT_ACTIVITY_ORDER] as const).map((id) => {
+          const label = id === 'auto' ? 'Auto · จากสถานะจริง' : `${id} · ${MASCOT_ACTIVITY_PRESENTATION[id].label}`;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => { setActivity(id); setPose('auto'); }}
+              aria-pressed={activity === id}
+              className={`px-3 py-1.5 rounded-full border font-mono text-xs transition cursor-pointer ${
+                activity === id ? 'border-amber-400/70 bg-amber-400/10' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <h2 className="font-kanit-display text-base mt-6">ภาพท่า</h2>
+      <p className="text-xs text-[#A7A4B8] mt-0.5">เลือกภาพท่าหลักเพื่อทดสอบ fallback; auto จะใช้ pose ที่ map จาก activity</p>
       <div className="mt-2 flex flex-wrap gap-2 max-w-xl">
         {(['auto', 'idle', 'explain', 'think', 'alert', 'tired', 'happy'] as const).map((k) => (
           <button
@@ -123,11 +150,12 @@ const MascotDemo: React.FC = () => {
         characterSrc={RCMB_MASCOT_CHARACTER}
         poses={RCMB_MASCOT_POSES}
         pose={pose === 'auto' ? undefined : pose}
+        activity={activity === 'auto' ? undefined : activity}
         name="RCMB"
         focusTitle="คลังอะไหล่"
         accent={accent}
         accentLabel={accent === 'warning' ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : accent === 'critical' ? 'ส่งข้อความไม่สำเร็จ' : undefined}
-        isBusy={preset === 'busy'}
+        isBusy={preset === 'busy' || isBusyActivity}
         message={
           preset === 'busy'
             ? ''

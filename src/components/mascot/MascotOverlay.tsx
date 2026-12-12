@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, MessageCircle, Sparkles, Volume2 } from 'lucide-react';
+import { MessageCircle, Sparkles, Volume2 } from 'lucide-react';
 import { MascotBubble } from './MascotBubble';
-import type { MascotOverlayProps, MascotPose } from './mascot.types';
+import { isMascotActivityPending, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
+import type { MascotActivity, MascotOverlayProps, MascotPose } from './mascot.types';
 import './mascot.css';
 
 interface Pos {
@@ -51,6 +52,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     characterSrc,
     poses,
     pose: poseOverride,
+    activity: activityOverride,
     hasUnread,
     onToggleBubble,
     onMinimize,
@@ -168,7 +170,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
           title="กดเพื่อเรียกมาสคอตกลับ"
           className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/70 backdrop-blur border border-white/10 font-mono text-[11px] text-[var(--m-ink-2)] hover:text-[var(--m-ink)] transition-colors cursor-pointer"
         >
-          <span className={`w-1.5 h-1.5 rounded-full bg-[var(--m-accent)] ${hasUnread || accent === 'critical' ? 'animate-pulse' : ''}`} aria-hidden />
+          <span className={`w-1.5 h-1.5 rounded-full bg-[var(--m-accent)] ${hasUnread || accent === 'critical' ? 'mascot-alert-beacon' : ''}`} aria-hidden />
           AI · เงียบ{hasUnread ? ' · มีคำตอบใหม่' : ''}
         </button>
       </div>
@@ -263,11 +265,24 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     persist(next);
   };
 
-  const stateLabel =
-    isBusy ? 'กำลังคิด' : isSpeaking ? 'กำลังพูด' : accent !== 'normal' && accentLabel ? accentLabel : hasUnread ? 'มีคำตอบใหม่' : state === 'talking' ? 'กำลังคุย' : state === 'minimized' ? 'ย่ออยู่' : 'พร้อมช่วย';
+  const inferredActivity: MascotActivity = isBusy
+    ? 'working'
+    : accent === 'critical'
+    ? 'error'
+    : accent === 'warning'
+    ? 'tired'
+    : state === 'talking'
+    ? hasUnread ? 'welcome' : 'explain'
+    : hasUnread
+    ? 'happy'
+    : 'idle';
+  const activity = activityOverride ?? inferredActivity;
+  const activityPresentation = MASCOT_ACTIVITY_PRESENTATION[activity];
+  const showActivityProgress = isBusy || isMascotActivityPending(activity);
+  const stateLabel = isSpeaking ? 'กำลังพูด' : activityPresentation.label;
 
-  const dot: React.ReactNode = isBusy ? (
-    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+  const dot: React.ReactNode = showActivityProgress ? (
+    <span className="mascot-activity-led" />
   ) : accent !== 'normal' ? (
     '!'
   ) : hasUnread ? (
@@ -276,21 +291,20 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     <Volume2 className="w-2.5 h-2.5" />
   ) : null;
 
-  // ท่าทางตามสถานะ (แสดงผลล้วน) — ภาพทุกท่าซ้อนกันแล้ว crossfade จึงไม่กระพริบตอนสลับ
-  const pose: MascotPose =
-    poseOverride ??
-    (isBusy ? 'think' : accent === 'critical' ? 'alert' : accent === 'warning' ? 'tired' : state === 'talking' ? 'explain' : hasUnread ? 'happy' : 'idle');
+  // Activity status selects the closest reviewed pose; user overrides remain available for the demo.
+  const pose: MascotPose = poseOverride ?? activityPresentation.pose;
   const poseEntries = poses ? (Object.entries(poses) as Array<[MascotPose, string]>).filter(([, src]) => !!src) : [];
   const activePose: MascotPose | null = poseEntries.some(([k]) => k === pose) ? pose : null;
 
   const pillOnLeft = charLeft + charW / 2 > vp.w / 2;
 
   return (
-    <div className="mascot-root" data-accent={accent}>
+    <div className="mascot-root" data-accent={accent} data-activity={activity}>
       {state === 'talking' && (
         <div className="fixed pointer-events-none" style={{ zIndex: Z, width: bubbleW, ...bubbleStyle }}>
           <MascotBubble
             {...bubble}
+            activity={activity}
             onMinimize={onMinimize}
             onHide={onHide}
             side={placement === 'right' ? 'right' : 'left'}
@@ -304,8 +318,19 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
         className="fixed pointer-events-none"
         style={{ zIndex: Z, right: safeRight(p.right), bottom: safeBottom(p.bottom), transition: dragging ? 'none' : undefined }}
       >
+        {activity !== 'idle' && state !== 'talking' && !dragging && (
+          <div
+            aria-hidden="true"
+            className={`mascot-activity-pill absolute bottom-full mb-1.5 ${pillOnLeft ? 'right-0' : 'left-0'} inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11px] text-[var(--m-ink)]`}
+            data-activity={activity}
+          >
+            <span className="mascot-activity-beacon" />
+            <span>{activityPresentation.label}</span>
+            {showActivityProgress && <span className="mascot-activity-track"><span /></span>}
+          </div>
+        )}
         {/* ป้ายโฟกัสสั้นๆ เมื่อเปลี่ยนหน้า */}
-        {focusPill && state !== 'talking' && !dragging && (
+        {focusPill && state !== 'talking' && activity === 'idle' && !dragging && (
           <div
             className={`absolute bottom-full mb-1.5 ${pillOnLeft ? 'right-0' : 'left-0'} whitespace-nowrap inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/70 backdrop-blur border border-white/10 text-[11px] text-[var(--m-ink)]`}
             style={{ animation: 'mascot-bubble-in 300ms var(--m-ease) both' }}
@@ -329,6 +354,8 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
           aria-expanded={state === 'talking'}
           title="กดเพื่อคุย • ลากเพื่อย้าย"
           data-dragging={dragging}
+          data-activity={activity}
+          data-motion={activityPresentation.motion}
           className={`mascot-character pointer-events-auto relative block bg-transparent ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{ height: charH, width: charW }}
         >
@@ -363,7 +390,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
             <span
               aria-hidden
               className={`absolute bottom-0 right-0 w-4 h-4 grid place-items-center rounded-full text-[9px] font-bold leading-none text-[#17130a] bg-[var(--m-accent)] ring-2 ring-[#0f1117] ${
-                accent === 'critical' ? 'animate-pulse' : ''
+                accent === 'critical' ? 'mascot-alert-beacon' : ''
               }`}
             >
               {dot}

@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertTriangle, Check, ChevronDown, EyeOff, Loader2, Receipt, RefreshCw, Send, Sparkles, ListTree, Volume2, VolumeX, X } from 'lucide-react';
-import type { MascotBubbleProps } from './mascot.types';
+import { AlertTriangle, Check, ChevronDown, EyeOff, Receipt, RefreshCw, Send, Sparkles, ListTree, Volume2, VolumeX, X } from 'lucide-react';
+import { isMascotActivityPending, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
+import type { MascotActivity, MascotBubbleProps } from './mascot.types';
 import { buildQuickRow, splitQuickRow } from '../../lib/approvalQuickRow';
 
 /**
@@ -16,6 +17,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   accentLabel,
   sourceNotice,
   isBusy,
+  activity,
   stats,
   suggestions,
   onPickSuggestion,
@@ -41,6 +43,9 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   maxHeight,
 }) => {
   const canSend = inputValue.trim().length > 0 && !isBusy;
+  const resolvedActivity: MascotActivity = activity ?? (isBusy ? 'working' : 'idle');
+  const activityPresentation = MASCOT_ACTIVITY_PRESENTATION[resolvedActivity];
+  const showActivityProgress = isBusy || isMascotActivityPending(resolvedActivity);
 
   // แถวคำถามด่วน + ปุ่มอนุมัติ — กฎ: ปุ่มจริงกินช่องเท่าจำนวนปุ่ม คำถามที่เหลือคงเดิม (src/lib/approvalQuickRow.ts)
   const quickRow = buildQuickRow(suggestions, approval);
@@ -112,7 +117,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
         {/* ป้ายระดับเตือน — มีไอคอน+ข้อความ ไม่พึ่งสีอย่างเดียว */}
         {accent !== 'normal' && accentLabel && (
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--m-accent)]">
-            <span className={`relative flex w-2 h-2 ${accent === 'critical' ? 'animate-pulse' : ''}`} aria-hidden>
+            <span className={`relative flex w-2 h-2 ${accent === 'critical' ? 'mascot-alert-beacon' : ''}`} aria-hidden>
               <span className="w-2 h-2 rounded-full bg-[var(--m-accent)]" />
             </span>
             <AlertTriangle className="w-3 h-3" aria-hidden />
@@ -126,6 +131,20 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
           </div>
         )}
 
+        {resolvedActivity !== 'idle' && (
+          <div
+            className="mascot-activity-row"
+            data-activity={resolvedActivity}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <span className="mascot-activity-beacon" aria-hidden="true" />
+            <span>{activityPresentation.label}</span>
+            {showActivityProgress && <span className="mascot-activity-track" aria-hidden="true"><span /></span>}
+          </div>
+        )}
+
         {/* 2) ข้อความ */}
         <div
           role="status"
@@ -133,13 +152,6 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
           className="text-[13px] leading-relaxed text-[var(--m-ink)] whitespace-pre-wrap break-words max-h-44 overflow-y-auto overscroll-contain select-text pr-0.5"
         >
           {message || (isBusy ? '' : '…')}
-          {isBusy && (
-            <span className="inline-flex items-center gap-1.5 text-[var(--m-ink-2)]">
-              {message ? ' ' : ''}
-              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-              {!message && <span>กำลังคิด…</span>}
-            </span>
-          )}
         </div>
 
         {/* 3) ตัวเลขของหน้านี้ (ค่าจริงที่ได้รับเท่านั้น) */}
@@ -262,14 +274,14 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
             aria-label="ส่ง"
             className="shrink-0 w-9 h-9 grid place-items-center rounded-xl bg-[var(--m-accent)] text-[#17130a] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition"
           >
-            {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            {isBusy ? <span className="mascot-activity-led" aria-hidden="true" /> : <Send className="w-4 h-4" />}
           </button>
         </form>
 
         {/* 6) แถวล่าง: ฟังเสียง · เงียบ · ซ่อน */}
         <div className="flex items-center justify-between -mb-0.5">
           <button type="button" onClick={onSpeak} disabled={!onSpeak || !message} className={`${footBtn} disabled:opacity-40`}>
-            {isSpeaking ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden /> : <Volume2 className="w-3.5 h-3.5" aria-hidden />}
+            <Volume2 className={`w-3.5 h-3.5 ${isSpeaking ? 'mascot-speaking-icon' : ''}`} aria-hidden />
             {isSpeaking ? 'กำลังพูด (กดหยุด)' : 'ให้ AI พูด'}
           </button>
           <div className="flex items-center gap-0.5">
