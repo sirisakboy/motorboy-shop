@@ -3,31 +3,33 @@ export const MASCOT_WARDROBE_TIME_ZONE = 'Asia/Bangkok';
 
 export type MascotWardrobeCategory = 'daily' | 'special';
 export type MascotWardrobeReview = 'candidate' | 'needs-review';
+export type MascotWardrobeVersion = 'v1' | 'v2';
 
 export interface MascotWardrobeLook {
   id: string;
   label: string;
   category: MascotWardrobeCategory;
+  mascotVersion: MascotWardrobeVersion;
   description: string;
   review: MascotWardrobeReview;
   reviewNote?: string;
 }
 
 /**
- * Static, bundled wardrobe catalog. Daily rotation only uses 01–07.
+ * Static, bundled wardrobe catalog. Daily preview rotation stays within the selected mascotVersion.
  * Event looks 08–10 are manual preview candidates until a verified local calendar is approved.
  */
 export const MASCOT_WARDROBE_CATALOG = [
-  { id: '01-shorts-daywear', label: 'ขาสั้นวันสบาย', category: 'daily', description: 'เสื้อ RCMB แขนสั้น กางเกง cargo คลุมเข่า และรองเท้าหุ้มส้น', review: 'candidate' },
-  { id: '02-long-sleeve-pro', label: 'ช่างแขนยาวมืออาชีพ', category: 'daily', description: 'ชุดช่าง charcoal แขนยาว กางเกงทำงาน และ work boots', review: 'candidate' },
-  { id: '03-removable-ink-sleeve', label: 'ปลอกแขนลายพิมพ์', category: 'daily', description: 'เสื้อ RCMB สีดำ ยีนส์ และปลอกแขนลายแบบถอดได้', review: 'needs-review', reviewNote: 'ภาพที่สร้างออกมาดูลายบนผิวคล้ายรอยสักถาวร — ยังไม่อนุมัติใช้งาน' },
-  { id: '04-tank-top-summer', label: 'เสื้อกล้ามวันอากาศร้อน', category: 'daily', description: 'เสื้อกล้ามสุภาพ cargo shorts และรองเท้าหุ้มส้น', review: 'candidate' },
-  { id: '05-afterparty', label: 'โอเวอร์เชิ้ตหลังเลิกงาน', category: 'daily', description: 'เสื้อ plaid คลุมเสื้อ RCMB ยีนส์ดำ และรองเท้าสีเข้ม', review: 'candidate' },
-  { id: '06-jigo-urban-biker', label: 'เออร์เบินไบเกอร์', category: 'daily', description: 'แจ็กเก็ตเข้ม กางเกงป้องกัน และหมวกนิรภัย', review: 'needs-review', reviewNote: 'พื้นหลังลายตารางติดอยู่ในภาพ — เป็นภาพร่าง ไม่ใช่ไฟล์โปร่งใส' },
-  { id: '07-track-racer', label: 'นักแข่งสนาม', category: 'daily', description: 'ชุดแข่งปิดสนามพร้อมอุปกรณ์ป้องกันและหมวกเต็มใบ', review: 'candidate' },
-  { id: '08-thai-traditional', label: 'ผ้าไทย / ชุดไทยประยุกต์', category: 'special', description: 'ชุดไทยสุภาพ — วันใช้งานยังไม่กำหนด', review: 'needs-review', reviewNote: 'มีสัญลักษณ์บนอกคล้ายมงกุฎ — ยังไม่อนุมัติ และห้ามผูกกับวันใดจนกว่าจะยืนยัน' },
-  { id: '09-festival-important-day', label: 'เทศกาล / วันสำคัญ', category: 'special', description: 'เสื้อลายดอก RCMB โทนเทศกาล — ยังไม่ผูกกับปฏิทินจริง', review: 'candidate' },
-  { id: '10-mourning', label: 'ไว้ทุกข์', category: 'special', description: 'ชุดดำสุภาพ ใช้เฉพาะช่วงที่ยืนยันแล้ว', review: 'candidate' },
+  { id: '01-shorts-daywear', label: 'ขาสั้นวันสบาย', category: 'daily', mascotVersion: 'v1', description: 'เสื้อ RCMB แขนสั้น กางเกง cargo คลุมเข่า และรองเท้าหุ้มส้น', review: 'candidate' },
+  { id: '02-racing-team-v2', label: 'RCMB Racing Team · v2', category: 'daily', mascotVersion: 'v2', description: 'เสื้อทีมช่างแขนสั้นดำแดง กางเกง cargo คลุมเข่า และรองเท้าหุ้มข้อ', review: 'candidate' },
+  { id: '03-removable-ink-sleeve', label: 'ปลอกแขนลายพิมพ์', category: 'daily', mascotVersion: 'v1', description: 'เสื้อ RCMB สีดำ ยีนส์ และปลอกแขนลายแบบถอดได้', review: 'needs-review', reviewNote: 'ภาพที่สร้างออกมาดูลายบนผิวคล้ายรอยสักถาวร — ยังไม่อนุมัติใช้งาน' },
+  { id: '04-tank-top-summer', label: 'เสื้อกล้ามวันอากาศร้อน', category: 'daily', mascotVersion: 'v1', description: 'เสื้อกล้ามสุภาพ cargo shorts และรองเท้าหุ้มส้น', review: 'candidate' },
+  { id: '05-afterparty', label: 'โอเวอร์เชิ้ตหลังเลิกงาน', category: 'daily', mascotVersion: 'v1', description: 'เสื้อ plaid คลุมเสื้อ RCMB ยีนส์ดำ และรองเท้าสีเข้ม', review: 'candidate' },
+  { id: '06-jigo-urban-biker', label: 'เออร์เบินไบเกอร์', category: 'daily', mascotVersion: 'v1', description: 'แจ็กเก็ตเข้ม กางเกงป้องกัน และหมวกนิรภัย', review: 'needs-review', reviewNote: 'พื้นหลังลายตารางติดอยู่ในภาพ — เป็นภาพร่าง ไม่ใช่ไฟล์โปร่งใส' },
+  { id: '07-track-racer', label: 'นักแข่งสนาม', category: 'daily', mascotVersion: 'v1', description: 'ชุดแข่งปิดสนามพร้อมอุปกรณ์ป้องกันและหมวกเต็มใบ', review: 'candidate' },
+  { id: '08-thai-traditional', label: 'ผ้าไทย / ชุดไทยประยุกต์', category: 'special', mascotVersion: 'v1', description: 'ชุดไทยสุภาพ — วันใช้งานยังไม่กำหนด', review: 'needs-review', reviewNote: 'มีสัญลักษณ์บนอกคล้ายมงกุฎ — ยังไม่อนุมัติ และห้ามผูกกับวันใดจนกว่าจะยืนยัน' },
+  { id: '09-festival-important-day', label: 'เทศกาล / วันสำคัญ', category: 'special', mascotVersion: 'v1', description: 'เสื้อลายดอก RCMB โทนเทศกาล — ยังไม่ผูกกับปฏิทินจริง', review: 'candidate' },
+  { id: '10-mourning', label: 'ไว้ทุกข์', category: 'special', mascotVersion: 'v1', description: 'ชุดดำสุภาพ ใช้เฉพาะช่วงที่ยืนยันแล้ว', review: 'candidate' },
 ] as const satisfies readonly MascotWardrobeLook[];
 
 export type MascotWardrobeId = (typeof MASCOT_WARDROBE_CATALOG)[number]['id'];
@@ -110,28 +112,38 @@ function isWardrobeId(value: unknown): value is MascotWardrobeId {
   return typeof value === 'string' && MASCOT_WARDROBE_CATALOG.some((look) => look.id === value);
 }
 
+function normalizeWardrobeId(value: unknown): MascotWardrobeId | null {
+  if (isWardrobeId(value)) return value;
+  // The previously previewed slot 02 was renamed to the user-approved Racing Team v2 look.
+  if (value === '02-long-sleeve-pro') return '02-racing-team-v2';
+  return null;
+}
+
 function parseState(value: string | null): WardrobeState | null {
   if (!value) return null;
   try {
     const parsed = JSON.parse(value) as Partial<WardrobeState>;
+    const selectedLookId = normalizeWardrobeId(parsed.selectedLookId);
+    const manualLookId = parsed.manualLookId === null ? null : normalizeWardrobeId(parsed.manualLookId);
+    const lastAutoLookId = parsed.lastAutoLookId === null ? null : normalizeWardrobeId(parsed.lastAutoLookId);
     if (
       parsed.version !== 1 ||
-      !isWardrobeId(parsed.selectedLookId) ||
-      (parsed.manualLookId !== null && !isWardrobeId(parsed.manualLookId)) ||
+      !selectedLookId ||
+      (parsed.manualLookId !== null && !manualLookId) ||
       typeof parsed.locked !== 'boolean' ||
       typeof parsed.dailyRotationEnabled !== 'boolean' ||
       (parsed.rotationDate !== null && typeof parsed.rotationDate !== 'string') ||
-      (parsed.lastAutoLookId !== null && !isWardrobeId(parsed.lastAutoLookId)) ||
+      (parsed.lastAutoLookId !== null && !lastAutoLookId) ||
       (parsed.dailyRotationEnabled === true && (parsed.locked === true || parsed.manualLookId !== null))
     ) return null;
     return {
       version: 1,
-      selectedLookId: parsed.selectedLookId,
-      manualLookId: parsed.manualLookId ?? null,
+      selectedLookId,
+      manualLookId,
       locked: parsed.locked,
       dailyRotationEnabled: parsed.dailyRotationEnabled,
       rotationDate: parsed.rotationDate ?? null,
-      lastAutoLookId: parsed.lastAutoLookId ?? null,
+      lastAutoLookId,
     };
   } catch {
     return null;
@@ -149,6 +161,9 @@ export function readWardrobeState(storage: WardrobeStorage | null): WardrobeResu
     const parsed = parseState(raw);
     if (!parsed) {
       return { state: fallback, selectedLookId: fallback.selectedLookId, storageAvailable: false, persisted: false, message: 'ข้อมูลชุดในเครื่องอ่านไม่ได้ — ปิดการหมุนอัตโนมัติเพื่อความปลอดภัย' };
+    }
+    if (raw.includes('"02-long-sleeve-pro"') && !saveState(storage, parsed)) {
+      return { state: fallback, selectedLookId: fallback.selectedLookId, storageAvailable: false, persisted: false, message: 'ย้ายข้อมูลชุดเดิมในเครื่องไม่สำเร็จ — ปิดการหมุนอัตโนมัติ' };
     }
     return { state: parsed, selectedLookId: parsed.selectedLookId, storageAvailable: true, persisted: true };
   } catch {
@@ -187,9 +202,20 @@ export function chooseManualWardrobeLook(storage: WardrobeStorage | null, lookId
   return resultFor(next, saved, saved, saved ? undefined : 'บันทึกไม่ได้ — เลือกชุดนี้ไว้ชั่วคราวในหน้านี้เท่านั้น');
 }
 
+function getDailyPoolForVersion(version: MascotWardrobeVersion): MascotWardrobeId[] {
+  return MASCOT_WARDROBE_CATALOG
+    .filter((look) => look.category === 'daily' && look.mascotVersion === version)
+    .map((look) => look.id) as MascotWardrobeId[];
+}
+
+function getMascotVersionForLook(lookId: MascotWardrobeId): MascotWardrobeVersion {
+  return MASCOT_WARDROBE_CATALOG.find((look) => look.id === lookId)?.mascotVersion ?? 'v1';
+}
+
 function chooseNextDailyState(state: WardrobeState, dateKey: string, random: () => number): WardrobeState {
-  const pool = DAILY_MASCOT_WARDROBE_IDS.filter((id) => id !== state.lastAutoLookId);
-  const safePool = pool.length ? pool : DAILY_MASCOT_WARDROBE_IDS;
+  const versionPool = getDailyPoolForVersion(getMascotVersionForLook(state.selectedLookId));
+  const pool = versionPool.filter((id) => id !== state.lastAutoLookId);
+  const safePool = pool.length ? pool : versionPool;
   const sample = random();
   const bounded = Number.isFinite(sample) ? Math.max(0, Math.min(0.999999999, sample)) : 0;
   const lookId = safePool[Math.floor(bounded * safePool.length)];
@@ -222,7 +248,8 @@ export function resolveDailyWardrobe(
   const current = readWardrobeState(storage);
   if (!current.storageAvailable || !current.state.dailyRotationEnabled || current.state.locked || current.state.manualLookId !== null) return current;
   const state = current.state;
-  if (state.rotationDate === dateKey && DAILY_MASCOT_WARDROBE_IDS.includes(state.selectedLookId)) return current;
+  const selectedVersionPool = getDailyPoolForVersion(getMascotVersionForLook(state.selectedLookId));
+  if (state.rotationDate === dateKey && selectedVersionPool.includes(state.selectedLookId)) return current;
 
   const next = chooseNextDailyState(state, dateKey, random);
   if (!saveState(storage, next)) {
@@ -241,13 +268,17 @@ export function setDailyWardrobeRotation(
   if (!current.storageAvailable) return current;
 
   if (enabled) {
+    const versionPool = getDailyPoolForVersion(getMascotVersionForLook(current.state.selectedLookId));
+    if (versionPool.length < 2) {
+      return resultFor(current.state, true, current.persisted, 'ยังมีลุคใน mascot version นี้เพียงชุดเดียว — เพิ่ม candidate ที่ผ่าน review ก่อนเปิดการหมุน');
+    }
     const armed: WardrobeState = {
       ...current.state,
       manualLookId: null,
       locked: false,
       dailyRotationEnabled: true,
     };
-    const next = armed.rotationDate === dateKey && DAILY_MASCOT_WARDROBE_IDS.includes(armed.selectedLookId)
+    const next = armed.rotationDate === dateKey && versionPool.includes(armed.selectedLookId)
       ? armed
       : chooseNextDailyState(armed, dateKey, random);
     if (!saveState(storage, next)) {

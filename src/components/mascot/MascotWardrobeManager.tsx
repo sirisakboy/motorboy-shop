@@ -33,6 +33,8 @@ const MascotWardrobeManager: React.FC = () => {
   const [category, setCategory] = useState<'all' | MascotWardrobeCategory>('all');
   const [notice, setNotice] = useState('');
   const selected = MASCOT_WARDROBE_CATALOG.find((look) => look.id === snapshot.selectedLookId) ?? MASCOT_WARDROBE_CATALOG[0];
+  const selectedVersionDailyCount = MASCOT_WARDROBE_CATALOG.filter((look) => look.category === 'daily' && look.mascotVersion === selected.mascotVersion).length;
+  const canRotateSelectedVersion = selectedVersionDailyCount > 1;
   const isAuto = snapshot.state.dailyRotationEnabled && !snapshot.state.locked && !snapshot.state.manualLookId;
   const visibleLooks = category === 'all'
     ? MASCOT_WARDROBE_CATALOG
@@ -86,7 +88,7 @@ const MascotWardrobeManager: React.FC = () => {
           <div className="overflow-hidden rounded-3xl border border-white/10 bg-[#11151d]">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
               <div>
-                <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-amber-300">Selected look</div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-amber-300">Selected look · mascot {selected.mascotVersion}</div>
                 <h2 className="mt-0.5 font-kanit-display text-lg font-semibold">{selected.label}</h2>
               </div>
               <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${selected.review === 'needs-review' ? 'border-orange-300/30 bg-orange-300/10 text-orange-200' : 'border-slate-400/20 bg-white/5 text-slate-300'}`}>
@@ -120,7 +122,7 @@ const MascotWardrobeManager: React.FC = () => {
                 <div>
                   <h2 className="font-kanit-display text-lg font-semibold">ควบคุมจากเครื่องนี้</h2>
                   <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-                    เลือกการ์ดด้านล่างเพื่อล็อกชุดเอง หรือทดลองสุ่มเฉพาะ 7 ลุคปกติในเครื่องนี้เท่านั้น ชุดวันสำคัญไม่ถูกสุ่มและยังไม่ผูกกับวันจริง
+                    เลือกการ์ดด้านล่างเพื่อล็อกชุดเอง หรือทดลองสุ่มเฉพาะชุดที่ใช้ mascot version เดียวกันในเครื่องนี้ — ไม่มีการสุ่มข้าม version; ชุดวันสำคัญยังไม่ผูกกับวันจริง
                   </p>
                 </div>
               </div>
@@ -129,10 +131,12 @@ const MascotWardrobeManager: React.FC = () => {
                   type="button"
                   onClick={toggleRotation}
                   aria-pressed={isAuto}
-                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${isAuto ? 'border-amber-300/40 bg-amber-300/10 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-200 hover:bg-white/[0.07]'}`}
+                  disabled={!isAuto && !canRotateSelectedVersion}
+                  title={!canRotateSelectedVersion ? `Mascot ${selected.mascotVersion} มีลุควันปกติเพียงชุดเดียว` : undefined}
+                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${isAuto ? 'border-amber-300/40 bg-amber-300/10 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-200 hover:bg-white/[0.07]'} disabled:cursor-not-allowed disabled:opacity-40`}
                 >
                   {isAuto ? <LockKeyhole className="h-4 w-4" aria-hidden /> : <Shuffle className="h-4 w-4" aria-hidden />}
-                  {isAuto ? 'ล็อกลุคที่แสดงอยู่' : 'ทดลองสุ่มลุคปกติรายวัน'}
+                  {isAuto ? 'ล็อกลุคที่แสดงอยู่' : canRotateSelectedVersion ? 'ทดลองสุ่มในเวอร์ชันนี้' : 'มีลุคเดียว — ยังสุ่มไม่ได้'}
                 </button>
                 <button
                   type="button"
@@ -148,9 +152,14 @@ const MascotWardrobeManager: React.FC = () => {
                   {snapshot.storageAvailable ? 'บันทึกในอุปกรณ์ได้' : 'พื้นที่บันทึกใช้ไม่ได้ — ไม่สุ่มอัตโนมัติ'}
                 </span>
                 <span className="rounded-full bg-white/[0.05] px-2.5 py-1 text-slate-400">
-                  {isAuto ? `สุ่มเฉพาะ 01–07 · วันที่ ${getBangkokDateKey()}` : `ล็อกไว้ · ${selected.id}`}
+                  {isAuto ? `สุ่มใน mascot ${selected.mascotVersion} · วันที่ ${getBangkokDateKey()}` : `ล็อกไว้ · ${selected.id} · mascot ${selected.mascotVersion}`}
                 </span>
               </div>
+              {!canRotateSelectedVersion && selected.mascotVersion === 'v2' && (
+                <p className="mt-3 rounded-xl border border-fuchsia-300/20 bg-fuchsia-300/[0.06] p-3 text-xs leading-relaxed text-fuchsia-100">
+                  ลุค 02 เป็น candidate เดียวของ mascot v2 จึงล็อกอยู่กับภาพเวอร์ชันนี้และยังปิดการสุ่มไว้ก่อน; จะเพิ่มชุด v2 ทีละลุคหลัง review และไม่สลับกับ v1 อัตโนมัติ
+                </p>
+              )}
               {notice && <p className="mt-3 text-xs text-slate-400" role="status">{notice}</p>}
             </section>
 
@@ -218,7 +227,7 @@ const MascotWardrobeManager: React.FC = () => {
                   <div className="space-y-1 p-3">
                     <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-slate-500">
                       {active ? <LockKeyhole className="h-3 w-3 text-amber-300" aria-hidden /> : null}
-                      {look.category === 'daily' ? 'ลุควันปกติ' : 'ลุคพิเศษ'}
+                      {look.category === 'daily' ? 'ลุควันปกติ' : 'ลุคพิเศษ'} · mascot {look.mascotVersion}
                     </div>
                     <h3 className="min-h-10 font-kanit-display text-sm font-semibold leading-snug text-slate-100">{look.label}</h3>
                     {'reviewNote' in look && look.reviewNote && <p className="line-clamp-2 text-[10px] leading-relaxed text-orange-200/80">{look.reviewNote}</p>}
