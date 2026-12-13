@@ -36,6 +36,9 @@ class WriteBlockedStorage implements WardrobeStorage {
 assert.equal(MASCOT_WARDROBE_CATALOG.length, 10, 'catalog must contain exactly ten local looks');
 assert.equal(new Set(MASCOT_WARDROBE_CATALOG.map((look) => look.id)).size, 10, 'look IDs must be unique');
 assert.equal(DAILY_MASCOT_WARDROBE_IDS.length, 7, 'daily preview pool must contain only looks 01–07');
+assert.equal(MASCOT_WARDROBE_CATALOG[1].id, '02-racing-team-v2', 'new mascot version is outfit slot 02');
+assert.equal(MASCOT_WARDROBE_CATALOG[1].mascotVersion, 'v2', 'look 02 is explicitly pinned to mascot v2');
+assert.ok(MASCOT_WARDROBE_CATALOG.filter((look) => look.id !== '02-racing-team-v2').every((look) => look.mascotVersion === 'v1'));
 assert.equal(SPECIAL_MASCOT_WARDROBE_IDS.length, 3, 'special looks 08–10 are separate from random rotation');
 assert.ok(SPECIAL_MASCOT_WARDROBE_IDS.every((id) => !DAILY_MASCOT_WARDROBE_IDS.includes(id)));
 assert.equal(MASCOT_WARDROBE_CATALOG.filter((look) => look.review === 'needs-review').length, 3, 'artifacts with known visual issues must remain flagged');
@@ -54,6 +57,32 @@ assert.equal(initial.state.locked, true, 'default is fail-closed and manually lo
 assert.equal(initial.state.dailyRotationEnabled, false, 'rotation is off by default');
 assert.deepEqual(initial.state, createDefaultWardrobeState());
 
+const legacyStorage = new MemoryStorage();
+legacyStorage.setItem(MASCOT_WARDROBE_STORAGE_KEY, JSON.stringify({
+  ...createDefaultWardrobeState(),
+  selectedLookId: '02-long-sleeve-pro',
+  manualLookId: '02-long-sleeve-pro',
+}));
+const migratedLegacy = readWardrobeState(legacyStorage);
+assert.equal(migratedLegacy.selectedLookId, '02-racing-team-v2', 'old slot-02 state should migrate to the new candidate');
+assert.ok(!legacyStorage.getItem(MASCOT_WARDROBE_STORAGE_KEY)?.includes('02-long-sleeve-pro'));
+
+const legacyAutoStorage = new MemoryStorage();
+legacyAutoStorage.setItem(MASCOT_WARDROBE_STORAGE_KEY, JSON.stringify({
+  ...createDefaultWardrobeState(),
+  selectedLookId: '02-long-sleeve-pro',
+  manualLookId: null,
+  locked: false,
+  dailyRotationEnabled: true,
+  rotationDate: '2026-11-11',
+  lastAutoLookId: '02-long-sleeve-pro',
+}));
+const migratedLegacyAuto = readWardrobeState(legacyAutoStorage);
+assert.equal(migratedLegacyAuto.selectedLookId, '02-racing-team-v2');
+assert.equal(migratedLegacyAuto.state.dailyRotationEnabled, false, 'legacy v2 auto state should be frozen instead of claiming a one-look rotation');
+assert.equal(migratedLegacyAuto.state.manualLookId, '02-racing-team-v2');
+assert.equal(migratedLegacyAuto.state.locked, true);
+
 const manuallySelected = chooseManualWardrobeLook(storage, '10-mourning');
 assert.equal(manuallySelected.selectedLookId, '10-mourning', 'special looks can be previewed manually');
 assert.equal(manuallySelected.state.locked, true);
@@ -64,6 +93,7 @@ const firstAuto = setDailyWardrobeRotation(storage, true, '2026-11-12', () => 0.
 assert.equal(firstAuto.storageAvailable, true);
 assert.equal(firstAuto.persisted, true);
 assert.ok(DAILY_MASCOT_WARDROBE_IDS.includes(firstAuto.selectedLookId));
+assert.equal(MASCOT_WARDROBE_CATALOG.find((look) => look.id === firstAuto.selectedLookId)?.mascotVersion, 'v1', 'daily rotation must stay within the selected mascot version');
 assert.equal(firstAuto.state.locked, false);
 assert.equal(firstAuto.state.manualLookId, null);
 
@@ -75,6 +105,14 @@ assert.equal(randomCalls, 0, 'same-day resolution must not reroll');
 const nextDay = resolveDailyWardrobe(storage, '2026-11-13', () => 0);
 assert.notEqual(nextDay.selectedLookId, firstAuto.selectedLookId, 'two consecutive daily looks must not repeat');
 assert.ok(DAILY_MASCOT_WARDROBE_IDS.includes(nextDay.selectedLookId), 'automatic selection must stay in the normal pool');
+assert.equal(MASCOT_WARDROBE_CATALOG.find((look) => look.id === nextDay.selectedLookId)?.mascotVersion, 'v1', 'a day change must not switch mascot versions');
+
+const v2Storage = new MemoryStorage();
+chooseManualWardrobeLook(v2Storage, '02-racing-team-v2');
+const blockedV2Rotation = setDailyWardrobeRotation(v2Storage, true, '2026-11-12', () => 0.5);
+assert.equal(blockedV2Rotation.selectedLookId, '02-racing-team-v2');
+assert.equal(blockedV2Rotation.state.dailyRotationEnabled, false, 'single-look mascot v2 must not be presented as a rotating wardrobe');
+assert.match(blockedV2Rotation.message ?? '', /เพียงชุดเดียว/);
 
 const frozen = setDailyWardrobeRotation(storage, false, '2026-11-13', () => { throw new Error('must not reroll'); });
 assert.equal(frozen.state.locked, true);

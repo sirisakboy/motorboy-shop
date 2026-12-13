@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, MessageCircle, Sparkles, Volume2 } from 'lucide-react';
+import { MessageCircle, Sparkles, Volume2 } from 'lucide-react';
 import { MascotBubble } from './MascotBubble';
-import type { MascotOverlayProps, MascotPose } from './mascot.types';
+import { isMascotActivityPending, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
+import type { MascotActivity, MascotOverlayProps, MascotPose } from './mascot.types';
+import { MASCOT_CHARACTER_ASPECT } from './mascot.character';
 import './mascot.css';
 
 interface Pos {
@@ -49,8 +51,12 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const {
     state,
     characterSrc,
+    characterVariant,
+    companionSrc,
+    companionVariant,
     poses,
     pose: poseOverride,
+    activity: activityOverride,
     hasUnread,
     onToggleBubble,
     onMinimize,
@@ -85,12 +91,19 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
 
   // ขนาดตัวละคร: จอใหญ่ 190/220/88 · มือถือ 140/160/76 (ไม่บังงาน)
   const sm = isSmUp(vp.w);
-  // จอแคบ ≤480px (มือถือส่วนใหญ่) → ย่อตัวละครลง ~20% ไม่บังปุ่ม/การ์ดในแอป (บุคลิก ท่าทาง พฤติกรรมคงเดิมทุกอย่าง)
+  // จอแคบ ≤480px (มือถือส่วนใหญ่) → ย่อตัวละครลง ~20% ไม่บังปุ่ม/การ์ดในแอป
   const xs = vp.w <= 480;
   const charH = state === 'minimized' ? (sm ? 88 : 76)
     : state === 'talking' ? (xs ? 132 : sm ? 220 : 160)
     : xs ? 112 : sm ? 190 : 140;
-  const charW = Math.round(charH * ratio);
+  const mainRatio = characterVariant ? MASCOT_CHARACTER_ASPECT[characterVariant] : ratio;
+  const partnerRatio = companionVariant ? MASCOT_CHARACTER_ASPECT[companionVariant] : mainRatio;
+  const mainFigureH = companionSrc ? Math.round(charH * 0.84) : charH;
+  const partnerFigureH = companionSrc ? Math.round(charH * 0.78) : 0;
+  const mainFigureW = Math.round(mainFigureH * mainRatio);
+  const partnerFigureW = companionSrc ? Math.round(partnerFigureH * partnerRatio) : 0;
+  const duoGap = companionSrc ? Math.max(4, Math.round(charH * 0.02)) : 0;
+  const charW = companionSrc ? mainFigureW + partnerFigureW - duoGap : Math.round(charH * mainRatio);
 
   const clamp = useCallback(
     (p: Pos): Pos => ({
@@ -168,7 +181,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
           title="กดเพื่อเรียกมาสคอตกลับ"
           className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/70 backdrop-blur border border-white/10 font-mono text-[11px] text-[var(--m-ink-2)] hover:text-[var(--m-ink)] transition-colors cursor-pointer"
         >
-          <span className={`w-1.5 h-1.5 rounded-full bg-[var(--m-accent)] ${hasUnread || accent === 'critical' ? 'animate-pulse' : ''}`} aria-hidden />
+          <span className={`w-1.5 h-1.5 rounded-full bg-[var(--m-accent)] ${hasUnread || accent === 'critical' ? 'mascot-alert-beacon' : ''}`} aria-hidden />
           AI · เงียบ{hasUnread ? ' · มีคำตอบใหม่' : ''}
         </button>
       </div>
@@ -263,11 +276,24 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     persist(next);
   };
 
-  const stateLabel =
-    isBusy ? 'กำลังคิด' : isSpeaking ? 'กำลังพูด' : accent !== 'normal' && accentLabel ? accentLabel : hasUnread ? 'มีคำตอบใหม่' : state === 'talking' ? 'กำลังคุย' : state === 'minimized' ? 'ย่ออยู่' : 'พร้อมช่วย';
+  const inferredActivity: MascotActivity = isBusy
+    ? 'working'
+    : accent === 'critical'
+    ? 'error'
+    : accent === 'warning'
+    ? 'tired'
+    : state === 'talking'
+    ? hasUnread ? 'welcome' : 'explain'
+    : hasUnread
+    ? 'happy'
+    : 'idle';
+  const activity = activityOverride ?? inferredActivity;
+  const activityPresentation = MASCOT_ACTIVITY_PRESENTATION[activity];
+  const showActivityProgress = isBusy || isMascotActivityPending(activity);
+  const stateLabel = isSpeaking ? 'กำลังพูด' : activityPresentation.label;
 
-  const dot: React.ReactNode = isBusy ? (
-    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+  const dot: React.ReactNode = showActivityProgress ? (
+    <span className="mascot-activity-led" />
   ) : accent !== 'normal' ? (
     '!'
   ) : hasUnread ? (
@@ -276,21 +302,71 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     <Volume2 className="w-2.5 h-2.5" />
   ) : null;
 
-  // ท่าทางตามสถานะ (แสดงผลล้วน) — ภาพทุกท่าซ้อนกันแล้ว crossfade จึงไม่กระพริบตอนสลับ
-  const pose: MascotPose =
-    poseOverride ??
-    (isBusy ? 'think' : accent === 'critical' ? 'alert' : accent === 'warning' ? 'tired' : state === 'talking' ? 'explain' : hasUnread ? 'happy' : 'idle');
+  // Activity status selects the closest reviewed pose; user overrides remain available for the demo.
+  const pose: MascotPose = poseOverride ?? activityPresentation.pose;
   const poseEntries = poses ? (Object.entries(poses) as Array<[MascotPose, string]>).filter(([, src]) => !!src) : [];
   const activePose: MascotPose | null = poseEntries.some(([k]) => k === pose) ? pose : null;
+
+  const renderFigure = (
+    src: string,
+    variant: typeof characterVariant,
+    className: string,
+    height: number,
+    width: number,
+    isPrimary: boolean,
+  ) => {
+    const imageLayers = isPrimary && activePose !== null
+      ? poseEntries.map(([key, poseSrc]) => ({ key, src: poseSrc, pose: key as MascotPose }))
+      : [{ key: 'base', src, pose: undefined as MascotPose | undefined }];
+
+    return (
+      <span
+        className={`mascot-figure ${className} ${variant ? `mascot-figure--${variant}` : ''}`}
+        data-character={variant}
+        style={{ height, width }}
+        aria-hidden="true"
+      >
+        {imageLayers.map((layer) => (
+          <img
+            key={layer.key}
+            src={layer.src}
+            alt=""
+            draggable={false}
+            data-pose={layer.pose}
+            className={`mascot-figure__image ${layer.pose ? 'mascot-pose' : ''}`}
+            style={{ opacity: layer.pose && layer.pose !== activePose ? 0 : 1 }}
+            onLoad={(e) => {
+              const image = e.currentTarget;
+              if (isPrimary && !variant && image.naturalHeight > 0 && (!layer.pose || layer.pose === activePose)) {
+                setRatio(image.naturalWidth / image.naturalHeight);
+              }
+            }}
+          />
+        ))}
+        {variant && (
+          <>
+            <img
+              src={src}
+              alt=""
+              draggable={false}
+              className={`mascot-hair-layer mascot-hair-layer--${variant}`}
+            />
+            <span className={`mascot-eye-blink mascot-eye-blink--${variant}`} />
+          </>
+        )}
+      </span>
+    );
+  };
 
   const pillOnLeft = charLeft + charW / 2 > vp.w / 2;
 
   return (
-    <div className="mascot-root" data-accent={accent}>
+    <div className="mascot-root" data-accent={accent} data-activity={activity}>
       {state === 'talking' && (
         <div className="fixed pointer-events-none" style={{ zIndex: Z, width: bubbleW, ...bubbleStyle }}>
           <MascotBubble
             {...bubble}
+            activity={activity}
             onMinimize={onMinimize}
             onHide={onHide}
             side={placement === 'right' ? 'right' : 'left'}
@@ -304,8 +380,19 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
         className="fixed pointer-events-none"
         style={{ zIndex: Z, right: safeRight(p.right), bottom: safeBottom(p.bottom), transition: dragging ? 'none' : undefined }}
       >
+        {activity !== 'idle' && state !== 'talking' && !dragging && (
+          <div
+            aria-hidden="true"
+            className={`mascot-activity-pill absolute bottom-full mb-1.5 ${pillOnLeft ? 'right-0' : 'left-0'} inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11px] text-[var(--m-ink)]`}
+            data-activity={activity}
+          >
+            <span className="mascot-activity-beacon" />
+            <span>{activityPresentation.label}</span>
+            {showActivityProgress && <span className="mascot-activity-track"><span /></span>}
+          </div>
+        )}
         {/* ป้ายโฟกัสสั้นๆ เมื่อเปลี่ยนหน้า */}
-        {focusPill && state !== 'talking' && !dragging && (
+        {focusPill && state !== 'talking' && activity === 'idle' && !dragging && (
           <div
             className={`absolute bottom-full mb-1.5 ${pillOnLeft ? 'right-0' : 'left-0'} whitespace-nowrap inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/70 backdrop-blur border border-white/10 text-[11px] text-[var(--m-ink)]`}
             style={{ animation: 'mascot-bubble-in 300ms var(--m-ease) both' }}
@@ -325,45 +412,34 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
             setDragging(false);
           }}
           onKeyDown={onKeyDown}
-          aria-label={`${name} — ${stateLabel}. ลากเพื่อย้าย กดเพื่อเปิดกล่องข้อความ`}
+          aria-label={`${name} — ${stateLabel}.${companionSrc ? ' AI โหมดสำรอง มีตัวช่วยสองคน' : ''} ลากเพื่อย้าย กดเพื่อเปิดกล่องข้อความ`}
           aria-expanded={state === 'talking'}
           title="กดเพื่อคุย • ลากเพื่อย้าย"
           data-dragging={dragging}
-          className={`mascot-character pointer-events-auto relative block bg-transparent ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          data-activity={activity}
+          data-motion={activityPresentation.motion}
+          data-character-variant={characterVariant}
+          data-has-companion={companionSrc ? 'true' : 'false'}
+          className={`mascot-character pointer-events-auto relative block bg-transparent ${companionSrc ? 'mascot-character--duo' : ''} ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{ height: charH, width: charW }}
         >
-          {activePose === null ? (
-            <img
-              src={characterSrc}
-              alt=""
-              draggable={false}
-              onLoad={(e) => {
-                const im = e.currentTarget;
-                if (im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
-              }}
-            />
+          {companionSrc ? (
+            <span className="mascot-duo-art" aria-hidden="true">
+              {renderFigure(characterSrc, characterVariant, 'mascot-figure--primary', mainFigureH, mainFigureW, true)}
+              {renderFigure(companionSrc, companionVariant, 'mascot-figure--companion', partnerFigureH, partnerFigureW, false)}
+              <span className="mascot-duo-banter" aria-hidden="true">
+                <span className="mascot-duo-line mascot-duo-line--one">แหม เงียบไปเลยนะ!</span>
+                <span className="mascot-duo-line mascot-duo-line--two">แค่พักหายใจเอง!</span>
+              </span>
+            </span>
           ) : (
-            poseEntries.map(([k, src]) => (
-              <img
-                key={k}
-                src={src}
-                alt=""
-                draggable={false}
-                data-pose={k}
-                className="mascot-pose"
-                style={{ opacity: k === activePose ? 1 : 0 }}
-                onLoad={(e) => {
-                  const im = e.currentTarget;
-                  if (k === activePose && im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
-                }}
-              />
-            ))
+            renderFigure(characterSrc, characterVariant, 'mascot-figure--primary', charH, charW, true)
           )}
           {dot && (
             <span
               aria-hidden
               className={`absolute bottom-0 right-0 w-4 h-4 grid place-items-center rounded-full text-[9px] font-bold leading-none text-[#17130a] bg-[var(--m-accent)] ring-2 ring-[#0f1117] ${
-                accent === 'critical' ? 'animate-pulse' : ''
+                accent === 'critical' ? 'mascot-alert-beacon' : ''
               }`}
             >
               {dot}

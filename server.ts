@@ -1395,6 +1395,7 @@ async function streamGeminiWithFallback(
 }
 
   // 2. ROUTE TO GEMINI API (Cloud Multimodal with Auto-Failover & Free-Tier RPM Guard)
+  let geminiQuotaExhausted = false;
   try {
     const geminiKey = resolveGeminiKeyFrom(req);
     if (!geminiKey.key) {
@@ -1406,7 +1407,8 @@ async function streamGeminiWithFallback(
       throw new Error('GEMINI_AUTH_COOLDOWN');
     }
     if (Date.now() < geminiRateBlockedUntil || !recordGeminiMinuteCall()) {
-      // เกินเพดาน RPM ฟรีต่อนาทีหรือติด 429 ชั่วคราว — ข้ามไป AI สำรองทันทีเพื่อรักษาโควต้าฟรี
+      // เกินเพดาน RPM ฟรีต่อนาทีหรือติด 429 ชั่วคราว — ส่งสัญญาณให้ UI ใช้คาแรกเตอร์คู่
+      geminiQuotaExhausted = true;
       throw new Error('GEMINI_RATE_COOLDOWN');
     }
     countQuota('chat');
@@ -1502,11 +1504,19 @@ async function streamGeminiWithFallback(
       res.end();
       return;
     } catch (streamErr: any) {
+      const streamErrorMessage = String(streamErr?.message || streamErr || '');
+      if (Date.now() < geminiRateBlockedUntil || /GEMINI_RATE_COOLDOWN|RESOURCE_EXHAUSTED|429/i.test(streamErrorMessage)) {
+        geminiQuotaExhausted = true;
+      }
       console.log("Cloud Gemini models currently at capacity. Seamlessly failing over to public AI backup...");
       try {
         const publicResult = await runPublicTier();
         if (publicResult) {
-          writeMeta({ source: 'backup_ai', model: publicResult.provider });
+          writeMeta({
+            source: 'backup_ai',
+            model: publicResult.provider,
+            ...(geminiQuotaExhausted ? { reason: 'Gemini โควตาเต็ม (429) — กำลังใช้ AI สาธารณะสำรอง' } : {}),
+          });
           res.write('data: [DONE]\n\n');
           res.end();
           return;
@@ -1518,11 +1528,19 @@ async function streamGeminiWithFallback(
       return;
     }
   } catch (apiErr: any) {
+    const apiErrorMessage = String(apiErr?.message || apiErr || '');
+    if (Date.now() < geminiRateBlockedUntil || /GEMINI_RATE_COOLDOWN|RESOURCE_EXHAUSTED|429/i.test(apiErrorMessage)) {
+      geminiQuotaExhausted = true;
+    }
     console.log("Gemini API handler error, trying public AI backup...");
     try {
       const publicResult = await runPublicTier();
       if (publicResult) {
-        writeMeta({ source: 'backup_ai', model: publicResult.provider });
+        writeMeta({
+          source: 'backup_ai',
+          model: publicResult.provider,
+          ...(geminiQuotaExhausted ? { reason: 'Gemini โควตาเต็ม (429) — กำลังใช้ AI สาธารณะสำรอง' } : {}),
+        });
         res.write('data: [DONE]\n\n');
         res.end();
         return;

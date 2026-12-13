@@ -1786,7 +1786,8 @@ async function main() {
     {
       const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
       check('Express: ชั้น Gemini ส่ง meta พร้อมชื่อโมเดลที่ตอบจริง', srv.includes("writeMeta({ source: 'gemini', model: usedGeminiModel })") && srv.includes('): Promise<string> {'));
-      check('Express: ชั้น AI สาธารณะส่ง meta บอก provider ทั้ง 3 จุดที่ตอบสำเร็จ', srv.split("writeMeta({ source: 'backup_ai', model: ").length - 1 === 3);
+      check('Express: AI สาธารณะส่ง meta ครบ 3 จุด และ fallback ส่งสัญญาณ quota ให้ UI',
+        (srv.match(/source: 'backup_ai'/g) || []).length === 3 && srv.includes("...(geminiQuotaExhausted ? { reason: 'Gemini โควตาเต็ม (429) — กำลังใช้ AI สาธารณะสำรอง' } : {})"));
       check('Express: ชั้นออฟไลน์ปักธง mediaAnalyzed เมื่อมีสื่อแนบ (เหมือนฝั่ง Functions)', srv.includes('...(hasPublicMedia ? { mediaAnalyzed: false } : {})'));
       check('Express: เคารพเพดานเวลาทั้งชั้น AI สาธารณะ + จังหวะหายใจตามแผน', srv.includes('publicTierBudget()') && srv.includes("cascadeTier('public-ai').delayBeforeMs"));
     }
@@ -1882,15 +1883,23 @@ async function main() {
         return new Response('nope', { status: 503 });
       };
       try {
-        const env = { DB: db, GEMINI_API_KEY: KEY_OK };
+        const env = {
+          DB: db,
+          GEMINI_API_KEY: KEY_OK,
+          AI: { run: async () => ({ response: 'WORKERS_AFTER_QUOTA' }) },
+        };
         const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สวัสดี' } })));
-        check('chat: โควต้าฟรีหมด (429) → ยิงครั้งเดียวแล้วตัดทั้งชั้น ไม่ลองครบทุกโมเดล', calls === 1, `calls=${calls}`);
-        const localMeta = parseMeta(sse.raw)[0];
-        check('chat: 429 แล้วร้านยังได้คำตอบจาก Local-0.1', localMeta?.source === 'offline_isan' && sse.texts.join('').includes('Local-0.1'));
+        check('chat: โควต้าฟรีหมด (429) → ยิง Gemini ครั้งเดียวแล้วสลับไป Workers AI', calls === 1 && sse.texts.join('').includes('WORKERS_AFTER_QUOTA'), `calls=${calls} meta=${JSON.stringify(parseMeta(sse.raw)[0])}`);
+        const quotaMeta = parseMeta(sse.raw)[0];
+        check('chat: Workers AI meta บอกว่า Gemini โควตาเต็ม เพื่อให้ UI เปิดโหมดตัวละครคู่', quotaMeta?.source === 'workers_ai' && /โควตาเต็ม/.test(String(quotaMeta?.reason)));
+        const localEnv = { DB: db, GEMINI_API_KEY: KEY_OK };
+        const localSse = await readSse(await chat(makeCtx(localEnv, { method: 'POST', url: 'https://x/api/chat', body: { message: 'สวัสดี' } })));
+        const localMeta = parseMeta(localSse.raw)[0];
+        check('chat: ระหว่าง cooldown ยังตอบจาก Local-0.1 ได้', localMeta?.source === 'offline_isan' && localSse.texts.join('').includes('Local-0.1'));
         check('chat: Local-0.1 meta ส่งเหตุผลที่ UI แสดงใต้ป้าย',
           typeof localMeta?.reason === 'string' && /ชั้นออนไลน์|คลังความรู้ในเครื่องร้าน/.test(localMeta.reason));
         const before = calls;
-        await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ถามอีกข้อ' } })));
+        await readSse(await chat(makeCtx(localEnv, { method: 'POST', url: 'https://x/api/chat', body: { message: 'ถามอีกข้อ' } })));
         check('chat: ข้อความถัดไประหว่างช่วงพักไม่ยิง Gemini ซ้ำ (ประหยัดโควต้าฟรี + ได้คำตอบไวขึ้น)', calls === before, `calls=${calls} before=${before}`);
       } finally {
         (globalThis as any).fetch = realFetch;

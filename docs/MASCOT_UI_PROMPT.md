@@ -5,7 +5,7 @@
 
 รายละเอียด 7 ลุคสุ่มวันปกติ + 3 ลุคปฏิทิน (ชุดไทย/เทศกาล/ไว้อาลัย) และกติกาไม่ซ้ำวันก่อนอยู่ใน [`RCMB_MASCOT_KIT_SPEC.md`](RCMB_MASCOT_KIT_SPEC.md)
 
-> **สถานะ audit 2026-11-12:** ข้อกำหนดด้าน hit area และ critical cue ด้านล่างเป็นเป้าหมาย ไม่ใช่การรับรอง source ปัจจุบันผ่านแล้ว; `MascotBubble` ยังมีปุ่มหลัก `h-8`, input/send `h-9` และสถานะ critical ยัง pulse. รายละเอียด source/reduced-motion อยู่ใน [`FULL_SYSTEM_AUDIT_PLAN.md`](FULL_SYSTEM_AUDIT_PLAN.md)
+> **สถานะ audit 2026-11-12:** ข้อกำหนดด้าน hit area ด้านล่างเป็นเป้าหมาย ไม่ใช่การรับรอง source ปัจจุบันผ่านแล้ว; `MascotBubble` ยังมีปุ่มหลัก `h-8`, input/send `h-9`. สถานะ critical ใช้ cue คงที่; processing มี motion เบามากและปิดได้ด้วย reduced-motion. รายละเอียด source/reduced-motion อยู่ใน [`FULL_SYSTEM_AUDIT_PLAN.md`](FULL_SYSTEM_AUDIT_PLAN.md)
 
 ดูทุกสถานะได้ที่ `/?mascot-demo` (ไม่ต้องต่อ backend)
 
@@ -62,9 +62,11 @@
   กล่องต้องไม่ล้นจอทุกกรณี และเลื่อนในกล่องได้เมื่อสูงเกิน
 
 === สถานะ (แสดงผลอย่างเดียว) ===
-- idle: ลอยขึ้นลงเบาๆ ไม่มีกล่อง
+- `MascotActivity` แยกจากภาพท่า (`MascotPose`): idle=พร้อมใช้งาน, welcome=ทักทาย, explain=อธิบาย, think=กำลังคิด, working=กำลังประมวลผล, scanning=กำลังตรวจสอบ, connecting=กำลังเชื่อมต่อ, waiting=รอการตอบสนอง, success=สำเร็จ, alert=แจ้งเตือน, error=เกิดข้อผิดพลาด, tired=พักผ่อน, happy=ดีใจ
+- ปัจจุบัน map activity ไปยังภาพท่าหลัก 6 ภาพที่มีอยู่โดยใช้ fallback เดิม; สถานะที่ไม่มี art ใหม่ห้ามทำตัวละคร/ชุดคนละเวอร์ชันขึ้นมาเอง
+- connecting ใช้เมื่อเริ่มคำขอออนไลน์จริง, scanning เมื่อมี media แนบ, working/think เมื่อมี metadata จากระบบ, waiting เมื่อไม่มี token/activity 6.5 วินาที, explain เมื่อเริ่มแสดงข้อความ, success ชั่วคราว 1.8 วินาที, error เมื่อ request ล้มเหลว, tired เมื่อ offline, happy เมื่อมีคำตอบใหม่
+- สถานะ processing/waiting แสดง label และ indeterminate activity bar ขนาดเล็ก (ไม่มีเปอร์เซ็นต์ progress ปลอม); busy state ยังอ่านได้เมื่อปิด motion
 - talking: เปิดกล่อง ตัวละครขยาย
-- busy (isBusy): spinner ในจุดสถานะ + ในกล่อง
 - minimized: ย่อ กล่องพับ
 - quiet: ชิปเล็ก "AI · เงียบ" (ถ้ามีคำตอบใหม่ต่อท้าย "· มีคำตอบใหม่") กดเพื่อเรียกกลับ
 - hidden: return null (ใช้ตอนโหมดโทร/มือเลอะ และตอนเปิดแชทเต็ม)
@@ -105,10 +107,11 @@
 - เปลี่ยนหน้าที่โฟกัส → ป้าย "โฟกัส: <ชื่อหน้า>" เหนือหัว 4 วินาที (ไม่เด้งกล่องเอง)
 
 === อนิเมชัน ===
-- ลอย translateY 0 → -5px, 7s infinite, cubic-bezier(0.22,0.8,0.3,1)
+- idle ลอย translateY 0 → -3px ใน 8s; processing ขยับขึ้นไม่เกิน 1.5px/scale 0.4% ใน 6s; waiting ขึ้นไม่เกิน 1px ใน 9s
+- activity bar เคลื่อนช้า 3.4s เพื่อบอกว่ากำลังรอ โดยไม่แสดงตัวเลขหรือเปอร์เซ็นต์ที่ระบบไม่ได้รายงาน; success ไม่เด้งและไม่ฉลองเกินเรื่อง
 - เปิดกล่อง 300ms · เปลี่ยนสี/ขนาด 400ms
-- หยุด animation และ transition ทุกชนิดเมื่อ `prefers-reduced-motion: reduce`; สถานะ busy ยังคงสื่อด้วยข้อความ/ไอคอนคงที่
-- ห้าม bounce / หมุนวนต่อเนื่อง; spinner ใช้ได้เมื่อไม่เปิด reduced motion เท่านั้น
+- หยุด animation และ transition ทุกชนิดเมื่อ `prefers-reduced-motion: reduce` ทั้ง overlay และ full chat panel; สถานะ busy ยังมีข้อความคงที่ให้อ่าน
+- ห้าม bounce, shake, กะพริบเตือน หรือหมุนวนต่อเนื่อง; ไม่ใช้ fast spinner เป็นสัญญาณหลักของงานค้าง
 
 === สี ===
 การ์ด #1C1F2E · พื้นยุบ #141725 · เส้น rgba(255,255,255,.09)

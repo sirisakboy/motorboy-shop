@@ -1,7 +1,7 @@
 # RCMB Mascot Kit — portable character, wardrobe & daily look spec
 
-> **สถานะ:** มีภาพ candidate ครบ 10 ลุคและหน้า lookbook/selector แบบ local-only ที่ `/?mascot-wardrobe`; ยังเป็นภาพท่ายืนเดียว ไม่ครบ matrix 6 poses × 10 outfits จึงยังไม่เปลี่ยนมาสคอตในหน้าใช้งานจริง
-> **Review gate:** ลุค 03 (แขนดูคล้ายรอยสัก), 06 (พื้นหลัง checkerboard ติดภาพ) และ 08 (มีสัญลักษณ์คล้ายมงกุฎ) ถูกทำเครื่องหมายรอตรวจ; ชุดพิเศษ 08–10 ยังไม่มี calendar mapping
+> **สถานะ:** มีภาพ candidate ครบ 10 ลุคและหน้า lookbook/selector แบบ local-only ที่ `/?mascot-wardrobe`; production v1 ใช้ภาพท่าหลัก 6 ภาพกับ activity labels 13 สถานะ; ลุค 02 เป็น candidate ของ mascot v2 จาก reference ใหม่และยังมีภาพเดียว ไม่ครบ matrix 6 poses × 10 outfits จึงยังไม่เปิด v2 ใน production
+> **Review gate:** ลุค 02 ยังเป็น candidate รอ review/pose matrix; ลุค 03 (แขนดูคล้ายรอยสัก), 06 (พื้นหลัง checkerboard ติดภาพ) และ 08 (มีสัญลักษณ์คล้ายมงกุฎ) ถูกทำเครื่องหมายรอตรวจ; ชุดพิเศษ 08–10 ยังไม่มี calendar mapping
 > **Brand use:** RCMB เป็น character core ที่ใช้ร่วมได้หลายโปรเจกต์; MotorBoy Shop เป็นหนึ่ง adapter ไม่ใช่ที่อยู่ของตัวละครทั้งหมด
 > **App UI prompt:** [`MASCOT_UI_PROMPT.md`](MASCOT_UI_PROMPT.md) · **Master mobile redesign:** [`FULL_SYSTEM_AUDIT_PLAN.md`](FULL_SYSTEM_AUDIT_PLAN.md)
 
@@ -10,8 +10,8 @@
 สร้าง RCMB AI MotorBoy ให้จำได้ว่าเป็นคนเดิมทุกครั้ง แต่มีชุดสะอาดและทรงผมหลายแบบสำหรับหมุนเวียนรายวัน โดยไม่ผูก character asset เข้ากับข้อมูลลูกค้า, invoice, inventory หรือ API ของแอปใดแอปหนึ่ง
 
 - ใช้ซ้ำใน MotorBoy Shop และโปรเจกต์อื่นโดยเปลี่ยนเพียง adapter/theme/ข้อความ
-- ยึดตัวละครเดิมตาม [`MASCOT_UI_PROMPT.md`](MASCOT_UI_PROMPT.md): ช่างมอเตอร์ไซค์ไทยวัยผู้ใหญ่ ลุค masculine, ผมดำสั้นเสยหลัง, หนวดเคราจาง และรอยยิ้มอบอุ่นมั่นใจ; ไม่สร้างตัวละครใหม่แทนตัวเดิม
-- การหมุนรายวันเปลี่ยน **เฉพาะชุด/เครื่องแต่งกาย** เพื่อให้เห็นว่าเป็นวันใหม่; ไม่เปลี่ยนตัวตน สีหน้า บุคลิก ความสามารถ หรือคำตอบของ RCMB
+- Character core ยังคงเป็นช่างมอเตอร์ไซค์ไทยวัยผู้ใหญ่ ผมดำ หนวดเคราจางและบุคลิกเป็นมิตร; version 1 เป็นมาสคอตหลักปัจจุบัน ส่วนลุค 02 ใช้ reference ใหม่เป็น **candidate mascot v2** โดยคง identity markers แต่ใช้ภาพประกอบ/การเรนเดอร์เวอร์ชันใหม่
+- `mascotVersion` ต้อง pin ต่อ asset; การหมุนรายวันไม่สุ่มเปลี่ยนเวอร์ชัน, ใบหน้า, บุคลิก, ความสามารถ หรือคำตอบ — เปลี่ยนเฉพาะชุดภายในเวอร์ชันที่เลือก และ v2 ยังไม่แทนมาสคอตจริงจนกว่าจะผ่าน review และมี pose matrix ครบ
 - แปรผันได้เฉพาะ **ทรงผมในขอบเขตเดิม + เสื้อผ้า + รองเท้า + accessory/ปลอกแขนลายสักแบบถอดได้**; ไม่เปลี่ยนรูปร่าง/ใบหน้า
 - “คนอาบน้ำทุกวัน” หมายถึงภาพสะอาด สดใหม่ เสื้อผ้าแห้งและดูแลแล้ว; ลุคสายปาร์ตี้/ถนนเป็นแนวชุดเท่านั้น ไม่แสดงการดื่มหรือใช้ยาเป็นพฤติกรรม
 - Mood/style ได้แรงบันดาลใจจาก key art เกมเมืองร้อน/แสง neon ช่วง golden hour แบบ cinematic เท่านั้น; ห้ามใช้โลโก้, ตัวละคร, font, UI, pose ที่จำเพาะ หรือ art asset ของ GTA VI/Rockstar
@@ -21,7 +21,7 @@
 
 | ล็อกไว้ทุกภาพ | อนุญาตให้เปลี่ยน |
 |---|---|
-| ใบหน้า/ระยะตา/คิ้ว/จมูก/รอยยิ้ม/สีผิว/อายุผู้ใหญ่/สัดส่วน/รูปร่าง/มือ/ความสูง/หนวดเคราจาง/สไตล์ 3D | ทรงผมดำสั้นตาม wardrobe ID, เสื้อแขนสั้น/แขนยาว/เสื้อกล้าม, กางเกงขายาว/ขาสั้น, รองเท้า, accessory และปลอกแขนลายสักแบบถอดได้ โดยไม่เปลี่ยนผิว/ร่างกายจริง |
+| ใบหน้า/ระยะตา/คิ้ว/จมูก/สีผิว/อายุผู้ใหญ่/สัดส่วน/รูปร่าง/มือ/ความสูง/หนวดเคราจางภายใน mascotVersion ที่ pin แล้ว | ทรงผมและเสื้อผ้าตาม wardrobe ID; เปลี่ยนสไตล์ภาพได้เฉพาะ version ที่ผู้ใช้อนุมัติ (ตอนนี้ลุค 02 = illustrated v2); ไม่เปลี่ยนผิวหรือรูปร่างจริง |
 | ชื่อ/wordmark `RCMB` ตามแบบอ้างอิงและตำแหน่งบนอกเดิม | accent สีในชุดตาม wardrobe ID แต่ต้องยังอ่านว่าเป็น RCMB |
 | บุคลิกสุภาพ เป็นมิตร ไม่ล้อเลียนช่างหรือลูกค้า | ท่าทางแสดงอารมณ์ตาม pose; ไม่ปรับความเป็นมิตรเป็นการยิ้มเยาะ/ก้าวร้าว |
 | ขนาด canvas, จุดวางเท้า, แนวกึ่งกลาง, มุมกล้องและแสงหลัก | แสงขอบ/สีสะท้อนฉากเล็กน้อย โดย silhouette ยังอ่านชัดบน UI สว่างและมืด |
@@ -37,14 +37,14 @@
 | ID | ลุค | ผม/ศีรษะ → เสื้อ → ท่อนล่าง → รองเท้า | ขอบเขตภาพ |
 |---|---|---|---|
 | `01-shorts-daywear` | ขาสั้น | ผมดำสั้นหวีเรียบ → เสื้อยืดแขนสั้นโทน RCMB พร้อม wordmark → cargo shorts คลุมเข่า → sneaker หุ้มส้น | ลุควันสบาย; ไม่ใช้รองเท้าแตะในบริบททำงาน |
-| `02-long-sleeve-pro` | แขนยาว / ช่างมืออาชีพ | side-part สั้น → เสื้อช่างแขนยาวหรือ coverall มี wordmark RCMB → work trousers สี charcoal → work boot สีดำ | ชุดช่างพร้อมใช้งาน; เสื้อแขนยาวเห็นชัด |
+| `02-racing-team-v2` | RCMB Racing Team · mascot v2 | ผมดำสั้นยุ่งนิด ๆ ตาม key art → เสื้อทีมช่างแขนสั้นดำแดงมี RCMB chest patch → cargo shorts คลุมเข่า → รองเท้าหุ้มข้อสีดำ | candidate illustrated v2 ตามภาพอ้างอิงผู้ใช้; ไม่มีสปอนเซอร์จริงหรือรองเท้าแตะ; ใช้เป็นลุค 02 เท่านั้นและยังไม่เปิด production |
 | `03-removable-ink-sleeve` | ลายสัก | textured crop → เสื้อแขนสั้นสีดำติด RCMB mark → ยีนส์เข้ม → high-top sneaker; เพิ่มปลอกแขน/temporary tattoo sleeve ที่ถอดได้ | ลายอยู่บนเครื่องแต่งกาย ไม่เปลี่ยนผิวหรือเพิ่มรอยสักถาวร |
 | `04-tank-top-summer` | เสื้อกล้าม | ผมหยักศกสั้นเรียบร้อย → เสื้อกล้าม RCMB ทรงสุภาพ → cargo shorts → sneaker หุ้มส้น | ลุควันพัก/อากาศร้อน; ไม่เปลี่ยนรูปร่างหรือทำให้ sexualized |
 | `05-afterparty` | ปาร์ตี้ดึก (อ้างอิง “ขี้เหล้า/เมายา” แบบเสื้อผ้าเท่านั้น) | ผมหวีหลวมแต่สะอาด → overshirt ลายสก็อตเปิดทับเสื้อยืด RCMB → ยีนส์ดำ → sneaker สีเข้ม | ไม่มีขวด แก้ว ยา อุปกรณ์เสพ หรือท่ามึนเมา; เปลี่ยนเฉพาะชุด |
 | `06-jigo-urban-biker` | จิ๊กโก๋/นักเลง/เด็กแว้นแบบแฟชั่น | ผมสั้นหวีเสย → hoodie หรือแจ็กเก็ตยีนส์/บอมเบอร์มี RCMB mark → ยีนส์ดำหรือ cargo มี knee protection → high-top/work boot; หมวกกันน็อกติดสายรัดเมื่อเป็นลุคขี่รถ | กวนแบบขี้เล่น; ไม่มีอาวุธ ตราแก๊ง ท่าข่มขู่ หรือขับขี่เสี่ยงบนถนน |
 | `07-track-racer` | นักแข่งสนาม | ผมเดิมหรือหมวกแข่งเปิด visor/ถือหมวกใต้แขน → racing suit มีแผ่นป้องกันและตรา RCMB → ชุดชิ้นเดียวพร้อม knee protection → racing boots และ gloves | สนามปิด ไม่มีสปอนเซอร์จริง; ไม่สื่อให้แข่งบนถนน |
 
-สุ่มจากลุคปกติทั้ง 7 โดย **ตัดลุคของเมื่อวานออกจากตัวเลือก**; ลุคเดิมกลับมาได้วันถัด ๆ ไป จึงไม่เกิดตารางวนรายสัปดาห์และยังคงความสุ่ม.
+Catalog มีลุคปกติ 7 ชุด แต่การ preview rotation ต้องอยู่ใน `mascotVersion` เดียวกันเพื่อไม่สลับ identity/art style: v1 มี 6 ลุค (01, 03–07) และไม่ซ้ำเมื่อวาน; v2 ขณะนี้มีเพียงลุค 02 จึงล็อกไว้และปิด auto-rotation จนกว่าจะมี candidate v2 เพิ่มและผ่าน review. ห้ามสุ่มข้าม version หรืออ้างว่าชุด v2 พร้อม production.
 
 ### 3.2 3 ลุควันสำคัญจากปฏิทินจริง
 
@@ -64,7 +64,7 @@
 
 ### 3.3 กติกาภาพ
 
-- ทุกลุคคงใบหน้า หนวดเคราจาง สัดส่วน และ wordmark RCMB ตาม reference; การเปลี่ยนวันเปลี่ยนเฉพาะเสื้อผ้า/เครื่องแต่งกาย ไม่เปลี่ยน state หรือบุคลิก
+- ทุกลุคคง identity markers และ wordmark RCMB ตาม mascotVersion ที่ pin; ลุค 02 เป็น candidate illustrated v2 ที่ผู้ใช้เลือกเป็น slot 02; การสุ่มรายวันเปลี่ยนเฉพาะเสื้อผ้าภายใน version ไม่เปลี่ยน state หรือบุคลิก
 - ลายสักใช้ปลอกแขน/temporary decal ที่ถอดได้; ไม่เปลี่ยนสีผิวหรือเพิ่มลายถาวรใน character model
 - ลุคปาร์ตี้/สตรีตเป็น reference เสื้อผ้าตามคำเรียกเท่านั้น; ห้ามใส่ขวด แก้ว สารเสพติด อุปกรณ์เสพ อาวุธ ตราแก๊ง หรือสร้างอาการมึนเมา/ก้าวร้าว
 - ลุคนักแข่ง/เด็กแว้นไม่ใช้โลโก้ทีมจริง ไม่แสดงการขับเสี่ยงบนถนน; หมวกและอุปกรณ์นิรภัยแสดงให้ถูกต้อง
@@ -83,7 +83,29 @@
 | `tired` | offline/ขอโทษ | ไหล่ลดลงเล็กน้อยและสีหน้าขอโทษ; สื่อว่าระบบออฟไลน์โดยไม่ทำให้ผู้ใช้รู้สึกผิด |
 | `happy` | มีผลสำเร็จ | thumbs-up และยิ้มอบอุ่นแบบพอดี; ไม่ฉลองเกินเรื่องการเงิน |
 
-**Asset rule:** ก่อนเปิดหมุน 7 ชุดปกติและ 3 ชุด event จริง ต้องมี `outfitId × poseId` ครบทุกคู่ที่ UI จะเรียก หรือมี fallback ใน event family เดียวกันที่ตั้งใจและผ่านรีวิว; ห้ามเอาหน้าหรือเสื้อคนละชุดมาซ้อนกันให้เห็นรอยต่อ
+### Activity state ที่ UI แสดง
+
+`MascotActivity` เป็นสถานะงาน/คำบอกผู้ใช้ ส่วน `MascotPose` คือภาพท่าทางจริง — v1 ใช้ภาพ fallback 6 ภาพที่มีอยู่โดยเจตนา เพื่อไม่สร้าง art style หรือ identity ใหม่โดยไม่ได้ review:
+
+| Activity | ข้อความ | ภาพ pose ที่ใช้ | motion |
+|---|---|---|---|
+| `idle` | พร้อมใช้งาน | `idle` | ลอยเบา ๆ |
+| `welcome` | ทักทาย | `happy` | พักนิ่ง |
+| `explain` | อธิบาย | `explain` | พักนิ่ง |
+| `think` | กำลังคิด | `think` | หายใจเบามาก |
+| `working` | กำลังประมวลผล | `think` | หายใจเบามาก |
+| `scanning` | กำลังตรวจสอบ | `think` | หายใจเบามาก |
+| `connecting` | กำลังเชื่อมต่อ | `think` | หายใจเบามาก |
+| `waiting` | รอการตอบสนอง | `idle` | ลอยช้ามาก + status bar |
+| `success` | สำเร็จ | `happy` | แสดงสั้น 1.8 วินาที ไม่มี bounce |
+| `alert` | แจ้งเตือน | `alert` | คงที่ |
+| `error` | เกิดข้อผิดพลาด | `alert` | คงที่ |
+| `tired` | พักผ่อน | `tired` | พักนิ่ง |
+| `happy` | ดีใจ | `happy` | พักนิ่ง |
+
+เริ่มคำขอออนไลน์ด้วย `connecting`, ไฟล์แนบด้วย `scanning`; เมื่อได้ metadata ให้ `working`/`think`, เมื่อมีข้อความให้ `explain`, ถ้าไม่มี token/activity ต่อ 6.5 วินาทีให้ `waiting`, สำเร็จชั่วคราวเป็น `success`, ข้อผิดพลาดเป็น `error`. ไม่มีเปอร์เซ็นต์ progress ที่แต่งขึ้น; bar ที่เคลื่อนเบา ๆ หมายถึงยังรอผล ไม่ได้อ้างเปอร์เซ็นต์จริง. ปิด motion ทั้งหมดเมื่อ `prefers-reduced-motion: reduce`.
+
+**Asset rule:** ก่อนเปิดหมุน 7 ชุดปกติและ 3 ชุด event จริง ต้องมี `outfitId × poseId` ครบทุกคู่ที่ UI จะเรียก หรือมี fallback ใน event family เดียวกันที่ตั้งใจและผ่านรีวิว; activity label ไม่ได้แปลว่ามีภาพ pose ใหม่. ห้ามเอาหน้าหรือเสื้อคนละชุดมาซ้อนกันให้เห็นรอยต่อ
 
 ## 5. Daily rotation — 7 ชุดสุ่มวันปกติ + 3 ชุดตามปฏิทิน
 
@@ -127,7 +149,7 @@ apps/motorboy-shop/rcmb-adapter/          # per-app adapter
 
 ### Boundary ระหว่าง core กับ adapter
 
-- Core export: `characterId`, `outfitId`, `eventId`, `poseId`, image/metadata, presentation-only props (`name`, `theme`, `size`, `reducedMotion`, `weekdayLabel`, `dateLabel`, `occasionLabel`)
+- Core export: `characterId`, pinned `mascotVersion`, `outfitId`, `eventId`, `poseId`, image/metadata, presentation-only props (`name`, `theme`, `size`, `reducedMotion`, `weekdayLabel`, `dateLabel`, `occasionLabel`)
 - App adapter/calendar provider คำนวณวันและอ่านเฉพาะปฏิทินที่ตรวจสอบแล้ว จากนั้นส่ง label/ชุดที่เลือกให้ core; core ไม่เดาวันหยุดเอง. Action เช่น เปิดแชท/ยืนยัน/ยกเลิกส่งกลับเป็น callback ให้แอปตัดสินใจ
 - Core ห้าม import `aiService`, `invoiceMath`, inventory/customer types, API, storage ของแอป หรืออ่านข้อความลูกค้าเอง
 - Adapter ของโปรเจกต์ใหม่เลือก theme/ชื่อ/ข้อความ/การกระทำได้ โดยไม่ fork ตัวตนหรือทำ asset character ใหม่
@@ -135,20 +157,21 @@ apps/motorboy-shop/rcmb-adapter/          # per-app adapter
 
 ## 7. Prompt template และบันทึกการผลิตภาพ
 
-> ใช้ `src/assets/images/mascot/rcmb_idle.webp` เป็น reference สร้างภาพ candidate ครบ 10 ลุคแบบครั้งเดียว จากนั้นเก็บใน `src/assets/images/mascot/wardrobe/` และปรับไฟล์บนเครื่องเป็น WebP ขนาด UI 204×520 สำหรับ 9 ลุค; ลุค 06 ยังเป็น WebP 896×1200 ที่มีพื้นหลังลายตารางติดอยู่ จึงไม่ใช่ alpha asset ที่พร้อมใช้
+> Candidate 01, 03–10 อ้างอิง RCMB idle เดิม; ลุค 02 สร้างใหม่แบบ incremental จาก reference ที่ผู้ใช้ส่ง (ภาพ key art ใช้ล็อก mascot v2, ภาพเต็มตัวใช้กำหนดชุดทีมดำแดง/กางเกง cargo). ไฟล์ final อยู่ใน `src/assets/images/mascot/wardrobe/` — 9 ลุคเป็น WebP 204×520; ลุค 06 ยังเป็น WebP 896×1200 ที่มี checkerboard ติดพื้นหลัง จึงไม่ใช่ alpha asset ที่พร้อมใช้
 >
-> ภาพ 03, 06, 08 เป็น **needs-review** ตามปัญหาที่เห็นใน output; ภาพที่เหลือเป็น candidate ไม่ใช่ approval. ทุกภาพใช้ดูใน local lookbook เท่านั้นจนกว่าจะตรวจตัวตน/โลโก้/ความสะอาดครบ
+> ลุค 02 เป็น illustrated mascot v2 ที่แยก version ชัดเจน; ตัดโลโก้สปอนเซอร์จริงและรองเท้าแตะออกจากภาพที่ผลิต. การทำต่อจะยืนยันทีละชุด ไม่สร้าง 10 ลุคใหม่พร้อมกัน. ภาพ 03, 06, 08 ยังเป็น **needs-review**; ภาพอื่นเป็น candidate ไม่ใช่ final approval
 >
 > Runtime ของหน้า lookbook ใช้ไฟล์ bundle ใน repo และ localStorage (`motorboy:mascot-wardrobe:v1`) เท่านั้น — ไม่มี remote wardrobe config, API, CDN หรือ AI call. ภาพทั้งสิบถูกโหลด eager เพื่อให้ PWA service worker cache หลังเปิดหน้าโดยมี service worker ควบคุมแล้ว; cold-start offline ก่อนมี app shell/asset cache ยังไม่รับประกัน. localStorage ป้องกันการ override จากบริการภายนอก แต่ไม่ใช่ tamper-proof ต่อ extension/devtools หรือสคริปต์ same-origin ที่ถูกแทรกเข้าหน้า
 
 ```text
-Create an original, polished full-body 3D mascot render for RCMB.
-Use the approved existing RCMB character reference exactly: same adult Thai male-presenting motorcycle mechanic,
-facial identity, skin tone, age, short black hair, light stubble, body proportions, hands and warm confident smile.
+Create an original, polished full-body RCMB mascot render for the pinned mascotVersion.
+Match the approved reference style for that version (v1 3D or v2 illustrated); preserve the adult Thai mechanic's identity,
+skin tone, age, black hair, light stubble, body proportions, hands and friendly confident expression within that version.
+Do not change mascotVersion unless the user explicitly approves a new version; outfit IDs must pin their version.
 Keep the RCMB wordmark from the approved reference in the same chest zone; do not invent or misspell text.
 Do not copy or reference any existing game character, title screen, UI, font or copyrighted costume.
 Wardrobe ID: <one exact daily look or date-specific event outfit from wardrobe.v1.json>.
-The look is a clothing/date cue only; never change character identity, state, occupation, authority or behavior.
+The look is a clothing/date cue within its pinned mascotVersion; never change identity, state, occupation, authority or behavior because of outfit/date.
 For party/street looks, use clothing only: no alcohol, drugs, paraphernalia, weapons, gang insignia, intoxicated expression or dangerous action.
 For festival/mourning looks, follow the verified event brief; keep mourning attire respectful and do not use it on an ordinary date.
 Hair: <exact style from that outfit>; keep the same natural black hair color and face identity.

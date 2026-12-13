@@ -367,8 +367,9 @@ check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่อ�
 // F. ขอบเขตที่ห้ามแตะ (ตามคำสั่งลูกพี่)
 // =====================================================================
 const overlay = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
+const mascotActivity = fs.readFileSync('src/components/mascot/mascot.activity.ts', 'utf8');
 check('L1 มาสคอต: ยังส่ง props เดิมเข้ากล่องข้อความครบ (เพิ่มเฉพาะ approval)', overlay.includes('<MascotBubble\n            {...bubble}') || overlay.includes('{...bubble}'));
-check('L2 มาสคอต: คงท่าทาง think/alert เดิม โดยแยกการจัดเลเยอร์ออกจากบุคลิกตัวละคร', overlay.includes("'think'") && overlay.includes("'alert'") && overlay.includes("accent === 'critical' ? 'alert'") && overlay.includes("isBusy ? 'think'"));
+check('L2 มาสคอต: activity map เลือกท่า think/alert ผ่าน presentation แยกจากเลเยอร์ภาพ', overlay.includes('activityPresentation.pose') && mascotActivity.includes("working: { label: 'กำลังประมวลผล', pose: 'think'") && mascotActivity.includes("error: { label: 'เกิดข้อผิดพลาด', pose: 'alert'"));
 const card = fs.readFileSync('src/components/chat/GarageActionCard.tsx', 'utf8');
 check('L3 การ์ดอนุมัติในแชทเดิมยังอยู่ (ปุ่มแถวคำถามด่วนคือทางลัดเพิ่ม ไม่ใช่ของแทน)', card.includes("onConfirm?.(action)") && card.includes("onCancel?.(action.id)"));
 check('L4 การ์ดเดิมกับแถวใหม่ใช้กฎปุ่มบิลชุดเดียวกัน (3 ปุ่มเมื่อออกบิล/ปิดงาน)', card.includes("const isInvoiceAction = type === 'create_invoice';") && card.includes("const isCompletedJob = type === 'update_job_status'"));

@@ -38,12 +38,13 @@ import {
   type AppointmentStats,
 } from './services/appointmentService';
 import { SyncNotification } from './components/SyncNotification';
-import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
+import { AI_MASCOT_FEMININE, AI_MASCOT_MASCULINE, RCMB_MASCOT_AVATAR } from './assets/logo';
+import { mascotCharacterForScreen, shouldShowMascotDuo } from './components/mascot/mascot.character';
 import { aiService, stripHiddenTags } from './services/aiService';
 import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
 import { MascotOverlay } from './components/mascot/MascotOverlay';
 import { useMascotUi } from './components/mascot/useMascotUi';
-import type { MascotAccent, MascotVisualState } from './components/mascot/mascot.types';
+import type { MascotActivity, MascotAccent, MascotVisualState } from './components/mascot/mascot.types';
 import { buildScreenContext, buildSuggestions, type MascotScreenId, type MascotLiveData } from './services/mascotContext';
 import { speechService } from './services/speechService';
 import {
@@ -140,6 +141,21 @@ export default function App() {
   useEffect(() => speechService.subscribeSpeaking((speaking) => setAiSpeaking(speaking)), []);
   // ส่งข้อความล่าสุดไม่สำเร็จ → มาสคอตขึ้นสถานะเตือน
   const [chatFailed, setChatFailed] = useState(false);
+  const [mascotActivityOverride, setMascotActivityOverride] = useState<MascotActivity | null>(null);
+  const mascotRequestIdRef = useRef(0);
+  const mascotRequestInFlightRef = useRef(false);
+  const mascotActivityWaitTimerRef = useRef<number | null>(null);
+  const mascotActivityResetTimerRef = useRef<number | null>(null);
+  const clearMascotActivityTimers = useCallback(() => {
+    if (mascotActivityWaitTimerRef.current !== null) window.clearTimeout(mascotActivityWaitTimerRef.current);
+    if (mascotActivityResetTimerRef.current !== null) window.clearTimeout(mascotActivityResetTimerRef.current);
+    mascotActivityWaitTimerRef.current = null;
+    mascotActivityResetTimerRef.current = null;
+  }, []);
+  useEffect(() => () => {
+    clearMascotActivityTimers();
+    mascotRequestInFlightRef.current = false;
+  }, [clearMascotActivityTimers]);
   // หน้าที่ถามล่าสุด — กล่องข้อความโชว์คำตอบเฉพาะตอนยังอยู่หน้านั้น เปลี่ยนหน้าแล้วกลับไปทักเรื่องของหน้าใหม่
   const [replyScreenId, setReplyScreenId] = useState<string | null>(null);
   const [seenAssistantId, setSeenAssistantId] = useState<string | null | undefined>(undefined);
@@ -1603,8 +1619,41 @@ export default function App() {
       : mascotUi.minimized
       ? 'minimized'
       : 'idle';
-  const mascotAccent: MascotAccent = chatFailed ? 'critical' : !isOnline ? 'warning' : 'normal';
   const mascotShowsReply = replyScreenId === mascotScreen.id && !!lastAssistantMsg;
+  const mascotCharacterVariant = mascotCharacterForScreen(mascotScreenId);
+  const mascotCompanionVariant = mascotCharacterVariant === 'feminine' ? 'masculine' : 'feminine';
+  const mascotUsesDuo = shouldShowMascotDuo({
+    isOnline,
+    source: lastAssistantMsg?.aiSource,
+    notice: lastAssistantMsg?.aiNotice,
+    requestFailed: chatFailed && mascotShowsReply,
+  });
+  const mascotCharacterSrc = mascotCharacterVariant === 'feminine' ? AI_MASCOT_FEMININE : AI_MASCOT_MASCULINE;
+  const mascotCompanionSrc = mascotUsesDuo
+    ? mascotCompanionVariant === 'feminine' ? AI_MASCOT_FEMININE : AI_MASCOT_MASCULINE
+    : undefined;
+  const mascotAccent: MascotAccent = chatFailed
+    ? 'critical'
+    : mascotUsesDuo || !isOnline || (mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false)
+    ? 'warning'
+    : 'normal';
+  const mascotActivity: MascotActivity = chatFailed
+    ? 'error'
+    : mascotActivityOverride ?? (loading
+      ? 'working'
+      : !isOnline
+      ? 'tired'
+      : mascotHasUnread
+      ? 'happy'
+      : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false
+      ? 'alert'
+      : mascotShowsReply && typeof lastAssistantMsg?.content === 'string' && !lastAssistantMsg.content.trim()
+      ? 'waiting'
+      : mascotShowsReply
+      ? 'explain'
+      : mascotOverlayState === 'talking'
+      ? 'welcome'
+      : 'idle');
   const mascotBubbleMessage = useMemo(() => {
     if (!mascotShowsReply || typeof lastAssistantMsg?.content !== 'string') return mascotScreen.hint;
     const flat = lastAssistantMsg.content
@@ -1683,6 +1732,22 @@ export default function App() {
     const audioToSend = audio !== undefined ? audio : (selectedAudio?.dataUrl || null);
     const videoToSend = videoOverride !== undefined ? videoOverride : selectedVideo;
     if (!textToSend && !imageToSend && !audioToSend && !videoToSend) return;
+
+    const requestId = ++mascotRequestIdRef.current;
+    const hasAttachedMedia = Boolean(imageToSend || audioToSend || videoToSend?.frames?.length);
+    const canConnectRemotely = isOnline && (typeof navigator === 'undefined' || navigator.onLine !== false);
+    mascotRequestInFlightRef.current = true;
+    clearMascotActivityTimers();
+    setMascotActivityOverride(hasAttachedMedia ? 'scanning' : canConnectRemotely ? 'connecting' : 'working');
+    const scheduleMascotWaiting = () => {
+      if (mascotActivityWaitTimerRef.current !== null) window.clearTimeout(mascotActivityWaitTimerRef.current);
+      mascotActivityWaitTimerRef.current = window.setTimeout(() => {
+        if (mascotRequestIdRef.current === requestId && mascotRequestInFlightRef.current) {
+          setMascotActivityOverride('waiting');
+        }
+      }, 6500);
+    };
+    scheduleMascotWaiting();
 
     // ถ้าแชทเต็มปิดอยู่ ให้ตอบในกล่องข้อความของมาสคอต (ไม่เด้งหน้าต่างใหญ่มาบังงาน)
     if (mascotMode === 'closed') openMascotBubble();
@@ -1834,6 +1899,14 @@ export default function App() {
         offlineContext: offlineStoreContext,
         isOnline,
         onMeta: (meta) => {
+          if (mascotRequestIdRef.current === requestId && mascotRequestInFlightRef.current) {
+            setMascotActivityOverride(hasAttachedMedia && meta.mediaAnalyzed === false
+              ? 'alert'
+              : meta.source === 'offline_isan' || meta.source === 'offline_fallback'
+              ? 'think'
+              : 'working');
+            scheduleMascotWaiting();
+          }
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantMsgId
@@ -1851,10 +1924,14 @@ export default function App() {
           );
         },
         onChunk: (chunkText) => {
-          setLoading(false);
           const { cleanText } = parseActionFromText(chunkText);
           const rawText = cleanText || chunkText;
           const displayChunk = stripHiddenTags(rawText, true);
+          if (mascotRequestIdRef.current === requestId && mascotRequestInFlightRef.current) {
+            setLoading(false);
+            setMascotActivityOverride(displayChunk.trim() ? 'explain' : 'working');
+            scheduleMascotWaiting();
+          }
 
           setMessages((prev) =>
             prev.map((msg) =>
@@ -1869,7 +1946,18 @@ export default function App() {
         }
       });
 
-      setLoading(false);
+      if (mascotRequestIdRef.current === requestId) {
+        setLoading(false);
+        mascotRequestInFlightRef.current = false;
+        if (mascotActivityWaitTimerRef.current !== null) window.clearTimeout(mascotActivityWaitTimerRef.current);
+        mascotActivityWaitTimerRef.current = null;
+        setMascotActivityOverride('success');
+        if (mascotActivityResetTimerRef.current !== null) window.clearTimeout(mascotActivityResetTimerRef.current);
+        mascotActivityResetTimerRef.current = window.setTimeout(() => {
+          if (mascotRequestIdRef.current === requestId) setMascotActivityOverride(null);
+          mascotActivityResetTimerRef.current = null;
+        }, 1800);
+      }
       const { cleanText, action: parsedAction } = parseActionFromText(fullText);
       const finalAction = parsedAction;
 
@@ -1944,7 +2032,13 @@ export default function App() {
         speechService.finishStream(assistantMsgId);
       }
     } catch (err: any) {
-      setLoading(false);
+      const isLatestRequest = mascotRequestIdRef.current === requestId;
+      if (isLatestRequest) {
+        setLoading(false);
+        mascotRequestInFlightRef.current = false;
+        clearMascotActivityTimers();
+        setMascotActivityOverride('error');
+      }
       console.error('Chat error:', err);
       // อย่าทิ้งฟองแชทว่างค้างไว้ — บอกช่างตรงๆ ว่าส่งไม่สำเร็จ
       setMessages((prev) =>
@@ -1954,10 +2048,12 @@ export default function App() {
             : msg
         )
       );
-      setChatFailed(true);
-      showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
+      if (isLatestRequest) {
+        setChatFailed(true);
+        showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
+      }
     }
-  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, offlineStoreContext, showToast, mascotMode, openMascotBubble, mascotScreen]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, offlineStoreContext, showToast, mascotMode, openMascotBubble, mascotScreen, clearMascotActivityTimers]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -2562,13 +2658,16 @@ export default function App() {
 
       <MascotOverlay
         state={mascotOverlayState}
-        characterSrc={RCMB_MASCOT_CHARACTER}
-        poses={RCMB_MASCOT_POSES}
+        activity={mascotActivity}
+        characterSrc={mascotCharacterSrc}
+        characterVariant={mascotCharacterVariant}
+        companionSrc={mascotCompanionSrc}
+        companionVariant={mascotUsesDuo ? mascotCompanionVariant : undefined}
         name="RCMB"
         focusTitle={mascotScreen.title}
         message={mascotBubbleMessage}
         accent={mascotAccent}
-        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : undefined}
+        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false ? 'ยังไม่ได้ตรวจภาพ/เสียงที่แนบมา' : mascotUsesDuo ? 'AI สำรองกำลังช่วยตอบ' : undefined}
         sourceNotice={mascotSourceNotice}
         isBusy={loading || (mascotShowsReply && !!lastAssistantMsg && lastAssistantMsg.content === '')}
         isSpeaking={aiSpeaking}
@@ -2675,6 +2774,10 @@ export default function App() {
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
         onNewChat={() => {
           if (loading) return;
+          clearMascotActivityTimers();
+          mascotRequestIdRef.current += 1;
+          mascotRequestInFlightRef.current = false;
+          setMascotActivityOverride(null);
           speechService.stopSpeaking();
           setMessages([]);
           setAiSuggestions(null);
@@ -2684,6 +2787,7 @@ export default function App() {
           setSuggestionSeed((n) => n + 1);
         }}
         busy={loading}
+        activity={mascotActivity}
         topSlot={
           (activeJob.partsUsed?.length || 0) + (activeJob.laborItems?.length || 0) > 0 ? (
             <JobPartsTracker

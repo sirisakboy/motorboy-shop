@@ -17,14 +17,30 @@ export type MascotVisualState =
   /** ไม่เรนเดอร์อะไรเลย (เช่น ระหว่างโหมดโทร / เปิดแชทเต็ม) */
   | 'hidden';
 
-/**
- * ท่าทางของตัวละคร — ปกติเลือกเองจากสถานะ:
- * กำลังคิด → think · ผิดพลาด → alert · เตือน/ออฟไลน์ → tired · กำลังคุย → explain · มีคำตอบใหม่ → happy · อื่นๆ → idle
- */
+/** สถานะ/กิจกรรมที่บอกผู้ใช้ว่ามาสคอตกำลังทำอะไร */
+export type MascotActivity =
+  | 'idle'
+  | 'welcome'
+  | 'explain'
+  | 'think'
+  | 'working'
+  | 'scanning'
+  | 'connecting'
+  | 'waiting'
+  | 'success'
+  | 'alert'
+  | 'error'
+  | 'tired'
+  | 'happy';
+
+/** ภาพท่าทางหลักที่มี asset จริง — หลาย activity ใช้ภาพเดียวกันโดยตั้งใจ */
 export type MascotPose = 'idle' | 'explain' | 'think' | 'alert' | 'tired' | 'happy';
 
 /** ระดับการเน้น — มีข้อความ/ไอคอนกำกับเสมอ ไม่ใช้สีอย่างเดียว */
 export type MascotAccent = 'normal' | 'warning' | 'critical';
+
+/** เพศ/รูปลักษณ์ของคาแรกเตอร์ที่เลือกตามหน้าฟีเจอร์ */
+export type MascotCharacterVariant = 'feminine' | 'masculine';
 
 /** ตัวเลขสั้นๆ ของหน้าปัจจุบัน (ค่าจริงจากร้านเท่านั้น) */
 export interface MascotStat {
@@ -51,6 +67,8 @@ export interface MascotBubbleProps {
   /** ป้ายบอกโหมด AI จริง (เช่น AI สำรอง / โหมดออฟไลน์ / อ่านไฟล์สื่อไม่ได้) */
   sourceNotice?: string;
   isBusy: boolean;
+  /** สถานะที่ adapter ยืนยันได้; หากไม่ส่งมาจะอนุมานจาก isBusy/accent/state */
+  activity?: MascotActivity;
   stats?: MascotStat[];
   /** ทางลัดคำถามของหน้านี้ (ไม่ตายตัว — ส่งมาจากภายนอก) */
   suggestions?: string[];
@@ -94,6 +112,11 @@ export interface MascotOverlayProps
   state: MascotVisualState;
   /** รูปตัวละคร PNG/WebP พื้นโปร่งใส (ท่าพื้นฐาน ใช้เมื่อไม่มีภาพของท่านั้น) */
   characterSrc: string;
+  /** ประเภทตัวละครจากภาพแนบ — เปิด CSS แอนิเมชันตา/ผมสำหรับคาแรกเตอร์นี้ */
+  characterVariant?: MascotCharacterVariant;
+  /** ตัวละครคู่เมื่อ AI ออฟไลน์หรือใช้ fallback จากโควตา/คำขอล้มเหลว */
+  companionSrc?: string;
+  companionVariant?: MascotCharacterVariant;
   /** ชุดท่าทาง (ไม่บังคับ) — ภาพทุกท่าควรมีขนาดผืนเท่ากัน */
   poses?: Partial<Record<MascotPose, string>>;
   /** บังคับท่าเอง (ไม่ใส่ = เลือกจากสถานะ) */

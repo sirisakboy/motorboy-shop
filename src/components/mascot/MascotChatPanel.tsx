@@ -2,7 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Maximize2, Minimize2, Receipt, RefreshCw, SquarePen, Sparkles, X } from 'lucide-react';
 import { buildQuickRow, splitQuickRow, type ApprovalPrompt } from '../../lib/approvalQuickRow';
 import { RCMB_MASCOT_AVATAR } from '../../assets/logo';
+import { isMascotActivityPending, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
 import { speechService } from '../../services/speechService';
+import type { MascotActivity } from './mascot.types';
 import type { MascotScreenContext } from '../../services/mascotContext';
 
 export type MascotMode = 'closed' | 'panel' | 'full';
@@ -22,6 +24,7 @@ interface MascotChatPanelProps {
   onRefreshSuggestions: () => void;
   onNewChat: () => void;
   busy: boolean;
+  activity: MascotActivity;
   /** เนื้อแชท + ช่องพิมพ์ ส่งมาจาก App (ใช้ state แชทชุดเดียวกันทั้งแอป) */
   chat: React.ReactNode;
   inputBar: React.ReactNode;
@@ -45,6 +48,7 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
   onRefreshSuggestions,
   onNewChat,
   busy,
+  activity,
   chat,
   inputBar,
   topSlot,
@@ -102,9 +106,10 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="font-kanit-display text-sm text-white truncate">Racing MotorBoy</span>
-                <span className="text-[10px] text-slate-400 shrink-0">
-                  {state === 'thinking' ? 'กำลังคิด…' : state === 'speaking' ? 'กำลังพูด…' : 'พร้อมช่วย'}
+                <span className="text-[10px] text-slate-400 shrink-0" aria-live="polite">
+                  {state === 'speaking' ? 'กำลังพูด…' : MASCOT_ACTIVITY_PRESENTATION[activity].label}
                 </span>
+                {(busy || isMascotActivityPending(activity)) && <span className="mascot-activity-track" aria-hidden="true"><span /></span>}
               </div>
               <div className="flex items-center gap-1 text-[11px] text-amber-300 min-w-0" title={screen.focus}>
                 <Sparkles className="w-3 h-3 shrink-0" />
