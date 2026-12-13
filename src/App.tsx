@@ -38,7 +38,8 @@ import {
   type AppointmentStats,
 } from './services/appointmentService';
 import { SyncNotification } from './components/SyncNotification';
-import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
+import { AI_MASCOT_FEMININE, AI_MASCOT_MASCULINE, RCMB_MASCOT_AVATAR } from './assets/logo';
+import { mascotCharacterForScreen, shouldShowMascotDuo } from './components/mascot/mascot.character';
 import { aiService, stripHiddenTags } from './services/aiService';
 import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
 import { MascotOverlay } from './components/mascot/MascotOverlay';
@@ -1619,9 +1620,21 @@ export default function App() {
       ? 'minimized'
       : 'idle';
   const mascotShowsReply = replyScreenId === mascotScreen.id && !!lastAssistantMsg;
+  const mascotCharacterVariant = mascotCharacterForScreen(mascotScreenId);
+  const mascotCompanionVariant = mascotCharacterVariant === 'feminine' ? 'masculine' : 'feminine';
+  const mascotUsesDuo = shouldShowMascotDuo({
+    isOnline,
+    source: lastAssistantMsg?.aiSource,
+    notice: lastAssistantMsg?.aiNotice,
+    requestFailed: chatFailed && mascotShowsReply,
+  });
+  const mascotCharacterSrc = mascotCharacterVariant === 'feminine' ? AI_MASCOT_FEMININE : AI_MASCOT_MASCULINE;
+  const mascotCompanionSrc = mascotUsesDuo
+    ? mascotCompanionVariant === 'feminine' ? AI_MASCOT_FEMININE : AI_MASCOT_MASCULINE
+    : undefined;
   const mascotAccent: MascotAccent = chatFailed
     ? 'critical'
-    : !isOnline || (mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false)
+    : mascotUsesDuo || !isOnline || (mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false)
     ? 'warning'
     : 'normal';
   const mascotActivity: MascotActivity = chatFailed
@@ -2646,13 +2659,15 @@ export default function App() {
       <MascotOverlay
         state={mascotOverlayState}
         activity={mascotActivity}
-        characterSrc={RCMB_MASCOT_CHARACTER}
-        poses={RCMB_MASCOT_POSES}
+        characterSrc={mascotCharacterSrc}
+        characterVariant={mascotCharacterVariant}
+        companionSrc={mascotCompanionSrc}
+        companionVariant={mascotUsesDuo ? mascotCompanionVariant : undefined}
         name="RCMB"
         focusTitle={mascotScreen.title}
         message={mascotBubbleMessage}
         accent={mascotAccent}
-        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false ? 'ยังไม่ได้ตรวจภาพ/เสียงที่แนบมา' : undefined}
+        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false ? 'ยังไม่ได้ตรวจภาพ/เสียงที่แนบมา' : mascotUsesDuo ? 'AI สำรองกำลังช่วยตอบ' : undefined}
         sourceNotice={mascotSourceNotice}
         isBusy={loading || (mascotShowsReply && !!lastAssistantMsg && lastAssistantMsg.content === '')}
         isSpeaking={aiSpeaking}

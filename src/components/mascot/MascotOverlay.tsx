@@ -3,6 +3,7 @@ import { MessageCircle, Sparkles, Volume2 } from 'lucide-react';
 import { MascotBubble } from './MascotBubble';
 import { isMascotActivityPending, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
 import type { MascotActivity, MascotOverlayProps, MascotPose } from './mascot.types';
+import { MASCOT_CHARACTER_ASPECT } from './mascot.character';
 import './mascot.css';
 
 interface Pos {
@@ -50,6 +51,9 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const {
     state,
     characterSrc,
+    characterVariant,
+    companionSrc,
+    companionVariant,
     poses,
     pose: poseOverride,
     activity: activityOverride,
@@ -87,12 +91,19 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
 
   // ขนาดตัวละคร: จอใหญ่ 190/220/88 · มือถือ 140/160/76 (ไม่บังงาน)
   const sm = isSmUp(vp.w);
-  // จอแคบ ≤480px (มือถือส่วนใหญ่) → ย่อตัวละครลง ~20% ไม่บังปุ่ม/การ์ดในแอป (บุคลิก ท่าทาง พฤติกรรมคงเดิมทุกอย่าง)
+  // จอแคบ ≤480px (มือถือส่วนใหญ่) → ย่อตัวละครลง ~20% ไม่บังปุ่ม/การ์ดในแอป
   const xs = vp.w <= 480;
   const charH = state === 'minimized' ? (sm ? 88 : 76)
     : state === 'talking' ? (xs ? 132 : sm ? 220 : 160)
     : xs ? 112 : sm ? 190 : 140;
-  const charW = Math.round(charH * ratio);
+  const mainRatio = characterVariant ? MASCOT_CHARACTER_ASPECT[characterVariant] : ratio;
+  const partnerRatio = companionVariant ? MASCOT_CHARACTER_ASPECT[companionVariant] : mainRatio;
+  const mainFigureH = companionSrc ? Math.round(charH * 0.84) : charH;
+  const partnerFigureH = companionSrc ? Math.round(charH * 0.78) : 0;
+  const mainFigureW = Math.round(mainFigureH * mainRatio);
+  const partnerFigureW = companionSrc ? Math.round(partnerFigureH * partnerRatio) : 0;
+  const duoGap = companionSrc ? Math.max(4, Math.round(charH * 0.02)) : 0;
+  const charW = companionSrc ? mainFigureW + partnerFigureW - duoGap : Math.round(charH * mainRatio);
 
   const clamp = useCallback(
     (p: Pos): Pos => ({
@@ -296,6 +307,57 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const poseEntries = poses ? (Object.entries(poses) as Array<[MascotPose, string]>).filter(([, src]) => !!src) : [];
   const activePose: MascotPose | null = poseEntries.some(([k]) => k === pose) ? pose : null;
 
+  const renderFigure = (
+    src: string,
+    variant: typeof characterVariant,
+    className: string,
+    height: number,
+    width: number,
+    isPrimary: boolean,
+  ) => {
+    const imageLayers = isPrimary && activePose !== null
+      ? poseEntries.map(([key, poseSrc]) => ({ key, src: poseSrc, pose: key as MascotPose }))
+      : [{ key: 'base', src, pose: undefined as MascotPose | undefined }];
+
+    return (
+      <span
+        className={`mascot-figure ${className} ${variant ? `mascot-figure--${variant}` : ''}`}
+        data-character={variant}
+        style={{ height, width }}
+        aria-hidden="true"
+      >
+        {imageLayers.map((layer) => (
+          <img
+            key={layer.key}
+            src={layer.src}
+            alt=""
+            draggable={false}
+            data-pose={layer.pose}
+            className={`mascot-figure__image ${layer.pose ? 'mascot-pose' : ''}`}
+            style={{ opacity: layer.pose && layer.pose !== activePose ? 0 : 1 }}
+            onLoad={(e) => {
+              const image = e.currentTarget;
+              if (isPrimary && !variant && image.naturalHeight > 0 && (!layer.pose || layer.pose === activePose)) {
+                setRatio(image.naturalWidth / image.naturalHeight);
+              }
+            }}
+          />
+        ))}
+        {variant && (
+          <>
+            <img
+              src={src}
+              alt=""
+              draggable={false}
+              className={`mascot-hair-layer mascot-hair-layer--${variant}`}
+            />
+            <span className={`mascot-eye-blink mascot-eye-blink--${variant}`} />
+          </>
+        )}
+      </span>
+    );
+  };
+
   const pillOnLeft = charLeft + charW / 2 > vp.w / 2;
 
   return (
@@ -350,41 +412,28 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
             setDragging(false);
           }}
           onKeyDown={onKeyDown}
-          aria-label={`${name} — ${stateLabel}. ลากเพื่อย้าย กดเพื่อเปิดกล่องข้อความ`}
+          aria-label={`${name} — ${stateLabel}.${companionSrc ? ' AI โหมดสำรอง มีตัวช่วยสองคน' : ''} ลากเพื่อย้าย กดเพื่อเปิดกล่องข้อความ`}
           aria-expanded={state === 'talking'}
           title="กดเพื่อคุย • ลากเพื่อย้าย"
           data-dragging={dragging}
           data-activity={activity}
           data-motion={activityPresentation.motion}
-          className={`mascot-character pointer-events-auto relative block bg-transparent ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          data-character-variant={characterVariant}
+          data-has-companion={companionSrc ? 'true' : 'false'}
+          className={`mascot-character pointer-events-auto relative block bg-transparent ${companionSrc ? 'mascot-character--duo' : ''} ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{ height: charH, width: charW }}
         >
-          {activePose === null ? (
-            <img
-              src={characterSrc}
-              alt=""
-              draggable={false}
-              onLoad={(e) => {
-                const im = e.currentTarget;
-                if (im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
-              }}
-            />
+          {companionSrc ? (
+            <span className="mascot-duo-art" aria-hidden="true">
+              {renderFigure(characterSrc, characterVariant, 'mascot-figure--primary', mainFigureH, mainFigureW, true)}
+              {renderFigure(companionSrc, companionVariant, 'mascot-figure--companion', partnerFigureH, partnerFigureW, false)}
+              <span className="mascot-duo-banter" aria-hidden="true">
+                <span className="mascot-duo-line mascot-duo-line--one">แหม เงียบไปเลยนะ!</span>
+                <span className="mascot-duo-line mascot-duo-line--two">แค่พักหายใจเอง!</span>
+              </span>
+            </span>
           ) : (
-            poseEntries.map(([k, src]) => (
-              <img
-                key={k}
-                src={src}
-                alt=""
-                draggable={false}
-                data-pose={k}
-                className="mascot-pose"
-                style={{ opacity: k === activePose ? 1 : 0 }}
-                onLoad={(e) => {
-                  const im = e.currentTarget;
-                  if (k === activePose && im.naturalHeight > 0) setRatio(im.naturalWidth / im.naturalHeight);
-                }}
-              />
-            ))
+            renderFigure(characterSrc, characterVariant, 'mascot-figure--primary', charH, charW, true)
           )}
           {dot && (
             <span

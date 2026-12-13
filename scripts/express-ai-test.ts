@@ -28,7 +28,7 @@ function check(name: string, cond: boolean, detail = '') {
 }
 
 // ---------- เซิร์ฟเวอร์ Gemini จำลอง ----------
-type GeminiMode = 'ok' | 'notfound' | 'partial-then-drop';
+type GeminiMode = 'ok' | 'notfound' | 'partial-then-drop' | 'quota';
 let geminiMode: GeminiMode = 'ok';
 let geminiCalls = 0;
 let geminiPaths: string[] = [];
@@ -47,6 +47,11 @@ const geminiServer = http.createServer((req, res) => {
   // ต้องอ่าน body ทิ้ง ไม่งั้น SDK อาจค้างรอ
   req.on('data', () => { /* drain */ });
   req.on('end', () => {
+    if (geminiMode === 'quota') {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 429, message: 'RESOURCE_EXHAUSTED quota exceeded', status: 'RESOURCE_EXHAUSTED' } }));
+      return;
+    }
     if (geminiMode === 'notfound') {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { code: 404, message: 'models/unknown is not found', status: 'NOT_FOUND' } }));
@@ -243,6 +248,16 @@ async function main() {
     const r = await postChat({ message: 'วันนี้วันอะไร' });
     check('Express: หนึ่งคำตอบมี meta exactly 1 ชุด (ไม่ประกาศซ้อน)', r.metas.length === 1, JSON.stringify(r.metas));
     check('Express: ไม่มีข้อความ error ดิบหลุดให้ช่างเห็น', !/TypeError|is not a function|Cannot read/.test(r.text), r.text.slice(0, 120));
+  }
+
+  // ===== 7.1) Gemini โควตา/Token limit เต็ม แต่ AI สำรองตอบได้ → meta ต้องบอก UI ให้แสดงตัวละครคู่ =====
+  {
+    geminiMode = 'quota';
+    publicOk = true;
+    const r = await postChat({ message: 'ขอคำแนะนำเรื่องซ่อมรถ' });
+    check('Express: Gemini 429 แล้ว AI สาธารณะยังตอบได้', r.text.includes(PUBLIC_TEXT) && r.metas[0]?.source === 'backup_ai', JSON.stringify(r.metas));
+    check('Express: meta ของ AI สำรองส่งเหตุผลโควตาเต็มเพื่อเปิดโหมดตัวละครคู่', /โควตาเต็ม/.test(String(r.metas[0]?.reason)), JSON.stringify(r.metas));
+    publicOk = false;
   }
 
   // ===== 8) Cloud Sync ต้องใช้ SHOP_INVENTORY_PIN (fail closed + header) =====

@@ -39,6 +39,9 @@ export type MascotPose = 'idle' | 'explain' | 'think' | 'alert' | 'tired' | 'hap
 /** ระดับการเน้น — มีข้อความ/ไอคอนกำกับเสมอ ไม่ใช้สีอย่างเดียว */
 export type MascotAccent = 'normal' | 'warning' | 'critical';
 
+/** เพศ/รูปลักษณ์ของคาแรกเตอร์ที่เลือกตามหน้าฟีเจอร์ */
+export type MascotCharacterVariant = 'feminine' | 'masculine';
+
 /** ตัวเลขสั้นๆ ของหน้าปัจจุบัน (ค่าจริงจากร้านเท่านั้น) */
 export interface MascotStat {
   label: string;
@@ -109,6 +112,11 @@ export interface MascotOverlayProps
   state: MascotVisualState;
   /** รูปตัวละคร PNG/WebP พื้นโปร่งใส (ท่าพื้นฐาน ใช้เมื่อไม่มีภาพของท่านั้น) */
   characterSrc: string;
+  /** ประเภทตัวละครจากภาพแนบ — เปิด CSS แอนิเมชันตา/ผมสำหรับคาแรกเตอร์นี้ */
+  characterVariant?: MascotCharacterVariant;
+  /** ตัวละครคู่เมื่อ AI ออฟไลน์หรือใช้ fallback จากโควตา/คำขอล้มเหลว */
+  companionSrc?: string;
+  companionVariant?: MascotCharacterVariant;
   /** ชุดท่าทาง (ไม่บังคับ) — ภาพทุกท่าควรมีขนาดผืนเท่ากัน */
   poses?: Partial<Record<MascotPose, string>>;
   /** บังคับท่าเอง (ไม่ใส่ = เลือกจากสถานะ) */

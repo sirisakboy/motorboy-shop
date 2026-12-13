@@ -301,7 +301,7 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
 
 // ---------- Gemini (streaming SSE) ----------
 
-async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void, startedAt: number): Promise<string> {
+async function streamGemini(key: string, env: Env, body: any, systemInstruction: string, finalMessage: string, send: (obj: any) => void, startedAt: number, onQuotaLimit?: () => void): Promise<string> {
   // key มาจาก resolveGeminiKey() — คีย์ของเครื่องร้านก่อน แล้วค่อยคีย์ของเซิร์ฟเวอร์ ห้าม log ค่านี้เด็ดขาด
   if (!key) return '';
   const fp = keyFingerprint(key);
@@ -310,6 +310,7 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
     return '';
   }
   if (isKeyBlocked(geminiRateBlocked, fp)) {
+    onQuotaLimit?.();
     console.log('[chat] โควต้าฟรีของคีย์ดวงนี้ยังอยู่ในช่วงพัก (429) — ข้ามชั้นไป AI สำรอง ไม่ยิงให้โควต้าบวม');
     return '';
   }
@@ -388,6 +389,7 @@ async function streamGemini(key: string, env: Env, body: any, systemInstruction:
         }
         // โควต้าฟรีหมด (429): เดิมลองครบทุกโมเดลทุกข้อความ = เผาโควต้าทิ้ง — พักทั้งชั้นแบบฝั่ง Express
         if (res.status === 429) {
+          onQuotaLimit?.();
           blockKey(geminiRateBlocked, fp, GEMINI_RATE_COOLDOWN_MS);
           console.log('[chat] Gemini โควต้าฟรีหมด (429) — ตัดทั้งชั้นและพัก ไม่ยิงโมเดลที่เหลือให้เปลืองโควต้า');
           break;
@@ -550,6 +552,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       };
       let answered = false;
       let usedGemini = false;
+      let geminiQuotaExhausted = false;
       // งบเวลารวมทั้งสาย (AI_TOTAL_BUDGET_MS) — เกินนี้ไป Local-0.1 ทันที ไม่ให้ร้านรอเป็นนาที
       const startedAt = Date.now();
       // ร้านเลือก provider เองในหน้าตั้งค่า (ตั้งค่า > เชื่อมต่อ AI) — เดิม CF เพิกเฉยต่อค่านี้
@@ -639,7 +642,9 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
         // จึงถูกเก็บไว้ให้แผนกที่จำเป็นจริง: งานเงิน/ประเมินราคา/รูป/วินิจฉัย — แผนกรู้เรื่องร้านไม่แตะเลยถ้าเครื่องตอบได้)
         if (step.tier === 'gemini') {
           try {
-            const geminiModel = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send, startedAt);
+            const geminiModel = await streamGemini(gemini.key, env, body, systemInstruction, finalMessage, send, startedAt, () => {
+              geminiQuotaExhausted = true;
+            });
             answered = Boolean(geminiModel);
             usedGemini = answered;
             if (answered) send({ meta: { source: 'gemini', model: geminiModel, ...deptMeta } });
@@ -671,7 +676,12 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
             if (text) {
               emitInChunks(text, send);
               answered = true;
-              send({ meta: { source: 'workers_ai', model: usedModel, ...deptMeta } });
+              send({ meta: {
+                source: 'workers_ai',
+                model: usedModel,
+                ...(geminiQuotaExhausted ? { reason: 'Gemini โควตาเต็ม (429) — กำลังใช้ Workers AI สำรอง' } : {}),
+                ...deptMeta,
+              } });
             }
           } catch (err: any) {
             console.log(`[chat] Workers AI${task === 'vision' ? ' vision' : ''} error:`, err?.message || err);
@@ -703,7 +713,12 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
             if (pub?.text) {
               emitInChunks(pub.text, send);
               answered = true;
-              send({ meta: { source: 'backup_ai', model: pub.provider, ...deptMeta } });
+              send({ meta: {
+                source: 'backup_ai',
+                model: pub.provider,
+                ...(geminiQuotaExhausted ? { reason: 'Gemini โควตาเต็ม (429) — กำลังใช้ AI สาธารณะสำรอง' } : {}),
+                ...deptMeta,
+              } });
             }
           } catch (err: any) {
             console.log('[chat] Public AI error:', err?.message || err);
