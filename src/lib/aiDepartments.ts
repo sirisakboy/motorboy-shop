@@ -1,15 +1,12 @@
 /**
- * "แผนก AI ของร้าน" — แยกงานให้ AI แต่ละตัวทำเฉพาะอย่างที่มันเก่งจริง
+ * "แผนก AI ของร้าน" — จำแนกคำขอและเลือกเส้นทางที่เหมาะกับงาน
  *
- * ทำไมต้องมีไฟล์นี้: เดิมทุกคำถามวิ่งสายเดียวกันหมด (Gemini → Workers AI → AI สาธารณะ → Local-0.1)
- * ซึ่งดีเรื่อง "ไม่มีวันเงียบ" แต่หยาบเรื่อง "ใครควรตอบ" — ผลจริงที่เจอ:
- *   • งานเงิน (ออกบิล/ประเมินราคา) ตกไปถึงแชทสาธารณะที่ "แต่งตัวเลขเก่ง" → ได้ราคาที่ทำให้ร้านเสียหาย
- *   • งานรถไฟฟ้า 350W ตกไปถึงโมเดลทั่วไปที่ปนสเปคเครื่องยนต์น้ำมัน (มีเทสต์ล็อกใน test:ev อยู่แล้ว)
- *   • คำถามเรื่องคิวงาน/สต็อก/ซิงค์ ซึ่ง "คำตอบอยู่ในเครื่องร้าน" ถูกส่งขึ้นคลาวด์ให้เดา + เผาโควต้าฟรี 1,500 ครั้ง/วัน
- *   • งานถอดเสียงไม่มีทางเลือกอื่นนอกจาก Gemini แต่ไม่มีใครบอกช่างตรง ๆ ว่าทำไม
+ * Policy: chat and image/video analysis use Google Gemini (server-side GEMINI_API_KEY), with Local-0.1 as chat fallback.
+ * Speech-to-text is separate: Cloudflare Workers AI Whisper serves Notebook and Android speech input where available; otherwise the user can type.
+ * ข้อมูลร้านที่ตอบได้อย่าง grounded ยังอ่านจากเครื่องก่อนส่งออกไปยังชั้นออนไลน์.
  *
- * ไฟล์นี้จึงเป็น "ตารางแบ่งแผนก" แหล่งเดียว: คำขอเข้ามา → รู้ว่าเป็นงานแผนกไหน → ได้ลำดับชั้น
- * ที่เหมาะกับงานนั้น + เหตุผลภาษาไทยของทั้ง "ตัวที่ได้ทำ" และ "ตัวที่ถูกข้าม" (โชว์ในหน้าตั้งค่าได้)
+ * ไฟล์นี้เป็นตารางแผนกแหล่งเดียว: คำขอเข้ามา → รู้ว่าเป็นงานแผนกไหน → แสดงแผนจริงพร้อมเหตุผล
+ * ของชั้นที่ได้ทำ/ถูกข้าม (ทั้งเซิร์ฟเวอร์ หน้าตั้งค่า และ diagnostics).
  *
  * กติกาของไฟล์นี้ (มีเทสต์ล็อกใน scripts/ai-departments-test.ts):
  *   - ห้าม import อะไรนอกจาก aiModelCatalog · ห้ามใช้ window/document/fetch
@@ -23,22 +20,23 @@ import {
   AI_TOTAL_BUDGET_MS,
   cascadeTier,
   detectAiTask,
-  WORKERS_AI_MODELS,
+  GEMINI_MODELS,
   type AiTask,
-  type CascadeTierSpec,
+  type ChatCascadeTierId,
 } from './aiModelCatalog';
 
-export type TierId = CascadeTierSpec['id'];
+/** Providers that may appear in an executable chat plan. */
+export type TierId = ChatCascadeTierId;
 
 /** แผนกทั้งหมดของร้าน — เพิ่ม/แก้ที่นี่ที่เดียว ทั้งเซิร์ฟเวอร์และหน้าตั้งค่าจะตามเอง */
 export type DepartmentId =
-  | 'transcribe' // แผนกหูช่าง: ถอดเสียงโน๊ต
+  | 'transcribe' // แผนกหูช่าง: Whisper speech-to-text สำหรับ Notebook และ Android
   | 'vision' // แผนกตาช่าง: ดูรูป/เฟรมคลิป
   | 'money' // แผนกบัญชี: ออกบิล/ปิดงาน/ตัดสต็อก (ตัวเลขห้ามเดา)
   | 'estimate' // แผนกประเมินราคา: ช่วงราคา + เตือนยืนยันหน้างาน
   | 'ev' // แผนกรถไฟฟ้า: EV/จักรยานไฟฟ้า 350W
   | 'shop' // แผนกรู้เรื่องร้าน: คิวงาน/สต็อก/ซิงค์/ตั้งค่า/วันเวลา (ข้อมูลอยู่ในเครื่อง)
-  | 'general'; // แผนกช่างคุย: วินิจฉัยอาการ + ความรู้ทั่วไป (สายเดิมครบ 4 ชั้น)
+  | 'general'; // แผนกช่างคุย: วินิจฉัยอาการ + ความรู้ทั่วไป (Gemini → Local-0.1)
 
 export interface DepartmentSpec {
   id: DepartmentId;
@@ -51,10 +49,8 @@ export interface DepartmentSpec {
   bestFor: string[];
   /** ชนิดงานตามแคตตาล็อกโมเดลเดิม (chat/vision/transcribe) */
   task: AiTask;
-  /** ลำดับชั้น "เฉพาะแผนกนี้" — ไม่ใช่ลำดับเดียวทั้งแอปอีกต่อไป */
+  /** Executable chat tiers for this department; empty for the separate speech-to-text route. */
   tierOrder: TierId[];
-  /** ชั้นที่ตั้งใจ "ไม่ใช้" ในแผนกนี้ + เหตุผลภาษาไทย (ความซื่อสัตย์ต่อเจ้าของร้าน) */
-  notUsed: Array<{ tier: TierId; reason: string }>;
   /** งบเวลารวมของแผนก (มิลลิวินาที) — งานที่ตอบในเครื่องได้ไม่ต้องให้ร้านรอ 40 วิ */
   budgetMs: number;
   /** ตอบจากเครื่องร้านก่อน (probe) ถ้าเครื่องมีข้อมูลจริงจึงค่อยยกให้คลาวด์ */
@@ -69,18 +65,14 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
   {
     id: 'transcribe',
     emoji: '🎙️',
-    name: 'แผนกหูช่าง — ถอดเสียงโน๊ต',
-    mission: 'เปลี่ยนเสียงช่าง (มือเลอะ พิมพ์ไม่สะดวก) เป็นข้อความตรงตัว เก็บชื่ออะไหล่/ตัวเลข/หน่วยไว้ครบ',
-    bestFor: ['อัดโน๊ตเสียงหน้างาน', 'สั่งงานด้วยเสียงตอนมือเปียกน้ำมัน', 'บันทึกลูกค้าพูดเป็นข้อความ'],
+    name: 'แผนกหูช่าง — ถอดคำพูด',
+    mission: 'ถอดคำพูดจากโน้ตเสียงหรือ Android live speech เป็นข้อความตรงตัว เก็บชื่ออะไหล่/ตัวเลข/หน่วยไว้ครบ',
+    bestFor: ['อัดโน้ตเสียงหน้างาน', 'สั่งงานด้วยเสียงบน Android', 'ถอดคำพูดลูกค้าเป็นข้อความ'],
     task: 'transcribe',
-    tierOrder: ['gemini', 'offline-isan'],
-    notUsed: [
-      { tier: 'workers-ai', reason: 'สาย Workers AI ฟรียังไม่มีโมเดลถอดเสียงที่ตรวจจริงจาก repo นี้ได้ (ประกาศตรง ๆ ว่า "ไม่มี" ในแคตตาล็อก) — จึงไม่เอามาเดา' },
-      { tier: 'public-ai', reason: 'ชุดสำรองไม่ใช้คีย์รับแต่ข้อความล้วน อัปโหลดเสียงไม่ได้' },
-    ],
+    tierOrder: [],
     budgetMs: 25_000,
-    clientFallback: 'ถ้าทุกชั้นถอดเสียงล้มเหลว ให้พิมพ์โน้ตเองได้; ไม่เปิด SpeechRecognition ซ้อนกับ MediaRecorder หรือเปิดไมค์รอบสองอัตโนมัติ',
-    why: 'งานถอดเสียงใช้แคสเคดฝั่งเซิร์ฟเวอร์; ถ้าทุกชั้นล้มจะบอกตรง ๆ และให้พิมพ์แทน โดยไม่เปิดไมค์ซ้ำระหว่าง MediaRecorder เพื่อเลี่ยงการแย่ง input/permission',
+    clientFallback: 'หาก Whisper ไม่พร้อมหรือถอดเสียงไม่สำเร็จ ให้พิมพ์ข้อความแทน; ไม่เปิด Android native SpeechRecognizer หรือไมค์รอบสองอัตโนมัติ',
+    why: 'Whisper speech-to-text เป็น route แยกจาก chat ใช้ Cloudflare Workers AI สำหรับ Notebook และ Android speech input เมื่อ binding พร้อม; Express/กรณีไม่พร้อมให้พิมพ์แทน — ไม่เปลี่ยน route นี้ไป Gemini',
   },
   {
     id: 'vision',
@@ -89,10 +81,9 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
     mission: 'วิเคราะห์รูปอะไหล่/รอยเสียหาย/เฟรมวิดีโอ แล้วบอกอาการ+ความเร่งด่วนแบบช่าง ไม่ใช่แบบเดา',
     bestFor: ['ถ่ายอะไหล่เสียแล้วถามว่าพังเพราะอะไร', 'ถ่ายไฟหน้าปัด/รหัสอะไหล่', 'แนบเฟรมคลิปตอนรถสั่นหรือมีควัน'],
     task: 'vision',
-    tierOrder: ['gemini', 'workers-ai', 'offline-isan'],
-    notUsed: [{ tier: 'public-ai', reason: 'ชุดสำรองไม่ใช้คีย์อ่านรูปไม่ได้ — ถ้าให้ตอบจะกลายเป็นเดาจากรูปที่ไม่เห็น จึงข้ามและให้ชั้นออฟไลน์บอกตรง ๆ ว่า "ดูรูปไม่ได้"' }],
+    tierOrder: ['gemini', 'offline-isan'],
     budgetMs: 35_000,
-    why: 'Gemini เห็นรูป/คลิปได้แม่นสุดและมีคีย์ฟรี → ถ้าโควต้าหมด Workers AI สาย vision (llama-3.2-11b-vision) อ่านรูปได้จริงโดยไม่ต้องใช้คีย์ → สุดท้าย Local-0.1 จะบอกว่ามองรูปไม่เห็นและให้แนวทางเช็คด้วยมือแทน (ไม่ทำเป็นวิเคราะห์แล้ว)',
+    why: 'Gemini Vision วิเคราะห์รูปเมื่อ GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์พร้อม; หากเรียกไม่สำเร็จ Local-0.1 จะบอกตรง ๆ ว่ายังวิเคราะห์สื่อไม่ได้และแนะนำให้ตรวจด้วยมือ',
   },
   {
     id: 'money',
@@ -101,12 +92,9 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
     mission: 'งานที่มีตัวเลขไปกระทบเงินร้าน: ออกบิล ปิดงาน ตัด/รับสต็อก — ต้องได้ JSON ตรงรูปแบบและห้ามแต่งตัวเลข',
     bestFor: ['ออกบิลให้ลูกค้า', 'ปิดงานซ่อม/เปลี่ยนสถานะงาน', 'ตัดสต็อก-รับของเข้า', 'แก้ค่าแรงในบิล'],
     task: 'chat',
-    tierOrder: ['gemini', 'offline-isan', 'workers-ai'],
-    notUsed: [
-      { tier: 'public-ai', reason: 'แชทสาธารณะไม่รู้ราคา/ค่าแรงของร้าน และแต่งตัวเลขเก่งที่สุด — ห้ามใช้กับงานเงินเด็ดขาด (ข้ามถาวร ไม่ใช่ข้ามเพราะไม่พร้อม)' },
-    ],
+    tierOrder: ['offline-isan', 'gemini'],
     budgetMs: 30_000,
-    why: 'งานเงินยอม "ช้า" ดีกว่าได้ตัวเลขมั่ว → (1) Gemini ตัวเดียวที่ไว้ใจเรื่อง JSON + เลข (2) ถ้าไม่มีคีย์ ถามเครื่องก่อน: Local-0.1 มีช่วงราคาจากบิลจริงของร้าน จึงแม่นกว่าโมเดลใด ๆ (3) ถ้าเครื่องไม่มีข้อมูลจริงสำหรับข้อนั้น จึงยอมให้ Workers AI (ฟรี) ตอบเป็นแนวทาง — คำตอบจะเป็นราคาทั่วไปไม่ใช่ราคาร้าน และทุก action ยังต้องให้ช่างกดยืนยันเองเหมือนเดิม · แชทสาธารณะถูกตัดออกจากแผนกนี้ถาวร',
+    why: 'ข้อมูลบิลจริงในเครื่องจะตอบก่อนเฉพาะเมื่อ grounded; หากไม่มีข้อมูลพอจึงใช้ Gemini ผ่าน server key แล้ว Local-0.1 เป็น fallback ทุก action ยังต้องให้ช่างกดยืนยันเอง',
   },
   {
     id: 'estimate',
@@ -115,12 +103,9 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
     mission: 'ให้ช่วงราคา (อะไหล่+ค่าแรง) จากอาการ/รูปที่แนบ พร้อมเตือนเสมอว่าเป็นราคาประเมิน ต้องถอดเช็คหน้างาน',
     bestFor: ['ลูกค้าถามว่าซ่อมประมาณเท่าไหร่', 'โหมดประเมินราคาซ่อมเบื้องต้น', 'เทียบราคาอะไหล่ก่อนสั่ง'],
     task: 'chat',
-    tierOrder: ['gemini', 'offline-isan', 'workers-ai'],
-    notUsed: [
-      { tier: 'public-ai', reason: 'แชทสาธารณะเดาราคามั่วที่สุด และไม่รู้ว่าค่าแรงร้านเราคิดเท่าไหร่ — ตัดออกจากแผนกนี้ถาวร' },
-    ],
+    tierOrder: ['offline-isan', 'gemini'],
     budgetMs: 30_000,
-    why: 'ราคาต้องมาจาก "ของที่รู้จริง" ก่อนเสมอ: (1) Gemini ถ้ามีคีย์ (2) Local-0.1 ที่อ้างช่วงราคาจากบิลจริงของร้าน + เตือนว่าต้องถอดเช็คหน้างาน (3) ถ้าเครื่องไม่มีเคสใกล้เคียงจริง ๆ จึงให้ Workers AI (ฟรี) ตอบเป็นแนวทางทั่วไปได้ แต่จะไม่ให้แชทสาธารณะเดาราคาให้ร้านเด็ดขาด',
+    why: 'ช่วงราคาจากบิลจริงในเครื่องมีสิทธิ์ตอบก่อนเฉพาะเมื่อ grounded; หากไม่มีข้อมูลพอจึงใช้ Gemini ผ่าน server key แล้ว Local-0.1 เป็น fallback พร้อมเตือนให้ตรวจหน้างาน',
   },
   {
     id: 'ev',
@@ -129,12 +114,9 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
     mission: 'วินิจฉัยงานไฟฟ้าแรงดันต่ำ (48V/350W) ตามลำดับที่ปลอดภัย พร้อมค่ามาตรฐานไว้เทียบมิเตอร์',
     bestFor: ['ไฟติดแต่บิดไม่ไป', 'ชาร์จบ่เข้า', 'มือเร่ง/ฮอลล์/BMS/คอนโทรลเลอร์', 'ค่าแรงดัน-แรงบิดมาตรฐาน'],
     task: 'chat',
-    tierOrder: ['gemini', 'workers-ai', 'offline-isan'],
-    notUsed: [
-      { tier: 'public-ai', reason: 'แชทสาธารณะไม่มีคู่มือ EV เฉพาะทาง และปนสเปคเครื่องยนต์น้ำมันกับค่าแรงดัน/กระแสได้ — อันตรายทั้งรถทั้งคน' },
-    ],
+    tierOrder: ['gemini', 'offline-isan'],
     budgetMs: 30_000,
-    why: 'กฎงาน EV (ลำดับวินิจฉัย 6 ขั้น · ค่ามาตรฐาน 48V/350W · ความปลอดภัย · ห้ามใช้สเปคเครื่องยนต์สันดาป) ถูกฉีดเข้า system prompt ของ "ทุกโมเดลที่ได้ตอบ" อยู่แล้ว → Workers AI ฟรีจึงทำงานแผนกนี้ได้ถูกต้องโดยไม่ต้องมีคีย์ (มีเทสต์ล็อกเนื้อหา prompt นี้ใน test:cf §7b) · Gemini ใช้ตอนมีคีย์เพราะวิเคราะห์เคสเฉพาะหน้าได้ลึกกว่า · และจบที่คู่มือ EV ในเครื่องเสมอตอนทุกชั้นล่ม',
+    why: 'Gemini ได้กฎ EV ด้านการวินิจฉัยและความปลอดภัย; หากโมเดล/เน็ตไม่พร้อม Local-0.1 ใช้คู่มือ EV ในเครื่องและไม่ฟันธงสาเหตุ',
   },
   {
     id: 'shop',
@@ -143,11 +125,10 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
     mission: 'คำถามที่คำตอบ "อยู่ในเครื่องร้านอยู่แล้ว" ตอบจากเครื่องทันที ไม่ส่งข้อมูลร้านขึ้นคลาวด์ ไม่เผาโควต้า',
     bestFor: ['มื้อนี้มีกี่คิว/งานไหนค้าง', 'ของอะไรใกล้หมด', 'สถานะซิงค์/ข้อมูลชนกัน', 'ตั้งค่าเสียง-ภาษาในแอป', 'วันนี้วันอะไร กี่โมง'],
     task: 'chat',
-    tierOrder: ['offline-isan', 'gemini', 'workers-ai'],
-    notUsed: [{ tier: 'public-ai', reason: 'ข้อมูลคิวงาน/สต็อก/ลูกค้าเป็นของร้าน — ไม่ส่งให้แชทสาธารณะตอบ (ทั้งเรื่องความเป็นส่วนตัวและเพราะมันไม่รู้จริง)' }],
+    tierOrder: ['offline-isan', 'gemini'],
     budgetMs: 20_000,
     localFirst: true,
-    why: 'ชั้นออฟไลน์มีข้อมูลจริงจากเครื่องร้าน (คิวงาน/สต็อก/สถานะซิงค์/นาฬิกา) ตอบได้ทันทีและเป็นส่วนตัวที่สุด — แต่ "ถามเครื่องก่อน" จะใช้ได้ก็ต่อเมื่อเครื่องมีข้อมูลจริงตอบ (realShopData) ถ้าไม่มี ระบบจะยกให้ Gemini → Workers AI ต่อ ไม่ดันทุรังตอบมั่ว',
+    why: 'ข้อมูลคิวงาน/สต็อก/สถานะซิงค์/นาฬิกาตอบจากเครื่องได้ทันทีเมื่อ grounded; หากไม่มีข้อมูลพอจึงส่งข้อความที่ผ่านการลด PII ไป Gemini แล้วจบที่ Local-0.1',
   },
   {
     id: 'general',
@@ -156,10 +137,9 @@ export const AI_DEPARTMENTS: DepartmentSpec[] = [
     mission: 'คำถามช่างทั่วไปที่ไม่เข้าแผนกข้างบน: อาการเสีย ขั้นตอนซ่อม ศัพท์เทคนิค คุยกับลูกน้อง/ลูกค้า',
     bestFor: ['เบรกมีเสียงดังเกิดจากอะไร', 'ขั้นตอนไล่ลมเบรก', 'อธิบายศัพท์ช่าง', 'ถามอะไรก็ได้ที่ไม่กระทบเงิน/คิวงาน'],
     task: 'chat',
-    tierOrder: ['gemini', 'workers-ai', 'public-ai', 'offline-isan'],
-    notUsed: [],
+    tierOrder: ['gemini', 'offline-isan'],
     budgetMs: AI_TOTAL_BUDGET_MS,
-    why: 'แผนกนี้ใช้แคสเคด v2 ครบ 4 ชั้นเหมือนเดิม เพราะเป็นงานที่ "ตัวไหนตอบก็ได้ประโยชน์" และต้องการความลื่นไหลสูงสุด — Gemini แม่นสุด → Workers AI ฟรีไม่ต้องมีคีย์ → ชุดสำรองไม่ใช้คีย์ → Local-0.1 ตอบเสมอ',
+    why: 'คำถามทั่วไปใช้ Gemini เมื่อ GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์พร้อม แล้ว fallback เป็น Local-0.1 เสมอ',
   },
 ];
 
@@ -251,13 +231,13 @@ export interface RouteResult {
 /**
  * แยกว่าคำขอนี้เป็นงานของแผนกไหน — ลำดับความสำคัญตายตัว (มีเทสต์ล็อกทุกกรณี):
  *
- *   1. ถอดเสียง            → แผนกหูช่าง (งานคนละชนิดเลย แยกร่างกายชัดสุด)
+ *   1. ถอดคำพูดผ่าน Whisper → หูช่าง (route แยกจาก chat; Notebook/Android)
  *   2. งานเงิน (action/คำ)  → แผนกบัญชี     — ชนะทุกรายการที่มีสื่อ เพราะ "ตัวเลขห้ามเดา" สำคัญกว่า
  *   3. โหมดประเมิน/ถามราคา → แผนกประเมินราคา
  *   4. แนบรูป/คลิป          → แผนกตาช่าง
  *   5. คำถามรถไฟฟ้า/EV      → แผนกรถไฟฟ้า
  *   6. คำถามเรื่องร้าน/เครื่อง → แผนกรู้เรื่องร้าน
- *   7. ที่เหลือ             → แผนกช่างคุย (แคสเคด v2 ครบ 4 ชั้น)
+ *   7. ที่เหลือ             → แผนกช่างคุย (Gemini → Local-0.1; ใช้ได้ทั้ง Pages/Express เมื่อมี server key)
  *
  * เงิน/ราคา ชนะสื่อแนบ เพราะเคส "ถ่ายใบเสร็จแล้วออกบิล" ต้องได้กฎห้ามเดาตัวเลข ไม่ใช่กฎงานรูป
  */
@@ -278,20 +258,22 @@ export function routeDepartment(input: RouteInput = {}): RouteResult {
 
   // 1) ถอดเสียง
   if (input.isTranscribe || task === 'transcribe') {
-    signals.push('เป็นคำขอถอดเสียงโน๊ต (ไม่ใช่แชท) — มี Gemini เท่านั้นในระบบนี้ที่ถอดเสียงได้จริง');
+    signals.push('เป็นคำขอถอดคำพูด — ใช้ Workers AI Whisper route แยกจาก chat; หากไม่พร้อมให้พิมพ์ข้อความแทน');
     return { department: departmentSpec('transcribe'), task: 'transcribe', signals };
   }
 
   // 2) งานเงิน — action ที่แอปบอกมา หรือคำสำคัญงานบิล/สต็อก
   const actionHint = norm(String(input.actionHint || ''));
   const moneyAction = ['create_invoice', 'update_stock', 'update_job_status', 'close_job'].includes(actionHint);
-  const moneyWords = hitKeys(text, MONEY_KEYS);
+  const moneyWords = hitKeys(text, MONEY_KEYS.filter((key) => key !== 'vat'));
+  // Match the English acronym as a whole token: substring matching used to mistake "private" emails for VAT work.
+  if (/(?:^|[^a-z0-9])vat(?:$|[^a-z0-9])/i.test(text)) moneyWords.push('vat');
   const hasMoneyNumbers = typeof input.partsCost === 'number' || typeof input.laborFee === 'number';
   if (moneyAction || moneyWords.length > 0 || hasMoneyNumbers) {
     if (moneyAction) signals.push(`แอปบอกใบ้ action มาว่า \`${actionHint}\` = มีการกระทำกับบิล/งาน/สต็อกจริง`);
     if (moneyWords.length > 0) signals.push(`เจอคำงานเงิน: ${moneyWords.slice(0, 4).map((w) => `"${w}"`).join(', ')}`);
     if (hasMoneyNumbers) signals.push('แนบตัวเลขต้นทุน/ค่าแรงมาด้วย = กำลังทำงานเงินอยู่');
-    signals.push('แผนกบัญชีห้ามให้ AI ที่เดาตัวเลขเก่ง (Workers AI 8B / แชทสาธารณะ) เข้ามาตอบ');
+    signals.push('งานเงินจริงต้องยึดข้อมูลร้านที่ตรวจสอบได้ และทุกการเปลี่ยนแปลงต้องให้ช่างยืนยัน ไม่ให้ AI แต่งตัวเลขหรือทำรายการเอง');
     return { department: departmentSpec('money'), task, signals };
   }
 
@@ -303,15 +285,19 @@ export function routeDepartment(input: RouteInput = {}): RouteResult {
     if (input.preliminaryEstimate === true) signals.push('เปิดโหมดประเมินราคาซ่อมเบื้องต้น (ปุ่มในแอป)');
     if (strongPrice.length > 0) signals.push(`เจอคำถามราคาชัด ๆ: ${strongPrice.slice(0, 4).map((x) => `"${x}"`).join(', ')}`);
     else if (weakPrice.length > 0) signals.push(`เจอคำถามราคาแบบอ้อม (${weakPrice.slice(0, 3).map((x) => `"${x}"`).join(', ')} + พูดถึงเงิน) — ไม่ใช่ถามสเปค`);
-    signals.push('ราคาต้องมาจากของที่รู้จริง (Gemini หรือประวัติบิลร้านในเครื่อง) ไม่ใช่โมเดลที่เดาเลข');
+    signals.push('ราคาให้ใช้ประวัติบิลร้านในเครื่องเมื่อมีข้อมูลจริง; ห้ามให้โมเดลสร้างราคาของร้านเอง');
     return { department: departmentSpec('estimate'), task, signals };
   }
 
-  // 4) สื่อแนบ → งานรูป
+  // 4) รูป/คลิป → Gemini Vision; ไฟล์เสียงอย่างเดียวไม่ใช่ chat model input
+  if (input.hasAudios && !input.hasImages && !input.hasVideos) {
+    signals.push('แนบไฟล์เสียงมา — chat route ยังไม่วิเคราะห์เสียง; Whisper speech-to-text ใช้ถอดคำพูดเท่านั้น ไม่วิเคราะห์เสียงเครื่องยนต์');
+    return { department: departmentSpec('general'), task: 'chat', signals };
+  }
   if (hasMedia) {
     if (input.hasImages) signals.push('แนบรูปภาพมา — ต้องใช้ชั้นที่ "เห็นรูป" จริงเท่านั้น');
-    if (input.hasVideos) signals.push('แนบวิดีโอ/เฟรมคลิปมา — ต้องตีความตามลำดับเวลา');
-    if (input.hasAudios) signals.push('แนบไฟล์เสียงมา (ชั้นออฟไลน์และแชทสาธารณะฟังไม่ได้)');
+    if (input.hasVideos) signals.push('แนบวิดีโอ/เฟรมคลิปมา — Gemini vision จะวิเคราะห์ภาพที่ส่งเข้า route');
+    if (input.hasAudios) signals.push('แนบเสียงร่วมด้วย — chat route จะไม่วิเคราะห์ไฟล์เสียงนั้น');
     return { department: departmentSpec('vision'), task: task === 'chat' ? 'vision' : task, signals };
   }
 
@@ -332,26 +318,20 @@ export function routeDepartment(input: RouteInput = {}): RouteResult {
   }
 
   // 7) ที่เหลือ = ช่างคุย
-  signals.push('ไม่เข้าข่ายแผนกเฉพาะทาง — ใช้แคสเคด v2 ครบ 4 ชั้น (ตัวไหนตอบก็ได้ประโยชน์)');
+  signals.push('ไม่เข้าข่ายแผนกเฉพาะทาง — ใช้ Gemini (เมื่อมี server key) → Local-0.1');
   return { department: departmentSpec('general'), task, signals };
 }
 
 // ---------- ประกอบแผนจริงจาก "ของที่เครื่องนี้มี" ----------
 
-/** ความสามารถที่มีจริงตอนรัน — เซิร์ฟเวอร์แต่ละตัวส่งมาไม่เหมือนกัน (Express ไม่มี Workers AI) */
+/** ความสามารถที่มีจริงตอนรัน — readiness is derived from the server-only key, never from browser config. */
 export interface AiCaps {
-  /** มีคีย์ Gemini (ของเครื่องร้านหรือของเซิร์ฟเวอร์) */
-  geminiKey?: boolean;
-  /** binding Workers AI ขึ้นจริง (env.AI) — ดู npm run cf:ai:check */
-  workersAi?: boolean;
-  /** ชุดสำรองไม่ใช้คีย์พร้อมลอง (ค่าเริ่มต้น true — ชั้นนี้ล้มเองได้ถ้า provider แดง) */
-  publicAi?: boolean;
-  /** Local-0.1 อยู่เสมอ (อยู่ในโค้ด ไม่ต้องมีเน็ต) — ค่าเริ่มต้น true */
-  offline?: boolean;
-  /** คำขอนี้แนบสื่อมาด้วย (ชั้นที่อ่านสื่อไม่ได้จะถูกข้ามพร้อมเหตุผล) */
+  /** GEMINI_API_KEY exists in the current server runtime. */
+  geminiReady?: boolean;
+  /** Cloudflare Workers AI binding used only by the separate speech-to-text Whisper route. */
+  workersAiReady?: boolean;
+  /** The request has media that the selected chat model may not support. */
   hasMedia?: boolean;
-  /** ร้านเลือก "กลุ่มไม่ใช้คีย์" ในหน้าตั้งค่า (provider=public) ⇒ ข้ามชั้นที่ต้องใช้คีย์ */
-  publicOnly?: boolean;
 }
 
 export interface PlanStep {
@@ -375,9 +355,9 @@ export interface PlanStep {
 export interface DeptPlan {
   department: DepartmentSpec;
   task: AiTask;
-  /** ลำดับชั้นที่จะวิ่งจริง (ตัดตัวที่ไม่พร้อมออกแล้ว) */
+  /** ลำดับชั้น chat ที่จะวิ่งจริง (ตัดตัวที่ไม่พร้อมออกแล้ว); ว่างสำหรับ speech-to-text route */
   steps: PlanStep[];
-  /** ตัวที่ถูกข้าม + เหตุผล (รวมทั้ง "แผนกนี้ไม่ใช้เอง" และ "มีอยู่แต่ไม่พร้อม") */
+  /** Chat tiers skipped because a required runtime capability is unavailable. */
   skipped: Array<{ tier: TierId; reason: string }>;
   /** งบเวลารวมของแผนกนี้ */
   budgetMs: number;
@@ -386,15 +366,13 @@ export interface DeptPlan {
 }
 
 const TIER_LABEL: Record<TierId, string> = {
-  'gemini': 'Gemini (คีย์ร้าน/เซิร์ฟเวอร์)',
-  'workers-ai': 'Workers AI (ฟรี ไม่ต้องมีคีย์)',
-  'public-ai': 'AI สาธารณะไม่ใช้คีย์ (Pollinations/DuckDuckGo)',
-  'offline-isan': 'น้องบอยออฟไลน์ Local-0.1 (ในเครื่องร้าน)',
+  gemini: 'Google Gemini',
+  'offline-isan': 'Local-0.1 (ในเครื่องร้าน)',
 };
 
 /**
- * แปลง "แผนก + ของที่มีจริงในเครื่องนี้" เป็นแผนที่จะวิ่ง
- * — ไม่เคยคืนแผนว่าง: ทุกแผนกมี offline-isan ปิดท้ายเสมอ (ร้านไม่มีวันเงียบ)
+ * Build an executable plan from the department and capabilities in this runtime.
+ * Whisper speech-to-text is deliberately represented as a separate route, never as a chat plan.
  */
 export function planForDepartment(
   departmentId: DepartmentId,
@@ -402,14 +380,21 @@ export function planForDepartment(
   task?: AiTask,
 ): DeptPlan {
   const spec = departmentSpec(departmentId);
-  const effectiveTask: AiTask = task || spec.task;
-  const publicAi = caps.publicAi !== false;
-  const offline = caps.offline !== false;
+  const effectiveTask: AiTask = departmentId === 'transcribe' ? 'transcribe' : (task || spec.task);
+
+  if (departmentId === 'transcribe' || effectiveTask === 'transcribe') {
+    return {
+      department: spec,
+      task: 'transcribe',
+      steps: [],
+      skipped: [],
+      budgetMs: spec.budgetMs,
+      note: `${spec.emoji} ${spec.name}: Whisper speech-to-text route แยกจาก chat`,
+    };
+  }
+
   const steps: PlanStep[] = [];
   const skipped: Array<{ tier: TierId; reason: string }> = [];
-
-  // ชั้นที่แผนกนี้ "ตั้งใจไม่ใช้" — ประกาศเหตุผลไว้ก่อนเลย (ความซื่อสัตย์ต่อเจ้าของร้าน)
-  for (const nu of spec.notUsed) skipped.push({ tier: nu.tier, reason: nu.reason });
 
   spec.tierOrder.forEach((tier, index) => {
     const base = cascadeTier(tier);
@@ -417,15 +402,9 @@ export function planForDepartment(
       steps.push({
         tier,
         label: TIER_LABEL[tier],
-        model:
-          tier === 'workers-ai'
-            ? WORKERS_AI_MODELS[effectiveTask === 'vision' ? 'vision' : 'chat'][0] || '—'
-            : tier === 'offline-isan'
-              ? 'Local-0.1'
-              : tier === 'gemini'
-                ? 'เลือกอัตโนมัติตามชนิดงาน (แคตตาล็อกกลาง)'
-                : 'Pollinations → DuckDuckGo',
-        // เพดานชั้น = min(เพดานมาตรฐานของชั้น, งบของแผนก) → แผนกที่ตอบในเครื่องได้ไม่ต้องให้ร้านรอ 40 วิ
+        model: tier === 'gemini'
+          ? GEMINI_MODELS[effectiveTask === 'vision' ? 'vision' : 'chat'][0] || '—'
+          : 'Local-0.1',
         timeoutMs: base.timeoutMs > 0 ? Math.min(base.timeoutMs, spec.budgetMs) : 0,
         delayBeforeMs: base.delayBeforeMs,
         ...(probe ? { probe: true } : {}),
@@ -434,96 +413,60 @@ export function planForDepartment(
     };
 
     if (tier === 'gemini') {
-      if (caps.publicOnly) {
-        skipped.push({ tier, reason: 'ร้านเลือกสาย "ไม่ใช้คีย์" ไว้ในหน้าตั้งค่า (provider=public) — ชั้นที่ต้องใช้คีย์จึงถูกข้ามตามที่สั่ง' });
-        return;
-      }
-      if (!caps.geminiKey) {
-        skipped.push({ tier, reason: 'ยังไม่มีคีย์ Gemini ทั้งของเครื่องและของเซิร์ฟเวอร์ (ตั้งได้ด้วย npm run cf:secret:gemini หรือในแอป → ตั้งค่า > เชื่อมต่อ AI)' });
-        return;
-      }
-      push('งานแผนกนี้ Gemini ทำได้ดีที่สุดในระบบ (มีคีย์พร้อมใช้)');
-      return;
-    }
-
-    if (tier === 'workers-ai') {
-      if (!caps.workersAi) {
-        skipped.push({ tier, reason: 'binding Workers AI (env.AI) ไม่พร้อมในรันไทม์นี้ — บน production ต้องมี [ai] binding = "AI" ใน wrangler.toml (ตรวจ: npm run cf:ai:check) · ในเครื่องตัวเอง (Express) ไม่มี Workers AI อยู่แล้ว' });
-        return;
-      }
-      if (effectiveTask === 'transcribe') {
-        skipped.push({ tier, reason: 'สาย Workers AI ไม่มีโมเดลถอดเสียงที่ตรวจจริงได้ (แคตตาล็อกประกาศว่างไว้)' });
+      if (!caps.geminiReady) {
+        skipped.push({
+          tier,
+          reason: 'ไม่มี GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ในรันไทม์นี้ — ตั้งเป็น secret/environment แล้วตรวจด้วย npm run cf:ai:check; คำขอจะใช้ Local-0.1 แทน',
+        });
         return;
       }
       if (caps.hasMedia && effectiveTask !== 'vision') {
-        skipped.push({ tier, reason: 'คำขอนี้แนบสื่อมาด้วย แต่ชั้นนี้เป็นโมเดลข้อความ — มองรูปไม่เห็น จึงไม่เดา' });
+        skipped.push({ tier, reason: 'คำขอนี้มีสื่อที่โมเดลแชทอ่านข้อความไม่ได้ — ข้าม Gemini และไม่เดาจากสื่อ' });
         return;
       }
-      push(effectiveTask === 'vision' ? 'สาย vision ของ Workers AI อ่านรูปได้จริงโดยไม่ต้องมีคีย์' : 'โควต้าฟรีรายวันของ Cloudflare ไม่ต้องมีคีย์ — เป็นตัวหลักของงานคุยทั่วไปตอนไม่มีคีย์ Gemini');
+      push(effectiveTask === 'vision'
+        ? 'Gemini Vision วิเคราะห์รูป/เฟรม; ถ้า key หรือคำขอไม่พร้อมจะตอบ Local-0.1 โดยบอกข้อจำกัด'
+        : 'ชั้นออนไลน์เดียวของ chat; ถ้า Gemini key หรือคำขอไม่พร้อมจะ fallback ไป Local-0.1');
       return;
     }
 
-    if (tier === 'public-ai') {
-      if (!publicAi) {
-        skipped.push({ tier, reason: 'ชุดสำรองไม่ใช้คีย์ถูกปิด/ไม่พร้อมในคำขอนี้' });
-        return;
-      }
-      if (caps.hasMedia) {
-        skipped.push({ tier, reason: 'ชุดสำรองรับแต่ข้อความล้วน — อ่านรูป/ฟังเสียงไม่ได้ ให้ตอบจะกลายเป็นเดา' });
-        return;
-      }
-      push('ที่พึ่งตอนชั้นบนหมดโควต้า — ตอบข้อความล้วนได้โดยไม่ต้องมีคีย์');
-      return;
-    }
-
-    // offline-isan — มีได้ 2 บทในแผนเดียวกัน:
-    //   (ก) "ถามเครื่องก่อน" (probe) เมื่อมีชั้นออนไลน์เรียงต่อท้าย — ยอมรับคำตอบเฉพาะตอนที่อิงของจริง
-    //       (คิวงานในเครื่อง / ราคาจากบิลจริง / คู่มือ EV / นาฬิกา / สถานะซิงค์-สต็อก) ไม่งั้นยกให้คลาวด์ตอบต่อ
-    //   (ข) ชั้นปิดท้ายของทุกแผนก — ตอบเสมอ ไม่มีวันล้ม
-    if (!offline) {
-      skipped.push({ tier, reason: 'ชั้นออฟไลน์ถูกปิดในคำขอนี้ (ไม่ควรเกิด — Local-0.1 อยู่ในโค้ดเสมอ)' });
-      return;
-    }
-    const probe = index < spec.tierOrder.length - 1;
+    // Local-0.1 may be a grounded local-first probe, followed by Gemini, and is always
+    // appended as the final response if the probe cannot answer from verified shop data.
+    const hasLaterOnlineTier = spec.tierOrder.slice(index + 1).some((nextTier) =>
+      nextTier === 'gemini'
+      && Boolean(caps.geminiReady)
+      && !(caps.hasMedia && effectiveTask !== 'vision'),
+    );
+    const probe = hasLaterOnlineTier;
     push(
       probe
         ? (spec.localFirst
-          ? 'แผนกนี้ถามเครื่องร้านก่อน — คิวงาน/สต็อก/ซิงค์เป็นข้อมูลจริงในเครื่อง ตอบทันที เป็นส่วนตัว และไม่เผาโควต้า (ถ้าเครื่องไม่มีข้อมูลจริงจะยกให้คลาวด์ตอบต่อ)'
-          : 'ถามเครื่องก่อนใช้โมเดลฟรี — Local-0.1 มีช่วงราคาจากบิลจริง/คู่มือ EV ซึ่งแม่นกว่าการเดาของโมเดลทั่วไป (ตอบเฉพาะตอนอิงของจริง ไม่งั้นยกให้ชั้นถัดไป)')
-        : 'ชั้นสุดท้าย: ตอบจากคลังความรู้ในเครื่องร้านเสมอ ไม่มีวันล้ม ไม่ใช้เน็ต ไม่ใช้โควต้า',
+          ? 'ถามข้อมูลร้านในเครื่องก่อน; ถ้ามีข้อมูลจริงตอบได้ทันที ไม่เช่นนั้นยกให้ Gemini แล้วจบที่ Local-0.1'
+          : 'ถาม Local-0.1 ก่อนเฉพาะข้อมูลที่ grounded; ถ้าไม่มีข้อมูลจริงยกให้ Gemini แล้วจบที่ Local-0.1')
+        : 'ชั้นสุดท้าย: Local-0.1 ตอบจากความรู้ในเครื่องและแจ้งตรงเมื่อไม่มีข้อมูลหรือวิเคราะห์สื่อไม่ได้',
       probe,
     );
   });
 
-  // กันแผนว่าง/ไม่มีชั้นปิดท้าย — Local-0.1 "แบบไม่ใช่ probe" ต้องอยู่ท้ายสุดเสมอ
-  // (probe ตอบเฉพาะตอนอิงของจริง ถ้าไม่อิงต้องยังมีตัวปิดท้ายให้ร้านได้คำตอบ ไม่อย่างนั้นแผนจะจบแบบเงียบ ๆ)
+  // Guarantee a non-probe Local-0.1 final response for every chat department, even when Gemini
+  // is unavailable or the department's grounded local-first probe cannot answer.
   const lastStep = steps[steps.length - 1];
-  if (offline && (!lastStep || lastStep.tier !== 'offline-isan' || lastStep.probe)) {
+  if (!lastStep || lastStep.tier !== 'offline-isan' || lastStep.probe) {
     steps.push({
       tier: 'offline-isan',
       label: TIER_LABEL['offline-isan'],
       model: 'Local-0.1',
       timeoutMs: 0,
       delayBeforeMs: cascadeTier('offline-isan').delayBeforeMs,
-      reason: 'เพิ่มอัตโนมัติ: ทุกแผนกต้องมีคำตอบจากเครื่องร้านปิดท้าย (ร้านไม่มีวันเงียบ)',
+      reason: 'ชั้นสุดท้ายของ chat: Local-0.1 อยู่ในแอปเสมอ ไม่ต้องพึ่งเน็ตหรือคีย์',
     });
   }
 
-  const chain = steps.map((s) => s.tier).join(' → ');
+  const chain = steps.map((step) => step.probe ? `${step.tier} (ถามเครื่องก่อน)` : step.tier).join(' → ');
   const note = steps.length > 1
     ? `${spec.emoji} ${spec.name}: ${chain} (งบ ${Math.round(spec.budgetMs / 1000)} วิ)`
-    : `${spec.emoji} ${spec.name}: ตอบในเครื่องร้านเท่านั้น — ${chain}`;
+    : `${spec.emoji} ${spec.name}: ${chain}`;
   return { department: spec, task: effectiveTask, steps, skipped, budgetMs: spec.budgetMs, note };
-}
-
-/**
- * เหตุผลที่แผนกนี้ "ไม่ใช้แชทสาธารณะ" (คืน '' ถ้าแผนกใช้ได้) — รันไทม์เอาไปบอกผู้ใช้ตรง ๆ
- * ตอนร้านเลือกสายไม่ใช้คีย์ (provider=public) แต่งานดันเป็นงานเงิน/ราคา/รูป/EV/ข้อมูลร้าน
- * เพื่อไม่ให้ดูเหมือนแอปเพิกเฉยต่อสิ่งที่ร้านตั้งค่าไว้
- */
-export function publicAiBlockedReason(plan: DeptPlan): string {
-  if (plan.steps.some((s) => s.tier === 'public-ai')) return '';
-  return plan.skipped.find((s) => s.tier === 'public-ai')?.reason || '';
 }
 
 /** สายพร้อมใช้ของแผนก (ชื่อชั้นสั้น ๆ) — ใช้ในหน้าตั้งค่าและ /api/health */
@@ -556,7 +499,31 @@ export interface DepartmentSummaryRow {
  */
 export function departmentSummary(caps: AiCaps = {}): DepartmentSummaryRow[] {
   return AI_DEPARTMENTS.map((d) => {
-    const plan = planForDepartment(d.id, { ...caps, hasMedia: d.task === 'vision' });
+    // Whisper speech-to-text is a separate Workers AI route, never part of the chat cascade.
+    if (d.id === 'transcribe') {
+      return {
+        id: d.id,
+        emoji: d.emoji,
+        name: d.name,
+        shortName: DEPARTMENT_SHORT_NAME[d.id],
+        mission: d.mission,
+        bestFor: d.bestFor,
+        plan: caps.workersAiReady
+          ? 'Cloudflare Workers AI Whisper → พิมพ์ข้อความแทนเมื่อไม่พร้อม'
+          : 'ถอดเสียงไม่พร้อมใน runtime นี้ → พิมพ์ข้อความแทน',
+        primary: caps.workersAiReady ? 'Cloudflare Workers AI Whisper' : 'พิมพ์ข้อความแทน',
+        skipped: [],
+        budgetMs: d.budgetMs,
+        localFirst: false,
+        clientFallback: d.clientFallback,
+        why: 'Notebook และ Android ใช้ Workers AI Whisper เฉพาะ runtime ที่มี binding; หากไม่มีหรือคำขอล้มเหลว ให้พิมพ์ข้อความแทน',
+      };
+    }
+
+    const plan = planForDepartment(d.id, {
+      ...caps,
+      hasMedia: d.task === 'vision',
+    });
     return {
       id: d.id,
       emoji: d.emoji,

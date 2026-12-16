@@ -3,6 +3,7 @@
  * สถานะทั้งหมดถูกป้อนจากภายนอก (App) แล้วคอมโพเนนต์เรนเดอร์ตามที่ได้รับ
  */
 import type { ApprovalPrompt } from '../../lib/approvalQuickRow';
+import type { MascotRuntimeSnapshot } from './mascot.runtime';
 
 /** สถานะการแสดงผลของมาสคอต */
 export type MascotVisualState =
@@ -33,8 +34,20 @@ export type MascotActivity =
   | 'tired'
   | 'happy';
 
-/** ภาพท่าทางหลักที่มี asset จริง — หลาย activity ใช้ภาพเดียวกันโดยตั้งใจ */
-export type MascotPose = 'idle' | 'explain' | 'think' | 'alert' | 'tired' | 'happy';
+/** 12 poses มาตรฐานของ RCMB — identity เดียวกันทุกแอปและทุก state */
+export type MascotPose =
+  | 'idle'
+  | 'welcome'
+  | 'explain'
+  | 'think'
+  | 'working'
+  | 'scanning'
+  | 'connecting'
+  | 'waiting'
+  | 'success'
+  | 'alert'
+  | 'error'
+  | 'tired_happy';
 
 /** ระดับการเน้น — มีข้อความ/ไอคอนกำกับเสมอ ไม่ใช้สีอย่างเดียว */
 export type MascotAccent = 'normal' | 'warning' | 'critical';
@@ -69,6 +82,8 @@ export interface MascotBubbleProps {
   isBusy: boolean;
   /** สถานะที่ adapter ยืนยันได้; หากไม่ส่งมาจะอนุมานจาก isBusy/accent/state */
   activity?: MascotActivity;
+  /** Optional Phase 3 config label; falls back to the localized built-in activity label. */
+  activityLabel?: string;
   stats?: MascotStat[];
   /** ทางลัดคำถามของหน้านี้ (ไม่ตายตัว — ส่งมาจากภายนอก) */
   suggestions?: string[];
@@ -121,6 +136,8 @@ export interface MascotOverlayProps
   poses?: Partial<Record<MascotPose, string>>;
   /** บังคับท่าเอง (ไม่ใส่ = เลือกจากสถานะ) */
   pose?: MascotPose;
+  /** Phase 3 controller snapshot from the live chat runtime; optional for the DEV demo/legacy host. */
+  runtimeSnapshot?: MascotRuntimeSnapshot;
   /** มีคำตอบใหม่ที่ยังไม่ได้เปิดดู */
   hasUnread?: boolean;
   /** กดที่ตัวละคร = เปิด/ปิดกล่องข้อความ */

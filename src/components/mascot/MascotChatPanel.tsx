@@ -25,6 +25,7 @@ interface MascotChatPanelProps {
   onNewChat: () => void;
   busy: boolean;
   activity: MascotActivity;
+  activityLabel?: string;
   /** เนื้อแชท + ช่องพิมพ์ ส่งมาจาก App (ใช้ state แชทชุดเดียวกันทั้งแอป) */
   chat: React.ReactNode;
   inputBar: React.ReactNode;
@@ -49,6 +50,7 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
   onNewChat,
   busy,
   activity,
+  activityLabel,
   chat,
   inputBar,
   topSlot,
@@ -107,7 +109,7 @@ export const MascotChatPanel: React.FC<MascotChatPanelProps> = ({
               <div className="flex items-center gap-1.5">
                 <span className="font-kanit-display text-sm text-white truncate">Racing MotorBoy</span>
                 <span className="text-[10px] text-slate-400 shrink-0" aria-live="polite">
-                  {state === 'speaking' ? 'กำลังพูด…' : MASCOT_ACTIVITY_PRESENTATION[activity].label}
+                  {state === 'speaking' ? 'กำลังพูด…' : activityLabel || MASCOT_ACTIVITY_PRESENTATION[activity].label}
                 </span>
                 {(busy || isMascotActivityPending(activity)) && <span className="mascot-activity-track" aria-hidden="true"><span /></span>}
               </div>

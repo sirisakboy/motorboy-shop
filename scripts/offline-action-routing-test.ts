@@ -38,12 +38,17 @@ async function main() {
   assert.match(knownNameRedactor('Please inspect the carburetor for Jordan Lee'), /\[ชื่อลูกค้า\]/);
   assert.equal(redactAiText('คุณภาพน้ำมันเครื่องควรตรวจอะไร'), 'คุณภาพน้ำมันเครื่องควรตรวจอะไร', 'ordinary repair terms remain useful');
   assert.equal(redactAiText('Part name: clutch lever'), 'Part name: clutch lever', 'generic part-name labels are not mistaken for customer names');
+  assert.equal(
+    redactAiText('Wave 110i ตั้งวาล์วไอดี 0.10mm ไอเสีย 0.10mm; น้ำมัน 10W-30 และมี 2 คิว'),
+    'Wave 110i ตั้งวาล์วไอดี 0.10mm ไอเสีย 0.10mm; น้ำมัน 10W-30 และมี 2 คิว',
+    'technical measurements, grades, and counts are not mistaken for Thai license plates',
+  );
 
   const allMemoryPrompt = aiMemoryService.getMemoriesForPrompt('Wave 125i');
   const publicMemoryPrompt = aiMemoryService.getMemoriesForPrompt('Wave 125i', 'Wave 125i', { includeCustomerSpecific: false });
-  assert.match(allMemoryPrompt, /คุณสมเกียรติ/, 'the default memory prompt retains the existing local-only customer case');
-  assert.doesNotMatch(publicMemoryPrompt, /คุณสมเกียรติ|53mm|Wave 125i/, 'public-safe memory retrieval omits customer-specific records');
-  assert.match(publicMemoryPrompt, /น้ำมันเครื่อง 4 จังหวะ/, 'public-safe memory retrieval still keeps general shop knowledge');
+  assert.deepEqual(aiMemoryService.getMemories(), [], 'a test/new shop starts without fabricated customer, repair, price, or policy memories');
+  assert.equal(allMemoryPrompt, '', 'offline retrieval does not invent customer-specific advice when no real memory exists');
+  assert.equal(publicMemoryPrompt, '', 'public-safe retrieval remains empty when no real general shop knowledge exists');
 
   let meta: AIResponseMeta | undefined;
   const stockCommand = await aiService.sendMessage({
@@ -241,9 +246,8 @@ async function main() {
     apiRequestUrl = String(input);
     apiRequestBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
     apiRequestHeaders = new Headers(init?.headers);
-    const metaSource = (apiRequestBody as any)?.provider === 'public' ? 'backup_ai' : 'gemini';
     const chunks = [
-      `data: {"meta":{"source":"${metaSource}",`,
+      'data: {"meta":{"source":"gemini",',
       '"model":"test-model","department":"general","departmentName":"คุยทั่วไป","grounded":true}}\r\n\r\n',
       'data:{"response":"รับ',
       'ทราบ"}\r\n',
@@ -313,8 +317,11 @@ async function main() {
   });
   const serializedApiBody = JSON.stringify(apiRequestBody);
   const sentStoreContext = (apiRequestBody as any)?.storeContext;
-  assert.equal(fetchCalls, 1, 'the generic online request reaches the API once');
+  assert.equal(fetchCalls, 1, 'the online chat request reaches /api/chat once');
   assert.ok(apiRequestUrl.endsWith('/api/chat'));
+  assert.equal('provider' in (apiRequestBody || {}), false, 'the client cannot choose or override the backend AI provider');
+  assert.deepEqual([...new Headers(apiRequestHeaders).keys()].sort(), ['content-type'], 'chat sends no provider credential headers');
+  assert.equal(onlineReply.aiSource, 'gemini');
   assert.equal(onlineReply.fullText, 'รับทราบ');
   assert.equal('offlineContext' in (apiRequestBody || {}), false, 'Local-0.1 context is not a /api/chat field');
   assert.doesNotMatch(serializedApiBody, /LOCAL_(?:ARCHIVED_INVOICE|INVOICE_TITLE|INVOICE_DETAILS|CUSTOMER)_SENTINEL/);
@@ -335,11 +342,12 @@ async function main() {
   assert.equal(onlineMeta?.grounded, true);
   assert.equal(onlineReply.aiModel, 'test-model');
 
-  const publicKey = `AIza${'A'.repeat(35)}`;
-  const publicReply = await aiService.sendMessage({
+  const legacyCredentialField = ['gemini', 'ApiKey'].join('');
+  const staleCredential = `legacy-${'x'.repeat(40)}`;
+  const legacyConfigReply = await aiService.sendMessage({
     message: 'ช่วยวิเคราะห์รถลูกค้าชื่อ PUBLIC_CUSTOMER_SENTINEL คุณวาสนา โทร 081-234-5678 ทะเบียน 1กข 1234 อีเมล owner-private@example.test',
     history: [{ role: 'user', content: 'ก่อนหน้านี้คุยกับ PUBLIC_CUSTOMER_SENTINEL เบอร์ 0812345678; โทรหาคุณวาสนา เบอร์ 087-111-2233' } as any],
-    screenContext: { id: 'dashboard', title: 'PUBLIC_CUSTOMER_SENTINEL', focus: 'PUBLIC_PLATE_SENTINEL', facts: ['PUBLIC_CUSTOMER_SENTINEL'] },
+    screenContext: { id: 'dashboard', title: 'PUBLIC_CUSTOMER_SENTINEL', focus: 'ทะเบียน 1กข 1234', facts: ['PUBLIC_CUSTOMER_SENTINEL'] },
     voicePhoneticContext: {
       rawTranscript: 'โทรหา PUBLIC_CUSTOMER_SENTINEL เบอร์ 081-234-5678 ทะเบียน 1กข 1234',
       normalizedText: 'โทรหา PUBLIC_CUSTOMER_SENTINEL เบอร์ 081-234-5678 ทะเบียน 1กข 1234',
@@ -359,21 +367,25 @@ async function main() {
       customers: [{ name: 'PUBLIC_CUSTOMER_SENTINEL', phone: '081-234-5678', licensePlate: '1กข 1234' }],
     },
     isOnline: true,
-    config: { provider: 'public', geminiApiKey: publicKey },
+    // Simulate an obsolete local preference; it must never become a credential or route override.
+    config: { provider: 'external', [legacyCredentialField]: staleCredential } as any,
   });
-  const serializedPublicBody = JSON.stringify(apiRequestBody);
-  assert.equal((apiRequestBody as any)?.provider, 'public');
-  assert.equal('memories' in (apiRequestBody || {}), false, 'public-provider requests omit private Local Memory');
-  assert.equal('history' in (apiRequestBody || {}), false, 'public-provider requests do not forward chat history');
-  assert.equal('screenContext' in (apiRequestBody || {}), false, 'public-provider requests omit screen context');
-  assert.equal('centralKnowledge' in (apiRequestBody || {}), false, 'public-provider requests omit extra knowledge context');
-  assert.equal('voicePhoneticContext' in (apiRequestBody || {}), false, 'public-provider requests omit voice transcript and hints');
-  assert.doesNotMatch(serializedPublicBody, /PUBLIC_CUSTOMER_SENTINEL|PUBLIC_PLATE_SENTINEL|วาสนา|087-?111-?2233|PRIVATE_VOICE_HINT_SENTINEL|PRIVATE_KB_SENTINEL|PRIVATE_SYMPTOM_SENTINEL/);
-  assert.doesNotMatch(serializedPublicBody, /081-?234-?5678|1กข\s*1234|owner-private@example\.test/);
-  assert.equal((apiRequestBody as any)?.message.includes('[ชื่อลูกค้า]'), true, 'the public-bound message is useful but has customer identity replaced');
-  assert.equal((apiRequestBody as any)?.storeContext.activeJob.bikeModel, 'Honda Wave 110i', 'only a minimized bike model is retained for public-tier routing');
-  assert.equal(apiRequestHeaders?.get('x-gemini-key'), null, 'public-provider requests never transmit the shop Gemini key');
-  assert.equal(publicReply.aiSource, 'backup_ai');
+  const serializedLegacyBody = JSON.stringify(apiRequestBody);
+  assert.equal('provider' in (apiRequestBody || {}), false, 'legacy config cannot select another chat provider');
+  assert.equal('history' in (apiRequestBody || {}), true, 'the Gemini request can keep the redacted history projection');
+  assert.equal('screenContext' in (apiRequestBody || {}), true, 'the Gemini request can keep the minimized screen context');
+  assert.equal('centralKnowledge' in (apiRequestBody || {}), true, 'the Gemini request can keep safe central knowledge');
+  assert.doesNotMatch(serializedLegacyBody, /PUBLIC_CUSTOMER_SENTINEL|วาสนา|087-?111-?2233|PRIVATE_VOICE_HINT_SENTINEL/);
+  assert.doesNotMatch(serializedLegacyBody, /081-?234-?5678|1กข\s*1234|owner-private@example\.test/);
+  assert.equal((apiRequestBody as any)?.message.includes('[ชื่อลูกค้า]'), true, 'known customer identity is replaced before the Gemini request');
+  assert.equal((apiRequestBody as any)?.storeContext.activeJob.bikeModel, 'Honda Wave 110i', 'the minimized repair context stays useful');
+  assert.equal((apiRequestBody as any)?.storeContext.activeJob.symptoms, 'PRIVATE_SYMPTOM_SENTINEL', 'non-identifying technical repair symptoms remain useful');
+  assert.equal((apiRequestBody as any)?.centralKnowledge[0]?.customerName, undefined, 'central knowledge strips customer-specific fields');
+  assert.equal((apiRequestBody as any)?.centralKnowledge[0]?.symptomPattern, 'PRIVATE_KB_SENTINEL', 'safe, non-identifying repair knowledge remains useful');
+  assert.deepEqual([...new Headers(apiRequestHeaders).keys()].sort(), ['content-type'], 'obsolete config never adds provider credentials to request headers');
+  assert.equal(serializedLegacyBody.includes(staleCredential), false, 'obsolete credentials are not serialized into chat requests');
+  assert.equal('model' in (apiRequestBody || {}), false, 'chat cannot choose a model');
+  assert.equal(legacyConfigReply.aiSource, 'gemini');
   const originalSearchParts = biggoService.searchParts;
   const searchedQueries: string[] = [];
   try {
@@ -385,7 +397,7 @@ async function main() {
       fetchCalls++;
       const tag = `<!--RECOMMENDED_PARTS:${JSON.stringify(Array.from({ length: 12 }, (_, i) => `item-${i + 1}`))}-->`;
       const body = [
-        `data: ${JSON.stringify({ meta: { source: 'gemini', model: 'test-model' } })}`,
+        `data: ${JSON.stringify({ meta: { source: 'unknown-provider', model: 'test-model' } })}`,
         `data: ${JSON.stringify({ response: `ผลค้นอะไหล่ ${tag}` })}`,
         'data: [DONE]',
         '',
@@ -399,7 +411,7 @@ async function main() {
     (biggoService as any).searchParts = originalSearchParts;
   }
 
-  console.log('aiService regression: offline actions/demand, SSE chunks + metadata, PII redaction, public-key boundary, and bounded parts lookup passed.');
+  console.log('aiService regression: offline actions/demand, fixed chat routing, SSE metadata, PII redaction, no credential leakage, and bounded parts lookup passed.');
 }
 
 main()

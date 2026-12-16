@@ -173,8 +173,6 @@ export function matchVoiceCommand(rawText: string): VoiceCommand | null {
 export const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 /** เสียงดิบสูงสุดที่ส่งเข้า whisper ได้ — เกินนี้ข้ามชั้นนี้แบบบอกเหตุผล (กัน JSON บวมกิน CPU 10ms ของแผนฟรี) */
 export const WHISPER_MAX_RAW_BYTES = 300_000;
-/** เพดานเดิมของสาย Gemini (~15MB) */
-export const TRANSCRIBE_MAX_RAW_BYTES = 15_000_000;
 /** แคชผลถอดเสียง 10 นาทีต่อลายเซ็นเสียง — อัดซ้ำ/กดซ้ำไม่เผาโควต้าซ้ำ */
 export const TRANSCRIBE_CACHE_TTL_MS = 10 * 60_000;
 export const TRANSCRIBE_CACHE_MAX = 50;

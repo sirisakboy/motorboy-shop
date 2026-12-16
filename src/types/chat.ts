@@ -70,9 +70,10 @@ export interface PartDecision {
 /** ตารางตัดสินใจของทั้งข้อความแชท: groupId → การตัดสินใจ */
 export type PartDecisions = Record<string, PartDecision>;
 
-export type AIProvider = 'gemini' | 'public';
-/** ชั้น AI ที่ตอบจริง — ต้องตรงกับค่า source ที่เซิร์ฟเวอร์ส่งมาใน meta (แผนแคสเคด v2) */
-export type AISourceType = 'gemini' | 'workers_ai' | 'backup_ai' | 'offline_isan' | 'offline_fallback';
+/** Chat route is fixed to server-side Google Gemini with a Local-0.1 fallback. */
+export type AIProvider = 'gemini';
+/** ชั้นที่ตอบจริงใน chat route ปัจจุบัน — ไม่รวม provider เก่าที่ปิดใช้งานแล้ว */
+export type AISourceType = 'gemini' | 'offline_isan' | 'offline_fallback';
 export type DialectMode = 'auto' | 'isan' | 'central';
 
 export type InventoryStockMode = 'add' | 'deduct' | 'set';
@@ -115,13 +116,9 @@ export interface GarageAction {
 }
 
 export interface AIConfig {
+  /** Fixed chat route: server-side Google Gemini followed by Local-0.1. */
   provider: AIProvider;
-  geminiApiKey?: string;
   dialect?: DialectMode;
-  /** โมเดล Gemini ที่ร้านเลือกให้ลองก่อน (ต้องอยู่ในรายการของเซิร์ฟเวอร์) */
-  geminiModel?: string;
-  /** ชื่อเรียกการเชื่อมต่อ ตั้งเองได้ */
-  connectionNames?: Partial<Record<AIProvider, string>>;
 }
 
 export interface ChatMessage {
@@ -129,6 +126,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string | React.ReactNode;
   image?: string;
+  /** Local playback only; never serialized to `/api/chat` or sent for analysis. */
   audio?: string;
   videoName?: string;
   videoFrames?: string[];

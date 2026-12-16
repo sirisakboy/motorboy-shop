@@ -65,7 +65,9 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
   const [filter, setFilter] = useState<'all' | NoteCategory>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
-  const [providerStatus, setProviderStatus] = useState<string>('');
+  const [providerStatus, setProviderStatus] = useState<string>('กำลังตรวจสถานะการถอดเสียง…');
+  const [transcriptionAvailable, setTranscriptionAvailable] = useState(false);
+  const [checkingTranscription, setCheckingTranscription] = useState(false);
 
   const controllerRef = useRef<RecordingController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -78,16 +80,28 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
     saveNotes(notes);
   }, [notes]);
 
-  // เปิดสมุด -> เช็คสถานะตัวถอดเสียง Gemini จากเซิร์ฟเวอร์
+  // เปิดสมุด -> เช็ค Workers AI Whisper; Express/local server ไม่มี binding นี้และใช้การพิมพ์แทน
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
+    setCheckingTranscription(true);
     fetch(apiUrl('/api/voice-note/status'))
-      .then((r) => r.json())
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
       .then((s) => {
-        if (s?.geminiReady || s?.whisperReady) setProviderStatus('');
-        else setProviderStatus('AI ถอดเสียงไม่พร้อม · พิมพ์โน้ตเองได้');
+        if (!active) return;
+        const ready = s?.workersAiReady === true;
+        setTranscriptionAvailable(ready);
+        setProviderStatus(ready
+          ? `Workers AI Whisper พร้อม · ไฟล์ไม่เกิน ${Number(s.maxRawBytes || 300000).toLocaleString()} ไบต์`
+          : s?.note || 'Cloudflare Workers AI Whisper ไม่พร้อม · พิมพ์โน้ตเองได้');
       })
-      .catch(() => setProviderStatus('ตรวจสถานะ AI ไม่ได้ · พิมพ์โน้ตเองได้'));
+      .catch(() => {
+        if (!active) return;
+        setTranscriptionAvailable(false);
+        setProviderStatus('ตรวจสถานะการถอดเสียงไม่ได้ · พิมพ์โน้ตเองได้');
+      })
+      .finally(() => { if (active) setCheckingTranscription(false); });
+    return () => { active = false; };
   }, [isOpen]);
 
   // ปิดหน้าต่างกลางคัน -> ยกเลิกการอัด (ไม่บันทึกขยะ)
@@ -144,7 +158,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
       if (!blob.size) throw new Error('ไม่พบเสียงที่บันทึก — ลองพูดใกล้ไมค์แล้วบันทึกใหม่');
       const audioUrl = URL.createObjectURL(blob);
       try {
-        const { text } = await transcribeVoiceNote(blob, mimeType, 'gemini');
+        const { text } = await transcribeVoiceNote(blob, mimeType);
         addNote(text, 'voice-server', audioUrl);
       } catch (err: any) {
         URL.revokeObjectURL(audioUrl);
@@ -159,6 +173,10 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
 
   const startRecording = async () => {
     if (isRecording || isStartingRecording || isTranscribing || startPendingRef.current) return;
+    if (checkingTranscription || !transcriptionAvailable) {
+      setRecError(checkingTranscription ? 'กำลังตรวจสถานะการถอดเสียง — ลองอีกครั้งเมื่อพร้อม' : (providerStatus || 'ถอดเสียงไม่พร้อม — พิมพ์โน้ตเองได้'));
+      return;
+    }
     startPendingRef.current = true;
     setIsStartingRecording(true);
     setRecError(null);
@@ -183,12 +201,12 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
 
   // สั่ง "จดงาน" มา -> เปิดปุ๊บอัดปั๊บ (รอบเดียวต่อการเปิด)
   useEffect(() => {
-    if (isOpen && autoRecord && !autoStartedRef.current && !isRecording && !isTranscribing) {
+    if (isOpen && autoRecord && transcriptionAvailable && !checkingTranscription && !autoStartedRef.current && !isRecording && !isTranscribing) {
       autoStartedRef.current = true;
       void startRecording();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, autoRecord]);
+  }, [isOpen, autoRecord, transcriptionAvailable, checkingTranscription]);
 
   const handleAddManual = () => {
     if (!manualText.trim()) return;
@@ -226,7 +244,11 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <h3 className="font-bold text-sm text-white break-words">สมุดโน้ตช่าง {caseLabel ? <span className="text-amber-300">• {caseLabel}</span> : null}</h3>
-              {providerStatus && <p role="status" className="text-xs text-amber-300 break-words">{providerStatus}</p>}
+              {providerStatus && (
+                <p role="status" className={`text-xs break-words ${transcriptionAvailable ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {providerStatus}
+                </p>
+              )}
             </div>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer">
@@ -240,7 +262,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
             <button
               type="button"
               onClick={isRecording ? () => void finishRecording() : () => void startRecording()}
-              disabled={isStartingRecording || isTranscribing}
+              disabled={isStartingRecording || isTranscribing || checkingTranscription || !transcriptionAvailable}
               className={`w-16 h-16 rounded-full border-4 flex items-center justify-center transition shadow-xl cursor-pointer shrink-0 disabled:opacity-50 ${
                 isRecording
                   ? 'bg-red-500/20 border-red-400 text-red-300 animate-pulse ring-8 ring-red-500/10'

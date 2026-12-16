@@ -3,7 +3,7 @@
 // the regular website stays same-origin and gets no CORS headers.
 const CAPACITOR_ANDROID_ORIGIN = 'https://localhost';
 const API_PREFIX = '/api/';
-const ALLOWED_REQUEST_HEADERS = 'authorization,content-type,x-gemini-key,x-shop-inventory-pin';
+const ALLOWED_REQUEST_HEADERS = 'authorization,content-type,x-shop-inventory-pin';
 const ALLOWED_METHODS = 'GET,HEAD,POST,OPTIONS';
 
 type PagesMiddlewareContext = {

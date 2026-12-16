@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PhoneOff, PhoneCall, Mic, MicOff, Volume2, Sparkles, Languages, Send, Bot, User, RefreshCw, CheckCircle2, Wrench, WifiOff } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { isVoiceConfirmation, matchVoiceCommand } from '../lib/voiceEngine';
-import { aiService } from '../services/aiService';
+import { loadAIService } from '../services/aiServiceLoader';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { createPendingOpenToolAction, parseActionFromText } from '../services/garageActionEngine';
 import { RCMB_MASCOT_AVATAR } from '../assets/logo';
@@ -214,6 +214,7 @@ export const VoiceCallModal: React.FC<VoiceCallModalProps> = ({
       }));
 
       // Send to AI engine (single call, no duplicate streaming requests!)
+      const aiService = await loadAIService();
       const res = await aiService.sendMessage({
         message: promptToSend,
         history: recentHistory,

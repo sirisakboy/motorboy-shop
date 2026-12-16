@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { matchVoiceCommand } from '../lib/voiceEngine';
-import { aiService } from '../services/aiService';
+import { loadAIService } from '../services/aiServiceLoader';
 import { analyzeVoiceForAI } from '../services/voiceTranslationBridge';
 import { createPendingOpenToolAction, parseActionFromText } from '../services/garageActionEngine';
 import { ActiveJob, GarageAction, DialectMode } from '../types';
@@ -176,6 +176,7 @@ export const HandsFreeDashboardModal: React.FC<HandsFreeDashboardModalProps> = (
         : '';
       const promptToSend = `${bikeContext}${voiceCtx.normalizedText}`;
 
+      const aiService = await loadAIService();
       const res = await aiService.sendMessage({
         message: promptToSend,
         dialect: dialect,

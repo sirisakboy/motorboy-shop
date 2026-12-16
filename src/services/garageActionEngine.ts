@@ -318,7 +318,7 @@ const DIRECT_OPEN_TOOL_TARGETS: Array<{ tool: string; title: string; aliases: st
   { tool: 'wiring', title: 'ผังวงจรไฟฟ้า', aliases: ['ผังสายไฟ', 'แผนผังสายไฟ', 'วงจรไฟฟ้า', 'สายไฟ', 'wiring diagram', 'wiring'] },
   { tool: 'parts_diagram', title: 'ผังอะไหล่', aliases: ['ผังระเบิดอะไหล่', 'ไดอะแกรมอะไหล่', 'ผังอะไหล่', 'parts diagram', 'fiche', 'ผัง', 'diagram'] },
   { tool: 'ev_manual', title: 'คู่มือซ่อมรถไฟฟ้า', aliases: ['คู่มือซ่อมจักรยานไฟฟ้า', 'คู่มือจักรยานไฟฟ้า', 'คู่มือรถไฟฟ้า', 'คู่มืออีไบค์', 'คู่มือ ev', 'ev manual', 'ebike', 'ev'] },
-  { tool: 'sound_analyzer', title: 'เครื่องมือวิเคราะห์เสียง', aliases: ['เครื่องมือวิเคราะห์เสียง', 'วิเคราะห์เสียงเครื่องยนต์', 'วิเคราะห์เสียง', 'ตรวจเสียงเครื่องยนต์', 'sound analyzer', 'sound'] },
+  { tool: 'sound_analyzer', title: 'เครื่องมือบันทึก/ฟังเสียงเครื่องยนต์', aliases: ['เครื่องมือบันทึกเสียงเครื่องยนต์', 'บันทึกเสียงเครื่องยนต์', 'ฟังเสียงเครื่องยนต์', 'อธิบายเสียงเครื่องยนต์', 'sound analyzer', 'sound'] },
   { tool: 'part_inspector', title: 'เครื่องมือตรวจอะไหล่', aliases: ['สแกนตรวจสภาพอะไหล่', 'กล้องตรวจอะไหล่', 'ตรวจสภาพอะไหล่', 'ตรวจอะไหล่', 'part inspector', 'inspector'] },
   { tool: 'notebook', title: 'สมุดจดงาน', aliases: ['สมุดโน้ตเสียง', 'สมุดโน๊ตเสียง', 'สมุดโน้ต', 'สมุดโน๊ต', 'สมุดจดงาน', 'สมุดจด', 'โน้ต', 'โน๊ต', 'notebook'] },
   { tool: 'voice_call', title: 'ระบบโทรสายด่วน', aliases: ['ระบบโทรสายด่วน', 'โทรสายด่วน', 'สายด่วน', 'โทร', 'voice call', 'call'] },

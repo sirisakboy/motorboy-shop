@@ -94,7 +94,7 @@ Detect unusual request volume, repeated denied operations, unexpected origin pat
 
 ## 5. Runtime integration architecture
 
-The shop chat currently runs through the Cloudflare Pages Functions chat endpoint and Gemini streaming flow. The GitHub maintenance tools are not yet wired into that runtime.
+Shop chat and vision use Gemini through the server-side `GEMINI_API_KEY` when configured, then fall back to Local-0.1 on Cloudflare Pages Functions and Express. Workers AI is reserved for the separate Whisper speech-to-text route used by Notebook and Android live speech input on Cloudflare. The GitHub maintenance tools are not yet wired into the shop runtime.
 
 The next implementation task is a server-side tool adapter that:
 1. receives a structured tool request from the model;
@@ -128,7 +128,7 @@ Avoid duplicating the GitHub tool implementation between MotorBoy-Studio and the
 ## 7. Current verified state
 
 - The Shop integration branch `feat/rcmb-github-maintenance-tools` exists.
-- The Shop chat endpoint currently uses Gemini streaming; a GitHub tool adapter has not yet been implemented.
+- Shop chat/vision use Gemini with the server-side `GEMINI_API_KEY` → Local-0.1 fallback on Cloudflare Pages Functions and Express; Workers AI is used only by the separate Whisper speech-to-text route (Notebook/Android input) on Cloudflare. A GitHub tool adapter has not yet been implemented.
 - The Shop deployment documentation states that public API routes are generally unauthenticated and rely on per-IP rate limiting. The maintenance capability must therefore have its own strong server-side authorization boundary; it must not inherit public-chat access.
 - A pricing-service authorization helper exists in the codebase, but it is scoped to pricing service calls and must not be assumed to authorize GitHub maintenance.
 - No GitHub maintenance token has been configured as a Shop server secret.

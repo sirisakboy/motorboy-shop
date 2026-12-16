@@ -104,9 +104,10 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
   const [shopInventoryConnected, setShopInventoryConnected] = useState(false);
   const [shopInventoryPinMessage, setShopInventoryPinMessage] = useState('');
 
-  const pendingCount = pendingItems.filter((i) => i.status === 'sync_pending').length;
-  const syncedCount = pendingItems.filter((i) => i.status === 'synced').length;
-  const failedCount = pendingItems.filter((i) => i.status === 'failed').length;
+  const cloudQueueItems = pendingItems.filter((item) => item.status !== 'local_only' && item.source !== 'visual-library');
+  const pendingCount = cloudQueueItems.filter((i) => i.status === 'sync_pending').length;
+  const syncedCount = cloudQueueItems.filter((i) => i.status === 'synced').length;
+  const failedCount = cloudQueueItems.filter((i) => i.status === 'failed').length;
   const unresolvedQueueCount = pendingCount + failedCount;
   const cloudSyncReady = shopInventoryConnected && isOnline;
 
@@ -605,7 +606,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
 
   if (!isOpen) return null;
 
-  const filteredItems = pendingItems.filter((item) => {
+  const filteredItems = cloudQueueItems.filter((item) => {
     if (filterType === 'pending') return item.status === 'sync_pending';
     if (filterType === 'synced') return item.status === 'synced';
     if (filterType === 'failed') return item.status === 'failed';
@@ -1125,7 +1126,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({
                         : 'bg-slate-800 text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    ทั้งหมด ({pendingItems.length})
+                    ทั้งหมด ({cloudQueueItems.length})
                   </button>
                   <button
                     type="button"

@@ -18,6 +18,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   sourceNotice,
   isBusy,
   activity,
+  activityLabel: activityLabelOverride,
   stats,
   suggestions,
   onPickSuggestion,
@@ -45,6 +46,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
   const canSend = inputValue.trim().length > 0 && !isBusy;
   const resolvedActivity: MascotActivity = activity ?? (isBusy ? 'working' : 'idle');
   const activityPresentation = MASCOT_ACTIVITY_PRESENTATION[resolvedActivity];
+  const activityLabel = activityLabelOverride || activityPresentation.label;
   const showActivityProgress = isBusy || isMascotActivityPending(resolvedActivity);
 
   // แถวคำถามด่วน + ปุ่มอนุมัติ — กฎ: ปุ่มจริงกินช่องเท่าจำนวนปุ่ม คำถามที่เหลือคงเดิม (src/lib/approvalQuickRow.ts)
@@ -140,7 +142,7 @@ export const MascotBubble: React.FC<MascotBubbleProps> = ({
             aria-atomic="true"
           >
             <span className="mascot-activity-beacon" aria-hidden="true" />
-            <span>{activityPresentation.label}</span>
+            <span>{activityLabel}</span>
             {showActivityProgress && <span className="mascot-activity-track" aria-hidden="true"><span /></span>}
           </div>
         )}

@@ -304,7 +304,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
                 )}
               </div>
               <AiSourceBadge
-                source={msg.aiSource || (msg.provider === 'public' ? 'backup_ai' : 'gemini')}
+                source={msg.aiSource}
                 model={msg.aiModel}
                 department={msg.aiDepartmentName}
                 mediaAnalyzed={msg.mediaAnalyzed}
@@ -316,7 +316,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
 
           {msg.role === 'assistant' && msg.mediaAnalyzed === false && (
             <div className="mb-3 px-2.5 py-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-snug">
-              ⚠️ ยังไม่ได้วิเคราะห์รูปภาพ / วิดีโอ / เสียงที่แนบมาโดยอัตโนมัติ
+              ⚠️ Local-0.1 ยังไม่ได้วิเคราะห์รูปภาพ/เฟรมวิดีโอที่แนบมา
               {msg.aiNotice && msg.aiSource !== 'offline_isan' && msg.aiSource !== 'offline_fallback' ? ` (${msg.aiNotice})` : ''}
             </div>
           )}
@@ -325,7 +325,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {msg.image && (
             <div className="mb-3 space-y-1">
               <div className="text-[11px] font-medium text-amber-300">
-                ภาพถ่ายวิเคราะห์อาการเสียหาย
+                ภาพแนบ · Gemini Vision เมื่อ server key พร้อม
               </div>
               <img
                 src={msg.image}
@@ -339,7 +339,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {msg.videoFrames && msg.videoFrames.length > 0 && (
             <div className="mb-3 space-y-1.5">
               <div className="text-[11px] font-medium text-sky-300">
-                เฟรมจากวิดีโอ {msg.videoName ? `· ${msg.videoName}` : ''} ({msg.videoFrames.length} เฟรม)
+                ภาพเฟรมจากวิดีโอ (ไม่รวมเสียง) {msg.videoName ? `· ${msg.videoName}` : ''} ({msg.videoFrames.length} เฟรม)
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-w-[360px]">
                 {msg.videoFrames.map((frame, fIdx) => (
@@ -357,7 +357,7 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
           {/* Attached Audio Player */}
           {msg.audio && (
             <div className="mb-3 space-y-1">
-              <div className="text-[11px] font-medium text-rose-300">ไฟล์เสียงวิเคราะห์อาการเครื่อง</div>
+              <div className="text-[11px] font-medium text-rose-300">ไฟล์เสียงในเครื่อง · ไม่ได้ส่งให้แชทวิเคราะห์</div>
               <audio controls src={msg.audio} className="h-8 max-w-full sm:w-72" />
             </div>
           )}

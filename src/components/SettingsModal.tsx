@@ -1,5 +1,5 @@
 import { apiUrl } from '../lib/apiUrl';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Settings,
   X,
@@ -12,34 +12,14 @@ import {
   Link2,
   Store,
   Sparkles,
-  Flower2,
-  Globe,
   Activity,
-  Save,
-  Eye,
-  EyeOff,
-  Loader2,
-  CheckCircle2,
-  AlertTriangle,
-  KeyRound,
-  Trash2,
-  ShieldAlert,
   Cloud,
   QrCode,
+  Save,
 } from 'lucide-react';
 import { AIConfig, AIProvider, DialectMode } from '../types';
 import { speechService } from '../services/speechService';
 import { MOTORBOY_LOGO } from '../assets/logo';
-import {
-  inspectApiKey,
-  isValidGeminiKey,
-  keyHeaders,
-  maskApiKey,
-  normalizeApiKey,
-  testGeminiKey,
-  testKeyViaServer,
-} from '../lib/apiKeyUtils';
-import { clearLocalGeminiKey, getLocalGeminiKey, saveLocalGeminiKey } from '../lib/apiKeyStore';
 import {
   loadPaymentSettings,
   savePaymentSettings,
@@ -57,10 +37,10 @@ import {
   validateOverrideSalary,
   type LaborIndexSettings,
 } from '../lib/laborIndex';
-import { autoModelsLine, autoModelsSummary, AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
+import { autoModelsSummary } from '../lib/aiModelCatalog';
 // ตารางแบ่งแผนก AI — งานไหนให้ AI ตัวไหนตอบ (แหล่งเดียวกับเซิร์ฟเวอร์ทั้งสองรันไทม์)
 import { AI_DEPARTMENTS, DEPARTMENT_SHORT_NAME } from '../lib/aiDepartments';
-import { OFFLINE_AI_LABEL, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
+import { OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -74,80 +54,14 @@ interface SettingsModalProps {
 }
 
 type TabId = 'ai' | 'voice' | 'shop';
-type ConnId = 'gemini' | 'workers' | 'pollinations' | 'duckchat' | 'offline';
-type ConnState = 'unknown' | 'checking' | 'ok' | 'down' | 'nokey';
+type RuntimeStatus = 'unknown' | 'checking' | 'ready' | 'unavailable' | 'down';
 
-interface ConnDef {
-  id: ConnId;
-  provider: AIProvider;
-  name: string;
-  hint: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  tile: string;
-  needsKey: boolean;
-  /** false = การ์ดสถานะ/ข้อมูลอย่างเดียว ไม่สลับproviderหลัก (เช่น Workers AI ที่เซิร์ฟเวอร์เลือกให้อัตโนมัติ) */
-  primary?: boolean;
-}
-
-/** ผู้ให้บริการ AI ที่ระบบหลังบ้านรองรับจริง (ไม่ใส่เจ้าที่ยังต่อไม่ได้) */
-const CONNECTIONS: ConnDef[] = [
-  {
-    id: 'gemini',
-    provider: 'gemini',
-    name: 'Google Gemini',
-    hint: 'เลือกเป็นสายหลักได้ · วิเคราะห์รูป/ถอดเสียงเมื่อมีคีย์',
-    Icon: Sparkles,
-    tile: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
-    needsKey: true,
-  },
-  {
-    id: 'workers',
-    provider: 'public',
-    name: 'Cloudflare Workers AI',
-    hint: 'สำรองฟรีจาก Cloudflare ไม่ต้องใส่คีย์',
-    Icon: Cloud,
-    tile: 'bg-orange-500/15 text-orange-300 border-orange-400/30',
-    needsKey: false,
-    primary: false,
-  },
-  {
-    id: 'pollinations',
-    provider: 'public',
-    name: 'Pollinations AI',
-    hint: 'สำรองฟรี ไม่ใช้คีย์',
-    Icon: Flower2,
-    tile: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
-    needsKey: false,
-  },
-  {
-    id: 'duckchat',
-    provider: 'public',
-    name: 'DuckDuckGo AI',
-    hint: 'สำรองฟรี ไม่ใช้คีย์',
-    Icon: Globe,
-    tile: 'bg-pink-500/15 text-pink-300 border-pink-400/30',
-    needsKey: false,
-  },
-  {
-    // ชั้นท้ายสุดของแคสเคด: AI ของร้านเอง ตอบได้เสมอแม้ไม่มีเน็ต (เดิม API รายงานมาแต่ UI ไม่เคยแสดง)
-    id: 'offline',
-    provider: 'public',
-    name: `${OFFLINE_AI_MODEL} — AI ออฟไลน์ของร้าน`,
-    hint: 'ชั้นสุดท้าย: ตอบเสมอแม้ไม่มีเน็ต (ภาษาอีสาน)',
-    Icon: WifiOff,
-    tile: 'bg-yellow-500/15 text-yellow-300 border-yellow-400/30',
-    needsKey: false,
-    primary: false,
-  },
-];
-
+const DEFAULT_AI_CONFIG: AIConfig = { provider: 'gemini' };
 const TABS: Array<{ id: TabId; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'ai', label: 'เชื่อมต่อ AI', Icon: Link2 },
   { id: 'voice', label: 'เสียงและภาษา', Icon: Volume2 },
   { id: 'shop', label: 'ร้านและระบบ', Icon: Store },
 ];
-
-const DEFAULT_AI_CONFIG: AIConfig = { provider: 'gemini', dialect: 'auto' };
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -159,10 +73,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   aiConfig = DEFAULT_AI_CONFIG,
   onSaveAIConfig,
 }) => {
-  const provider: AIProvider = aiConfig.provider || 'gemini';
-  const activeAiRouteName = provider === 'gemini'
-    ? 'Google Gemini'
-    : 'ไม่ใช้ Gemini · Workers AI / Public AI ตามแผนก';
+  // Chat provider is fixed; the key is configured in server secrets and never entered/stored by this browser.
+  const provider: AIProvider = 'gemini';
+  const activeAiRouteName = 'Google Gemini (server key) → Local-0.1';
   const [selectedDialect, setSelectedDialect] = useState<DialectMode>(aiConfig.dialect || speechService.getDialect());
   const [speechRate, setSpeechRate] = useState<number>(speechService.getSpeechRate());
   const [conciseVoice, setConciseVoice] = useState<boolean>(speechService.getConciseVoiceMode());
@@ -288,161 +201,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setLiNotice('ลบค่าที่ระบุเองแล้ว — กลับใช้ตารางกฎหมายในเครื่องครับ');
   };
 
-  // ---- สถานะการเชื่อมต่อ (ถามจากเซิร์ฟเวอร์จริง) ----
-  const [connState, setConnState] = useState<Record<ConnId, ConnState>>({
-    gemini: 'unknown',
-    workers: 'unknown',
-    pollinations: 'unknown',
-    duckchat: 'unknown',
-    offline: 'unknown',
-  });
-  const [connNote, setConnNote] = useState<Partial<Record<ConnId, string>>>({});
-  const [chatModels, setChatModels] = useState<string[]>([]);
+  // ---- Runtime capability checks (chat and transcription are separate paths) ----
+  const [geminiStatus, setGeminiStatus] = useState<RuntimeStatus>('unknown');
+  const [geminiNote, setGeminiNote] = useState('');
+  const [transcriptionStatus, setTranscriptionStatus] = useState<RuntimeStatus>('unknown');
+  const [transcriptionNote, setTranscriptionNote] = useState('');
+  const [transcriptionMaxBytes, setTranscriptionMaxBytes] = useState(300_000);
 
-  // ---- ฟอร์มตั้งค่าการเชื่อมต่อ ----
-  const [editing, setEditing] = useState<ConnId | null>(null);
-  const [draftName, setDraftName] = useState('');
-  const [draftModel, setDraftModel] = useState('');
-  const [showKey, setShowKey] = useState(false);
-  // คีย์ที่ลูกพี่พิมพ์/วางในช่อง — ยังไม่ได้กดบันทึก (เก็บในเครื่องเท่านั้นเมื่อกดบันทึก)
-  const [draftKey, setDraftKey] = useState('');
-  const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [testingKey, setTestingKey] = useState(false);
-  const [savedTick, setSavedTick] = useState(false);
-  const editorRef = useRef<HTMLDivElement>(null);
-
-  // เปิดฟอร์มแล้วเลื่อนให้เห็น (บนมือถือฟอร์มอยู่ใต้การ์ด)
-  useEffect(() => {
-    if (editing) editorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [editing]);
-
-  useEffect(() => {
-    if (isOpen) {
-      setSelectedDialect(aiConfig.dialect || speechService.getDialect());
-      setSpeechRate(speechService.getSpeechRate());
-      setConciseVoice(speechService.getConciseVoiceMode());
-    }
-  }, [aiConfig.dialect, isOpen]);
-
-  const checkGemini = useCallback(async (clientKey?: string) => {
-    setConnState((s) => ({ ...s, gemini: 'checking' }));
+  const refreshRuntimeStatus = useCallback(async () => {
+    setGeminiStatus('checking');
+    setTranscriptionStatus('checking');
     try {
-      // แนบคีย์ที่ตั้งไว้ในเครื่องไปด้วย (ถ้ามี) เซิร์ฟเวอร์จะได้ตอบตรงๆ ว่าเห็นคีย์จากเครื่องนี้ไหม
-      const res = await fetch(apiUrl('/api/health'), { headers: keyHeaders(clientKey ?? getLocalGeminiKey()) });
-      if (!res.ok) throw new Error(String(res.status));
-      const data = await res.json();
-      const ready = Boolean(data?.ai?.geminiKeyConfigured ?? data?.voiceNote?.geminiReady);
-      const lastErr = data?.ai?.lastError;
-      const lastErrMsg = String(lastErr?.message || '');
-      const lastErrUpper = lastErrMsg.toUpperCase();
-      const lastStatusNum = Number(lastErr?.status);
-      const isAuthBlocked = Boolean(data?.ai?.geminiAuthBlocked);
-      const isServiceAccountError =
-        lastStatusNum === 401 ||
-        lastErrUpper.includes('UNAUTHENTICATED') ||
-        lastErrUpper.includes('SERVICE ACCOUNT');
-      const isKeyError =
-        Boolean(lastErr?.isAuthError) ||
-        isAuthBlocked ||
-        isServiceAccountError ||
-        lastErrUpper.includes('API_KEY_INVALID') ||
-        lastErrUpper.includes('PERMISSION_DENIED') ||
-        lastStatusNum === 403 ||
-        (lastStatusNum === 400 && lastErrMsg.includes('API key'));
+      const [healthResponse, voiceResponse] = await Promise.all([
+        fetch(apiUrl('/api/health')),
+        fetch(apiUrl('/api/voice-note/status')),
+      ]);
+      if (!healthResponse.ok || !voiceResponse.ok) throw new Error('status unavailable');
+      const [health, voice] = await Promise.all([healthResponse.json(), voiceResponse.json()]);
+      const geminiReady = health?.ai?.geminiReady === true;
+      setGeminiStatus(geminiReady ? 'ready' : 'unavailable');
+      setGeminiNote(geminiReady
+        ? health?.ai?.geminiNote || 'ตั้งค่า GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์แล้ว; การเรียกจริงตรวจเมื่อส่งคำขอ'
+        : health?.ai?.geminiNote || 'ยังไม่ได้ตั้ง GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ — ใช้ Local-0.1');
 
-      if (Array.isArray(data?.ai?.chatModels)) setChatModels(data.ai.chatModels);
-
-      if (!ready) {
-        setConnState((s) => ({ ...s, gemini: 'nokey' }));
-        setConnNote((n) => ({
-          ...n,
-          gemini: 'ยังไม่มีคีย์ — วางคีย์ Gemini ในช่อง API Key ด้านล่างแล้วกดบันทึกได้เลย (คีย์จะอยู่ในเครื่องนี้) หรือตั้งที่เซิร์ฟเวอร์ด้วย npm run cf:secret:gemini',
-        }));
-      } else if (isKeyError) {
-        setConnState((s) => ({ ...s, gemini: 'down' }));
-        setConnNote((n) => ({
-          ...n,
-          gemini: isServiceAccountError
-            ? 'คีย์ Gemini ไม่ผ่านการยืนยันตัวตน — คำขออาจใช้ชั้นสำรองตามแผน แต่ค่าผู้ให้บริการที่เลือกจะไม่เปลี่ยนเอง'
-            : 'คีย์ Gemini ไม่ถูกต้องหรือถูกปฏิเสธ — คำขออาจใช้ชั้นสำรองตามแผน แต่ค่าผู้ให้บริการที่เลือกจะไม่เปลี่ยนเอง',
-        }));
-      } else {
-        setConnState((s) => ({ ...s, gemini: 'ok' }));
-        const fromClient = data?.ai?.geminiKeySource === 'client';
-        setConnNote((n) => ({
-          ...n,
-          gemini: (fromClient ? 'พบคีย์ที่ตั้งไว้ในเครื่องนี้ — ' : 'พบคีย์ฝั่งเซิร์ฟเวอร์ — ') +
-            'health endpoint ตอบแล้ว แต่ยังไม่ได้ทดสอบให้โมเดลสร้างคำตอบ' +
-            ((data?.ai?.chatModels || [])[0] ? ` (โมเดลที่ประกาศ: ${data.ai.chatModels[0]})` : ''),
-        }));
-      }
+      const transcriptionReady = voice?.workersAiReady === true;
+      setTranscriptionStatus(transcriptionReady ? 'ready' : 'unavailable');
+      setTranscriptionMaxBytes(Number(voice?.maxRawBytes) || 300_000);
+      setTranscriptionNote(transcriptionReady
+        ? `Workers AI Whisper binding พร้อมรับคำขอ${voice?.model ? ` (${voice.model})` : ''}; ผลจริงยืนยันเมื่อส่งคลิป`
+        : voice?.note || 'ถอดเสียงไม่พร้อมในรันไทม์นี้ — พิมพ์ข้อความแทนได้');
     } catch {
-      setConnState((s) => ({ ...s, gemini: 'down' }));
-      setConnNote((n) => ({ ...n, gemini: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้' }));
+      setGeminiStatus('down');
+      setGeminiNote('ตรวจสถานะเซิร์ฟเวอร์ไม่ได้');
+      setTranscriptionStatus('down');
+      setTranscriptionNote('ตรวจสถานะการถอดเสียงไม่ได้ — พิมพ์ข้อความแทนได้');
     }
   }, []);
 
-  // Workers AI: ไม่ต้องใส่คีย์ — มี/ไม่มีขึ้นกับรันไทม์ที่รันอยู่ (Cloudflare Pages มีให้เอง, เครื่องตัวเองไม่มี)
-  const checkWorkers = useCallback(async () => {
-    setConnState((s) => ({ ...s, workers: 'checking' }));
-    try {
-      const res = await fetch(apiUrl('/api/health'));
-      const data = res.ok ? await res.json() : null;
-      const ready = Boolean(data?.ai?.workersAiReady);
-      if (ready) {
-        setConnState((s) => ({ ...s, workers: 'ok' }));
-        setConnNote((n) => ({
-          ...n,
-          workers: 'ฟรีโควต้ารายวันของ Cloudflare ผูกอัตโนมัติตอน deploy — ระบบใช้เองเมื่อ Gemini เกินโควต้า/ล่ม',
-        }));
-      } else {
-        setConnState((s) => ({ ...s, workers: 'nokey' }));
-        setConnNote((n) => ({
-          ...n,
-          workers: data?.ai?.workersAiNote || 'รันไทม์นี้ไม่มี binding AI (Workers AI มีเฉพาะตอน deploy บน Cloudflare Pages)',
-        }));
-      }
-    } catch {
-      setConnState((s) => ({ ...s, workers: 'down' }));
-      setConnNote((n) => ({ ...n, workers: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้' }));
-    }
-  }, []);
-
-  const checkPublic = useCallback(async () => {
-    setConnState((s) => ({ ...s, pollinations: 'checking', duckchat: 'checking' }));
-    try {
-      const res = await fetch(apiUrl('/api/public-ai/status'));
-      const data = res.ok ? await res.json() : { providers: [] };
-      const find = (id: string) => (data.providers || []).find((p: any) => p.id === id);
-      const next: Partial<Record<ConnId, ConnState>> = {};
-      const notes: Partial<Record<ConnId, string>> = {};
-      (['pollinations', 'duckchat'] as const).forEach((id) => {
-        const p = find(id);
-        next[id] = p?.reachable ? 'ok' : 'down';
-        notes[id] = p?.note || 'ติดต่อไม่ได้ชั่วคราว';
-      });
-      // ชั้นออฟไลน์ของร้าน (Local-0.1) — เซิร์ฟเวอร์รายงานมาใน providers เดิม UI อ่านไม่ครบเลยไม่โชว์
-      const off = find('offline-isan');
-      next.offline = off?.reachable ? 'ok' : 'down';
-      notes.offline = off?.note || OFFLINE_AI_LABEL;
-      setConnState((s) => ({ ...s, ...next }));
-      setConnNote((n) => ({ ...n, ...notes }));
-    } catch {
-      setConnState((s) => ({ ...s, pollinations: 'down', duckchat: 'down' }));
-      setConnNote((n) => ({ ...n, pollinations: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้', duckchat: 'ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้' }));
-      // ต่อให้ติดต่อเซิร์ฟเวอร์ไม่ได้ ชั้นออฟไลน์ก็ยังตอบได้ในเครื่อง — อย่าขึ้นว่าล้มเหลว
-      setConnState((s) => ({ ...s, offline: 'ok' }));
-      setConnNote((n) => ({ ...n, offline: 'รันในเครื่องร้าน ตอบได้เสมอแม้ไม่มีเน็ต' }));
-    }
-  }, []);
-
-  // เปิดหน้าต่างแล้วเช็คสถานะให้เลย 1 รอบ
   useEffect(() => {
-    if (!isOpen) return;
-    void checkGemini();
-    void checkWorkers();
-    void checkPublic();
-  }, [isOpen, checkGemini, checkWorkers, checkPublic]);
+    if (isOpen) void refreshRuntimeStatus();
+  }, [isOpen, refreshRuntimeStatus]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -454,91 +252,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const displayName = (c: ConnDef) => aiConfig.connectionNames?.[c.provider]?.trim() || c.name;
-
-  const openEditor = (c: ConnDef) => {
-    setEditing(c.id);
-    setDraftName(aiConfig.connectionNames?.[c.provider] || '');
-    setDraftModel(aiConfig.geminiModel || '');
-    setDraftKey(normalizeApiKey(c.needsKey ? aiConfig.geminiApiKey || getLocalGeminiKey() : ''));
-    setShowKey(false);
-    setKeyMsg(null);
-    setSavedTick(false);
-  };
-
-  /** คีย์ที่เก็บไว้ในเครื่องตอนนี้ (ยังไม่รวมที่ยังพิมพ์ค้างในช่อง) */
-  const storedKey = normalizeApiKey(aiConfig?.geminiApiKey || getLocalGeminiKey());
-  const storedKeySummary = isValidGeminiKey(storedKey) ? maskApiKey(storedKey) : '';
-  const keyVerdict = draftKey.trim() ? inspectApiKey(draftKey) : null;
-
-  const handleSaveConnection = (c: ConnDef) => {
-    // คีย์: เก็บเฉพาะที่รูปแบบผ่าน (กันเก็บของที่ใช้ไม่ได้ไว้แล้ว AI เงียบโดยไม่บอกสาเหตุ)
-    // ถ้าช่องว่าง = ไม่แตะคีย์เดิม (ล้างคีย์มีปุ่มแยก)
-    const typedKey = normalizeApiKey(draftKey);
-    let nextKey = aiConfig?.geminiApiKey;
-    if (c.needsKey && typedKey) {
-      const verdict = inspectApiKey(typedKey);
-      if (verdict.ok) {
-        nextKey = typedKey;
-        const saved = saveLocalGeminiKey(typedKey);
-        setKeyMsg({ ok: true, text: saved.saved ? saved.message : `บันทึกไม่สำเร็จ — ${saved.message}` });
-      } else {
-        setKeyMsg({ ok: false, text: `ยังไม่ได้บันทึกคีย์: ${verdict.help}` });
-      }
-    }
-    onSaveAIConfig?.({
-      ...aiConfig,
-      provider: c.primary === false ? aiConfig.provider || 'gemini' : c.provider,
-      dialect: selectedDialect,
-      geminiApiKey: nextKey,
-      geminiModel: c.provider === 'gemini' ? draftModel || undefined : aiConfig.geminiModel,
-      connectionNames: { ...aiConfig.connectionNames, [c.provider]: draftName.trim() || undefined },
-    });
-    setSavedTick(true);
-    if (c.id === 'workers') {
-      void checkWorkers();
-      return;
-    }
-    if (c.needsKey && isValidGeminiKey(normalizeApiKey(nextKey || ''))) {
-      // ตรวจซ้ำด้วยคีย์ใหม่ที่บันทึก — ให้เห็นทันทีว่าเซิร์ฟเวอร์รับคีย์นี้ไปใช้ได้
-      void checkGemini(normalizeApiKey(nextKey || ''));
-    }
-  };
-
-  /** เลือก Gemini ทันที โดยคงคีย์ โมเดล ภาษา และค่าตั้งค่าอื่นของเครื่องไว้ครบ */
-  const handleUseGeminiAsPrimary = () => {
-    if (!onSaveAIConfig) return;
-    onSaveAIConfig({ ...aiConfig, provider: 'gemini', dialect: selectedDialect });
-    setEditing(null);
-    setSavedTick(false);
-  };
-
-  const handleClearKey = () => {
-    const cleared = clearLocalGeminiKey();
-    onSaveAIConfig?.({ ...aiConfig, geminiApiKey: undefined });
-    setDraftKey('');
-    setKeyMsg({ ok: cleared.saved, text: cleared.message });
-    setSavedTick(false);
-  };
-
-  /** ทดสอบคีย์ที่ยังไม่ได้บันทึกด้วย — ยิงตรงไป Google ก่อน ถ้ายิงไม่ถึงให้เซิร์ฟเวอร์ตรวจแทน */
-  const handleTestKey = async () => {
-    const key = normalizeApiKey(draftKey);
-    if (!isValidGeminiKey(key)) {
-      setKeyMsg({ ok: false, text: inspectApiKey(key).help });
-      return;
-    }
-    setTestingKey(true);
-    setKeyMsg(null);
-    try {
-      let result = await testGeminiKey(key);
-      if (result.via === 'network') result = await testKeyViaServer(key);
-      setKeyMsg({ ok: result.ok, text: result.ok ? `${result.message} (กด "บันทึกและใช้งาน" เพื่อใช้คีย์นี้กับแชท)` : result.message });
-    } finally {
-      setTestingKey(false);
-    }
-  };
 
   const handleSetDialect = (d: DialectMode) => {
     setSelectedDialect(d);
@@ -560,38 +273,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     }
   };
-
-  const statusView = (c: ConnDef) => {
-    const st = connState[c.id];
-    const model = c.id === 'gemini' ? aiConfig.geminiModel || chatModels[0] : '';
-    // ชั้นออฟไลน์ไม่ต้องต่อเน็ต — สถานะ "พร้อมเสมอ" ไม่ใช่ "เชื่อมต่อแล้ว"
-    if (c.id === 'offline') {
-      return { dot: 'bg-yellow-400', cls: 'text-yellow-300', text: 'พร้อมเสมอในเครื่อง', extra: `${OFFLINE_AI_MODEL} · ภาษาอีสาน` };
-    }
-    switch (st) {
-      case 'ok':
-        return {
-          dot: 'bg-emerald-400',
-          cls: 'text-emerald-400',
-          text: c.id === 'gemini' ? 'พบคีย์' : 'ตรวจสถานะผ่าน',
-          extra: model,
-        };
-      case 'nokey':
-        return c.id === 'workers'
-          ? { dot: 'bg-slate-500', cls: 'text-slate-400', text: 'ไม่มีในรันไทม์นี้', extra: '' }
-          : { dot: 'bg-yellow-400', cls: 'text-yellow-300', text: 'ยังไม่ได้ตั้งคีย์', extra: '' };
-      case 'down':
-        return { dot: 'bg-rose-400', cls: 'text-rose-300', text: 'ติดต่อไม่ได้', extra: '' };
-      case 'checking':
-        return { dot: 'bg-cyan-400 animate-pulse', cls: 'text-cyan-300', text: 'กำลังตรวจ…', extra: '' };
-      default:
-        return { dot: 'bg-slate-500', cls: 'text-slate-400', text: 'ยังไม่ได้ตรวจ', extra: '' };
-    }
-  };
-
-  const editingDef = CONNECTIONS.find((c) => c.id === editing) || null;
-  const fieldCls =
-    'w-full h-10 px-3 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[13px] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-secondary)]/60 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40';
 
   return (
     <div id="settings-modal" className="fixed inset-0 z-90 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
@@ -652,65 +333,102 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 text-xs custom-scrollbar">
             {tab === 'ai' && (
               <div className="space-y-4">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">เชื่อมต่อ AI</h2>
-                  <p className="text-[13px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
-                    กรอบสีฟ้าคือค่าผู้ให้บริการที่เลือกอยู่; จุดเขียวบอกเพียงว่าตรวจพบคีย์/ปลายทางตอบ ไม่ได้ยืนยันว่าโมเดลจะตอบคำถามนี้หรือเป็นตัวหลัก
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-bold tracking-tight">เชื่อมต่อ AI</h2>
+                    <p className="text-[13px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
+                      แชทใช้ Gemini ผ่านคีย์ฝั่งเซิร์ฟเวอร์เมื่อพร้อม แล้ว fallback เป็น Local-0.1 ในเครื่อง
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshRuntimeStatus()}
+                    className="h-9 px-3 rounded-lg border border-[var(--color-border)] text-[12px] font-semibold flex items-center gap-2 cursor-pointer hover:bg-[var(--color-surface-3)]"
+                  >
+                    <Activity className="w-4 h-4" /> ตรวจสถานะอีกครั้ง
+                  </button>
                 </div>
 
                 <div
                   role="group"
-                  aria-label="สาย AI ที่เลือก"
+                  aria-label="เส้นทางแชท AI"
                   data-testid="active-ai-route"
                   data-provider={provider}
-                  className={`rounded-xl border p-3 space-y-2 ${provider === 'public'
-                    ? 'border-amber-400/40 bg-amber-500/5'
-                    : 'border-cyan-400/30 bg-cyan-500/5'
-                  }`}
+                  className="rounded-xl border border-cyan-400/30 bg-cyan-500/5 p-3 space-y-2"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">สายที่เลือกใน Settings</span>
+                    <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">เส้นทางแชท (กำหนดตายตัว)</span>
                     <span aria-live="polite" className="text-sm font-bold text-[var(--color-text-primary)]">{activeAiRouteName}</span>
                   </div>
-                  {provider === 'public' ? (
-                    <p className="text-[11px] leading-relaxed text-amber-200/90">
-                      ค่า provider=public จะข้าม Gemini; ระบบเลือก Workers AI / Public AI ตามแผนกและสิ่งที่รันไทม์มี บางงานถามข้อมูลจริงในเครื่องก่อนหรือไม่ใช้แชทสาธารณะ
-                      Pollinations กับ DuckDuckGo อยู่ในชั้น Public เดียวกัน
-                    </p>
-                  ) : (
-                    <p className="text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
-                      ค่า provider=gemini เลือก Gemini เป็นสายหลักเมื่อแผนกใช้ได้; บางงานตอบจากข้อมูลในเครื่องก่อน
-                      คำขออาจใช้ชั้นสำรอง แต่จะไม่เปลี่ยนค่าที่เลือกเอง และถ้าจบที่ Local-0.1 จะแสดงเหตุผลใต้ป้ายคำตอบ
-                    </p>
-                  )}
-                  {provider === 'public' && onSaveAIConfig && (
-                    <div className="space-y-1.5">
-                      <button
-                        type="button"
-                        data-testid="select-gemini-primary"
-                        onClick={handleUseGeminiAsPrimary}
-                        className="min-h-12 px-4 py-3 rounded-lg border border-cyan-400/50 bg-cyan-500/10 text-cyan-200 text-[12px] font-bold hover:bg-cyan-500/20 cursor-pointer"
-                      >
-                        เลือก Google Gemini เป็นตัวหลัก
-                      </button>
-                      {connState.gemini === 'nokey' && (
-                        <p className="text-[10px] leading-relaxed text-[var(--color-text-secondary)]">
-                          Health endpoint ยังไม่พบคีย์ Gemini — ตั้งคีย์ได้ที่การ์ด Google Gemini ด้านล่าง; การเลือกสายนี้ไม่เปลี่ยนคีย์หรือทดสอบการสร้างคำตอบ
-                        </p>
-                      )}
-                    </div>
-                  )}
+                  <p className="text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
+                    คีย์ GEMINI_API_KEY ตั้งบนเซิร์ฟเวอร์เท่านั้น ไม่เก็บในแอปหรือ localStorage; ถ้าไม่มีคีย์หรือ Gemini ใช้ไม่ได้ จะตอบจาก Local-0.1
+                  </p>
                 </div>
 
-                {/* แผนก AI ของร้าน — แยกงานให้ AI ตัวที่เก่งจริงทำ (ไม่ใช่สายเดียวทุกคำถาม)
-                    จอ 360dp: เป็นรายการแถวเดียว ตัดข้อความด้วย truncate/line-clamp ไม่ใช้ตารางหลายคอลัมน์ */}
+                <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-[var(--color-border)] p-3 bg-[var(--color-surface-2)] space-y-2">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-lg border flex items-center justify-center bg-orange-500/15 text-orange-300 border-orange-400/30">
+                        <Cloud className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold">Google Gemini</div>
+                        <div className={`text-[11px] font-semibold ${geminiStatus === 'ready' ? 'text-emerald-300' : geminiStatus === 'checking' ? 'text-cyan-300' : 'text-amber-300'}`}>
+                          {geminiStatus === 'ready' ? 'ตั้ง server key แล้ว' : geminiStatus === 'checking' ? 'กำลังตรวจ…' : geminiStatus === 'down' ? 'ตรวจไม่ได้' : 'ยังไม่ตั้ง server key'}
+                        </div>
+                      </div>
+                    </div>
+                    <p role="status" className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">{geminiNote || 'ตรวจเฉพาะการตั้งค่า GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ ไม่ทดสอบการเรียก API จริง'}</p>
+                    <p className="text-[10px] text-[var(--color-text-secondary)]">คีย์ตั้งบนเซิร์ฟเวอร์เท่านั้น — ห้ามใส่ในแอปหรือ localStorage</p>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--color-border)] p-3 bg-[var(--color-surface-2)] space-y-2">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-lg border flex items-center justify-center bg-yellow-500/15 text-yellow-300 border-yellow-400/30">
+                        <WifiOff className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold">{OFFLINE_AI_MODEL} — AI ในเครื่องร้าน</div>
+                        <div className="text-[11px] font-semibold text-emerald-300">พร้อมเสมอในแอป</div>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                      เป็นชั้นสำรองเมื่อไม่มีคีย์/เน็ต หรือ Gemini ตอบไม่สำเร็จ; ไม่ต้องใช้คีย์หรืออินเทอร์เน็ต
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--color-border)] p-3 bg-[var(--color-surface-2)] space-y-2 min-[520px]:col-span-2">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-lg border flex items-center justify-center bg-cyan-500/15 text-cyan-300 border-cyan-400/30">
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold">Notebook / Android — ถอดเสียง Whisper</div>
+                        <div className={`text-[11px] font-semibold ${transcriptionStatus === 'ready' ? 'text-emerald-300' : transcriptionStatus === 'checking' ? 'text-cyan-300' : 'text-amber-300'}`}>
+                          {transcriptionStatus === 'ready' ? 'Workers AI binding พร้อม' : transcriptionStatus === 'checking' ? 'กำลังตรวจ…' : transcriptionStatus === 'down' ? 'ตรวจไม่ได้' : 'ไม่พร้อมใน runtime นี้'}
+                        </div>
+                      </div>
+                    </div>
+                    <p role="status" className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">{transcriptionNote || 'ตรวจสถานะการถอดเสียงแยกจาก chat'}</p>
+                    <p className="text-[10px] text-[var(--color-text-secondary)]">ถ้ามี binding รองรับไฟล์เสียงดิบไม่เกิน {transcriptionMaxBytes.toLocaleString()} ไบต์; ไม่มีระบบถอดเสียงออฟไลน์ และพิมพ์ข้อความแทนได้เสมอ</p>
+                  </div>
+                </div>
+
                 <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
-                  <div className="text-sm font-bold">แผนก AI ของร้าน — งานไหนใครรับผิดชอบ</div>
-                  <p className="text-[11px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">
-                    ระบบอ่านคำถามแล้วส่งเข้าแผนกเอง ไม่ต้องเลือก — งานเงิน/ราคา/EV/รูป จะไม่ยกให้แชทสาธารณะเดา
-                    และเรื่องคิวงาน/สต็อกตอบจากเครื่องร้านก่อน (ไม่เผาโควต้า ไม่ส่งข้อมูลร้านขึ้นคลาวด์)
-                  </p>
+                  <div className="text-sm font-bold">โมเดลที่ตั้งไว้ตามงาน</div>
+                  <div className="mt-2 space-y-1">
+                    {autoModelsSummary().map((row) => (
+                      <div key={row.task} className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                        <span className="font-semibold text-[var(--color-text-primary)]/90">{row.label}:</span>{' '}
+                        <span className="font-mono">{row.provider} · {row.model}</span>
+                        <span> · fallback: {row.fallback}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
+                  <div className="text-sm font-bold">แผนก AI ของร้าน</div>
                   <ul className="mt-2 space-y-1.5">
                     {AI_DEPARTMENTS.map((d) => (
                       <li key={d.id} className="flex items-start gap-2 text-[11px] leading-relaxed">
@@ -718,299 +436,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <span className="min-w-0">
                           <span className="font-semibold text-[var(--color-text-primary)]/90">{DEPARTMENT_SHORT_NAME[d.id]}</span>
                           <span className="text-[var(--color-text-secondary)]"> — {d.mission}</span>
-                          {d.notUsed.length > 0 && (
-                            <span className="block text-[10px] text-[var(--color-text-secondary)]/80">
-                              ไม่ใช้: {d.notUsed.map((n) => n.tier).join(', ')} ({d.notUsed[0].reason})
-                            </span>
-                          )}
                         </span>
                       </li>
                     ))}
                   </ul>
                   <p className="text-[10px] text-[var(--color-text-secondary)]/80 mt-2">
-                    รายละเอียดลำดับชั้นของแต่ละแผนก + เหตุผล: <span className="font-mono">docs/AI_DEPARTMENTS.md</span>
+                    สถานะนี้ไม่ทดสอบการเชื่อมต่อ Gemini และไม่ส่งข้อความผู้ใช้ (`/api/public-ai/status`)
                   </p>
                 </div>
-
-                <div className="grid grid-cols-1 min-[520px]:grid-cols-2 min-[1024px]:grid-cols-3 gap-3">
-                  {CONNECTIONS.map((c) => {
-                    const st = statusView(c);
-                    const active = c.primary !== false && provider === c.provider;
-                    return (
-                      <div
-                        key={c.id}
-                        className={`rounded-xl border p-3 flex flex-row items-center min-[520px]:flex-col min-[520px]:items-stretch gap-3 bg-[var(--color-surface-2)] transition-shadow ${
-                          active
-                            ? 'border-cyan-400 shadow-[0_0_0_1px_rgba(0,229,255,0.35),0_0_24px_-6px_rgba(0,229,255,0.45)]'
-                            : 'border-[var(--color-border)]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className={`w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center ${c.tile}`}>
-                            <c.Icon className="w-5 h-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold truncate">{displayName(c)}</div>
-                            <div className="flex items-center gap-1.5 text-[11px] mt-0.5 min-w-0">
-                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${st.dot}`} />
-                              <span className={`${st.cls} min-w-0 truncate font-semibold`} title={st.text}>{st.text}</span>
-                              {st.extra && (
-                                <span className="text-[var(--color-text-secondary)] font-mono truncate">· {st.extra}</span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <p className="hidden min-[520px]:block text-[11px] text-[var(--color-text-secondary)] leading-relaxed">{c.hint}</p>
-                        <button
-                          type="button"
-                          onClick={() => openEditor(c)}
-                          className={`h-10 px-4 shrink-0 rounded-lg border text-[13px] font-semibold cursor-pointer transition-colors ${
-                            editing === c.id
-                              ? 'border-cyan-400 bg-cyan-500/10 text-cyan-300'
-                              : 'border-[var(--color-border)] text-cyan-300 hover:border-cyan-400/60 hover:bg-cyan-500/5'
-                          }`}
-                        >
-                          {active ? 'ตั้งค่า' : 'เชื่อมต่อ'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {editingDef && (
-                  <div ref={editorRef} className="scroll-mb-4 rounded-xl border border-cyan-400/60 bg-[var(--color-surface-2)] p-4 sm:p-5 space-y-4 shadow-[0_0_28px_-10px_rgba(0,229,255,0.5)]">
-                    <div className="flex items-center justify-between gap-3">
-                      <h3 className="text-base font-bold">ตั้งค่าการเชื่อมต่อ {editingDef.name}</h3>
-                      <button
-                        type="button"
-                        onClick={() => setEditing(null)}
-                        aria-label="ปิดฟอร์ม"
-                        className="w-8 h-8 flex items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-3)] cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-[110px_1fr] gap-x-4 gap-y-2 sm:gap-y-3 sm:items-center">
-                      <label htmlFor="conn-name" className="text-[13px] font-semibold">ชื่อที่แสดง</label>
-                      <input
-                        id="conn-name"
-                        value={draftName}
-                        onChange={(e) => setDraftName(e.target.value.slice(0, 40))}
-                        placeholder={editingDef.name}
-                        className={fieldCls}
-                      />
-
-                      <label htmlFor="conn-key" className="text-[13px] font-semibold">API Key</label>
-                      <div className="space-y-2">
-                        {editingDef.needsKey ? (
-                          <>
-                            <div className="relative">
-                              <input
-                                id="conn-key"
-                                type={showKey ? 'text' : 'password'}
-                                value={draftKey}
-                                onChange={(e) => { setDraftKey(e.target.value.slice(0, 80)); setKeyMsg(null); }}
-                                onPaste={(e) => {
-                                  // คัดลอกมาจากแชท/เว็บมักติด escape หรือขึ้นบรรทัดใหม่มาด้วย — ล้างให้ก่อนวาง
-                                  const pasted = e.clipboardData?.getData('text') || '';
-                                  if (pasted.trim()) {
-                                    e.preventDefault();
-                                    setDraftKey(normalizeApiKey(pasted));
-                                    setKeyMsg(null);
-                                  }
-                                }}
-                                autoComplete="off"
-                                autoCapitalize="off"
-                                autoCorrect="off"
-                                spellCheck={false}
-                                placeholder="วางคีย์ Gemini (ขึ้นต้น AIza รวม 39 ตัว)"
-                                aria-describedby="conn-key-help"
-                                className={`${fieldCls} pr-10 font-mono tracking-wide`}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setShowKey((v) => !v)}
-                                aria-label={showKey ? 'ซ่อนคีย์' : 'ดูคีย์'}
-                                className="absolute right-1 top-1 w-8 h-8 flex items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] cursor-pointer"
-                              >
-                                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                              </button>
-                            </div>
-
-                            <p id="conn-key-help" className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                              ใส่คีย์เองจากหน้านี้ได้เลย — คีย์ถูกเก็บไว้ในเครื่องนี้ (localStorage) และส่งไปเฉพาะตอนที่เราถาม AI ไม่ซิงก์ขึ้นคลาวด์ ไม่เข้า git สร้างคีย์ฟรีที่{' '}
-                              <span className="font-mono">aistudio.google.com/app/apikey</span>
-                              {storedKeySummary && (
-                                <>
-                                  {' '}· คีย์ในเครื่องตอนนี้: <span className="font-mono text-cyan-300">{storedKeySummary}</span>
-                                </>
-                              )}
-                            </p>
-
-                            {keyVerdict && (
-                              <p className={`text-[11px] leading-relaxed ${keyVerdict.ok ? 'text-emerald-300' : 'text-yellow-300'}`}>
-                                {keyVerdict.ok ? '✓ ' : '! '}
-                                {keyVerdict.ok ? keyVerdict.label : `${keyVerdict.label} — ${keyVerdict.help}`}
-                              </p>
-                            )}
-
-                            {keyMsg && (
-                              <div
-                                role="status"
-                                className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${
-                                  keyMsg.ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-rose-400/30 bg-rose-400/10 text-rose-300'
-                                }`}
-                              >
-                                {keyMsg.ok ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />}
-                                <span>{keyMsg.text}</span>
-                              </div>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => void handleTestKey()}
-                                disabled={testingKey}
-                                className="h-9 px-3 rounded-lg border border-[var(--color-border)] text-[12px] font-semibold flex items-center gap-2 cursor-pointer hover:bg-[var(--color-surface-3)] disabled:opacity-60 disabled:cursor-wait"
-                              >
-                                {testingKey ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                                {testingKey ? 'กำลังทดสอบคีย์…' : 'ทดสอบคีย์นี้'}
-                              </button>
-                              {storedKeySummary && (
-                                <button
-                                  type="button"
-                                  onClick={handleClearKey}
-                                  className="h-9 px-3 rounded-lg border border-rose-400/40 text-rose-300 text-[12px] font-semibold flex items-center gap-2 cursor-pointer hover:bg-rose-500/10"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                  ล้างคีย์ออกจากเครื่อง
-                                </button>
-                              )}
-                            </div>
-
-                            <p className="flex items-start gap-1.5 text-[11px] text-[var(--color-text-secondary)]/90 leading-relaxed">
-                              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-yellow-400" />
-                              <span>
-                                พูดตรงๆ: คีย์ที่เก็บในเบราว์เซอร์เครื่องนี้ ใครที่เปิดเครื่อง/เบราว์เซอร์นี้ดูได้ ถ้าเครื่องร้านมีคนอื่นใช้ด้วย แนะนำตั้งคีย์ไว้ที่เซิร์ฟเวอร์แทน (
-                                <span className="font-mono">npm run cf:secret:gemini</span>) — ทั้งสองทางใช้ได้ ระบบเลือกคีย์ในเครื่องก่อนเสมอ
-                              </span>
-                            </p>
-                          </>
-                        ) : (
-                          <input id="conn-key" readOnly value="ไม่ต้องใช้คีย์" className={`${fieldCls} text-[var(--color-text-secondary)]`} />
-                        )}
-                      </div>
-
-                      <label htmlFor="conn-model" className="text-[13px] font-semibold">โมเดล</label>
-                      {editingDef.provider === 'gemini' ? (
-                        <select
-                          id="conn-model"
-                          value={draftModel}
-                          onChange={(e) => setDraftModel(e.target.value)}
-                          className={`${fieldCls} font-mono cursor-pointer`}
-                        >
-                          <option value="">อัตโนมัติ (ตามลำดับของเซิร์ฟเวอร์)</option>
-                          {chatModels.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input id="conn-model" readOnly value="ระบบเลือกให้อัตโนมัติ" className={`${fieldCls} text-[var(--color-text-secondary)]`} />
-                      )}
-                    </div>
-
-                    {(editingDef.id === 'pollinations' || editingDef.id === 'duckchat') && (
-                      <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                        Pollinations และ DuckDuckGo ทำงานเป็นชุดสำรองเดียวกัน ระบบจะลองทีละเจ้าแล้วข้ามตัวที่ไม่ตอบให้เอง ชุดนี้วิเคราะห์รูปและถอดเสียงไม่ได้
-                        — {autoModelsLine('public')}
-                      </p>
-                    )}
-
-                    {editingDef.id === 'offline' && (
-                      <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                        {OFFLINE_AI_LABEL} (โมเดล <span className="font-mono">{OFFLINE_AI_MODEL}</span>) คือชั้นสุดท้ายของแคสเคด —
-                        รันในเครื่องร้านล้วน ไม่ต้องใช้คีย์ ไม่ต้องมีเน็ต จึงตอบได้เสมอเมื่อชั้นบนล้มเหลวหรือใช้งบเวลารวมเกิน{' '}
-                        {Math.round(AI_TOTAL_BUDGET_MS / 1000)} วิ พูดภาษาอีสานและอ้างแนวราคาจากบิลจริงของร้าน
-                        แต่วิเคราะห์รูป/วิดีโอ/เสียงไม่ได้ (ระบบจะบอกตรงๆ ในคำตอบเสมอ) ตั้งเป็นสายหลักไม่ได้
-                      </p>
-                    )}
-
-                    {editingDef.id === 'workers' && (
-                      <p className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                        Workers AI เป็นโควต้าฟรีรายวัน (Neurons) ของ Cloudflare — ไม่ต้องใส่คีย์และตั้งเป็นสายหลักไม่ได้
-                        แต่ต้องประกาศ binding เองใน wrangler.toml ([ai] binding = "AI") แล้ว deploy ใหม่ เพราะ Pages ไม่ผูกให้อัตโนมัติ
-                        (หน้า Bindings ในแดชบอร์ดกดไม่ได้ขึ้น "managed through wrangler.toml") — ตรวจว่ามีผลจริงด้วย `npm run cf:ai:check`
-                        ระบบจะเรียกเองอัตโนมัติตามแผนก เมื่อ Gemini ตอบไม่ได้ (เช่น เกินลิมิตโทเคน) — {autoModelsLine('workers')}
-                      </p>
-                    )}
-
-                    {editingDef.id !== 'pollinations' && editingDef.id !== 'duckchat' && (
-                      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-3)]/40 p-3 space-y-1">
-                        <div className="text-[11px] font-semibold text-[var(--color-text-primary)]">
-                          โมเดลฟรีที่ระบบเลือกให้อัตโนมัติตามฟังก์ชัน (ไม่ต้องเลือกเอง โควต้าตัวไหนหมดขึ้นตัวถัดไป)
-                        </div>
-                        {autoModelsSummary().map((row) => (
-                          <div key={row.task} className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                            <span className="font-semibold text-[var(--color-text-primary)]/90">{row.label}:</span>{' '}
-                            Gemini <span className="font-mono">{row.gemini}</span>
-                            {editingDef.id === 'workers' && row.workersAi !== '—' && (
-                              <>
-                                {' '}· Workers AI <span className="font-mono">{row.workersAi}</span>
-                              </>
-                            )}
-                            {editingDef.id === 'gemini' && row.publicAi !== '—' && <> · สำรองไม่ใช้คีย์: {row.publicAi}</>}
-                            {row.workersAi === '—' && editingDef.id === 'workers' && <> · สายนี้ไม่มีใน Workers AI (ใช้ Gemini/ไมค์เบราว์เซอร์)</>}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {connNote[editingDef.id] && connState[editingDef.id] !== 'checking' && connState[editingDef.id] !== 'unknown' && (
-                      <div
-                        role="status"
-                        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] leading-relaxed ${
-                          connState[editingDef.id] === 'ok'
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : 'border-yellow-400/30 bg-yellow-400/10 text-yellow-300'
-                        }`}
-                      >
-                        {connState[editingDef.id] === 'ok' ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                        )}
-                        <span>{connNote[editingDef.id]}</span>
-                      </div>
-                    )}
-
-                    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void (editingDef.provider === 'gemini' ? checkGemini() : checkPublic())}
-                        disabled={connState[editingDef.id] === 'checking'}
-                        className="h-10 px-4 rounded-lg border border-[var(--color-border)] text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-[var(--color-surface-3)] disabled:opacity-60 disabled:cursor-wait"
-                      >
-                        {connState[editingDef.id] === 'checking' ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Activity className="w-4 h-4" />
-                        )}
-                        ทดสอบการเชื่อมต่อ
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSaveConnection(editingDef)}
-                        className="h-10 px-5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[13px] font-bold flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        {savedTick && provider === editingDef.provider ? <CheckCircle2 className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-                        {savedTick && provider === editingDef.provider ? 'บันทึกแล้ว' : 'บันทึกและใช้งาน'}
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

@@ -63,11 +63,10 @@ jobs:
           npm run test:capacitor
           npm run android:check
 
-      - name: Build bundled Capacitor web app and sync native plugins
+      - name: Build bundled Capacitor web app and sync checked-in native configuration
         run: |
           npm run build:capacitor
-          npx cap sync android
-          npx capacitor-assets generate --android --iconBackgroundColor '#0b0d12' --iconBackgroundColorDark '#0b0d12' --splashBackgroundColor '#0b0d12' --splashBackgroundColorDark '#0b0d12'
+          node scripts/sync-capacitor-web.mjs
           npm run android:capacitor:check
 
       - name: Assemble debug APK

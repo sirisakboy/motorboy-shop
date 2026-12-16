@@ -1,12 +1,12 @@
 import { apiUrl } from '../lib/apiUrl';
 import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../types';
+import { stripHiddenTags } from './aiText';
+export { stripHiddenTags } from './aiText';
 import { biggoService } from './biggoService';
 import { buildOfferGroups, MAX_ITEMS_PER_MESSAGE } from '../lib/biggoOfferGroups';
 import type { BigGoPartOfferGroup } from '../types/chat';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
-import { keyHeaders } from '../lib/apiKeyUtils';
-import { getLocalGeminiKey } from '../lib/apiKeyStore';
 import { AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
 import { createAiTextRedactor, type AiTextRedactor } from '../lib/aiPrivacy';
 // ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
@@ -43,9 +43,7 @@ export interface AIResponseMeta {
 export interface SendMessageOptions {
   message: string;
   image?: string | null;
-  audio?: string | null;
   videoFrames?: string[];
-  videoClip?: string | null;
   preliminaryEstimate?: boolean;
   conciseVoiceMode?: boolean;
   history?: { role: string; content: string }[];
@@ -70,8 +68,6 @@ export interface SendMessageOptions {
 
 const VALID_AI_SOURCES = new Set<AISourceType>([
   'gemini',
-  'workers_ai',
-  'backup_ai',
   'offline_isan',
   'offline_fallback',
 ]);
@@ -211,25 +207,15 @@ function projectInventoryItems(value: unknown, redact: AiTextRedactor): Record<s
 /**
  * The online endpoint needs a compact shop snapshot, not the private records available in App state.
  * In particular, never serialize customer names/phones/plates, raw appointment notes, invoice archives,
- * or arbitrary extra fields. Public AI gets only the active bike model so department routing can still
- * reject an EV question; all other shop data stays out of that request.
+ * or arbitrary extra fields. Gemini receives only this minimized, redacted projection.
  */
 function buildOnlineStoreContext(
   storeContext: unknown,
   message: string,
   redact: AiTextRedactor,
-  publicProvider = false,
 ): Record<string, unknown> | undefined {
   const source = isRecord(storeContext) ? storeContext : {};
   const output: Record<string, unknown> = {};
-
-  if (publicProvider) {
-    if (isRecord(source.activeJob)) {
-      const bikeModel = safeContextText(source.activeJob.bikeModel, 100, redact);
-      output.activeJob = { identityRedacted: true, ...(bikeModel ? { bikeModel } : {}) };
-    }
-    return Object.keys(output).length ? output : undefined;
-  }
 
   if (isRecord(source.activeJob)) {
     const job = source.activeJob;
@@ -449,30 +435,6 @@ function buildOfflineContext(
   };
 }
 
-/** Remove internal response tags and hide incomplete comment/tag suffixes from chat bubbles. */
-export function stripHiddenTags(text: string, streaming = false): string {
-  let out = text || '';
-  const hiddenTagStart = /<!--\s*(?:SUGGESTIONS|RECOMMENDED_PARTS|LEARN_MEMORY)\s*:/i;
-  while (true) {
-    const match = hiddenTagStart.exec(out);
-    if (!match) break;
-    const close = out.indexOf('-->', match.index + match[0].length);
-    if (close < 0) {
-      // An incomplete internal tag is never user-facing, even after the stream has ended.
-      out = out.slice(0, match.index);
-      break;
-    }
-    out = `${out.slice(0, match.index)}${out.slice(close + 3)}`;
-  }
-  if (streaming) {
-    // Hide any unfinished comment suffix while chunks are still arriving.
-    const openComment = out.lastIndexOf('<!--');
-    if (openComment >= 0 && out.indexOf('-->', openComment) < 0) out = out.slice(0, openComment);
-    out = out.replace(/<(?:!-?)?$/, '');
-  }
-  return out;
-}
-
 export const aiService = {
   /**
    * Send message to backend /api/chat with streaming response, Google Drive AI Memory, and Store Context
@@ -496,9 +458,7 @@ export const aiService = {
     const {
       message,
       image,
-      audio,
       videoFrames,
-      videoClip,
       preliminaryEstimate,
       conciseVoiceMode,
       history,
@@ -523,40 +483,35 @@ export const aiService = {
     const isConciseVoice = conciseVoiceMode ?? speechService.getConciseVoiceMode();
     const hasAttachedMedia = Boolean(
       image ||
-      audio ||
-      videoClip ||
       (Array.isArray(videoFrames) && videoFrames.length > 0)
     );
     const canReachNetwork = isOnline !== false && (typeof navigator === 'undefined' || navigator.onLine !== false);
     let offlineDirectAction: ReturnType<typeof detectOfflineActionCard> = null;
     let resolvedMeta: AIResponseMeta = {
-      source: config?.provider === 'public' ? 'backup_ai' : 'gemini',
-      model: config?.provider === 'public' ? 'public-ai' : (config?.geminiModel || undefined),
-      mediaAnalyzed: hasAttachedMedia ? config?.provider !== 'public' : undefined,
+      // Fail closed: if an endpoint responds without metadata, never label it as a forbidden provider.
+      source: 'offline_isan',
+      model: OFFLINE_AI_MODEL,
+      // Only explicit backend metadata can confirm that a model actually received attached media.
+      mediaAnalyzed: hasAttachedMedia ? false : undefined,
     };
 
-    const publicProvider = config?.provider === 'public';
     const activeBikeModel = contextText(storeContext?.activeJob?.bikeModel, 100) || '';
     let localMemories: AIMemoryItem[] = [];
-    if (!publicProvider) {
-      try {
-        localMemories = aiMemoryService.getMemories();
-      } catch {
-        localMemories = [];
-      }
+    try {
+      localMemories = aiMemoryService.getMemories();
+    } catch {
+      localMemories = [];
     }
     const redactPrivateText = createAiTextRedactor(storeContext, localMemories, screenContext, voicePhoneticContext, centralKnowledge, history);
 
     // Customer-specific memories stay local. Corrupt local memory must not prevent chat from working.
     let promptMemories = '';
-    if (!publicProvider) {
-      try {
-        promptMemories = redactPrivateText(
-          aiMemoryService.getMemoriesForPrompt(message, activeBikeModel, { includeCustomerSpecific: false }),
-        ).slice(0, 12_000);
-      } catch {
-        promptMemories = '';
-      }
+    try {
+      promptMemories = redactPrivateText(
+        aiMemoryService.getMemoriesForPrompt(message, activeBikeModel, { includeCustomerSpecific: false }),
+      ).slice(0, 12_000);
+    } catch {
+      promptMemories = '';
     }
     let requestController: AbortController | undefined;
     let requestTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -569,18 +524,15 @@ export const aiService = {
         ...(Array.isArray(videoFrames) ? videoFrames.slice(0, 4) : []),
       ];
 
-      // Do not transmit the shop Gemini key or private local context when the user selected public AI.
-      const localApiKey = publicProvider ? '' : config?.geminiApiKey || getLocalGeminiKey();
-      const safeStoreContext = buildOnlineStoreContext(storeContext, message, redactPrivateText, publicProvider);
-      const safeScreenContext = publicProvider ? undefined : projectScreenContext(screenContext, redactPrivateText);
-      const safeHistory = publicProvider ? undefined : projectHistory(history, redactPrivateText);
-      const safeCentralKnowledge = publicProvider ? undefined : projectCentralKnowledge(centralKnowledge, redactPrivateText);
-      const safeVoiceContext = publicProvider ? undefined : projectVoicePhoneticContext(voicePhoneticContext);
-      const rawPartsCost = moneyAmount(partsCost);
-      const rawLaborFee = moneyAmount(laborFee);
-      // Preserve routing signals without sending actual shop pricing to a selected public provider.
-      const requestPartsCost = publicProvider ? (rawPartsCost === undefined ? undefined : 0) : rawPartsCost;
-      const requestLaborFee = publicProvider ? (rawLaborFee === undefined ? undefined : 0) : rawLaborFee;
+      // Serialize only minimized, redacted shop data. The chat backend owns the provider policy;
+      // This client uses the fixed chat route; public-provider diagnostics are not chat providers.
+      const safeStoreContext = buildOnlineStoreContext(storeContext, message, redactPrivateText);
+      const safeScreenContext = projectScreenContext(screenContext, redactPrivateText);
+      const safeHistory = projectHistory(history, redactPrivateText);
+      const safeCentralKnowledge = projectCentralKnowledge(centralKnowledge, redactPrivateText);
+      const safeVoiceContext = projectVoicePhoneticContext(voicePhoneticContext);
+      const requestPartsCost = moneyAmount(partsCost);
+      const requestLaborFee = moneyAmount(laborFee);
       requestController = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
       if (requestController) {
         // The backend cascade has a 40s budget; leave a small margin for SSE shutdown, then fall back locally.
@@ -588,23 +540,18 @@ export const aiService = {
       }
       const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...keyHeaders(localApiKey) },
+        headers: { 'Content-Type': 'application/json' },
         signal: requestController?.signal,
         body: JSON.stringify({
           message: safeContextText(message, 6_000, redactPrivateText) || '[ข้อความถูกกรองเพื่อความเป็นส่วนตัว]',
           images: mergedImages.slice(0, 5),
-          audios: audio ? [audio] : [],
-          videos: videoClip ? [videoClip] : [],
           hasVideoFrames: Boolean(videoFrames && videoFrames.length > 0),
           preliminaryEstimate: Boolean(preliminaryEstimate),
           conciseVoiceMode: isConciseVoice,
-          history: publicProvider ? undefined : (safeHistory || []),
+          history: safeHistory || [],
           partsCost: requestPartsCost,
           laborFee: requestLaborFee,
-          provider: config?.provider || 'gemini',
-          model: config?.geminiModel || undefined,
           dialect: activeDialect,
-          // Public providers never receive Local Memory, user facts, voice transcripts, or screen context.
           memories: promptMemories || undefined,
           storeContext: safeStoreContext,
           // syncContext and OfflineCtx stay on-device; only minimized, PII-redacted context is forwarded.
@@ -687,7 +634,7 @@ export const aiService = {
         model: OFFLINE_AI_MODEL,
         mediaAnalyzed: hasAttachedMedia ? false : undefined,
         reason: hasAttachedMedia
-          ? 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ จึงยังไม่ได้วิเคราะห์ไฟล์ภาพ/วิดีโอ/เสียงที่แนบมา — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)'
+          ? 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ จึงยังไม่ได้วิเคราะห์ภาพ/เฟรมวิดีโอที่แนบมา — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)'
           : 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
       };
       onMeta?.(resolvedMeta);
@@ -862,22 +809,6 @@ export const aiService = {
       mediaAnalyzed: resolvedMeta.mediaAnalyzed,
       aiNotice: resolvedMeta.reason || resolvedMeta.departmentNote,
     };
-  },
-
-  /**
-   * Check Public AI (no-key backup) status on backend
-   */
-  async checkPublicAiStatus(): Promise<{ isConnected: boolean; providers: Array<{ id: string; name: string; reachable: boolean; note: string }> }> {
-    try {
-      const res = await fetch(apiUrl('/api/public-ai/status'));
-      if (res.ok) {
-        const data = await res.json();
-        return { isConnected: !!data.connected, providers: data.providers || [] };
-      }
-      return { isConnected: false, providers: [] };
-    } catch (e) {
-      return { isConnected: false, providers: [] };
-    }
   },
 
   async getRepairInsights(repairHistory: any[]): Promise<string> {

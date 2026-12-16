@@ -10,7 +10,16 @@ export default defineConfig({
   ],
   build: {
     // โค้ดถูกแบ่งตาม React.lazy ใน App.tsx แล้ว (โมดัล/แดชบอร์ด/กราฟโหลดเมื่อใช้)
+    // Keep the shared React runtime in its own cacheable chunk so the app entry stays under the size budget.
     chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalizedId = id.replace(/\\/g, '/');
+          if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(normalizedId)) return 'react-vendor';
+        },
+      },
+    },
   },
   server: {
     port: 3000,

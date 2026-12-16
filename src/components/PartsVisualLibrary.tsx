@@ -36,7 +36,7 @@ import {
 } from 'lucide-react';
 import { POPULAR_PARTS_CATALOG, biggoService, fileToCompressedBase64, type BigGoMarketPart } from '../services/biggoService';
 import { aiMemoryService } from '../services/aiMemoryService';
-import { aiService } from '../services/aiService';
+import { loadAIService } from '../services/aiServiceLoader';
 import { syncManager } from '../lib/syncManager';
 // ผังอะไหล่แท้ = แหล่งชื่อทางการ+รหัสชิ้นส่วนที่จริงที่สุด → จำไว้เป็นฐานความรู้ตอนออฟไลน์
 import { rememberFicheItems, rememberFicheDiagramItems, defaultKnowledgeStore } from '../lib/partsKnowledge';
@@ -50,12 +50,21 @@ import {
   FieldSymptomManualTab,
   FieldSymptomLoggerModal,
   DiagramFieldSymptomBar,
-  loadFieldSymptomCases,
-  saveFieldSymptomCases,
   compressImageDataUrl,
   syncSymptomRecordToAIMemory,
-  type VisualSymptomRecord,
 } from './FieldSymptomManual';
+import {
+  createFieldSymptomTombstone,
+  fieldSymptomSyncRecords,
+  loadFieldSymptomStore,
+  mergeFieldSymptomStores,
+  normalizeFieldSymptomSyncRecords,
+  saveFieldSymptomStore,
+  toOfflineSymptomPhotoRecord,
+  type FieldSymptomStore,
+  type FieldSymptomSyncRecord,
+  type VisualSymptomRecord,
+} from '../services/fieldSymptomService';
 
 const PARTS_EDITS_STORAGE_KEY = 'motorboy:parts_catalog_edits_v1';
 
@@ -66,8 +75,9 @@ interface PartsVisualLibraryProps {
   onSendToChat: (prompt: string, imageDataUrl?: string) => void;
   customers?: Customer[];
   activeJob?: any;
-  onSyncSymptomToCustomerHistory?: (record: VisualSymptomRecord) => void;
-  onOpenCustomerHistory?: () => void;
+  onSyncSymptomToCustomerHistory?: (record: VisualSymptomRecord) => void | Promise<void>;
+  onDeleteSymptomFromCustomerHistory?: (recordId: string) => void | Promise<void>;
+  onOpenCustomerHistory?: (customerFilter?: string) => void;
 }
 
 export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
@@ -78,12 +88,14 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   customers = [],
   activeJob = null,
   onSyncSymptomToCustomerHistory,
+  onDeleteSymptomFromCustomerHistory,
   onOpenCustomerHistory,
 }) => {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'fiche' | 'field_manual' | 'gallery'>('fiche');
   const [showMobileTools, setShowMobileTools] = useState(false);
-  const [fieldCases, setFieldCases] = useState<VisualSymptomRecord[]>(() => loadFieldSymptomCases());
+  const [fieldSymptomStore, setFieldSymptomStore] = useState<FieldSymptomStore>(() => loadFieldSymptomStore());
+  const fieldCases = fieldSymptomStore.records;
   const [isSymptomLoggerOpen, setIsSymptomLoggerOpen] = useState(false);
   const [loggerPreset, setLoggerPreset] = useState<Partial<VisualSymptomRecord> | null>(null);
   const [customBikeModels, setCustomBikeModels] = useState<CustomBikeModelRecord[]>(() =>
@@ -144,45 +156,95 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
   const [marketError, setMarketError] = useState('');
   const marketFileRef = useRef<HTMLInputElement>(null);
 
-  // ซิงค์รุ่นรถอัตโนมัติจากหน้างานปัจจุบัน + ประวัติลูกค้า + คู่มือหน้างาน เมื่อเปิดหน้าคลังอะไหล่
+  const persistFieldSymptomStore = useCallback(async (
+    input: Pick<FieldSymptomStore, 'records' | 'tombstones'>
+  ): Promise<FieldSymptomStore> => {
+    const canonical = mergeFieldSymptomStores(input);
+    const localSaved = saveFieldSymptomStore(canonical);
+    const offlineRecords = fieldSymptomSyncRecords(canonical).map(toOfflineSymptomPhotoRecord);
+    const indexedSaved = offlineRecords.length === 0
+      ? true
+      : (await Promise.all(offlineRecords.map((record) => syncManager.saveSymptomPhotoOffline(record)))).every(Boolean);
+
+    if (!localSaved && !indexedSaved) {
+      throw new Error('บันทึกลง LocalStorage และ IndexedDB ไม่สำเร็จ');
+    }
+    setFieldSymptomStore(canonical);
+    return canonical;
+  }, []);
+
+  // โหลดเคสจริงจาก LocalStorage + IndexedDB ก่อน Pull; ไม่สร้าง/แสดงชุดตัวอย่างเมื่อร้านยังว่าง
   useEffect(() => {
     if (!isOpen) return;
     let isMounted = true;
-    const candidateModels: string[] = [];
-    if (activeJob?.bikeModel) candidateModels.push(activeJob.bikeModel);
-    customers.forEach((c) => {
-      if (c.bikeModel) candidateModels.push(c.bikeModel);
-    });
-    fieldCases.forEach((fc) => {
-      if (fc.bikeModel) candidateModels.push(fc.bikeModel);
-    });
 
-    const regResult = syncManager.autoRegisterBikeModels(candidateModels, 'auto_detected');
-    if (isMounted) setCustomBikeModels(regResult.all);
+    const loadAndPull = async () => {
+      setSyncStatusText('กำลังโหลดบันทึกในเครื่อง...');
+      const localStore = loadFieldSymptomStore();
+      const indexedRecords = await syncManager.loadSymptomPhotosOffline();
+      const indexedStore = normalizeFieldSymptomSyncRecords(indexedRecords);
+      const currentStore = mergeFieldSymptomStores(localStore, indexedStore);
+      const shouldPushMigration = localStore.migratedLegacySamples || indexedStore.migratedLegacySamples;
 
-    // ดึงข้อมูลล่าสุดแบบ Pull (Monotonic LWW ไม่ทับข้อมูลที่เพิ่งแก้ในเครื่อง)
-    void syncManager.pullFromCloud({
-      partEdits: getCurrentSavedPartEdits(),
-      symptomCases: fieldCases,
-      bikeModels: customBikeModels,
-    }).then((res) => {
-      if (!isMounted || !res.hasChanges) return;
-      if (res.symptomCases) setFieldCases(res.symptomCases as any);
+      if (!isMounted) return;
+      let savedStore: FieldSymptomStore;
+      try {
+        savedStore = await persistFieldSymptomStore(currentStore);
+      } catch (error) {
+        setSyncStatusText(error instanceof Error ? error.message : 'อ่าน/บันทึกข้อมูลในเครื่องไม่สำเร็จ');
+        return;
+      }
+
+      const candidateModels: string[] = [];
+      if (activeJob?.bikeModel) candidateModels.push(activeJob.bikeModel);
+      customers.forEach((customer) => {
+        if (customer.bikeModel) candidateModels.push(customer.bikeModel);
+      });
+      savedStore.records.forEach((record) => {
+        if (record.bikeModel) candidateModels.push(record.bikeModel);
+      });
+      const regResult = syncManager.autoRegisterBikeModels(candidateModels, 'auto_detected');
+      setCustomBikeModels(regResult.all);
+
+      const res = await syncManager.pullFromCloud({
+        partEdits: getCurrentSavedPartEdits(),
+        symptomCases: fieldSymptomSyncRecords(savedStore),
+        bikeModels: regResult.all,
+      });
+      if (!isMounted) return;
+
+      const remoteStore = normalizeFieldSymptomSyncRecords(res.symptomCases);
+      const mergedStore = mergeFieldSymptomStores(savedStore, remoteStore);
+      const shouldPushLegacyCleanup = shouldPushMigration || remoteStore.migratedLegacySamples;
+      try {
+        await persistFieldSymptomStore(mergedStore);
+      } catch (error) {
+        setSyncStatusText(error instanceof Error ? error.message : 'บันทึกข้อมูลที่ดึงมาไม่สำเร็จ');
+        return;
+      }
+
       if (res.bikeModels) setCustomBikeModels(res.bikeModels);
-      if (res.partEdits) {
+      if (res.partEdits && res.hasChanges) {
         setPartsCatalog(
           POPULAR_PARTS_CATALOG.map((item) => {
             const override = res.partEdits?.[item.id];
-            if (override) {
-              const merged = { ...item, ...override };
-              Object.assign(item, merged);
-              return merged;
-            }
-            return item;
+            if (!override) return item;
+            const merged = { ...item, ...override };
+            Object.assign(item, merged);
+            return merged;
           })
         );
       }
-      setSyncStatusText(`Pull อัปเดตล่าสุดแล้ว`);
+      setSyncStatusText(res.hasChanges ? 'Pull อัปเดตล่าสุดแล้ว' : 'ข้อมูลในเครื่องพร้อมใช้งาน');
+
+      if (shouldPushLegacyCleanup) {
+        // Tombstones are shared with the parts/symptom library only; repair notes remain local-only.
+        await handlePushToCloud(undefined, fieldSymptomSyncRecords(mergedStore), regResult.all);
+      }
+    };
+
+    void loadAndPull().catch((error) => {
+      if (isMounted) setSyncStatusText(error instanceof Error ? `โหลดข้อมูลไม่สำเร็จ: ${error.message}` : 'โหลดข้อมูลไม่สำเร็จ');
     });
 
     return () => {
@@ -201,7 +263,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
 
   const handlePushToCloud = async (
     overridePartEdits?: Record<string, any>,
-    overrideCases?: VisualSymptomRecord[],
+    overrideCases?: FieldSymptomSyncRecord[],
     overrideModels?: CustomBikeModelRecord[]
   ) => {
     setIsPushing(true);
@@ -209,7 +271,7 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
     try {
       const res = await syncManager.pushToCloud({
         partEdits: overridePartEdits || getCurrentSavedPartEdits(),
-        symptomCases: overrideCases || fieldCases,
+        symptomCases: overrideCases || fieldSymptomSyncRecords(fieldSymptomStore),
         bikeModels: overrideModels || customBikeModels,
       });
       setCloudRevision(res.revision);
@@ -233,32 +295,32 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
     try {
       const res = await syncManager.pullFromCloud({
         partEdits: getCurrentSavedPartEdits(),
-        symptomCases: fieldCases,
+        symptomCases: fieldSymptomSyncRecords(fieldSymptomStore),
         bikeModels: customBikeModels,
         force: true,
       });
-      if (res.hasChanges) {
-        if (res.symptomCases) setFieldCases(res.symptomCases as any);
-        if (res.bikeModels) setCustomBikeModels(res.bikeModels);
-        if (res.partEdits) {
-          setPartsCatalog(
-            POPULAR_PARTS_CATALOG.map((item) => {
-              const override = res.partEdits?.[item.id];
-              if (override) {
-                const merged = { ...item, ...override };
-                Object.assign(item, merged);
-                return merged;
-              }
-              return item;
-            })
-          );
-        }
-        setSyncStatusText(`Pull อัปเดตสำเร็จ`);
-      } else {
-        setSyncStatusText(`ข้อมูลในเครื่องใหม่ล่าสุดแล้ว`);
+      const remoteStore = normalizeFieldSymptomSyncRecords(res.symptomCases);
+      const mergedStore = mergeFieldSymptomStores(fieldSymptomStore, remoteStore);
+      await persistFieldSymptomStore(mergedStore);
+      if (res.bikeModels) setCustomBikeModels(res.bikeModels);
+      if (res.partEdits && res.hasChanges) {
+        setPartsCatalog(
+          POPULAR_PARTS_CATALOG.map((item) => {
+            const override = res.partEdits?.[item.id];
+            if (!override) return item;
+            const merged = { ...item, ...override };
+            Object.assign(item, merged);
+            return merged;
+          })
+        );
       }
-    } catch {
-      setSyncStatusText('ใช้ฐานข้อมูลออฟไลน์ในเครื่อง');
+      if (fieldSymptomStore.migratedLegacySamples || remoteStore.migratedLegacySamples) {
+        await handlePushToCloud(undefined, fieldSymptomSyncRecords(mergedStore), res.bikeModels || customBikeModels);
+      } else {
+        setSyncStatusText(res.hasChanges ? 'Pull อัปเดตสำเร็จ' : 'ข้อมูลในเครื่องใหม่ล่าสุดแล้ว');
+      }
+    } catch (error) {
+      setSyncStatusText(error instanceof Error ? `Pull ไม่สำเร็จ: ${error.message}` : 'ใช้ฐานข้อมูลออฟไลน์ในเครื่อง');
     } finally {
       setIsPulling(false);
     }
@@ -316,27 +378,69 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
     }
   };
 
-  const handleSaveFieldCase = (record: VisualSymptomRecord) => {
-    setFieldCases((prev) => {
-      const exists = prev.some((c) => c.id === record.id);
-      const updated = exists ? prev.map((c) => (c.id === record.id ? record : c)) : [record, ...prev];
-      saveFieldSymptomCases(updated);
-
-      // เพิ่มรุ่นรถอัตโนมัติจากเคสที่บันทึก และ Push ขึ้น Cloud ทันทีโดยไม่วนลูป
-      const regRes = syncManager.autoRegisterBikeModels([record.bikeModel], 'auto_detected');
-      setCustomBikeModels(regRes.all);
-      void handlePushToCloud(undefined, updated, regRes.all);
-
-      return updated;
+  const handleSaveFieldCase = async (record: VisualSymptomRecord) => {
+    const nextRecord = { ...record, syncedToCustomerHistory: false };
+    const nextStore = mergeFieldSymptomStores({
+      records: [nextRecord, ...fieldSymptomStore.records.filter((item) => item.id !== record.id)],
+      tombstones: fieldSymptomStore.tombstones.filter((item) => item.id !== record.id),
     });
+    const savedStore = await persistFieldSymptomStore(nextStore);
+
+    // AI memory and customer history receive only a real user-entered/confirmed case, never a sample.
+    syncSymptomRecordToAIMemory(nextRecord);
+    const hasCustomerIdentity = Boolean(
+      nextRecord.customerName?.trim() || nextRecord.phone?.trim() || nextRecord.licensePlate?.trim()
+    );
+    const wasLinkedToHistory = record.syncedToCustomerHistory === true
+      || fieldSymptomStore.records.some((item) => item.id === record.id && item.syncedToCustomerHistory === true);
+    let historyStored = false;
+    let historyPersistenceError = '';
+    try {
+      if (hasCustomerIdentity && onSyncSymptomToCustomerHistory) {
+        await onSyncSymptomToCustomerHistory(nextRecord);
+        historyStored = true;
+      } else if (!hasCustomerIdentity && wasLinkedToHistory) {
+        await onDeleteSymptomFromCustomerHistory?.(record.id);
+      }
+    } catch (error) {
+      historyPersistenceError = error instanceof Error ? error.message : 'บันทึก/ถอดประวัติลูกค้าไม่สำเร็จ';
+    }
+
+    let committedStore = savedStore;
+    if (historyStored) {
+      const historyLinkedRecord = { ...nextRecord, syncedToCustomerHistory: true };
+      committedStore = await persistFieldSymptomStore({
+        records: savedStore.records.map((item) => item.id === record.id ? historyLinkedRecord : item),
+        tombstones: savedStore.tombstones,
+      });
+    }
+
+    const candidateModels = record.bikeModel ? [record.bikeModel] : [];
+    const regRes = syncManager.autoRegisterBikeModels(candidateModels, 'auto_detected');
+    setCustomBikeModels(regRes.all);
+    const pushPromise = handlePushToCloud(undefined, fieldSymptomSyncRecords(committedStore), regRes.all);
+    if (historyPersistenceError) {
+      void pushPromise.then(() => setSyncStatusText(`บันทึกเคสในเครื่องแล้ว แต่ประวัติลูกค้ายังไม่บันทึก/ถอดไม่สำเร็จ: ${historyPersistenceError}`));
+    }
   };
 
-  const handleDeleteFieldCase = (id: string) => {
-    setFieldCases((prev) => {
-      const updated = prev.filter((c) => c.id !== id);
-      saveFieldSymptomCases(updated);
-      return updated;
+  const handleDeleteFieldCase = async (id: string) => {
+    const tombstone = createFieldSymptomTombstone(id);
+    const nextStore = mergeFieldSymptomStores({
+      records: fieldSymptomStore.records.filter((item) => item.id !== id),
+      tombstones: [...fieldSymptomStore.tombstones.filter((item) => item.id !== id), tombstone],
     });
+    const savedStore = await persistFieldSymptomStore(nextStore);
+    let historyPersistenceError = '';
+    try {
+      await onDeleteSymptomFromCustomerHistory?.(id);
+    } catch (error) {
+      historyPersistenceError = error instanceof Error ? error.message : 'ถอดประวัติลูกค้าไม่สำเร็จ';
+    }
+    const pushPromise = handlePushToCloud(undefined, fieldSymptomSyncRecords(savedStore));
+    if (historyPersistenceError) {
+      void pushPromise.then(() => setSyncStatusText(`ลบเคสอาการแล้ว แต่ประวัติลูกค้ายังไม่ถอดสำเร็จ: ${historyPersistenceError}`));
+    }
   };
 
   const handleOpenEditCard = (item: BigGoPart) => {
@@ -487,29 +591,8 @@ export const PartsVisualLibrary: React.FC<PartsVisualLibraryProps> = ({
         source: 'owner_taught',
       });
 
-      // If a symptom photo or real cause was logged on this part card, also add/sync to Field Symptom Manual
-      if (updatedPart.symptomImageUrl || updatedPart.realCause) {
-        const now = new Date().toISOString();
-        const linkedCase: VisualSymptomRecord = {
-          id: `part-case-${updatedPart.id}`,
-          symptomTitle: updatedPart.symptoms || `อาการเสียของ ${updatedPart.name}`,
-          visualObservation: `บันทึกจากหน้าการ์ดอะไหล่ ${updatedPart.name}`,
-          realCause: updatedPart.realCause || updatedPart.symptoms || 'เสื่อมสภาพจากการใช้งานจริง',
-          practicalSolution: updatedPart.solution || '',
-          antiForgetNote: updatedPart.repairSteps || '',
-          bikeModel: updatedPart.compatibleModels.join(', ') || 'ทุกรุ่น',
-          partName: updatedPart.name,
-          partNo: updatedPart.partNo,
-          imageDataUrl:
-            updatedPart.symptomImageUrl ||
-            updatedPart.imageUrl ||
-            'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=600&q=80',
-          severity: 'medium',
-          createdAt: now,
-          updatedAt: now,
-        };
-        handleSaveFieldCase(linkedCase);
-      }
+      // Generic part-card knowledge stays in the parts catalog; it is not a customer repair record.
+
     }
 
     setSaveSuccessId(updatedPart.id);
@@ -2083,6 +2166,7 @@ ${partsList}${manualText}`;
     const fullMessage = `${context}${selectedPartInfo}\n\nคำถามจากช่าง: ${question}`;
 
     try {
+      const aiService = await loadAIService();
       const res = await aiService.sendMessage({
         message: fullMessage,
         image: diagram.imageDataUrl && diagram.imageDataUrl.startsWith('data:image') ? diagram.imageDataUrl : undefined,

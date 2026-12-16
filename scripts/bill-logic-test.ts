@@ -140,19 +140,28 @@ eq('toInvoiceLineItems empty draft', toInvoiceLineItems({
   eq('lathe bill total 200', d.grandTotal, 200);
 }
 
-// --- 8. Memory kind separation (mem-3 / mem-1) ---
+// --- 8. Memory kind separation with an explicit test-only fixture ---
 {
-  const out = applyMemoryPricing([
-    { name: 'ค่าแรงเปลี่ยนโซ่สเตอร์', unitPrice: 80, kind: 'labor', qty: 1, source: 'rule' },
-    { name: 'ชุดโซ่สเตอร์ พระอาทิตย์ Wave 110i', unitPrice: 340, kind: 'part', qty: 1, source: 'rule' },
-    { name: 'น้ำมันเครื่อง Honda 4T', unitPrice: 140, kind: 'part', qty: 1, source: 'rule' },
-    { name: 'ค่าแรงเปลี่ยนถ่ายน้ำมันเครื่อง', unitPrice: 30, kind: 'labor', qty: 1, source: 'rule' },
-  ]);
+  const items = [
+    { name: 'ค่าแรงเปลี่ยนโซ่สเตอร์', unitPrice: 80, kind: 'labor' as const, qty: 1, source: 'rule' as const },
+    { name: 'ชุดโซ่สเตอร์ พระอาทิตย์ Wave 110i', unitPrice: 340, kind: 'part' as const, qty: 1, source: 'rule' as const },
+    { name: 'น้ำมันเครื่อง Honda 4T', unitPrice: 140, kind: 'part' as const, qty: 1, source: 'rule' as const },
+    { name: 'ค่าแรงเปลี่ยนถ่ายน้ำมันเครื่อง', unitPrice: 30, kind: 'labor' as const, qty: 1, source: 'rule' as const },
+  ];
+  const fixtureRules = [
+    { category: 'part_pricing' as const, title: 'TEST FIXTURE: chain labor', content: 'ค่าแรงโซ่สเตอร์ 30 บาท' },
+    { category: 'shop_rule' as const, title: 'TEST FIXTURE: free oil change labor', content: 'น้ำมันเครื่องฟรีค่าแรง' },
+  ];
+  const withoutRealMemories = applyMemoryPricing(items);
+  eq('without a real memory, no sample price or free-labor rule is invented',
+    withoutRealMemories.map((item) => item.unitPrice), [80, 340, 140, 30]);
+
+  const out = applyMemoryPricing(items, fixtureRules);
   const byName = Object.fromEntries(out.map((i) => [i.name, i.unitPrice]));
-  eq('labor โซ่สเตอร์คง 30 (ราคาจริงร้าน)', byName['ค่าแรงเปลี่ยนโซ่สเตอร์'], 30);
-  eq('part โซ่สเตอร์ไม่โดนทับ (คง 340)', byName['ชุดโซ่สเตอร์ พระอาทิตย์ Wave 110i'], 340);
-  eq('part น้ำมันไม่โดนฟรีค่าแรง (คง 140)', byName['น้ำมันเครื่อง Honda 4T'], 140);
-  eq('labor ถ่ายน้ำมันฟรีตามกฎร้าน (0)', byName['ค่าแรงเปลี่ยนถ่ายน้ำมันเครื่อง'], 0);
+  eq('explicit test fixture changes chain labor only', byName['ค่าแรงเปลี่ยนโซ่สเตอร์'], 30);
+  eq('part chain price is not overwritten by labor rule', byName['ชุดโซ่สเตอร์ พระอาทิตย์ Wave 110i'], 340);
+  eq('part oil price is not overwritten by free labor rule', byName['น้ำมันเครื่อง Honda 4T'], 140);
+  eq('explicit test fixture marks oil-change labor free', byName['ค่าแรงเปลี่ยนถ่ายน้ำมันเครื่อง'], 0);
 }
 
 // --- 9. Tools dedupe ---

@@ -18,12 +18,16 @@
 
 ## เวอร์ชันและ dependencies
 
-โปรเจกต์ล็อก Capacitor `8.6.3` (`core`, `android`, `cli`) กับปลั๊กอิน Android major 8 รุ่นล่าสุดที่ใช้ร่วมกับ Node 22 ได้
+โปรเจกต์ล็อก Capacitor `8.6.3` (`core`, `android`) กับปลั๊กอิน Android major 8 รุ่นล่าสุดที่ใช้ร่วมกับ Node 22 ได้
 (รวม App, Browser, Camera, Clipboard, Device, Filesystem, Haptics, Keyboard, Share, Splash Screen, Status Bar และ Bluetooth LE สำหรับ OBD-II)
-`@capacitor/assets` ใช้สร้าง launcher icon และ splash จากโลโก้ Shine โดยไม่เปลี่ยนไอคอน PWA/เว็บ
+ไอคอน launcher, adaptive icon และ splash ที่สร้างจากโลโก้ Shine ถูกเก็บเป็น native resources ใน `android/`; ไม่เปลี่ยนไอคอน PWA/เว็บ
 
-เลือก Capacitor 8 เพราะ repo ล็อก Node 22 ใน `.nvmrc`; Capacitor CLI 9 ต้องใช้ Node 24 ขึ้นไป
-ไม่ควรอัปเกรด core/android/CLI เป็นคนละ major แยกกัน
+ตั้งใจไม่ติดตั้ง Capacitor CLI และ `@capacitor/assets` เพราะทุกครั้งที่ CI build ต้องใช้เฉพาะ project/config, plugin registry, brand assets ที่ตรวจทานและเก็บใน Git อยู่แล้ว
+`npm run android:capacitor:sync` สร้างเว็บสำหรับแอปแล้วคัดลอกเฉพาะ `dist/` ไปยัง Android assets; ไม่แก้ plugin wiring หรือสร้างภาพใหม่โดยเงียบ ๆ
+ถ้าเพิ่ม/เอา native plugin ออก ให้แก้ Gradle/plugin registry และ native permissions/resources ใน `android/` อย่างชัดเจน แล้วตรวจด้วย `npm run android:capacitor:check`
+ถ้าเปลี่ยนโลโก้หรือ brand assets ให้อัปเดตไฟล์ Android resources ที่เก็บใน Git พร้อมกัน
+
+เลือก Capacitor 8 เพราะ repo ล็อก Node 22 ใน `.nvmrc`; ไม่ควรอัปเกรด core/android/plugins ให้เป็นคนละ major แยกกัน
 
 ## Build ด้วยเครื่องพัฒนา
 
@@ -38,8 +42,8 @@ npm run android:capacitor:build
 (เช็กนี้ต้องมี web bundle ที่ sync เข้า Android project แล้ว)
 
 ผลลัพธ์อยู่ที่ `android/app/build/outputs/apk/debug/app-debug.apk`
-คำสั่ง build จะ bundle เว็บสำหรับ APK, ชี้ API ไปที่ `https://motorboy-shop.pages.dev`, sync ปลั๊กอิน,
-สร้างไอคอน/splash จาก `assets/logo.png`, ตรวจ manifest/origin และ assemble APK
+คำสั่ง build จะ bundle เว็บสำหรับ APK, ชี้ API ไปที่ `https://motorboy-shop.pages.dev`, คัดลอกเว็บเข้า Android assets โดยคง plugin wiring และ brand resources ที่เก็บใน Git,
+ตรวจ manifest/origin และ assemble APK
 
 ## CI/CD อัตโนมัติ
 
@@ -64,7 +68,7 @@ Vite build สำหรับเว็บปกติยังใช้ API same
 
 - **ไมโครโฟน:** `RECORD_AUDIO` และ `MODIFY_AUDIO_SETTINGS` อยู่ใน Android manifest; Capacitor `BridgeWebChromeClient`
   ขอ Android runtime permission ตอนหน้าเว็บเริ่ม `getUserMedia` เท่านั้น ไม่ถามตอนเปิดแอป
-  การรู้จำเสียงยังใช้ MediaRecorder และ backend เดิม (Workers AI Whisper/Gemini) ไม่พึ่ง Google Speech service บนเครื่อง
+  Notebook และ Android live speech input ใช้ MediaRecorder ส่งคลิปไป Workers AI Whisper ผ่าน `/api/voice-note/transcribe` บน Cloudflare; Express ไม่มีบริการถอดเสียงและให้พิมพ์แทน Android ใช้ route นี้ ไม่ใช้ native SpeechRecognizer; browser/PWA hands-free speech API ยังขึ้นกับอุปกรณ์
 - **กล้อง:** `CAMERA` ขอเมื่อใช้ WebView file chooser/capture; เลือกไฟล์ที่มีอยู่ใช้ system picker โดยไม่ขอสิทธิ์คลังรูปทั้งหมด
 - **ไฟล์ส่งออก:** Capacitor Filesystem เขียน `Documents/MotorBoy/`; Android รุ่นเก่าเท่าที่จำเป็นใช้ storage permission ที่จำกัดถึง API 29
   Android รุ่นใหม่ใช้ scoped storage; แชร์บิลผ่าน native share sheet โดยเปิด FileProvider เฉพาะโฟลเดอร์แคช `motorboy-share/` ที่ใช้พักไฟล์แชร์ชั่วคราว

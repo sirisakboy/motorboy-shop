@@ -30,22 +30,26 @@ const oldAppGradle = read('app/build.gradle.kts');
 
 const capCore = pkg.dependencies?.['@capacitor/core'] || '';
 const capAndroid = pkg.dependencies?.['@capacitor/android'] || '';
-const capCli = pkg.devDependencies?.['@capacitor/cli'] || '';
 const blePlugin = pkg.dependencies?.['@capacitor-community/bluetooth-le'] || '';
 if (!/^[~^]?8\./.test(blePlugin)) fail(`BLE OBD-II plugin must stay on Capacitor 8.x (found ${blePlugin || 'missing'}).`);
 else pass(`Bluetooth LE plugin ${blePlugin} matches Capacitor 8.`);
-if (![capCore, capAndroid, capCli].every((version) => /^8\./.test(version))) {
-  fail(`Capacitor core/android/CLI must stay on the Node 22-compatible 8.x line (found ${capCore}, ${capAndroid}, ${capCli}).`);
+if (![capCore, capAndroid].every((version) => /^8\./.test(version))) {
+  fail(`Capacitor core/android must stay on the compatible 8.x line (found ${capCore}, ${capAndroid}).`);
 } else {
-  pass(`Capacitor core ${capCore}, Android ${capAndroid}, CLI ${capCli} are pinned to compatible 8.x releases.`);
+  pass(`Capacitor core ${capCore} and Android ${capAndroid} are pinned to compatible 8.x releases.`);
+}
+if (pkg.devDependencies?.['@capacitor/cli'] || pkg.devDependencies?.['@capacitor/assets']) {
+  fail('Do not install the audited Capacitor CLI/assets generators; use the checked-in native project and sync-capacitor-web.mjs.');
+} else {
+  pass('No Capacitor CLI or image-generator dependency; Android assets and plugin wiring are checked in.');
 }
 for (const [name, version] of Object.entries(pkg.dependencies || {})) {
   if (name.startsWith('@capacitor/') && !/^8\./.test(String(version))) {
     fail(`${name} must stay on Capacitor major 8 (found ${version}).`);
   }
 }
-if (!/^22\s*$/.test(read('.nvmrc'))) fail('.nvmrc must match Capacitor CLI 8 Node support (Node 22).');
-else pass('Node 22 matches this Capacitor CLI version.');
+if (!/^22\s*$/.test(read('.nvmrc'))) fail('.nvmrc must select Node 22 for the verified Capacitor/Android build.');
+else pass('Node 22 is pinned for the verified Capacitor/Android build.');
 
 requireText(capacitorConfig, /appId:\s*'com\.motorboy\.rcmb\.shine'/, 'Unique MotorBoy Shine application ID is configured.', 'capacitor.config.ts must use com.motorboy.rcmb.shine.');
 requireText(capacitorConfig, /appName:\s*'MotorBoy Shine'/, 'Separate MotorBoy Shine app label is configured.', 'capacitor.config.ts must label the separate APK MotorBoy Shine.');
@@ -61,7 +65,7 @@ try {
     pass('Synced native Capacitor config matches the secure bundled app identity.');
   }
 } catch {
-  fail('Missing or invalid android/app/src/main/assets/capacitor.config.json; run `npx cap sync android`.');
+  fail('Missing or invalid android/app/src/main/assets/capacitor.config.json; restore the checked-in secure Capacitor config.');
 }
 requireText(androidBridgeChromeClient, /android\.webkit\.resource\.AUDIO_CAPTURE/, 'Capacitor WebChromeClient maps getUserMedia audio requests.', 'Installed Capacitor Android bridge does not show its audio-permission handling.');
 requireText(androidBridgeChromeClient, /Manifest\.permission\.RECORD_AUDIO/, 'Capacitor WebChromeClient requests Android RECORD_AUDIO at runtime.', 'Installed Capacitor Android bridge does not request RECORD_AUDIO.');
@@ -124,8 +128,11 @@ for (const path of [
   else pass(`Android brand resource present: ${path}`);
 }
 
-if (!existsSync(join(root, 'android/app/src/main/assets/public/index.html'))) fail('Run `npm run build:capacitor && npx cap sync android` before the native check.');
+if (!existsSync(join(root, 'android/app/src/main/assets/public/index.html'))) fail('Run `npm run build:capacitor && node scripts/sync-capacitor-web.mjs` before the native check.');
 else pass('Bundled app HTML is synced into the Capacitor Android project.');
+requireText(appWorkflow, /node scripts\/sync-capacitor-web\.mjs/, 'APK workflow syncs only the local web bundle.', 'The APK workflow must use the audited-dependency-free Capacitor web sync script.');
+if (/npx cap sync|capacitor-assets/.test(appWorkflow)) fail('Do not run Capacitor CLI or the removed image generator in the APK workflow.');
+else pass('APK workflow does not install or invoke Capacitor CLI/image-generation tools.');
 const publicAssets = join(root, 'android/app/src/main/assets/public/assets');
 let bundledHasProductionApi = false;
 if (existsSync(publicAssets)) {

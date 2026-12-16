@@ -33,10 +33,10 @@ function isQuotaLimitNotice(notice?: string | null): boolean {
 }
 
 /**
- * เปิดโหมดคู่เมื่อออฟไลน์, ใช้คำตอบ Local fallback/โควตาหมด หรือส่งคำขอ AI ไม่สำเร็จ
- * AI สำรองออนไลน์ (เช่น Workers AI) ยังคงแสดงตัวละครประจำหน้านั้นเพียงคนเดียว
+ * แจ้งสถานะ fallback เมื่อออฟไลน์, ใช้ Local-0.1/โควต้าหมด หรือส่งคำขอ AI ไม่สำเร็จ
+ * ฟังก์ชันนี้เปลี่ยนเฉพาะ accent/notice; RCMB ยังคงตัวตนเดิมและไม่เพิ่มตัวละครอีกคน
  */
-export function shouldShowMascotDuo(input: {
+export function shouldShowMascotFallbackNotice(input: {
   isOnline: boolean;
   source?: string | null;
   notice?: string | null;

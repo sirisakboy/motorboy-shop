@@ -326,7 +326,7 @@ export function checkAll(root = process.cwd()) {
     const providerIndependentSpeech = androidShellSource.includes('w.SpeechRecognition = CloudSpeechRecognition') &&
       androidShellSource.includes('w.webkitSpeechRecognition = CloudSpeechRecognition') &&
       cloudSpeechSource.includes('new MediaRecorder(') &&
-      cloudSpeechSource.includes("transcribeVoiceNote(blob, mimeType, 'workers-ai')") &&
+      cloudSpeechSource.includes('transcribeVoiceNote(blob, mimeType)') &&
       !androidShellSource.includes('.startSpeech(') && !androidShellSource.includes('.stopSpeech(');
     if (!providerIndependentSpeech) {
       errors.push('Android live speech ต้องติดตั้ง MediaRecorder + Workers AI Whisper shim และห้ามเรียก native SpeechRecognizer bridge');

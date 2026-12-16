@@ -6,16 +6,12 @@
  * ตอนออฟไลน์จริงจะเห็นแต่ข้อความ (รูปโหลดไม่ขึ้น) ไฟล์นี้จึงเป็นแหล่งเดียวที่ทั้งป้ายและตัวแคชใช้อ้าง
  */
 import poseGemini from '../assets/images/ai-poses/pose-gemini.webp';
-import poseWorkers from '../assets/images/ai-poses/pose-workers.webp';
-import posePublic from '../assets/images/ai-poses/pose-public.webp';
 import poseOffline from '../assets/images/ai-poses/pose-offline.webp';
 import poseOfflineMedia from '../assets/images/ai-poses/pose-offline-media.webp';
 import type { AiPoseKey } from './aiTierPersona';
 
 export const AI_POSE_URLS: Record<AiPoseKey, string> = {
   gemini: poseGemini,
-  workers: poseWorkers,
-  public: posePublic,
   offline: poseOffline,
   'offline-media': poseOfflineMedia,
 };

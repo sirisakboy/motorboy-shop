@@ -256,7 +256,7 @@ export class CloudSpeechRecognition {
 
   private enqueueTranscription(blob: Blob, mimeType: string, session: number): void {
     this.pendingTranscriptions++;
-    void transcribeVoiceNote(blob, mimeType, 'workers-ai').then(({ text }) => {
+    void transcribeVoiceNote(blob, mimeType).then(({ text }) => {
       if (session !== this.session || !text.trim()) return;
       const result = makeFinalResult(text.trim());
       this.onresult?.(result);

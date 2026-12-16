@@ -1,14 +1,15 @@
 /**
- * MotorBoy Pro - Voice Notebook service (สมุดโน๊ตเสียงช่างมือเลอะ)
+ * MotorBoy Pro - Voice Notebook service (สมุดโน้ตเสียงช่างมือเลอะ)
  *
- * โฟลว์: กด "จดงาน" (หรือพิมพ์สั่ง) -> อัดเสียงด้วย MediaRecorder เพียงตัวเดียว
- *  -> หยุดด้วยปุ่มสต็อป -> ส่งเสียงไปถอดเป็นข้อความที่เซิร์ฟเวอร์ด้วย Gemini AI
- * ไม่เปิด SpeechRecognition ซ้อนกับ MediaRecorder เพื่อไม่ให้ระบบแย่งไมค์/สิทธิ์กัน
+ * Notebook voice notes and Android live speech input share transcribeVoiceNote and
+ * `/api/voice-note/transcribe`, which sends captured clips to Cloudflare Workers AI Whisper.
+ * Notebook uses MediaRecorder; Android uses its MediaRecorder/VAD speech adapter. If Whisper is
+ * unavailable, type instead; Android does not call native SpeechRecognizer.
  */
 
 import { apiUrl } from '../lib/apiUrl';
-import { localKeyHeaders } from '../lib/apiKeyStore';
 import { requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions';
+import { WHISPER_MAX_RAW_BYTES } from '../lib/voiceEngine';
 
 export type NoteCategory = 'general' | 'broken-tool' | 'need-tool' | 'parts';
 export type NoteSource = 'voice-server' | 'voice-browser' | 'typed';
@@ -167,10 +168,8 @@ export async function startVoiceNoteRecording(): Promise<RecordingController> {
 
 export interface TranscribeResult {
   text: string;
-  provider: 'gemini' | 'workers-ai';
+  provider: 'workers-ai';
 }
-
-export type TranscriptionProviderPreference = 'auto' | 'gemini' | 'workers-ai';
 
 /** Android 8.1 WebView may not implement Blob.arrayBuffer(); FileReader is supported there. */
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -205,28 +204,31 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
-/** ส่งเสียงไปถอดข้อความที่เซิร์ฟเวอร์; หากล้ม UI แจ้งให้ลองใหม่หรือพิมพ์บันทึกแทน */
+/** ส่งเสียงไป Cloudflare Workers AI Whisper; หากไม่พร้อม/ล้มเหลวให้พิมพ์ข้อความแทน */
 export async function transcribeVoiceNote(
   blob: Blob,
   mimeType: string,
-  provider: TranscriptionProviderPreference = 'auto',
   signal?: AbortSignal,
 ): Promise<TranscribeResult> {
   if (blob.size <= 0) throw new Error('ไฟล์เสียงว่างเปล่า');
+  if (blob.size > WHISPER_MAX_RAW_BYTES) {
+    throw new Error(`ไฟล์เสียงเกินขนาดที่ Whisper รองรับ (${WHISPER_MAX_RAW_BYTES} ไบต์) — อัดเป็นคลิปสั้นลงหรือพิมพ์ข้อความแทน`);
+  }
   const audioBase64 = await blobToBase64(blob);
   const res = await fetch(apiUrl('/api/voice-note/transcribe'), {
     method: 'POST',
-    // คีย์ที่ตั้งไว้ในเครื่อง (เมนูตั้งค่า > เชื่อมต่อ AI) ใช้กับงานถอดเสียงได้ด้วย
-    headers: { 'Content-Type': 'application/json', ...localKeyHeaders() },
-    body: JSON.stringify({ audioBase64, mimeType, provider }),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ audioBase64, mimeType }),
     ...(signal ? { signal } : {}),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.text) {
-    throw new Error(data?.error || 'ถอดเสียงไม่ได้');
+    throw new Error(data?.error || 'ถอดเสียงไม่ได้ — พิมพ์ข้อความแทนได้');
   }
-  const actualProvider: TranscribeResult['provider'] = data.provider === 'workers-ai' ? 'workers-ai' : 'gemini';
-  return { text: stripStopPhrase(String(data.text)), provider: actualProvider };
+  if (data.provider !== 'workers-ai') {
+    throw new Error('เซิร์ฟเวอร์ส่งผลจากผู้ให้บริการที่ไม่รู้จัก — ไม่บันทึกผลถอดเสียงนี้');
+  }
+  return { text: stripStopPhrase(String(data.text)), provider: 'workers-ai' };
 }
 
 const NOTEBOOK_KEY = 'motorboy:notebook:v1';

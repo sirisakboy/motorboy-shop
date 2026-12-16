@@ -55,11 +55,13 @@ if (import.meta.env.PROD && typeof navigator !== 'undefined') {
   });
 }
 
-// หน้าตรวจ wardrobe แบบ local-only (ภาพ bundle ในแอป, ไม่มี API): เปิดด้วย /?mascot-wardrobe
-const isMascotWardrobe = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mascot-wardrobe');
+// QA-only preview routes: they contain candidate art/demo state, so keep them out of production builds.
+// Production always opens the real app, even if someone adds these query flags to a URL.
+const isMascotWardrobe = import.meta.env.DEV && typeof window !== 'undefined'
+  && new URLSearchParams(window.location.search).has('mascot-wardrobe');
 const MascotWardrobeManager = React.lazy(() => import('./components/mascot/MascotWardrobeManager'));
-// หน้ารวมทุกสถานะของมาสคอต (UI ล้วน ไม่ต่อ backend): เปิดด้วย /?mascot-demo
-const isMascotDemo = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mascot-demo');
+const isMascotDemo = import.meta.env.DEV && typeof window !== 'undefined'
+  && new URLSearchParams(window.location.search).has('mascot-demo');
 const MascotDemo = React.lazy(() => import('./components/mascot/mascot.demo'));
 
 const rootElement = document.getElementById('root');

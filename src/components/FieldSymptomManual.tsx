@@ -22,109 +22,15 @@ import {
 } from 'lucide-react';
 import { aiMemoryService } from '../services/aiMemoryService';
 import { describeDeviceError, requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions';
-import { aiService } from '../services/aiService';
-import { syncManager } from '../lib/syncManager';
+import { loadAIService } from '../services/aiServiceLoader';
 import type { Customer, ActiveJob } from '../types';
-
-export const FIELD_SYMPTOM_STORAGE_KEY = 'motorboy:visual_symptom_cases_v1';
-
-export interface VisualSymptomRecord {
-  id: string;
-  symptomTitle: string; // อาการที่พบหน้างาน
-  visualObservation: string; // สภาพจุดที่ชำรุดที่เห็นในภาพ
-  realCause: string; // สาเหตุแท้จริง (เป็นเพราะอะไร)
-  practicalSolution: string; // สูตรแก้จบ & ขั้นตอนปฏิบัติจริง
-  antiForgetNote: string; // ทริคกันลืมสำหรับช่างที่นานๆ ทำที
-  bikeModel: string;
-  customerName?: string;
-  phone?: string;
-  licensePlate?: string;
-  partName?: string;
-  partNo?: string;
-  diagramTitle?: string;
-  marker?: string;
-  imageDataUrl: string;
-  severity: 'high' | 'medium' | 'tip';
-  syncedToCustomerHistory?: boolean;
-  revision?: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-const DEFAULT_FIELD_CASES: VisualSymptomRecord[] = [
-  {
-    id: 'field-case-1',
-    symptomTitle: 'เร่งสะดุด บิดวอดช่วงต้น-กลาง เหมือนน้ำมันไม่พอ (ล้างหัวฉีดแล้วไม่หาย)',
-    visualObservation:
-      'ถอดชุดปั๊มติ๊กออกมาพบแผ่นกรองหยาบสีดำคล้ำ มีเมือกสนิมเกาะก้นถัง และโอริงคอปั๊มติ๊กบวมปลิ้น',
-    realCause:
-      'เป็นเพราะกรองเบนซินในถังตัน + โอริงเรกูเลเตอร์รั่วในถัง ทำให้แรงดันตกเหลือแค่ 1.8 Bar (ปกติต้อง ~3.0 Bar) ไม่ใช่หัวฉีดตันตามทฤษฎีทั่วไป',
-    practicalSolution:
-      '1. เอาเกจวัดแรงดันปั๊มติ๊กจับก่อนเลย ถ้าต่ำกว่า 2.5 Bar ไม่ต้องเสียเวลาล้างลิ้นเร่งซ้ำ\n2. เปลี่ยนมอเตอร์ปั๊มติ๊ก + ผ้ากรองเบนซิน และเปลี่ยนโอริงฝาถังใหม่\n3. ดูดน้ำก้นถังออกให้หมด',
-    antiForgetNote:
-      'ห้ามลืม! ตอนใส่ชุดปั๊มติ๊กลงถัง ระวังก้านลูกลอยวัดระดับน้ำมันงอเด็ดขาด และต้องบิดกุญแจเปิด-ปิดไล่ลม 3 รอบก่อนสตาร์ท',
-    bikeModel: 'Honda Wave 110i / Click 125i',
-    customerName: 'คุณสมชาย ใจดี',
-    licensePlate: '1กข 1234',
-    partName: 'ชุดปั๊มน้ำมันเชื้อเพลิง (ปั๊มติ๊ก)',
-    partNo: '16700-KWW-641',
-    diagramTitle: 'ถังน้ำมันเชื้อเพลิง / ปั๊มติ๊ก',
-    imageDataUrl:
-      'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=600&q=80',
-    severity: 'high',
-    syncedToCustomerHistory: true,
-    revision: 1,
-    createdAt: '2025-02-10T08:30:00.000Z',
-    updatedAt: '2025-02-10T08:30:00.000Z',
-  },
-  {
-    id: 'field-case-2',
-    symptomTitle: 'ออกตัวสั่นกระพือทั้งคัน มีเสียงดังกึกๆ ในแคร้งสายพานเวลาบิดออกตัว',
-    visualObservation:
-      'ผ่าแคร้งสายพานพบผ้าคลัตช์ 3 ก้อนหน้าสัมผัสไหม้เงาเป็นกระจก กะโหลกคลัตช์มีรอยม่วงไหม้ และเม็ดตุ้มแรงเหวี่ยงสึกเป็นเหลี่ยม',
-    realCause:
-      'เป็นเพราะฝุ่นผ้าคลัตช์สะสมในกะโหลก + สปริงคลัตช์ล้า ทำให้คลัตช์จับไม่เต็มหน้าและลื่นตอนออกตัว',
-    practicalSolution:
-      '1. ถอดชุดชามหน้า-ชามหลัง เป่าฝุ่นทำความสะอาด\n2. ใช้กระดาษทรายหยาบลูบหน้าผ้าคลัตช์ให้เปิดผิวใหม่ และขัดในกะโหลกคลัตช์\n3. เปลี่ยนเม็ดตุ้มแรงเหวี่ยงยกชุดและทาจาระบีทนความร้อนที่ร่องสไลด์ล้อปรับความเร็วหลัง (อย่าทาเยอะจนกระเด็นโดนสายพาน)',
-    antiForgetNote:
-      'จุดกันลืม: น็อตยึดคลัตช์หลังตัวใหญ่มีแรงสปริงดันสูง ตอนคลายต้องใช้ขาเหยียบหรือตัวกดสปริงคลัตช์ไว้ก่อนเสมอ และตอนใส่สายพานให้ดูลูกศรทิศทางหมุนเดินหน้า',
-    bikeModel: 'Honda PCX160 / Click 160 / Lead 125',
-    customerName: 'ลูกค้าหน้าร้าน',
-    partName: 'ชุดผ้าคลัตช์ 3 ก้อน & ชามเม็ด',
-    partNo: '22535-K1Z-J10',
-    diagramTitle: 'ชุดขับเคลื่อนสายพาน (CVT)',
-    imageDataUrl:
-      'https://images.unsplash.com/photo-1568772585407-9361f9bf3a87?auto=format&fit=crop&w=600&q=80',
-    severity: 'medium',
-    syncedToCustomerHistory: true,
-    revision: 1,
-    createdAt: '2025-02-12T10:15:00.000Z',
-    updatedAt: '2025-02-12T10:15:00.000Z',
-  },
-];
-
-export function loadFieldSymptomCases(): VisualSymptomRecord[] {
-  try {
-    const raw = localStorage.getItem(FIELD_SYMPTOM_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_FIELD_CASES;
-}
-
-export function saveFieldSymptomCases(cases: VisualSymptomRecord[]): void {
-  try {
-    localStorage.setItem(FIELD_SYMPTOM_STORAGE_KEY, JSON.stringify(cases));
-  } catch {
-    // ignore storage quota errors
-  }
-}
+import {
+  createFieldSymptomAIMemoryPayload,
+  createFieldSymptomRecordId,
+  type VisualSymptomRecord,
+} from '../services/fieldSymptomService';
+export { FIELD_SYMPTOM_STORAGE_KEY } from '../services/fieldSymptomService';
+export type { VisualSymptomRecord } from '../services/fieldSymptomService';
 
 export async function compressImageDataUrl(file: File, maxDim = 800, quality = 0.78): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -163,31 +69,8 @@ export async function compressImageDataUrl(file: File, maxDim = 800, quality = 0
 }
 
 export function syncSymptomRecordToAIMemory(record: VisualSymptomRecord): void {
-  const details = [
-    `[คู่มือปฏิบัติจริง & กันลืม] อาการที่พบ: ${record.symptomTitle}`,
-    record.customerName ? `ลูกค้า: ${record.customerName}${record.licensePlate ? ` (${record.licensePlate})` : ''}` : '',
-    record.visualObservation ? `สภาพจุดที่ชำรุดจากภาพถ่าย: ${record.visualObservation}` : '',
-    record.realCause ? `สาเหตุจริง (เป็นเพราะอะไร): ${record.realCause}` : '',
-    record.practicalSolution ? `วิธีแก้จบหน้างาน: ${record.practicalSolution}` : '',
-    record.antiForgetNote ? `จุดกันลืม (สำหรับช่างนานๆ ทำที): ${record.antiForgetNote}` : '',
-    record.partName ? `อะไหล่ที่เกี่ยวข้อง: ${record.partName}${record.partNo ? ` (${record.partNo})` : ''}` : '',
-    record.diagramTitle ? `อ้างอิงผัง OEM: ${record.diagramTitle}${record.marker ? ` ชิ้นที่ #${record.marker}` : ''}` : '',
-  ]
-    .filter(Boolean)
-    .join(' | ');
-
-  aiMemoryService.addMemory({
-    category: 'learned_solution',
-    title: `📸 คู่มือปฏิบัติจริง: ${record.symptomTitle}`,
-    content: details,
-    bikeModel: record.bikeModel || 'ทุกรุ่น',
-    customerName: record.customerName,
-    partNo: record.partNo,
-    realCause: record.realCause,
-    imageUrl: record.imageDataUrl,
-    isFieldManual: true,
-    source: 'owner_taught',
-  });
+  // This payload is a separate technical-only projection: no customer fields and no photo/image URL.
+  aiMemoryService.addMemory(createFieldSymptomAIMemoryPayload(record));
 }
 
 /* ================= LIVE WEBRTC CAMERA MODULE (โมดูลกล้องถ่ายรูปจุดที่ชำรุด) ================= */
@@ -452,7 +335,7 @@ export const LiveCameraCaptureBox: React.FC<{
               แตะเพื่อเปิดโมดูลกล้องถ่ายรูปจุดที่ชำรุด หรือสภาพอะไหล่ที่เสียหาย
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              ภาพและสาเหตุจะถูกบันทึกลงฐานข้อมูลออฟไลน์ (IndexedDB) และซิงค์เข้าประวัติลูกค้าโดยอัตโนมัติ
+              ภาพและบันทึกจะเก็บในเครื่อง; เมื่อระบุลูกค้า ระบบเพิ่มรายการไว้ในประวัติลูกค้าของเครื่องนี้เท่านั้น
             </div>
           </div>
         )
@@ -468,7 +351,7 @@ interface FieldSymptomModalProps {
   customers?: Customer[];
   activeJob?: ActiveJob;
   availableBikeModels?: string[];
-  onSave: (record: VisualSymptomRecord) => void;
+  onSave: (record: VisualSymptomRecord) => void | Promise<void>;
 }
 
 export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
@@ -500,6 +383,9 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
   const [imageDataUrl, setImageDataUrl] = useState(initialData?.imageDataUrl || '');
   const [severity, setSeverity] = useState<'high' | 'medium' | 'tip'>(initialData?.severity || 'high');
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [aiDraftNeedsConfirmation, setAiDraftNeedsConfirmation] = useState(false);
+  const [aiDraftConfirmed, setAiDraftConfirmed] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -519,6 +405,9 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
       setMarker(initialData?.marker || '');
       setImageDataUrl(initialData?.imageDataUrl || '');
       setSeverity(initialData?.severity || 'high');
+      setAiDraftNeedsConfirmation(false);
+      setAiDraftConfirmed(false);
+      setIsSaving(false);
       setAiError(null);
     }
   }, [isOpen, initialData, activeJob]);
@@ -538,158 +427,135 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
 
   const handleAiAutoDraft = async () => {
     if (!imageDataUrl && !symptomTitle.trim() && !partName.trim()) {
-      setAiError('กรุณาถ่ายภาพจุดที่ชำรุด หรือระบุชื่ออาการ/ชื่ออะไหล่ก่อนให้ AI ช่วยร่างครับ');
+      setAiError('กรุณาแนบภาพหรือระบุอาการ/ชื่ออะไหล่ก่อนให้ AI ช่วยร่าง');
       return;
     }
     setAiAnalyzing(true);
+    setAiDraftNeedsConfirmation(false);
+    setAiDraftConfirmed(false);
     setAiError(null);
     try {
-      const prompt = `คุณคือหัวหน้าช่างมอเตอร์ไซค์ประสบการณ์สูง ช่วยวิเคราะห์และร่าง "คู่มือจากการปฏิบัติจริง & กันลืม (ไม่ใช่ทฤษฎีตำรา)" สำหรับบันทึกเข้าฐานข้อมูลซ่อมและประวัติลูกค้า:
-ข้อมูลหน้างานตอนนี้:
-- ลูกค้า: ${customerName || 'ลูกค้าหน้าร้าน'} ${licensePlate ? `(ทะเบียน ${licensePlate})` : ''}
-- รุ่นรถ: ${bikeModel || 'มอเตอร์ไซค์ทั่วไป'}
+      const prompt = `ช่วยร่างบันทึกตรวจอาการจากข้อมูลที่ให้มา โดยแยกสิ่งที่เห็นจากภาพออกจากข้อสันนิษฐาน ห้ามอ้างว่าได้รื้อ ตรวจวัด หรือยืนยันสาเหตุแล้วถ้าไม่มีข้อมูลนั้น หากหลักฐานไม่พอให้เว้นช่องว่างหรือระบุว่า "ยังไม่ยืนยัน" และเสนอขั้นตอนตรวจสอบแทนการฟันธง
+ข้อมูลทางเทคนิคที่ช่างระบุ (ไม่ส่งชื่อลูกค้า เบอร์โทร หรือทะเบียน):
+- รุ่นรถ: ${bikeModel || 'ไม่ได้ระบุ'}
 - ผัง OEM: ${diagramTitle || '-'} ${marker ? `(ชิ้นหมายเลข #${marker})` : ''}
-- อะไหล่/จุดที่ชำรุด: ${partName || '-'} ${partNo ? `(รหัส ${partNo})` : ''}
-- อาการเบื้องต้นที่ช่างระบุ: ${symptomTitle || 'วิเคราะห์จากภาพถ่ายและอะไหล่ชิ้นนี้'}
+- อะไหล่/จุดที่ตรวจ: ${partName || '-'} ${partNo ? `(รหัส ${partNo})` : ''}
+- อาการที่ช่างระบุ: ${symptomTitle || 'ยังไม่ได้ระบุ'}
+- สิ่งที่ช่างเห็น/ตรวจพบ: ${visualObservation || 'ยังไม่ได้ระบุ'}
 
-กรุณาตอบกลับมาในรูปแบบ JSON เท่านั้น (ห้ามมี markdown อื่นนอก JSON) ดังนี้:
+ตอบกลับ JSON เท่านั้น:
 {
-  "symptomTitle": "สรุปอาการที่พบหน้างานแบบภาษาช่างเข้าใจง่าย",
-  "visualObservation": "สภาพจุดที่ชำรุดที่เห็นในภาพ (เช่น รอยไหม้, สึกเป็นร่อง, คราบน้ำมันรั่ว, โอริงบวม)",
-  "realCause": "เป็นเพราะอะไร (สาเหตุแท้จริงจากการรื้อหน้างานจริง ไม่เอาทฤษฎีน้ำท่วมทุ่ง)",
-  "practicalSolution": "สูตรแก้จบหน้างานแบบรวบรัด 1-2-3 ไม่ต้องงมซ้ำ",
-  "antiForgetNote": "ทริคกันลืมสำหรับช่างที่นานๆ ทำที (เช่น จุดห้ามใส่กลับด้าน, โอริงที่ห้ามลืมเปลี่ยน, ลำดับขันน็อต)"
+  "symptomTitle": "อาการตามข้อมูลที่ช่างให้มา; ห้ามแต่งข้อมูลหน้างานเพิ่ม",
+  "visualObservation": "เฉพาะสิ่งที่เห็นได้จากภาพ/ข้อมูล; ถ้าไม่ชัดให้ระบุว่าไม่ชัด",
+  "realCause": "สมมติฐานพร้อมคำว่าอาจ/เป็นไปได้ หรือเว้นว่างหากไม่มีหลักฐานยืนยัน",
+  "practicalSolution": "ขั้นตอนตรวจยืนยันอย่างปลอดภัยก่อนเสนอซ่อม; แยกคำแนะนำทั่วไปออกจากข้อเท็จจริง",
+  "antiForgetNote": "ข้อควรระวังที่เกี่ยวข้องโดยตรง หรือเว้นว่าง"
 }`;
 
+      const aiService = await loadAIService();
       const aiResult = await aiService.sendMessage({
         message: prompt,
-        image: imageDataUrl && imageDataUrl.startsWith('data:image') ? imageDataUrl : undefined,
-        storeContext: bikeModel
+        image: imageDataUrl.startsWith('data:image/') ? imageDataUrl : undefined,
+        storeContext: bikeModel || symptomTitle
           ? {
               activeJob: {
-                bikeModel,
-                customerName: customerName || undefined,
-                licensePlate: licensePlate || undefined,
+                bikeModel: bikeModel || undefined,
                 symptoms: symptomTitle || undefined,
+                identityRedacted: true,
               },
             }
           : undefined,
       });
 
-      const rawText: string = (aiResult.fullText || '').trim();
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      let populatedFromJson = false;
-      if (jsonMatch) {
-        try {
-          const parsed = JSON.parse(jsonMatch[0]);
-          if (parsed && typeof parsed === 'object') {
-            if (typeof parsed.symptomTitle === 'string' && parsed.symptomTitle.trim() && !symptomTitle.trim()) {
-              setSymptomTitle(parsed.symptomTitle.trim());
-            }
-            if (typeof parsed.visualObservation === 'string' && parsed.visualObservation.trim()) {
-              setVisualObservation(parsed.visualObservation.trim());
-              populatedFromJson = true;
-            }
-            if (typeof parsed.realCause === 'string' && parsed.realCause.trim()) {
-              setRealCause(parsed.realCause.trim());
-              populatedFromJson = true;
-            }
-            if (typeof parsed.practicalSolution === 'string' && parsed.practicalSolution.trim()) {
-              setPracticalSolution(parsed.practicalSolution.trim());
-              populatedFromJson = true;
-            }
-            if (typeof parsed.antiForgetNote === 'string' && parsed.antiForgetNote.trim()) {
-              setAntiForgetNote(parsed.antiForgetNote.trim());
-              populatedFromJson = true;
-            }
-          }
-        } catch {
-          populatedFromJson = false;
-        }
+      if (aiResult.aiSource === 'offline_isan' || aiResult.aiSource === 'offline_fallback') {
+        throw new Error('ขณะนี้ได้คำตอบจากโหมดออฟไลน์ซึ่งไม่ได้วิเคราะห์ภาพหรือร่างจากโมเดลออนไลน์ จึงไม่เติมข้อมูลให้');
+      }
+      if (imageDataUrl.startsWith('data:image/') && aiResult.mediaAnalyzed !== true) {
+        throw new Error('ระบบยังยืนยันไม่ได้ว่า AI ได้รับและวิเคราะห์ภาพจริง กรุณาลองใหม่หรือกรอกข้อมูลจากการตรวจหน้างานเอง');
       }
 
-      if (!populatedFromJson) {
-        if (rawText && !rawText.includes('โหมดออฟไลน์')) {
-          setRealCause((prev) => prev || rawText.slice(0, 400));
-        } else {
-          throw new Error('Fallback to structured template');
-        }
+      const rawText = (aiResult.fullText || '').trim();
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) throw new Error('AI ไม่ได้ส่งข้อมูลตามรูปแบบที่ต้องใช้ จึงไม่ได้เติมร่าง');
+      const parsed: unknown = JSON.parse(jsonMatch[0]);
+      if (!parsed || typeof parsed !== 'object') throw new Error('ข้อมูลร่างจาก AI ไม่ถูกต้อง');
+      const draft = parsed as Record<string, unknown>;
+      let applied = false;
+      if (typeof draft.symptomTitle === 'string' && draft.symptomTitle.trim() && !symptomTitle.trim()) {
+        setSymptomTitle(draft.symptomTitle.trim());
+        applied = true;
       }
-    } catch {
-      const targetPart = partName || 'ชิ้นส่วนในผังนี้';
-      if (!symptomTitle.trim()) {
-        setSymptomTitle(`อาการผิดปกติที่ชุด ${targetPart} (${bikeModel || 'หน้างานจริง'})`);
+      if (typeof draft.visualObservation === 'string' && draft.visualObservation.trim()) {
+        setVisualObservation(draft.visualObservation.trim());
+        applied = true;
       }
-      setVisualObservation(
-        (prev) =>
-          prev ||
-          `ตรวจสอบสภาพจริงของ ${targetPart} พบร่องรอยการสึกหรอ/คราบเขม่าหรือซีลเสื่อมสภาพชัดเจนตามภาพถ่ายหน้างาน`
-      );
-      setRealCause(
-        (prev) =>
-          prev ||
-          `เป็นเพราะ ${targetPart} เสื่อมสภาพจากการใช้งานจริง หรือชิ้นส่วนข้างเคียงในผัง ${diagramTitle || 'OEM'} สึกหรอสะสม ทำให้ทำงานเพี้ยน`
-      );
-      setPracticalSolution(
-        (prev) =>
-          prev ||
-          `1. ถอดเช็คจุดสึกหรอเทียบกับภาพถ่ายนี้ทันที ไม่ต้องไล่รื้อจุดอื่นซ้ำ\n2. เปลี่ยน ${targetPart} ${partNo ? `(รหัสแท้ ${partNo})` : ''} พร้อมทำความสะอาดหน้าสัมผัส\n3. ทดสอบติดเครื่องและเช็คอาการก่อนประกอบแฟริ่งกลับ`
-      );
-      setAntiForgetNote(
-        (prev) =>
-          prev ||
-          `กันลืม: ถ่ายรูปตำแหน่งสายไฟ/ท่อและลำดับแหวนรองก่อนถอดทุกครั้ง และเช็คโอริง/ซีลข้างเคียงในผัง ${diagramTitle || ''} พร้อมกันทีเดียว จะได้ไม่ต้องรื้อซ้ำสองรอบ`
-      );
+      if (typeof draft.realCause === 'string' && draft.realCause.trim()) {
+        setRealCause(draft.realCause.trim());
+        applied = true;
+      }
+      if (typeof draft.practicalSolution === 'string' && draft.practicalSolution.trim()) {
+        setPracticalSolution(draft.practicalSolution.trim());
+        applied = true;
+      }
+      if (typeof draft.antiForgetNote === 'string' && draft.antiForgetNote.trim()) {
+        setAntiForgetNote(draft.antiForgetNote.trim());
+        applied = true;
+      }
+      if (!applied) throw new Error('AI ไม่มีข้อมูลที่ใช้ร่างได้จากหลักฐานที่ให้มา');
+      setAiDraftNeedsConfirmation(true);
+      setAiDraftConfirmed(false);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI ช่วยร่างไม่สำเร็จ — ไม่มีการเติมข้อมูลจำลอง');
     } finally {
       setAiAnalyzing(false);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!symptomTitle.trim() && !realCause.trim()) {
-      setAiError('กรุณาระบุรายละเอียดอาการ หรือสาเหตุที่ชำรุดอย่างน้อย 1 ช่องครับ');
+    if (!symptomTitle.trim()) {
+      setAiError('กรุณาระบุอาการที่พบจริงก่อนบันทึก; เว้นสาเหตุไว้ได้หากยังตรวจไม่ยืนยัน');
+      return;
+    }
+    if (aiDraftNeedsConfirmation && !aiDraftConfirmed) {
+      setAiError('กรุณาตรวจทานร่าง AI กับข้อมูลหน้างานและยืนยันก่อนบันทึก');
       return;
     }
 
     const now = new Date().toISOString();
-    const nextRevision = (initialData?.revision || 0) + 1;
     const record: VisualSymptomRecord = {
-      id: initialData?.id || `field-${Date.now()}`,
-      symptomTitle: symptomTitle.trim() || `บันทึกจุดชำรุด: ${partName || diagramTitle || 'ทั่วไป'}`,
+      id: initialData?.id || createFieldSymptomRecordId(),
+      symptomTitle: symptomTitle.trim(),
       visualObservation: visualObservation.trim(),
       realCause: realCause.trim(),
       practicalSolution: practicalSolution.trim(),
       antiForgetNote: antiForgetNote.trim(),
-      bikeModel: bikeModel.trim() || 'ไม่ระบุรุ่น',
-      customerName: customerName.trim() || 'ลูกค้าหน้าร้าน',
+      bikeModel: bikeModel.trim(),
+      customerName: customerName.trim() || undefined,
       phone: phone.trim() || undefined,
       licensePlate: licensePlate.trim() || undefined,
       partName: partName.trim() || undefined,
       partNo: partNo.trim() || undefined,
       diagramTitle: diagramTitle.trim() || undefined,
       marker: marker.trim() || undefined,
-      imageDataUrl:
-        imageDataUrl ||
-        'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=600&q=80',
+      imageDataUrl: imageDataUrl.startsWith('data:image/') ? imageDataUrl : '',
       severity,
-      syncedToCustomerHistory: true,
-      revision: nextRevision,
+      syncedToCustomerHistory: false,
+      revision: (initialData?.revision || 0) + 1,
       createdAt: initialData?.createdAt || now,
       updatedAt: now,
     };
 
-    // 1. Auto-register bike model if new
-    if (record.bikeModel) {
-      syncManager.autoRegisterBikeModels(record.bikeModel, 'auto_detected');
+    setIsSaving(true);
+    setAiError(null);
+    try {
+      await onSave(record);
+      onClose();
+    } catch (err) {
+      setAiError(err instanceof Error ? `บันทึกไม่สำเร็จ: ${err.message}` : 'บันทึกไม่สำเร็จ โปรดลองอีกครั้ง');
+    } finally {
+      setIsSaving(false);
     }
-
-    // 2. Sync to AI Memory
-    syncSymptomRecordToAIMemory(record);
-
-    // 3. Save to Offline Database & Customer History via parent callback
-    onSave(record);
-    onClose();
   };
 
   return (
@@ -704,14 +570,14 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h4 className="font-bold text-sm sm:text-base text-white">
-                  📸 โมดูลกล้องบันทึกจุดที่ชำรุด & ซิงค์ประวัติซ่อมลูกค้าอัตโนมัติ
+                  📸 บันทึกอาการจากงานตรวจจริง
                 </h4>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-                  Offline DB + Auto-Sync
+                  Local DB · ประวัติเครื่องนี้
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 truncate">
-                ถ่ายรูปจุดที่ชำรุด ระบุอาการและสาเหตุ เก็บลงฐานข้อมูลออฟไลน์ (IndexedDB) และซิงค์เข้าประวัติลูกค้าทันที
+                เก็บภาพและอาการในเครื่อง; ถ้าระบุลูกค้าจะเพิ่มเข้า Repair History ของเครื่องนี้เท่านั้น ไม่ซิงค์ประวัติลูกค้าขึ้น Cloud
               </p>
             </div>
           </div>
@@ -727,9 +593,23 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4">
           {aiError && (
-            <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-2">
+            <div role="alert" className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
               <span>{aiError}</span>
+            </div>
+          )}
+          {aiDraftNeedsConfirmation && (
+            <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/40 text-xs text-amber-100 space-y-2">
+              <p>AI ร่างข้อความให้ตรวจทานเท่านั้น — ไม่ใช่ผลตรวจยืนยันจากช่าง ลบหรือแก้ข้อที่ไม่ตรงกับหลักฐานก่อนบันทึก</p>
+              <label className="flex items-start gap-2 font-bold">
+                <input
+                  type="checkbox"
+                  checked={aiDraftConfirmed}
+                  onChange={(event) => setAiDraftConfirmed(event.target.checked)}
+                  className="mt-0.5 accent-amber-400"
+                />
+                <span>ตรวจทานข้อมูล AI กับงานหน้างานแล้ว และยืนยันให้บันทึกร่างนี้</span>
+              </label>
             </div>
           )}
 
@@ -771,7 +651,7 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-purple-300 flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-purple-400" />
-                <span>2. ข้อมูลลูกค้า & รุ่นรถ (ซิงค์เข้าประวัติซ่อมลูกค้า + เพิ่มรุ่นรถอัตโนมัติ)</span>
+                <span>2. ข้อมูลลูกค้า & รถ (บันทึกประวัติในเครื่องนี้)</span>
               </div>
               {customers.length > 0 && (
                 <select
@@ -792,7 +672,7 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 mb-1">
-                  ชื่อลูกค้า (ซิงค์เข้าประวัติซ่อม)
+                  ชื่อลูกค้า (บันทึกในประวัติของเครื่องนี้)
                 </label>
                 <input
                   type="text"
@@ -947,7 +827,7 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
 
             <div>
               <label className="block text-[11px] font-bold text-amber-300 mb-1">
-                สาเหตุที่ชำรุด / เป็นเพราะอะไร (Root Cause จากหน้างานจริง) *
+                สาเหตุที่ชำรุด (กรอกเมื่อมีหลักฐานยืนยัน; เว้นว่างได้)
               </label>
               <textarea
                 rows={2}
@@ -989,7 +869,7 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
             <div className="text-[11px] text-emerald-400 flex items-center gap-1.5">
               <Database className="w-3.5 h-3.5" />
-              <span>บันทึกออฟไลน์ (IndexedDB) + ซิงค์เข้าประวัติลูกค้าอัตโนมัติ</span>
+              <span>บันทึกใน IndexedDB/LocalStorage · ประวัติลูกค้าและบิลเก็บเฉพาะเครื่องนี้</span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1001,10 +881,11 @@ export const FieldSymptomLoggerModal: React.FC<FieldSymptomModalProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+                disabled={isSaving || aiAnalyzing}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition cursor-pointer disabled:opacity-50 disabled:cursor-wait"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>บันทึกภาพอาการ & ซิงค์ประวัติลูกค้า</span>
+                <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึกในเครื่อง & ประวัติลูกค้า'}</span>
               </button>
             </div>
           </div>
@@ -1041,8 +922,8 @@ export const FieldSymptomManualTab: React.FC<{
   customers?: Customer[];
   activeJob?: ActiveJob;
   availableBikeModels?: string[];
-  onAddOrUpdateCase: (record: VisualSymptomRecord) => void;
-  onDeleteCase: (id: string) => void;
+  onAddOrUpdateCase: (record: VisualSymptomRecord) => void | Promise<void>;
+  onDeleteCase: (id: string) => void | Promise<void>;
   onOpenLoggerWithPreset: (preset?: Partial<VisualSymptomRecord>) => void;
   onSendToChat: (prompt: string, imageDataUrl?: string) => void;
   onOpenCustomerHistory?: (customerFilter?: string) => void;
@@ -1066,47 +947,55 @@ export const FieldSymptomManualTab: React.FC<{
   const [quickPhoto, setQuickPhoto] = useState('');
   const [quickCustomer, setQuickCustomer] = useState(activeJob?.customerName || '');
   const [quickPlate, setQuickPlate] = useState(activeJob?.licensePlate || '');
-  const [quickBike, setQuickBike] = useState(activeJob?.bikeModel || 'Honda Wave 110i');
+  const [quickBike, setQuickBike] = useState(activeJob?.bikeModel || '');
   const [quickPart, setQuickPart] = useState('');
   const [quickSymptom, setQuickSymptom] = useState('');
   const [quickCause, setQuickCause] = useState('');
   const [quickSolution, setQuickSolution] = useState('');
+  const [quickSaveError, setQuickSaveError] = useState<string | null>(null);
+  const [quickSaving, setQuickSaving] = useState(false);
 
-  const handleQuickSave = (e: React.FormEvent) => {
+  const handleQuickSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickSymptom.trim() && !quickCause.trim()) return;
+    if (!quickSymptom.trim()) {
+      setQuickSaveError('กรุณาระบุอาการที่พบจริงก่อนบันทึก');
+      return;
+    }
     const now = new Date().toISOString();
     const record: VisualSymptomRecord = {
-      id: `field-${Date.now()}`,
-      symptomTitle: quickSymptom.trim() || `จุดชำรุด: ${quickPart || quickBike}`,
-      visualObservation: quickPart ? `จุดที่ชำรุด: ${quickPart}` : 'บันทึกภาพถ่ายจุดที่ชำรุดจากโมดูลกล้องด่วน',
-      realCause: quickCause.trim() || 'ตรวจสอบพบความเสียหายจากการใช้งานหน้างานจริง',
-      practicalSolution: quickSolution.trim() || 'เปลี่ยนอะไหล่ชิ้นที่ชำรุดและตรวจเช็คจุดข้างเคียง',
+      id: createFieldSymptomRecordId(),
+      symptomTitle: quickSymptom.trim(),
+      visualObservation: '',
+      realCause: quickCause.trim(),
+      practicalSolution: quickSolution.trim(),
       antiForgetNote: '',
-      bikeModel: quickBike.trim() || 'Honda Wave 110i',
-      customerName: quickCustomer.trim() || 'ลูกค้าหน้าร้าน',
+      bikeModel: quickBike.trim(),
+      customerName: quickCustomer.trim() || undefined,
       licensePlate: quickPlate.trim() || undefined,
       partName: quickPart.trim() || undefined,
-      imageDataUrl:
-        quickPhoto ||
-        'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=600&q=80',
-      severity: 'high',
-      syncedToCustomerHistory: true,
+      imageDataUrl: quickPhoto.startsWith('data:image/') ? quickPhoto : '',
+      severity: 'medium',
+      syncedToCustomerHistory: false,
       revision: 1,
       createdAt: now,
       updatedAt: now,
     };
 
-    syncManager.autoRegisterBikeModels(record.bikeModel, 'auto_detected');
-    syncSymptomRecordToAIMemory(record);
-    onAddOrUpdateCase(record);
-
-    setQuickPhoto('');
-    setQuickPart('');
-    setQuickSymptom('');
-    setQuickCause('');
-    setQuickSolution('');
-    setShowInlineCamera(false);
+    setQuickSaving(true);
+    setQuickSaveError(null);
+    try {
+      await onAddOrUpdateCase(record);
+      setQuickPhoto('');
+      setQuickPart('');
+      setQuickSymptom('');
+      setQuickCause('');
+      setQuickSolution('');
+      setShowInlineCamera(false);
+    } catch (error) {
+      setQuickSaveError(error instanceof Error ? error.message : 'บันทึกไม่สำเร็จ โปรดลองอีกครั้ง');
+    } finally {
+      setQuickSaving(false);
+    }
   };
 
   const filteredCases = useMemo(() => {
@@ -1139,14 +1028,14 @@ export const FieldSymptomManualTab: React.FC<{
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
                 <Camera className="w-4 h-4 text-emerald-400" />
-                <span>ระบบบันทึกอาการซ่อมด้วยภาพถ่าย (Offline DB & ซิงค์ประวัติซ่อมลูกค้าอัตโนมัติ)</span>
+                <span>บันทึกเคสตรวจจริงในเครื่องนี้</span>
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
                 {cases.length} เคสในฐานข้อมูล
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              ถ่ายรูปจุดที่ชำรุด พร้อมระบุอาการและสาเหตุ ข้อมูลจะถูกเก็บลงฐานข้อมูลออฟไลน์ (IndexedDB) และซิงค์เข้าประวัติลูกค้าแต่ละรายอัตโนมัติ
+              ภาพและบันทึกเก็บใน LocalStorage/IndexedDB ของเครื่องนี้; ระบุชื่อลูกค้าเพื่อเพิ่ม Repair History ในเครื่องนี้ ไม่ส่งประวัติลูกค้าขึ้น Cloud
             </p>
           </div>
 
@@ -1181,6 +1070,11 @@ export const FieldSymptomManualTab: React.FC<{
             onSubmit={handleQuickSave}
             className="bg-slate-900/95 border border-emerald-500/40 rounded-2xl p-3.5 space-y-3 animate-fadeIn shadow-xl"
           >
+            {quickSaveError && (
+              <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+                {quickSaveError}
+              </div>
+            )}
             <LiveCameraCaptureBox
               imageDataUrl={quickPhoto}
               onCaptureImage={setQuickPhoto}
@@ -1191,7 +1085,7 @@ export const FieldSymptomManualTab: React.FC<{
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
               <div>
                 <label className="block text-[10px] font-bold text-purple-300 mb-1">
-                  ชื่อลูกค้า (ซิงค์ประวัติซ่อม)
+                  ชื่อลูกค้า (ประวัติในเครื่องนี้)
                 </label>
                 <input
                   type="text"
@@ -1275,11 +1169,10 @@ export const FieldSymptomManualTab: React.FC<{
               </div>
               <div>
                 <label className="block text-[10px] font-bold text-amber-300 mb-1">
-                  สาเหตุที่ชำรุด (เป็นเพราะอะไร) *
+                  สาเหตุที่ยืนยันแล้ว (เว้นว่างได้)
                 </label>
                 <input
                   type="text"
-                  required
                   value={quickCause}
                   onChange={(e) => setQuickCause(e.target.value)}
                   placeholder="เช่น โอริงฉีกขาด / ลูกปืนแตก..."
@@ -1302,14 +1195,15 @@ export const FieldSymptomManualTab: React.FC<{
 
             <div className="flex items-center justify-between pt-1">
               <span className="text-[11px] text-slate-400">
-                ⚡ กดบันทึกแล้วระบบจะเก็บลงฐานข้อมูลออฟไลน์ (IndexedDB) และซิงค์เข้าประวัติซ่อมลูกค้าทันที
+                ⚡ บันทึกในเครื่องนี้; หากระบุชื่อลูกค้า จะเพิ่มรายการลง Repair History ของเครื่องนี้ (ไม่ซิงค์ Cloud)
               </span>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
+                disabled={quickSaving}
+                className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
               >
-                <Save className="w-3.5 h-3.5" />
-                <span>บันทึกเข้าฐานข้อมูลออฟไลน์ & ซิงค์ประวัติลูกค้า</span>
+                {quickSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>{quickSaving ? 'กำลังบันทึก...' : 'บันทึกเคสจริงในเครื่อง'}</span>
               </button>
             </div>
           </form>
@@ -1361,7 +1255,7 @@ export const FieldSymptomManualTab: React.FC<{
             <Camera className="w-10 h-10 text-slate-600 mx-auto" />
             <div className="text-sm font-bold text-slate-300">ยังไม่มีบันทึกอาการที่ตรงกับคำค้นหา</div>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              กดปุ่มเปิดโมดูลกล้องด้านบนเพื่อถ่ายภาพจุดที่ชำรุด ระบุอาการและสาเหตุ เก็บลงฐานข้อมูลออฟไลน์และซิงค์เข้าประวัติลูกค้า
+              กดปุ่มบันทึกเคสเพื่อเก็บอาการและภาพจริงในเครื่อง; หากระบุลูกค้า รายการจะปรากฏในประวัติซ่อมของเครื่องนี้
             </p>
           </div>
         ) : (
@@ -1376,11 +1270,18 @@ export const FieldSymptomManualTab: React.FC<{
                   <div>
                     {/* Top Image + Badges */}
                     <div className="relative h-44 bg-slate-900 border-b border-slate-800 overflow-hidden">
-                      <img
-                        src={item.imageDataUrl}
-                        alt={item.symptomTitle}
-                        className="w-full h-full object-cover"
-                      />
+                      {item.imageDataUrl ? (
+                        <img
+                          src={item.imageDataUrl}
+                          alt={item.symptomTitle}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-500">
+                          <Camera className="w-8 h-8" />
+                          <span className="text-xs">ไม่มีภาพแนบ</span>
+                        </div>
+                      )}
                       <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
                       <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1399,14 +1300,16 @@ export const FieldSymptomManualTab: React.FC<{
                               ? '💡 ทริคกันลืม'
                               : '🔧 คู่มือปฏิบัติจริง'}
                           </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/30">
-                            🛵 {item.bikeModel}
-                          </span>
+                          {item.bikeModel && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/30">
+                              🛵 {item.bikeModel}
+                            </span>
+                          )}
                         </div>
 
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-500/40 flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>ซิงค์ออฟไลน์แล้ว</span>
+                          <span>บันทึกในเครื่องนี้</span>
                         </span>
                       </div>
 
@@ -1463,12 +1366,14 @@ export const FieldSymptomManualTab: React.FC<{
                         </div>
                       )}
 
-                      <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/30">
-                        <div className="text-[10px] font-extrabold text-amber-400 mb-0.5">
-                          🎯 สาเหตุที่ชำรุด (เป็นเพราะอะไร — ของจริงหน้างาน):
+                      {item.realCause && (
+                        <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-500/30">
+                          <div className="text-[10px] font-extrabold text-amber-400 mb-0.5">
+                            🎯 สาเหตุที่ช่างยืนยัน/ระบุ:
+                          </div>
+                          <div className="text-white font-medium leading-relaxed">{item.realCause}</div>
                         </div>
-                        <div className="text-white font-medium leading-relaxed">{item.realCause}</div>
-                      </div>
+                      )}
 
                       {item.practicalSolution && (
                         <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30">

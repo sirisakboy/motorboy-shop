@@ -291,14 +291,6 @@ async function postDeployAdvice() {
   const baseUrl = `https://${PROJECT_NAME}.pages.dev`;
   const secrets = runWrangler(['pages', 'secret', 'list', '--project-name', PROJECT_NAME], { quiet: true });
   if (secrets.status === 0) {
-    if (/GEMINI_API_KEY/.test(secrets.output)) {
-      process.stdout.write('   ✅ ตั้ง GEMINI_API_KEY ไว้แล้ว (AI ตัวหลักพร้อม)\n');
-    } else {
-      process.stdout.write(
-        '   ⚠️  ยังไม่มี GEMINI_API_KEY — เว็บยังใช้งานได้ (จะวิ่ง Workers AI แล้วค่อยลงโหมดสำรองในเครื่อง)\n' +
-          '      ถ้าอยากได้คำตอบแม่นขึ้น: npm run cf:secret:gemini แล้ว npm run cf:deploy อีกรอบ\n',
-      );
-    }
     const hasId = /BIGGO_CLIENT_ID/.test(secrets.output);
     const hasSecret = /BIGGO_CLIENT_SECRET/.test(secrets.output);
     if (hasId && hasSecret) {

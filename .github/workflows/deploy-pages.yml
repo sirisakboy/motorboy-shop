@@ -11,7 +11,7 @@
 #   3) มิกเรต D1 เฉพาะตารางที่ยังไม่ถูก_apply (idempotent — รันซ้ำปลอดภัย)
 #   4) แนบ APK ตัวล่าสุด (จากรอบบิลด์ Android) เข้า dist/ → โหลดตรงได้จากเว็บร้านโดยไม่ต้องล็อกอิน GitHub
 #   5) อัปโหลด dist/ ขึ้น Pages (production)
-#   6) ถ้ามี secret GEMINI_API_KEY ตั้งไว้ให้ → ใส่เป็น Pages secret ให้เอง
+#   6) ถ้ามี GitHub secret GEMINI_API_KEY ให้ตั้งเป็น Pages secret ฝั่ง server
 #   7) health check หลัง deploy (retry) แล้วสรุปผล
 #
 # อยาก redeploy ด้วยมือ (ไม่ต้องแก้โค้ด): แท็บ Actions → "Deploy to Cloudflare Pages (push เข้า main)"
@@ -45,7 +45,6 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - name: แจ้งเมื่อยังไม่ตั้ง token (ข้าม deploy ไม่ให้_jobแดงมั่ว)
         if: env.CLOUDFLARE_API_TOKEN == ''
@@ -84,7 +83,9 @@ jobs:
           npm run test:express
           npm run test:cal
           npm run test:ev
-          npm run test:key
+          npm run test:ai-config
+          npm run test:ai-persona
+          npm run test:gemini-api
           npm run test:biggo
           npm run test:ux
           npm run test:mascot-activity
@@ -98,6 +99,8 @@ jobs:
           npm run test:invoice-stock
           npm run test:catalog
           npm run test:knowledge
+          npm run test:real-data
+          npm run test:field-symptom
           npm run test:pricing
           npm run test:pricing-api
           npm run android:check
@@ -110,9 +113,16 @@ jobs:
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npx wrangler d1 migrations apply motorboy-db --remote
 
-      - name: ใส่ GEMINI_API_KEY เป็น Pages secret (ถ้าตั้ง secret ไว้ให้)
-        if: env.CLOUDFLARE_API_TOKEN != '' && env.GEMINI_API_KEY != ''
-        run: printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop
+      - name: ตั้ง Gemini server key เป็น Pages secret (ถ้ามี)
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "${GEMINI_API_KEY:-}" ]; then
+            printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop
+          else
+            echo "::notice::GEMINI_API_KEY ยังไม่ได้ตั้งใน GitHub secrets — chat จะ fallback เป็น Local-0.1"
+          fi
 
       # แนบ APK ตัวล่าสุดไปกับเว็บ → เจ้าของร้านกดโหลดจากมือถือได้ลิงก์เดียว **ไม่ต้องล็อกอิน GitHub**
       # (repo นี้เป็น private: ทั้ง artifact และ Release ของ GitHub ต้องล็อกอินก่อนกดโหลดเสมอ — ไม่สะดวกตอนอยู่หน้างาน)
