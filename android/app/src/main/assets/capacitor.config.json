@@ -1,0 +1,33 @@
+{
+	"appId": "com.motorboy.rcmb.shine",
+	"appName": "MotorBoy Shine",
+	"webDir": "dist",
+	"backgroundColor": "#0b0d12",
+	"loggingBehavior": "none",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": false
+	},
+	"android": {
+		"path": "android",
+		"webContentsDebuggingEnabled": false
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchShowDuration": 350,
+			"launchAutoHide": true,
+			"backgroundColor": "#0b0d12",
+			"androidSplashResourceName": "splash",
+			"androidScaleType": "CENTER_INSIDE",
+			"showSpinner": false
+		},
+		"StatusBar": {
+			"backgroundColor": "#0b0d12",
+			"style": "LIGHT",
+			"overlaysWebView": false
+		},
+		"Keyboard": {
+			"resizeOnFullScreen": true
+		}
+	}
+}
