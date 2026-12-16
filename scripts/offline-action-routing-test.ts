@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { aiService } from '../src/services/aiService.ts';
+import { aiService, stripHiddenTags } from '../src/services/aiService.ts';
+import { aiMemoryService } from '../src/services/aiMemoryService.ts';
 import { detectDirectCommand, parseActionFromText } from '../src/services/garageActionEngine.ts';
+import { biggoService } from '../src/services/biggoService.ts';
 import { answerOfflineIsan } from '../src/lib/offlineIsanAi.ts';
+import { createAiTextRedactor, redactAiText } from '../src/lib/aiPrivacy.ts';
 import type { AIResponseMeta } from '../src/services/aiService.ts';
 
 const originalFetch = globalThis.fetch;
@@ -26,6 +29,22 @@ const offlineContext = {
 };
 
 async function main() {
+  const labelledPii = redactAiText('ชื่อลูกค้า: สมชาย เบอร์ 0891234567 ทะเบียน 1กข 1234 owner@example.test');
+  assert.match(labelledPii, /\[ชื่อลูกค้า\]/);
+  assert.match(labelledPii, /\[เบอร์โทร\]/);
+  assert.match(labelledPii, /\[ทะเบียนรถ\]/);
+  assert.match(labelledPii, /\[อีเมล\]/);
+  const knownNameRedactor = createAiTextRedactor({ customers: [{ name: 'Jordan Lee' }] });
+  assert.match(knownNameRedactor('Please inspect the carburetor for Jordan Lee'), /\[ชื่อลูกค้า\]/);
+  assert.equal(redactAiText('คุณภาพน้ำมันเครื่องควรตรวจอะไร'), 'คุณภาพน้ำมันเครื่องควรตรวจอะไร', 'ordinary repair terms remain useful');
+  assert.equal(redactAiText('Part name: clutch lever'), 'Part name: clutch lever', 'generic part-name labels are not mistaken for customer names');
+
+  const allMemoryPrompt = aiMemoryService.getMemoriesForPrompt('Wave 125i');
+  const publicMemoryPrompt = aiMemoryService.getMemoriesForPrompt('Wave 125i', 'Wave 125i', { includeCustomerSpecific: false });
+  assert.match(allMemoryPrompt, /คุณสมเกียรติ/, 'the default memory prompt retains the existing local-only customer case');
+  assert.doesNotMatch(publicMemoryPrompt, /คุณสมเกียรติ|53mm|Wave 125i/, 'public-safe memory retrieval omits customer-specific records');
+  assert.match(publicMemoryPrompt, /น้ำมันเครื่อง 4 จังหวะ/, 'public-safe memory retrieval still keeps general shop knowledge');
+
   let meta: AIResponseMeta | undefined;
   const stockCommand = await aiService.sendMessage({
     message: 'เพิ่มสต็อก น้ำมันเครื่อง 4T 0.8L 3 ขวด',
@@ -211,22 +230,69 @@ async function main() {
   assert.equal(openToolAction?.status, 'pending_confirmation');
   assert.equal(fetchCalls, 0);
 
+  assert.equal(stripHiddenTags('Visible<!--SUGGESTIONS:["next"]'), 'Visible', 'unterminated hidden tags must not leak after a completed response');
+  assert.equal(stripHiddenTags('Visible<!--RECOMMENDED_PARTS:[', true), 'Visible', 'partial hidden tags stay hidden while streaming');
+
   let apiRequestUrl = '';
   let apiRequestBody: Record<string, unknown> | null = null;
+  let apiRequestHeaders: Headers | null = null;
   globalThis.fetch = (async (input, init) => {
     fetchCalls++;
     apiRequestUrl = String(input);
     apiRequestBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
-    return new Response(
-      'data: {"meta":{"source":"gemini","model":"test-model"}}\n\n'
-        + 'data: {"response":"รับทราบ"}\n\n'
-        + 'data: [DONE]\n\n',
-      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
-    );
+    apiRequestHeaders = new Headers(init?.headers);
+    const metaSource = (apiRequestBody as any)?.provider === 'public' ? 'backup_ai' : 'gemini';
+    const chunks = [
+      `data: {"meta":{"source":"${metaSource}",`,
+      '"model":"test-model","department":"general","departmentName":"คุยทั่วไป","grounded":true}}\r\n\r\n',
+      'data:{"response":"รับ',
+      'ทราบ"}\r\n',
+      'data: [DONE]\r\n\r\n',
+    ];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
   }) as typeof fetch;
+  let onlineMeta: AIResponseMeta | undefined;
   const onlineReply = await aiService.sendMessage({
     message: 'สวัสดี',
     isOnline: true,
+    screenContext: {
+      id: 'dashboard', title: 'ภาพรวมร้าน', focus: 'สรุปข้อมูลร้าน',
+      facts: ['SCREEN_CUSTOMER_NAME_SENTINEL', 'SCREEN_PLATE_SENTINEL'],
+    },
+    storeContext: {
+      activeJob: {
+        bikeModel: 'Wave 110i',
+        customerName: 'STORE_CUSTOMER_NAME_SENTINEL',
+        phone: 'STORE_PHONE_SENTINEL',
+        licensePlate: 'STORE_PLATE_SENTINEL',
+        symptoms: 'เครื่องสะดุดตอนร้อน',
+        status: 'repairing',
+        notes: 'STORE_JOB_NOTE_SENTINEL',
+        partsUsed: [{ id: 'PRIVATE_PART_ID_SENTINEL', name: 'หัวเทียน', quantity: 1, price: 80, cost: 50, note: 'PRIVATE_PART_NOTE_SENTINEL' }],
+      },
+      customers: [{ name: 'STORE_CUSTOMER_NAME_SENTINEL', phone: 'STORE_PHONE_SENTINEL', licensePlate: 'STORE_PLATE_SENTINEL' }],
+      customersCount: 15,
+      appointments: {
+        today: 1,
+        overdue: 0,
+        next7Days: 2,
+        upcoming: ['นัดรับรถเข้าอู่: APPOINTMENT_NAME_SENTINEL รถ Wave 110i ทะเบียน 1กข 1234 — พฤหัส 12 พ.ย. 2569 เวลา 09:00 น. (APPOINTMENT_NOTE_SENTINEL)'],
+      },
+      inventoryStats: {
+        totalItems: 9,
+        lowStockCount: 1,
+        lowStock: [{ name: 'ผ้าเบรก', partNo: 'BRK-01', stock: 1, minThreshold: 2, sellPrice: 200 }],
+        topItems: [],
+      },
+      privateExtra: 'PRIVATE_STORE_EXTRA_SENTINEL',
+    },
     offlineContext: {
       ...offlineContext,
       app: {
@@ -243,16 +309,97 @@ async function main() {
         },
       },
     } as any,
+    onMeta: (value) => { onlineMeta = value; },
   });
   const serializedApiBody = JSON.stringify(apiRequestBody);
+  const sentStoreContext = (apiRequestBody as any)?.storeContext;
   assert.equal(fetchCalls, 1, 'the generic online request reaches the API once');
   assert.ok(apiRequestUrl.endsWith('/api/chat'));
   assert.equal(onlineReply.fullText, 'รับทราบ');
   assert.equal('offlineContext' in (apiRequestBody || {}), false, 'Local-0.1 context is not a /api/chat field');
   assert.doesNotMatch(serializedApiBody, /LOCAL_(?:ARCHIVED_INVOICE|INVOICE_TITLE|INVOICE_DETAILS|CUSTOMER)_SENTINEL/);
-  assert.doesNotMatch(serializedApiBody, /invoiceHistory|deductedParts/);
+  assert.doesNotMatch(serializedApiBody, /invoiceHistory|deductedParts|PRIVATE_STORE_EXTRA_SENTINEL/);
+  assert.doesNotMatch(serializedApiBody, /STORE_CUSTOMER_NAME_SENTINEL|STORE_PHONE_SENTINEL|STORE_PLATE_SENTINEL/);
+  assert.doesNotMatch(serializedApiBody, /APPOINTMENT_NAME_SENTINEL|APPOINTMENT_NOTE_SENTINEL|PRIVATE_PART_NOTE_SENTINEL/);
+  assert.doesNotMatch(serializedApiBody, /SCREEN_CUSTOMER_NAME_SENTINEL|SCREEN_PLATE_SENTINEL/);
+  assert.equal(sentStoreContext.activeJob.bikeModel, 'Wave 110i', 'the online projection keeps useful repair context');
+  assert.equal(sentStoreContext.activeJob.identityRedacted, true);
+  assert.equal(sentStoreContext.activeJob.partsUsed[0].quantity, 1);
+  assert.equal('customers' in sentStoreContext, false, 'bulk customer records never leave the device');
+  assert.equal(sentStoreContext.customersCount, 15, 'an aggregate customer count is safe to retain');
+  assert.deepEqual(sentStoreContext.appointments.upcoming, ['นัดรับรถเข้าอู่: พฤหัส 12 พ.ย. 2569 เวลา 09:00 น.']);
+  assert.equal(sentStoreContext.appointments.identitiesRedacted, true);
+  assert.deepEqual((apiRequestBody as any)?.screenContext.facts, [], 'live screen facts are omitted because they can contain customer identity');
+  assert.equal(onlineMeta?.department, 'general', 'department metadata is forwarded to the UI');
+  assert.equal(onlineMeta?.departmentName, 'คุยทั่วไป');
+  assert.equal(onlineMeta?.grounded, true);
+  assert.equal(onlineReply.aiModel, 'test-model');
 
-  console.log('Offline Local-0.1 routing: invoice-based demand, confirmation actions, no-network behavior, and online API privacy boundary pass.');
+  const publicKey = `AIza${'A'.repeat(35)}`;
+  const publicReply = await aiService.sendMessage({
+    message: 'ช่วยวิเคราะห์รถลูกค้าชื่อ PUBLIC_CUSTOMER_SENTINEL คุณวาสนา โทร 081-234-5678 ทะเบียน 1กข 1234 อีเมล owner-private@example.test',
+    history: [{ role: 'user', content: 'ก่อนหน้านี้คุยกับ PUBLIC_CUSTOMER_SENTINEL เบอร์ 0812345678; โทรหาคุณวาสนา เบอร์ 087-111-2233' } as any],
+    screenContext: { id: 'dashboard', title: 'PUBLIC_CUSTOMER_SENTINEL', focus: 'PUBLIC_PLATE_SENTINEL', facts: ['PUBLIC_CUSTOMER_SENTINEL'] },
+    voicePhoneticContext: {
+      rawTranscript: 'โทรหา PUBLIC_CUSTOMER_SENTINEL เบอร์ 081-234-5678 ทะเบียน 1กข 1234',
+      normalizedText: 'โทรหา PUBLIC_CUSTOMER_SENTINEL เบอร์ 081-234-5678 ทะเบียน 1กข 1234',
+      phoneticPinyin: 'PUBLIC_CUSTOMER_SENTINEL 081-234-5678',
+      detectedHints: ['PRIVATE_VOICE_HINT_SENTINEL'],
+      mode: 'hands-free',
+    },
+    centralKnowledge: [{ symptomPattern: 'PRIVATE_KB_SENTINEL', customerName: 'PUBLIC_CUSTOMER_SENTINEL' }],
+    storeContext: {
+      activeJob: {
+        bikeModel: 'Honda Wave 110i',
+        customerName: 'PUBLIC_CUSTOMER_SENTINEL',
+        phone: '081-234-5678',
+        licensePlate: '1กข 1234',
+        symptoms: 'PRIVATE_SYMPTOM_SENTINEL',
+      },
+      customers: [{ name: 'PUBLIC_CUSTOMER_SENTINEL', phone: '081-234-5678', licensePlate: '1กข 1234' }],
+    },
+    isOnline: true,
+    config: { provider: 'public', geminiApiKey: publicKey },
+  });
+  const serializedPublicBody = JSON.stringify(apiRequestBody);
+  assert.equal((apiRequestBody as any)?.provider, 'public');
+  assert.equal('memories' in (apiRequestBody || {}), false, 'public-provider requests omit private Local Memory');
+  assert.equal('history' in (apiRequestBody || {}), false, 'public-provider requests do not forward chat history');
+  assert.equal('screenContext' in (apiRequestBody || {}), false, 'public-provider requests omit screen context');
+  assert.equal('centralKnowledge' in (apiRequestBody || {}), false, 'public-provider requests omit extra knowledge context');
+  assert.equal('voicePhoneticContext' in (apiRequestBody || {}), false, 'public-provider requests omit voice transcript and hints');
+  assert.doesNotMatch(serializedPublicBody, /PUBLIC_CUSTOMER_SENTINEL|PUBLIC_PLATE_SENTINEL|วาสนา|087-?111-?2233|PRIVATE_VOICE_HINT_SENTINEL|PRIVATE_KB_SENTINEL|PRIVATE_SYMPTOM_SENTINEL/);
+  assert.doesNotMatch(serializedPublicBody, /081-?234-?5678|1กข\s*1234|owner-private@example\.test/);
+  assert.equal((apiRequestBody as any)?.message.includes('[ชื่อลูกค้า]'), true, 'the public-bound message is useful but has customer identity replaced');
+  assert.equal((apiRequestBody as any)?.storeContext.activeJob.bikeModel, 'Honda Wave 110i', 'only a minimized bike model is retained for public-tier routing');
+  assert.equal(apiRequestHeaders?.get('x-gemini-key'), null, 'public-provider requests never transmit the shop Gemini key');
+  assert.equal(publicReply.aiSource, 'backup_ai');
+  const originalSearchParts = biggoService.searchParts;
+  const searchedQueries: string[] = [];
+  try {
+    (biggoService as any).searchParts = async (query: string) => {
+      searchedQueries.push(query);
+      return [];
+    };
+    globalThis.fetch = (async () => {
+      fetchCalls++;
+      const tag = `<!--RECOMMENDED_PARTS:${JSON.stringify(Array.from({ length: 12 }, (_, i) => `item-${i + 1}`))}-->`;
+      const body = [
+        `data: ${JSON.stringify({ meta: { source: 'gemini', model: 'test-model' } })}`,
+        `data: ${JSON.stringify({ response: `ผลค้นอะไหล่ ${tag}` })}`,
+        'data: [DONE]',
+        '',
+      ].join('\n\n');
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch;
+    await aiService.sendMessage({ message: 'ช่วยค้นหาอะไหล่', isOnline: true });
+    assert.ok(searchedQueries.length <= 6, 'AI part tags must not trigger more market searches than the UI can display');
+    assert.equal(searchedQueries.length, new Set(searchedQueries).size, 'duplicate AI part queries are searched once');
+  } finally {
+    (biggoService as any).searchParts = originalSearchParts;
+  }
+
+  console.log('aiService regression: offline actions/demand, SSE chunks + metadata, PII redaction, public-key boundary, and bounded parts lookup passed.');
 }
 
 main()

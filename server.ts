@@ -31,7 +31,7 @@ import {
   type CloudInventoryItem,
   type InventoryTombstone,
 } from "./src/lib/inventorySync.ts";
-import { tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
+import { PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION, tryPublicAiCascade, getPublicAiStatus } from "./src/services/publicAiService.ts";
 import { autoModelsSummary, detectAiTask, modelCascadeFor, GEMINI_FREE_MODELS, cascadeTier, GEMINI_PER_MODEL_TIMEOUT_MS, GEMINI_BETWEEN_MODELS_DELAY_MS, AI_TOTAL_BUDGET_MS, attemptBudget, hasBudget } from "./src/lib/aiModelCatalog";
 // ชั้นท้ายสุดของแคสเคด v2: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
@@ -938,30 +938,48 @@ app.post("/api/chat", async (req, res) => {
     systemInstruction += `\n\n[คลังความจำและการเรียนรู้สะสมของ AI จากเครื่องร้าน (AI Memory ใน IndexedDB — ไม่ผูกกับบัญชีภายนอก)]:\n${memories.slice(0, 12_000)}\n(คำสั่ง: นำความจำข้างต้นมาใช้วิเคราะห์ ตอบคำถาม และอ้างอิงอย่างต่อเนื่องและแม่นยำเสมอ)`;
   }
 
-  // Inject real-time private store database snapshot (active job, customers, inventory, คิวนัดหมายงาน)
+  // Inject only the compact, privacy-minimized shop snapshot sent by aiService.
   if (storeContext && typeof storeContext === "object") {
-    let storeInfo = `\n\n[ฐานข้อมูลส่วนบุคคลประจำร้านบอย อะไหล่ยนต์ (สิทธิ์เต็มที่สำหรับ AI ในการค้นหา อ้างอิง และตอบ)]:`;
+    let storeInfo = `\n\n[ข้อมูลสรุปจากเครื่องร้าน — รายละเอียดระบุตัวลูกค้าคงอยู่ในเครื่อง]:`;
     if (storeContext.activeJob) {
       const aj = storeContext.activeJob;
-      storeInfo += `\n• เคสรถที่กำลังเปิดซ่อมอยู่: รุ่น "${aj.bikeModel || '-'}" | ลูกค้า: ${aj.customerName || '-'} | ทะเบียน: ${aj.licensePlate || '-'} | อาการ: ${aj.symptoms || '-'} | สถานะ: ${aj.status || '-'}`;
+      const bikeModel = typeof aj.bikeModel === "string" ? aj.bikeModel.slice(0, 100) : "-";
+      const symptoms = typeof aj.symptoms === "string" ? aj.symptoms.slice(0, 400) : "-";
+      const status = typeof aj.status === "string" ? aj.status.slice(0, 40) : "-";
+      storeInfo += `\n• เคสรถที่กำลังเปิดซ่อมอยู่: รุ่น "${bikeModel}" | อาการ: ${symptoms} | สถานะ: ${status}`;
+      if (aj.identityRedacted === true) {
+        storeInfo += `\n  - ชื่อ/เบอร์โทร/ทะเบียนของลูกค้าไม่ได้แนบมา และต้องไม่คาดเดาหรือสร้างข้อมูลแทน`;
+      }
       if (Array.isArray(aj.partsUsed) && aj.partsUsed.length > 0) {
-        storeInfo += `\n  - อะไหล่ที่เบิกใส่ในเคสนี้แล้ว: ${aj.partsUsed.map((p: any) => `${p.name} (${p.qty}ชิ้น)`).join(', ')}`;
+        storeInfo += `\n  - อะไหล่ที่เบิกใส่ในเคสนี้แล้ว: ${aj.partsUsed.slice(0, 12).map((part: any) => `${part.name} (${part.quantity ?? part.qty ?? "?"} ชิ้น)`).join(", ")}`;
       }
       if (Array.isArray(aj.laborItems) && aj.laborItems.length > 0) {
-        storeInfo += `\n  - ค่าแรงงานที่ทำแล้ว: ${aj.laborItems.map((l: any) => `${l.name} (${l.cost || l.price || 0}฿)`).join(', ')}`;
+        storeInfo += `\n  - ค่าแรงงานที่ทำแล้ว: ${aj.laborItems.slice(0, 12).map((labor: any) => `${labor.name} (${labor.cost || labor.price || 0}฿)`).join(", ")}`;
       }
     }
-    if (Array.isArray(storeContext.customers) && storeContext.customers.length > 0) {
-      storeInfo += `\n• ข้อมูลลูกค้าในร้าน (รวม ${storeContext.customersCount || storeContext.customers.length} คน): ` +
-        storeContext.customers.slice(0, 30).map((c: any) => `คุณ${c.name} (${c.bikeModel || '-'}, ทะเบียน: ${c.licensePlate || '-'}, เบอร์: ${c.phone || '-'})`).join('; ');
+    if (storeContext.customerDetailsRedacted === true) {
+      const customersCount = Number.isFinite(storeContext.customersCount) && storeContext.customersCount >= 0
+        ? Math.floor(storeContext.customersCount)
+        : "ไม่ระบุ";
+      storeInfo += `\n• ฐานลูกค้า: ${customersCount} ราย — ชื่อ/เบอร์/ทะเบียนเก็บไว้ในเครื่องและไม่ได้แนบมา`;
     }
-    if (storeContext.appointments && typeof storeContext.appointments === 'object') {
+    if (storeContext.appointments && typeof storeContext.appointments === "object") {
       const ap = storeContext.appointments;
-      storeInfo += `\n• คิวงานนัดหมายของร้าน (จากปฏิทินในเครื่องร้าน): วันนี้ ${ap.today || 0} คิว | เลยนัดยังไม่ปิดงาน ${ap.overdue || 0} คิว | 7 วันข้างหน้า ${ap.next7Days || 0} คิว`;
-      if (Array.isArray(ap.upcoming) && ap.upcoming.length > 0) {
-        storeInfo += `\n  - รายการนัดใกล้สุด:\n${ap.upcoming.slice(0, 8).map((line: any) => `    · ${String(line).slice(0, 200)}`).join('\n')}`;
+      storeInfo += `\n• คิวนัดหมาย: วันนี้ ${ap.today || 0} คิว | เลยนัดยังไม่ปิดงาน ${ap.overdue || 0} คิว | 7 วันข้างหน้า ${ap.next7Days || 0} คิว`;
+      const upcoming = Array.isArray(ap.upcoming)
+        ? ap.upcoming.filter((line: unknown) => typeof line === "string").slice(0, 6)
+        : [];
+      if (upcoming.length) {
+        storeInfo += `\n  - รายการนัดใกล้สุด (ไม่รวมชื่อลูกค้า/ทะเบียน/หมายเหตุ):\n${upcoming.map((line: string) => `    · ${line.slice(0, 120)}`).join("\n")}`;
+      } else if (Number.isFinite(ap.upcomingCount) && ap.upcomingCount > 0) {
+        storeInfo += `\n  - มี ${Math.floor(ap.upcomingCount)} นัด แต่รายละเอียดวัน/เวลาเก็บไว้ในเครื่อง`;
+      } else if (ap.identitiesRedacted === true) {
+        storeInfo += `\n  - ไม่มีรายละเอียดรายนัดที่ส่งมาในคำขอนี้`;
       } else {
         storeInfo += `\n  - (ยังไม่มีคิวที่นัดไว้)`;
+      }
+      if (ap.identitiesRedacted === true) {
+        storeInfo += `\n  (ชื่อ/ทะเบียน/หมายเหตุรายนัดเก็บไว้ในเครื่อง ห้ามอนุมานหรือแต่งข้อมูล)`;
       }
       storeInfo += `\n  (กฎ: ถ้าช่างถามเรื่องคิว/นัดหมาย ให้ตอบจากข้อมูลข้างบนนี้เท่านั้น ห้ามแต่งคิวที่ไม่มีอยู่ และถ้าจะนัดใหม่ให้ใช้ action schedule_calendar พร้อม date แบบ YYYY-MM-DD)`;
     }
@@ -969,10 +987,10 @@ app.post("/api/chat", async (req, res) => {
       const inv = storeContext.inventoryStats;
       storeInfo += `\n• สต็อกคลังอะไหล่ (มีทั้งหมด ${inv.totalItems || 0} รายการ):`;
       if (Array.isArray(inv.lowStock) && inv.lowStock.length > 0) {
-        storeInfo += `\n  - อะไหล่ใกล้หมดสต็อก/ต่ำกว่าเกณฑ์: ` + inv.lowStock.slice(0, 30).map((i: any) => `${i.name} (คงเหลือ ${i.stock} ชิ้น, เกณฑ์ ${i.minThreshold}, ราคาขาย ฿${i.sellPrice})`).join(', ');
+        storeInfo += `\n  - อะไหล่ใกล้หมดสต็อก/ต่ำกว่าเกณฑ์: ` + inv.lowStock.slice(0, 20).map((i: any) => `${i.name} (คงเหลือ ${i.stock} ชิ้น, เกณฑ์ ${i.minThreshold}, ราคาขาย ฿${i.sellPrice})`).join(", ");
       }
       if (Array.isArray(inv.topItems) && inv.topItems.length > 0) {
-        storeInfo += `\n  - ตัวอย่างอะไหล่พร้อมจำหน่ายในร้าน: ` + inv.topItems.slice(0, 20).map((i: any) => `${i.name} (สต็อก ${i.stock} ชิ้น @฿${i.sellPrice})`).join(', ');
+        storeInfo += `\n  - ตัวอย่างอะไหล่พร้อมจำหน่ายในร้าน: ` + inv.topItems.slice(0, 12).map((i: any) => `${i.name} (สต็อก ${i.stock} ชิ้น @฿${i.sellPrice})`).join(", ");
       }
     }
     systemInstruction += storeInfo;
@@ -1067,12 +1085,8 @@ app.post("/api/chat", async (req, res) => {
   }
 
   // Helper สำหรับ AI สาธารณะ (ไม่ใช้คีย์): ประวัติแชท + ตรวจไฟล์แนบ
-  const buildPublicHistory = () => Array.isArray(history)
-    ? history.slice(-6).map((h: any) => ({
-        role: h.role === "assistant" ? "assistant" : "user",
-        content: typeof h?.content === "string" ? h.content.slice(0, 4000) : "",
-      }))
-    : [];
+  // PublicAiService validates roles, clips, and redacts the history before it leaves this server.
+  const buildPublicHistory = () => Array.isArray(history) ? history.slice(-6) : [];
   const hasPublicMedia =
     (Array.isArray(images) && images.length > 0) ||
     (Array.isArray(audios) && audios.length > 0) ||
@@ -1138,9 +1152,12 @@ app.post("/api/chat", async (req, res) => {
     const budget = publicTierBudget();
     await new Promise((r) => setTimeout(r, cascadeTier('public-ai').delayBeforeMs));
     return tryPublicAiCascade({
-      systemInstruction,
+      // External public providers receive only a static general prompt, not the assembled shop prompt.
+      systemInstruction: PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION,
       history: buildPublicHistory(),
-      userMessage: finalMessage,
+      userMessage: sanitizedMessage || "กรุณาอธิบายอาการรถจากข้อความที่ให้มา",
+      searchQuery: sanitizedMessage,
+      privacyContext: [storeContext, memories, screenContext, voicePhoneticContext, centralKnowledge, history],
       hasMedia: hasPublicMedia,
       onChunk: writePublicChunk,
       timeoutMs: budget,

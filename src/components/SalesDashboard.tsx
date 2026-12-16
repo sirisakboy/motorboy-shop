@@ -284,9 +284,6 @@ export const SalesDashboard: React.FC<SalesDashboardProps> = ({
             {totalHistoricalInvoices === 0 ? (
               <>
                 <p className="text-sm font-semibold text-slate-200">ยังไม่มีบิลในระบบ</p>
-                <p className="text-xs text-slate-400">
-                  เมื่อออกบิลซ่อมใบแรก ระบบจะแสดงยอดขาย ต้นทุน และกำไรสุทธิให้อัตโนมัติ
-                </p>
                 {/* ไม่ใส่ปุ่ม "ออกบิลใบแรก" ที่นี่ — ป้ายเคสหัวจอมีทางเข้าบิลปุ่มเดียวอยู่แล้ว
                     (กันปุ่มเปิดบิลโผล่ 2 จุดจอเดียวตอนยังไม่มีบิล) */}
               </>

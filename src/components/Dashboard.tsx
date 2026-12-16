@@ -10,6 +10,7 @@ import {
   Users,
   History,
   Camera,
+  Bluetooth,
   CalendarDays,
   PhoneCall,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ interface DashboardProps {
   onOpenMaintenance: () => void;
   onOpenPartInspector: () => void;
   onOpenSoundAnalyzer: () => void;
+  onOpenObdScanner?: () => void;
   onOpenPartsLibrary: () => void;
   onOpenVoiceCall: () => void;
   onOpenHandsFree: () => void;
@@ -54,6 +56,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenMaintenance,
   onOpenPartInspector,
   onOpenSoundAnalyzer,
+  onOpenObdScanner,
   onOpenPartsLibrary,
   onOpenVoiceCall,
   onOpenHandsFree,
@@ -109,7 +112,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* หัวหน้า: ชื่อหน้า + วันที่ (Neo Professional — ไม่มีแบนเนอร์สีจัด) */}
       <div className="flex items-end justify-between gap-3 flex-wrap">
         <div>
-          <p className="nav-label">Dashboard</p>
           <h2 className="neo-heading text-2xl sm:text-3xl text-white leading-tight">ภาพรวมร้านวันนี้</h2>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
@@ -157,7 +159,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <CalendarDays className="w-5 h-5 text-amber-400" />
               <div>
                 <div className="font-bold text-sm text-white">คิวงานนัดหมาย</div>
-                <div className="text-[11px] text-slate-500">เก็บในเครื่องร้าน — ไม่ต้องล็อกอิน ใช้ออฟไลน์ได้</div>
+                <div className="text-[11px] text-slate-500">เก็บข้อมูลในเครื่องร้าน</div>
               </div>
             </div>
             <button
@@ -221,7 +223,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           )}
 
           {aptStats && aptStats.total === 0 && (
-            <p className="text-[11px] text-slate-500">ยังไม่มีคิวที่นัดไว้ — กด "เปิดปฏิทินนัดหมาย" เพื่อจดคิวรับรถ/ส่งรถได้เลย</p>
+            <p className="text-[11px] text-slate-500">ยังไม่มีคิวนัด</p>
           )}
         </div>
       )}
@@ -244,6 +246,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {onOpenCustomers && <button onClick={onOpenCustomers} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-purple-500/50"><Users className="w-5 h-5 text-purple-400 mb-2" /><div className="font-bold text-sm text-white">ฐานข้อมูลลูกค้า</div></button>}
             {onOpenHistory && <button onClick={onOpenHistory} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-indigo-500/50"><History className="w-5 h-5 text-indigo-400 mb-2" /><div className="font-bold text-sm text-white">ประวัติงานซ่อม</div></button>}
             <button onClick={onOpenInventory} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-sky-500/50"><Package className="w-5 h-5 text-sky-400 mb-2" /><div className="font-bold text-sm text-white">คลังอะไหล่</div></button>
+            {onOpenObdScanner && <button onClick={onOpenObdScanner} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-cyan-400/50"><Bluetooth className="w-5 h-5 text-cyan-300 mb-2" /><div className="font-bold text-sm text-white">สแกน ECU · OBD-II</div><div className="text-[10px] text-slate-500 mt-1">BLE · DTC · ประวัติรถ</div></button>}
             <button onClick={onOpenPartInspector} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-amber-500/50"><Wrench className="w-5 h-5 text-amber-400 mb-2" /><div className="font-bold text-sm text-white">สแกนชิ้นส่วน</div></button>
             <button onClick={onOpenSoundAnalyzer} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-rose-500/50"><Activity className="w-5 h-5 text-rose-400 mb-2" /><div className="font-bold text-sm text-white">วิเคราะห์เสียง</div></button>
             <button onClick={onOpenPartsLibrary} className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-left transition hover:border-amber-500/50"><Layers className="w-5 h-5 text-amber-400 mb-2" /><div className="font-bold text-sm text-white">ไดอะแกรม & ผังอะไหล่</div></button>

@@ -24,6 +24,7 @@ import {
   Volume2,
   Camera,
   Layers,
+  Bluetooth,
   ChevronRight
 } from 'lucide-react';
 import { InventoryItem, PendingSyncItem, ActiveJob } from '../types';
@@ -95,6 +96,7 @@ interface GarageLayoutProps {
   onOpenEvManual?: () => void;
   onOpenWiringDiagram?: () => void;
   onOpenSoundAnalyzer?: () => void;
+  onOpenObdScanner?: () => void;
   onOpenPartInspector?: () => void;
   onOpenPartsLibrary?: () => void;
   children: React.ReactNode;
@@ -132,6 +134,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
   onOpenEvManual,
   onOpenWiringDiagram,
   onOpenSoundAnalyzer,
+  onOpenObdScanner,
   onOpenPartInspector,
   onOpenPartsLibrary,
   children,
@@ -280,6 +283,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
           <div>
             <div className="nav-label px-2 pt-3 pb-1 text-slate-400">Mechanical Tools</div>
             <div className="space-y-0.5 mt-1">
+              <NavItem onClick={() => { onOpenObdScanner?.(); onCloseSidebar(); }} icon={Bluetooth} label="สแกน ECU ด้วย OBD-II" />
               <NavItem onClick={() => { onOpenValveSpecs?.(); onCloseSidebar(); }} icon={Sliders} label="ระยะวาล์ว" />
               <NavItem onClick={() => { onOpenWiringDiagram?.(); onCloseSidebar(); }} icon={Zap} label="วงจรสีสายไฟ" />
               <NavItem onClick={() => { onOpenSoundAnalyzer?.(); onCloseSidebar(); }} icon={Volume2} label="วิเคราะห์เสียงเครื่อง" />

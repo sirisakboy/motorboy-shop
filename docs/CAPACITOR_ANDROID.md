@@ -19,7 +19,7 @@
 ## เวอร์ชันและ dependencies
 
 โปรเจกต์ล็อก Capacitor `8.6.3` (`core`, `android`, `cli`) กับปลั๊กอิน Android major 8 รุ่นล่าสุดที่ใช้ร่วมกับ Node 22 ได้
-(รวม App, Browser, Camera, Clipboard, Device, Filesystem, Haptics, Keyboard, Share, Splash Screen และ Status Bar)
+(รวม App, Browser, Camera, Clipboard, Device, Filesystem, Haptics, Keyboard, Share, Splash Screen, Status Bar และ Bluetooth LE สำหรับ OBD-II)
 `@capacitor/assets` ใช้สร้าง launcher icon และ splash จากโลโก้ Shine โดยไม่เปลี่ยนไอคอน PWA/เว็บ
 
 เลือก Capacitor 8 เพราะ repo ล็อก Node 22 ใน `.nvmrc`; Capacitor CLI 9 ต้องใช้ Node 24 ขึ้นไป
@@ -69,6 +69,7 @@ Vite build สำหรับเว็บปกติยังใช้ API same
 - **ไฟล์ส่งออก:** Capacitor Filesystem เขียน `Documents/MotorBoy/`; Android รุ่นเก่าเท่าที่จำเป็นใช้ storage permission ที่จำกัดถึง API 29
   Android รุ่นใหม่ใช้ scoped storage; แชร์บิลผ่าน native share sheet โดยเปิด FileProvider เฉพาะโฟลเดอร์แคช `motorboy-share/` ที่ใช้พักไฟล์แชร์ชั่วคราว
 - **คัดลอกข้อความ / สั่น / ลิงก์นอก:** ใช้ Capacitor Clipboard, Haptics และ Browser ตามลำดับ
+- **OBD-II BLE:** `@capacitor-community/bluetooth-le` ขอ `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` ตอนผู้ใช้แตะเชื่อมต่อเท่านั้น; ใช้ `neverForLocation` และตัด location permissions ที่มากับ dependency ออกจาก manifest. ไม่ขอตำแหน่ง; การสแกนใน APK จำกัด Android 12+ (API 31+) เพื่อไม่ขอ location บน Android รุ่นเก่า
 - ปิด backup ข้อมูลแอปและปิด cleartext traffic; ไม่มี location, contacts, SMS หรือ all-files permission
 
 การแตะอนุญาตใน WebView ยังต้องผ่าน permission dialog ของ Android ด้วย หากเคยปฏิเสธ ให้เปิด Settings → Apps → **MotorBoy Shine** → Permissions

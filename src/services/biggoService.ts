@@ -2,6 +2,7 @@ import { apiUrl } from '../lib/apiUrl';
 import Fuse from 'fuse.js';
 import type { BigGoPart } from '../types';
 import { db } from '../lib/db.ts';
+import { partMarketSearchQuery } from '../lib/partSearchDictionary';
 import { buildOfferGroup, dataUrlToBase64 } from '../lib/biggoOfferGroups';
 import type { BigGoPartOfferGroup } from '../types';
 
@@ -1272,24 +1273,26 @@ export const biggoService = {
 
     // Reject pure conversational, temporal, or non-part questions immediately
     const isPureConversation = /(?:วันอะไร|วันที่|กี่โมง|เวลา|สวัสดี|สบายดี|กินข้าว|ฝนตก|อากาศ|ชื่ออะไร|เปิดร้าน|ปิดร้าน|ทำอะไร|ช่วยด้วย|ขอบคุณ|เป็นไง|ห้องน้ำ)/i.test(lower);
-    
-    // Check if any recognized motorcycle part is in the text
-    let matchedPartKey = '';
-    let standardizedPartName = '';
-    for (const [key, stdName] of Object.entries(MOTORCYCLE_PART_KEYWORDS)) {
-      if (lower.includes(key.toLowerCase())) {
-        matchedPartKey = key;
-        standardizedPartName = stdName;
-        break;
-      }
-    }
+
+    // Dictionary first: translate shop slang while keeping model, brand, size, and voltage details.
+    const marketSearchQuery = partMarketSearchQuery(rawQuery);
+
+    // Prefer the longest recognized motorcycle term so a specific item is not reduced to a substring.
+    const matchedPart = Object.entries(MOTORCYCLE_PART_KEYWORDS)
+      .filter(([key]) => lower.includes(key.toLowerCase()))
+      .sort((a, b) => b[0].length - a[0].length)[0];
+    const standardizedPartName = matchedPart?.[1] || '';
 
     // Check if query contains an OEM or standard motorcycle part number pattern (e.g. 06455-KWB-601, B65-E7641-00, CPR8EA-9, JT-W110I-428)
-    const partNoMatch = rawQuery.match(/\b([A-Z0-9]{3,8}-[A-Z0-9]{3,8}(?:-[A-Z0-9]{2,4})?)\b/i);
+    const partNoCandidate = rawQuery.match(/\b([A-Z0-9]{3,8}-[A-Z0-9]{3,8}(?:-[A-Z0-9]{2,4})?)\b/i);
+    // A numeric range such as 6200-6304 is a bearing size, not an OEM part number.
+    const partNoMatch = partNoCandidate && /[A-Z]/i.test(partNoCandidate[1]) && /\d/.test(partNoCandidate[1])
+      ? partNoCandidate
+      : null;
     const plugMatch = rawQuery.match(/\b(CPR[6-9]E[A-Z0-9\-]*(?:-\d+)?|CR[6-9]E[A-Z0-9\-]*(?:-\d+)?|C[6-7]HSA|D8EA|BP[5-8]ES)\b/i);
 
     // If it's a general question and has NO genuine part keyword or part number, reject 100%
-    if (!standardizedPartName && !partNoMatch && !plugMatch) {
+    if (!standardizedPartName && !marketSearchQuery && !partNoMatch && !plugMatch) {
       // Check if it exactly matches any item in the popular catalog
       for (const item of POPULAR_PARTS_CATALOG) {
         if (lower.includes(item.name.toLowerCase()) || (item.partNo && lower.includes(item.partNo.toLowerCase()))) {
@@ -1300,9 +1303,16 @@ export const biggoService = {
     }
 
     // If pure conversation phrase was present and only matched a coincidental substring without explicit part-seeking intent, reject
-    if (isPureConversation && !/(?:ราคา|อะไหล่|หาของ|สั่งซื้อ|เบิก|ซื้อ|ขอราคา|เช็ค)/i.test(lower)) {
+    if (isPureConversation
+      && !/(?:ราคา|อะไหล่|หาของ|สั่งซื้อ|เบิก|ซื้อ|ขอราคา|เช็ค)/i.test(lower)
+      && !marketSearchQuery) {
       return null;
     }
+
+    // Exact OEM/plug codes outrank category translations; otherwise use the translated market term.
+    if (partNoMatch) return partNoMatch[1].toUpperCase();
+    if (plugMatch) return plugMatch[1].toUpperCase();
+    if (marketSearchQuery) return marketSearchQuery;
 
     // Check if motorcycle model is mentioned
     let matchedModel = '';
@@ -1318,17 +1328,7 @@ export const biggoService = {
       return `${standardizedPartName} ${matchedModel}`;
     }
     
-    if (standardizedPartName) {
-      return standardizedPartName;
-    }
-
-    if (partNoMatch) {
-      return partNoMatch[1].toUpperCase();
-    }
-
-    if (plugMatch) {
-      return plugMatch[1].toUpperCase();
-    }
+    if (standardizedPartName) return standardizedPartName;
 
     return null;
   },

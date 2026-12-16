@@ -77,6 +77,7 @@ const realFetch = globalThis.fetch;
 const PUBLIC_TEXT = 'ตรวจสอบโซ่สเตอร์และแรงตึงโซ่ก่อน แล้วค่อยดูว่าฟันสเตอร์หน้าแหลมจนต้องเปลี่ยนหรือไม่ครับ';
 let publicOk = false;
 let publicCalls: string[] = [];
+let publicBodies: string[] = [];
 let appBase = '';
 let geminiBase = '';
 
@@ -89,6 +90,7 @@ function installFetchMock() {
     }
     publicCalls.push(url);
     if (url.includes('pollinations')) {
+      publicBodies.push(String(init?.body || ''));
       if (!publicOk) return new Response('nope', { status: 503 });
       return new Response(JSON.stringify({ choices: [{ message: { content: PUBLIC_TEXT } }] }), {
         status: 200,
@@ -202,10 +204,23 @@ async function main() {
   {
     geminiMode = 'ok';
     publicOk = true;
+    publicCalls = [];
+    publicBodies = [];
     const before = geminiCalls;
-    const r = await postChat({ message: 'โซ่ตึงเท่าไหร่', provider: 'public' });
+    const r = await postChat({
+      message: 'โซ่ตึงของ EXPRESS_CUSTOMER_SENTINEL เบอร์ 081-234-5678 ทะเบียน 1กข 1234 owner@example.test',
+      provider: 'public',
+      history: [{ role: 'user', content: 'EXPRESS_CUSTOMER_SENTINEL 0812345678 1กข 1234; โทรหาคุณวาสนา เบอร์ 087-111-2233' }],
+      memories: 'EXPRESS_PRIVATE_MEMORY_SENTINEL ชื่อลูกค้า: EXPRESS_CUSTOMER_SENTINEL',
+      storeContext: { activeJob: { bikeModel: 'Honda Wave 110i', customerName: 'EXPRESS_CUSTOMER_SENTINEL', phone: '081-234-5678', licensePlate: '1กข 1234' } },
+      screenContext: { title: 'EXPRESS_CUSTOMER_SENTINEL', facts: ['EXPRESS_CUSTOMER_SENTINEL'] },
+      voicePhoneticContext: { rawTranscript: 'EXPRESS_CUSTOMER_SENTINEL โทร 081-234-5678', phoneticPinyin: 'EXPRESS_CUSTOMER_SENTINEL' },
+    });
+    const publicPayload = publicBodies.join('\\n');
     check('Express: provider=public → ไม่เรียก Gemini เลย', geminiCalls === before, `geminiCalls ${before} → ${geminiCalls}`);
     check('Express: provider=public → ได้คำตอบจาก AI สาธารณะพร้อม meta backup_ai', r.text.includes(PUBLIC_TEXT) && r.metas[0]?.source === 'backup_ai' && r.metas[0]?.model === 'pollinations', JSON.stringify(r.metas));
+    check('Express: public provider gets redacted message/history and no private system prompt or Local Memory', !/EXPRESS_CUSTOMER_SENTINEL|EXPRESS_PRIVATE_MEMORY_SENTINEL|081-?234-?5678|1กข\s*1234|owner@example\.test|วาสนา|087-?111-?2233|rawTranscript|phoneticPinyin/.test(publicPayload), publicPayload.slice(0, 300));
+    check('Express: Pollinations sends the prompt in POST body, not its URL', publicCalls.some((url) => url === 'https://text.pollinations.ai/openai'));
     publicOk = false;
   }
 

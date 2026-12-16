@@ -11,9 +11,18 @@
          WRITE_EXTERNAL_STORAGE (≤28)    : บันทึกไฟล์ลง Downloads บน Android 8–9 เท่านั้น
                                            — Android 10 (API 29) ขึ้นไปใช้ MediaStore โดยไม่ต้องขอ
          VIBRATE                         : สั่นยืนยันการกด (สิทธิ์ปกติ ไม่มีกล่องถาม)
-         จงใจไม่ขอตำแหน่ง, SMS, รายชื่อ, ปฏิทินระบบ, โทรออก, Bluetooth, NFC, การแจ้งเตือน
-         — ไม่มีฟีเจอร์เหล่านี้; ปฏิทิน/รายชื่อลูกค้าในเว็บเป็นข้อมูลในแอป ไม่แตะข้อมูลระบบ
+         BLUETOOTH_SCAN / CONNECT         : ขอ runtime ตอนผู้ใช้เริ่มสแกน ECU OBD-II เท่านั้น (Android 12+)
+         จงใจไม่ขอตำแหน่ง, SMS, รายชื่อ, ปฏิทินระบบ, โทรออก, NFC, การแจ้งเตือน
+         — ไม่มีฟีเจอร์เหล่านี้; BLE scan ใช้ neverForLocation และไม่เก็บตำแหน่ง
          การเลือกรูป/ไฟล์ใช้ system picker จึงไม่ต้องขอ READ_MEDIA_* หรือ READ_EXTERNAL_STORAGE -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:targetApi="s" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -58,6 +67,7 @@
         </intent>
     </queries>
 
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

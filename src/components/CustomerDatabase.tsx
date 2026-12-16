@@ -124,9 +124,6 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
                   {customers.length} ราย
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
-                ค้นหาเบอร์โทร ทะเบียน และคลิกเพื่อเปิดเคสซ่อม ออกบิล หรือตรวจประวัติได้ทันที
-              </p>
             </div>
           </div>
           <button
@@ -380,8 +377,8 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
                       </div>
 
                       {c.notes && (
-                        <div className="text-xs text-slate-300 bg-slate-900/90 p-2.5 rounded-lg border border-slate-800/80 flex items-start gap-2">
-                          <span className="text-amber-400 font-bold shrink-0">บันทึก:</span>
+                        <div role="note" className="text-sm text-amber-100 bg-amber-500/10 p-2.5 rounded-lg border border-amber-500/35 flex items-start gap-2">
+                          <span className="text-amber-300 font-extrabold shrink-0">⚠️ หมายเหตุ:</span>
                           <span>{c.notes}</span>
                         </div>
                       )}
@@ -403,22 +400,22 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
 
                           {onDeleteCustomer && (
                             isConfirmingDelete ? (
-                              <div className="flex items-center gap-1 bg-rose-950/50 border border-rose-500/40 rounded-lg px-2 py-1">
-                                <span className="text-[11px] text-rose-200 font-semibold">ยืนยันลบ?</span>
+                              <div role="alert" className="flex flex-wrap items-center gap-1.5 bg-rose-950/60 border border-rose-500/50 rounded-lg px-2.5 py-1.5">
+                                <span className="text-sm text-rose-100 font-extrabold">⚠️ ลบข้อมูลลูกค้ารายนี้?</span>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     onDeleteCustomer(c.id);
                                     setConfirmDeleteId(null);
                                   }}
-                                  className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[11px] font-bold cursor-pointer"
+                                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-extrabold cursor-pointer"
                                 >
-                                  ยืนยัน
+                                  ลบลูกค้า
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
-                                  className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[11px] cursor-pointer"
+                                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs cursor-pointer"
                                 >
                                   ยกเลิก
                                 </button>
@@ -487,7 +484,7 @@ export const CustomerDatabase: React.FC<CustomerDatabaseProps> = ({
         <div className="p-3 bg-slate-950 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            <span>ยอดใช้จ่ายสะสมและครั้งที่ซ่อมจะถูกอัปเดตอัตโนมัติเมื่อมีการบันทึกบิล</span>
+            <span>ยอดสะสมและจำนวนครั้งอ้างอิงจากบิลที่บันทึก</span>
           </div>
           <span className="text-slate-500">ร้าน บอย อะไหล่ยนต์</span>
         </div>

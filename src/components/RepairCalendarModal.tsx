@@ -241,9 +241,7 @@ export const RepairCalendarModal: React.FC<RepairCalendarModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-base text-white truncate">ปฏิทินนัดหมายงานซ่อม</h3>
-              <p className="text-[11px] text-slate-400 truncate">
-                คิวงานของร้าน เก็บในเครื่องนี้ (ไม่ต้องล็อกอิน ไม่พึ่ง Google Calendar) • ตอนนี้ {nowTick} น.
-              </p>
+              <p className="text-xs text-slate-400 truncate">เวลาปัจจุบัน {nowTick} น.</p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -409,10 +407,6 @@ export const RepairCalendarModal: React.FC<RepairCalendarModalProps> = ({
               <p className="text-sm font-bold text-slate-200">
                 {filter === 'today' ? 'วันนี้ยังไม่มีคิวค้าง' : filter === 'closed' ? 'ยังไม่มีงานที่ปิดแล้ว' : 'ยังไม่มีคิวในมุมมองนี้'}
               </p>
-              <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                กด "จดคิวใหม่" มุมบนขวา หรือบอกน้อง RCMB ว่า
-                <span className="text-amber-300 font-semibold"> "นัดคุณสมชายมารับรถพรุ่งนี้บ่ายสอง"</span> — น้องจะเตรียมคิวไว้ให้กดยืนยัน
-              </p>
             </div>
           )}
 
@@ -466,7 +460,14 @@ export const RepairCalendarModal: React.FC<RepairCalendarModalProps> = ({
                         {a.licensePlate && <span className="font-mono text-amber-300/90">{a.licensePlate}</span>}
                       </p>
                     )}
-                    {a.note && <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">{a.note}</p>}
+                    {a.note && (
+                      <div className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                        <p className="text-sm font-semibold leading-snug text-amber-100">
+                          <span className="text-amber-300 font-extrabold">หมายเหตุ:</span> {a.note}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -505,9 +506,9 @@ export const RepairCalendarModal: React.FC<RepairCalendarModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 border-t border-slate-800 bg-black/20 flex items-center justify-between gap-2 text-[10px] text-slate-400">
-          <span className="flex items-center gap-1.5">
-            <AlertTriangle className="w-3 h-3 text-yellow-400 shrink-0" />
+        <div className="p-3 border-t border-slate-800 bg-black/20 flex items-center justify-between gap-2 text-xs sm:text-sm text-amber-100">
+          <span className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
             คิวงานมีชื่อ/เบอร์ลูกค้า — เก็บในเครื่องร้านเท่านั้น ไม่ถูกส่งขึ้นคลาวด์
           </span>
           <span className="tabular-nums shrink-0">ทั้งหมด {stats?.total ?? items.length} คิว</span>

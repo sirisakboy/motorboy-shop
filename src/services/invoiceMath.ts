@@ -312,29 +312,191 @@ export interface ParsedBackupPayload {
   };
 }
 
-export function parseBackupPayload(raw: unknown): ParsedBackupPayload {
-  if (!raw || typeof raw !== 'object') {
-    return { valid: false, counts: { customers: 0, inventory: 0, pendingItems: 0 } };
-  }
-  const obj = raw as Record<string, unknown>;
-  const customers = Array.isArray(obj.customers) ? (obj.customers as Customer[]) : undefined;
-  const inventory = Array.isArray(obj.inventory)
-    ? (obj.inventory as InventoryItem[])
-    : Array.isArray(obj.inventoryItems)
-      ? (obj.inventoryItems as InventoryItem[])
-      : undefined;
-  const pendingItems = Array.isArray(obj.pendingItems) ? (obj.pendingItems as PendingSyncItem[]) : undefined;
+const MAX_BACKUP_RECORDS_PER_DATASET = 50_000;
+const MAX_BACKUP_TEXT_FIELD_LENGTH = 200_000;
+const MAX_BACKUP_IMAGE_DATA_LENGTH = 200_100;
 
-  const valid = Boolean(customers || inventory || pendingItems);
+function isBackupRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isBackupString(value: unknown, maxLength = MAX_BACKUP_TEXT_FIELD_LENGTH): value is string {
+  return typeof value === 'string' && value.length <= maxLength;
+}
+
+function hasValidOptionalStringFields(record: Record<string, unknown>, keys: string[]): boolean {
+  return keys.every((key) => !Object.prototype.hasOwnProperty.call(record, key) || isBackupString(record[key]));
+}
+
+function hasValidOptionalNumberFields(record: Record<string, unknown>, keys: string[]): boolean {
+  return keys.every((key) => !Object.prototype.hasOwnProperty.call(record, key)
+    || (typeof record[key] === 'number' && Number.isFinite(record[key])));
+}
+
+function hasValidOptionalNonNegativeNumberFields(record: Record<string, unknown>, keys: string[]): boolean {
+  return keys.every((key) => !Object.prototype.hasOwnProperty.call(record, key)
+    || (typeof record[key] === 'number' && Number.isFinite(record[key]) && record[key] >= 0));
+}
+
+function isBackupTimestamp(value: unknown): value is string {
+  return isBackupString(value, 120) && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+}
+
+function hasUniqueBackupIds(items: unknown[], validate: (item: unknown) => item is { id: string }): boolean {
+  if (items.length > MAX_BACKUP_RECORDS_PER_DATASET) return false;
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (!validate(item) || ids.has(item.id)) return false;
+    ids.add(item.id);
+  }
+  return true;
+}
+
+function isBackupCustomer(value: unknown): value is Customer {
+  if (!isBackupRecord(value)) return false;
+  return isBackupString(value.id, 256) && value.id.trim().length > 0
+    && isBackupString(value.name, 500)
+    && isBackupString(value.phone, 120)
+    && isBackupString(value.licensePlate, 120)
+    && isBackupString(value.bikeModel, 240)
+    && typeof value.totalSpent === 'number' && Number.isFinite(value.totalSpent) && value.totalSpent >= 0
+    && typeof value.repairCount === 'number' && Number.isFinite(value.repairCount) && value.repairCount >= 0
+    && isBackupString(value.lastVisit, 120)
+    && hasValidOptionalStringFields(value, ['notes', 'updatedAt']);
+}
+
+function isBackupInventoryItem(value: unknown): value is InventoryItem {
+  if (!isBackupRecord(value)) return false;
+  const validCostSource = value.costSource === undefined
+    || value.costSource === 'purchase_invoice'
+    || value.costSource === 'supplier_receipt'
+    || value.costSource === 'owner_confirmed';
+  const validCompatibleModels = value.compatibleModels === undefined
+    || (Array.isArray(value.compatibleModels) && value.compatibleModels.every((model) => isBackupString(model, 240)));
+  const validImage = value.imageDataUrl === undefined
+    || (isBackupString(value.imageDataUrl, MAX_BACKUP_IMAGE_DATA_LENGTH)
+      && (value.imageDataUrl === ''
+        || /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(value.imageDataUrl)
+        || /^[A-Za-z0-9+/=\s]+$/.test(value.imageDataUrl)));
+
+  return isBackupString(value.id, 256) && value.id.trim().length > 0
+    && isBackupString(value.name, 500)
+    && isBackupString(value.partNo, 240)
+    && isBackupString(value.category, 240)
+    && typeof value.stock === 'number' && Number.isFinite(value.stock) && value.stock >= 0
+    && typeof value.minThreshold === 'number' && Number.isFinite(value.minThreshold) && value.minThreshold >= 0
+    && typeof value.costPrice === 'number' && Number.isFinite(value.costPrice) && value.costPrice >= 0
+    && typeof value.sellPrice === 'number' && Number.isFinite(value.sellPrice) && value.sellPrice >= 0
+    && validCostSource
+    && (value.costPriceKnown === undefined || typeof value.costPriceKnown === 'boolean')
+    && hasValidOptionalNonNegativeNumberFields(value, ['servicePrice'])
+    && hasValidOptionalStringFields(value, ['costReference', 'location', 'supplier', 'updatedAt'])
+    && validCompatibleModels && validImage;
+}
+
+function isBackupPendingItem(value: unknown): value is PendingSyncItem {
+  if (!isBackupRecord(value)) return false;
+  const validTypes = ['repair_note', 'invoice', 'inventory_update', 'customer'];
+  const validStatuses = ['sync_pending', 'synced', 'failed'];
+  const validPaymentMethods = ['cash', 'transfer', 'credit', 'card'];
+  const validPaymentStatuses = ['paid', 'partial', 'unpaid', 'cancelled'];
+  const validRequiredTools = value.requiredTools === undefined
+    || (Array.isArray(value.requiredTools) && value.requiredTools.every((tool) => {
+      if (!isBackupRecord(tool)) return false;
+      return isBackupString(tool.name, 500)
+        && ['general', 'special', 'measuring', 'safety'].includes(String(tool.category))
+        && ['essential', 'recommended', 'optional'].includes(String(tool.importance))
+        && hasValidOptionalStringFields(tool, ['id', 'spec', 'tip'])
+        && (tool.isPrepared === undefined || typeof tool.isPrepared === 'boolean');
+    }));
+  const validDeductedParts = value.deductedParts === undefined
+    || (Array.isArray(value.deductedParts) && value.deductedParts.every((part) => {
+      if (!isBackupRecord(part)) return false;
+      return isBackupString(part.name, 500)
+        && typeof part.quantity === 'number' && Number.isFinite(part.quantity) && part.quantity >= 0
+        && hasValidOptionalStringFields(part, ['id', 'partNo']);
+    }));
+  const validInvoiceLines = value.items === undefined
+    || (Array.isArray(value.items) && value.items.every((line) => {
+      if (!isBackupRecord(line)) return false;
+      return isBackupString(line.name, 500)
+        && typeof line.price === 'number' && Number.isFinite(line.price) && line.price >= 0
+        && hasValidOptionalNonNegativeNumberFields(line, ['quantity', 'cost'])
+        && (line.type === undefined || line.type === 'part' || line.type === 'labor')
+        && hasValidOptionalStringFields(line, ['id', 'partId', 'partNo', 'note']);
+    }));
+  const validImageUrl = value.imageUrl === undefined
+    || (isBackupString(value.imageUrl, MAX_BACKUP_IMAGE_DATA_LENGTH)
+      && (!value.imageUrl || /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(value.imageUrl)));
+
+  return isBackupString(value.id, 256) && value.id.trim().length > 0
+    && validTypes.includes(String(value.type))
+    && isBackupString(value.title, 500)
+    && isBackupString(value.details)
+    && isBackupTimestamp(value.createdAt)
+    && validStatuses.includes(String(value.status))
+    && hasValidOptionalStringFields(value, [
+      'customerId', 'customerName', 'phone', 'licensePlate', 'bikeModel', 'updatedAt', 'syncedAt', 'error',
+      'cancelledAt', 'cancelReason', 'billNo', 'source', 'imageUrl', 'realCause', 'visualObservation',
+      'partName', 'partNo', 'diagramTitle',
+    ])
+    && hasValidOptionalNonNegativeNumberFields(value, [
+      'amount', 'subtotal', 'discount', 'deposit', 'balanceDue', 'costTotal',
+    ])
+    && hasValidOptionalNumberFields(value, ['netProfit'])
+    && (value.paymentMethod === undefined || validPaymentMethods.includes(String(value.paymentMethod)))
+    && (value.paymentStatus === undefined || validPaymentStatuses.includes(String(value.paymentStatus)))
+    && (value.billMode === undefined || value.billMode === 'shop' || value.billMode === 'own-parts')
+    && (value.source === undefined || value.source === 'auto-bill' || value.source === 'manual' || value.source === 'visual-library')
+    && (value.aiSuggested === undefined || typeof value.aiSuggested === 'boolean')
+    && validRequiredTools && validDeductedParts && validInvoiceLines && validImageUrl;
+}
+
+function invalidBackupPayload(): ParsedBackupPayload {
+  return { valid: false, counts: { customers: 0, inventory: 0, pendingItems: 0 } };
+}
+
+/** Validate the supported collections before they are used to replace local customer, stock or job data. */
+export function parseBackupPayload(raw: unknown): ParsedBackupPayload {
+  if (!isBackupRecord(raw)) return invalidBackupPayload();
+
+  const hasCustomers = Object.prototype.hasOwnProperty.call(raw, 'customers');
+  const hasInventory = Object.prototype.hasOwnProperty.call(raw, 'inventory');
+  const hasInventoryItems = Object.prototype.hasOwnProperty.call(raw, 'inventoryItems');
+  const hasPendingItems = Object.prototype.hasOwnProperty.call(raw, 'pendingItems');
+  if (!hasCustomers && !hasInventory && !hasInventoryItems && !hasPendingItems) return invalidBackupPayload();
+
+  if ((hasCustomers && !Array.isArray(raw.customers))
+    || (hasInventory && !Array.isArray(raw.inventory))
+    || (hasInventoryItems && !Array.isArray(raw.inventoryItems))
+    || (hasInventory && hasInventoryItems)
+    || (hasPendingItems && !Array.isArray(raw.pendingItems))) {
+    return invalidBackupPayload();
+  }
+
+  const customerRecords = hasCustomers ? raw.customers as unknown[] : undefined;
+  const inventoryRecords = hasInventory
+    ? raw.inventory as unknown[]
+    : hasInventoryItems
+      ? raw.inventoryItems as unknown[]
+      : undefined;
+  const pendingRecords = hasPendingItems ? raw.pendingItems as unknown[] : undefined;
+
+  if ((customerRecords && !hasUniqueBackupIds(customerRecords, isBackupCustomer))
+    || (inventoryRecords && !hasUniqueBackupIds(inventoryRecords, isBackupInventoryItem))
+    || (pendingRecords && !hasUniqueBackupIds(pendingRecords, isBackupPendingItem))) {
+    return invalidBackupPayload();
+  }
+
   return {
-    valid,
-    customers,
-    inventory,
-    pendingItems,
+    valid: true,
+    customers: customerRecords as Customer[] | undefined,
+    inventory: inventoryRecords as InventoryItem[] | undefined,
+    pendingItems: pendingRecords as PendingSyncItem[] | undefined,
     counts: {
-      customers: customers?.length ?? 0,
-      inventory: inventory?.length ?? 0,
-      pendingItems: pendingItems?.length ?? 0,
+      customers: customerRecords?.length ?? 0,
+      inventory: inventoryRecords?.length ?? 0,
+      pendingItems: pendingRecords?.length ?? 0,
     },
   };
 }

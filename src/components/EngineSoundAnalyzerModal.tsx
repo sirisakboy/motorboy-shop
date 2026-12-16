@@ -65,7 +65,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (!cancelled) {
           setAudioAiWarning(
-            'ขณะนี้เครื่องออฟไลน์ — การส่งไฟล์/เสียงอัดให้ AI ฟังอัตโนมัติใช้งานไม่ได้ชั่วคราว (ยังแตะเลือกเสียงอาการยอดนิยมด้านล่างได้)'
+            'ออฟไลน์: ส่งเสียงให้ AI ไม่ได้ชั่วคราว; เลือกอาการตัวอย่างด้านล่างได้'
           );
         }
         return;
@@ -79,11 +79,11 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
 
         if (data?.ai?.geminiAuthBlocked || !data?.ai?.geminiKeyConfigured) {
           setAudioAiWarning(
-            'ระบบ Gemini Multimodal ไม่พร้อมฟังไฟล์เสียงในขณะนี้ — ยังสามารถแตะเลือกเสียงอาการยอดนิยมด้านล่างเพื่อให้วิเคราะห์ตามอาการได้'
+            'AI วิเคราะห์เสียงยังไม่พร้อม — เลือกอาการตัวอย่างด้านล่างแทนได้'
           );
         } else if (data?.freeTierOptimization?.geminiRateCooldownActive) {
           setAudioAiWarning(
-            'โควต้า Gemini สำหรับวิเคราะห์ไฟล์เสียงเต็มชั่วคราว — รอสักครู่หรือเลือกเสียงอาการยอดนิยมด้านล่างแทน'
+            'โควตาวิเคราะห์เสียงเต็มชั่วคราว — ลองอีกครั้งภายหลังหรือเลือกอาการตัวอย่างแทน'
           );
         } else {
           setAudioAiWarning(null);
@@ -91,7 +91,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       } catch {
         if (!cancelled) {
           setAudioAiWarning(
-            'ไม่สามารถตรวจสอบสถานะ AI ฟังเสียงได้ — หากส่งเสียงไม่ผ่าน แนะนำเลือกอาการยอดนิยมด้านล่างแทน'
+            'ตรวจสถานะ AI ไม่ได้ — หากส่งเสียงไม่ผ่าน ให้เลือกอาการตัวอย่างแทน'
           );
         }
       }
@@ -243,7 +243,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
     },
     {
       title: 'เสียงดังปั๊กๆๆ/กุกๆ แน่นๆ ในห้องแคร้งล่าง',
-      desc: 'ดังหนักช่วงเดินเบาและเร่งเครื่อง ก้านสูบหรือลูกปืนข้อเหวี่ยงแตก',
+      desc: 'เสียงเคาะหนักตอนเดินเบาหรือเร่งเครื่อง',
       prompt: 'ตรวจวิเคราะห์เสียงผิดปกติ: "มีเสียงเคาะแน่นๆ ปั๊กๆ กุกๆ ในห้องแคร้งท่อนล่าง ทั้งตอนเดินเบาและเร่งเครื่อง"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) วิธีแยกระหว่างก้านสูบคลอน, ลูกปืนข้อเหวี่ยงแตก หรือสลักลูกสูบหลวม\n2) วิธีทดสอบเบื้องต้นโดยไม่ต้องผ่าเครื่อง\n3) รายการอะไหล่ชุดผ่าเครื่อง ปะเก็น/ซีล และช่วงราคาประเมินค่าซ่อมเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องเปิดดูหน้างานจริง)\n4) แนบ action card ```garage_action สำหรับ create_job หรือ create_invoice ให้ด้วยครับ',
     },
     {
@@ -274,7 +274,6 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
             </div>
             <div>
               <h3 className="font-bold text-base text-white">วิเคราะห์เสียงผิดปกติของเครื่องยนต์</h3>
-              <p className="text-xs text-slate-400">อัดเสียงสด อัปโหลดไฟล์เสียง หรือเลือกอาการเพื่อวินิจฉัยและประเมินราคาเบื้องต้น</p>
             </div>
           </div>
           <button
@@ -300,17 +299,22 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-rose-400" />
-                <span>อัดเสียงสดหรืออัปโหลดไฟล์เสียง (Gemini Multimodal)</span>
+                <span>บันทึกเสียงหรือเลือกไฟล์</span>
               </div>
-              <span className="text-[10px] text-slate-400 font-mono tabular-nums">อัด 5–8s / ไฟล์ ≤10MB</span>
+              <span className="text-[10px] text-slate-400 font-mono tabular-nums">สูงสุด 8 วินาที · ไฟล์ ≤10MB</span>
             </div>
 
             {audioAiWarning && (
-              <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-[11px] text-amber-200 text-left flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div role="status" className="p-3 rounded-xl bg-amber-950/60 border-2 border-amber-500/50 text-sm text-amber-100 text-left flex items-start gap-2 leading-relaxed">
+                <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
                 <span>{audioAiWarning}</span>
               </div>
             )}
+
+            <div role="alert" className="rounded-xl border-2 border-rose-500/70 bg-rose-950/50 p-3 sm:p-4 text-base text-rose-100 leading-relaxed text-left">
+              <p className="font-extrabold text-lg text-rose-300">อันตราย — ห้ามติดเครื่องในพื้นที่ปิด</p>
+              <p className="mt-1">ยึดรถให้มั่นคงและบันทึกจากระยะปลอดภัย อย่าเอามือ ไมค์ หรือโทรศัพท์เข้าใกล้พัดลม สายพาน โซ่ หรือท่อไอเสียร้อนขณะเครื่องทำงาน</p>
+            </div>
 
             {/* Recording Animation / Graphic */}
             <div className="py-2">
@@ -375,21 +379,15 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
                   <div className="w-14 h-14 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
                     <Mic className="w-6 h-6" />
                   </div>
-                  <p className="text-xs text-slate-400 max-w-xs mx-auto">
-                    สตาร์ทเครื่องยนต์แล้วจ่อไมค์ใกล้จุดกำเนิดเสียง หรืออัปโหลดไฟล์เสียงจากลูกค้าได้ทันที
-                  </p>
                 </div>
               )}
             </div>
 
             {/* Error Message if Mic Blocked */}
             {micError && (
-              <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-300 text-left flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-yellow-400 mt-0.5" />
-                <div>
-                  <div className="font-bold">แจ้งเตือนไฟล์/ไมโครโฟน:</div>
-                  <div>{micError}</div>
-                </div>
+              <div role="alert" className="p-3 rounded-xl bg-amber-950/50 border-2 border-amber-500/50 text-sm text-amber-100 text-left flex items-start gap-2 leading-relaxed">
+                <AlertCircle className="w-5 h-5 shrink-0 text-amber-300 mt-0.5" />
+                <span>{micError}</span>
               </div>
             )}
 
@@ -401,6 +399,10 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
               placeholder="ระบุรุ่นรถ (เช่น Wave 110i, PCX 160) - ไม่บังคับ"
               className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-900 border border-slate-800 text-slate-200 placeholder:text-slate-500 focus:outline-hidden focus:border-rose-500"
             />
+
+            <div role="note" className="rounded-xl border-2 border-amber-500/50 bg-amber-950/40 p-3 text-sm text-amber-100 leading-relaxed text-left">
+              ⚠️ ผลวิเคราะห์และราคาเป็นเพียงแนวทาง — ตรวจชิ้นส่วนจริงก่อนสรุปงานหรือตกลงราคากับลูกค้า
+            </div>
 
             {/* Action Buttons for Recorder + File Upload */}
             <div className="pt-1 space-y-2">
@@ -434,7 +436,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
                     className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer border border-slate-700 transition"
                   >
                     <Upload className="w-4 h-4" />
-                    <span>อัปโหลดไฟล์เสียง (.mp3/.m4a/.wav)</span>
+                    <span>อัปโหลดไฟล์เสียง</span>
                   </button>
                 </div>
               )}
@@ -443,9 +445,9 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
 
           {/* Section 2: Preset Common Sound Symptoms */}
           <div className="space-y-2 pt-1">
-            <div className="text-xs font-bold text-slate-300 flex items-center justify-between px-1">
-              <span>หรือเลือกเสียงอาการยอดนิยม (วิเคราะห์ทันที):</span>
-              <span className="text-[10px] text-slate-500">แตะเพื่อส่งถาม AI</span>
+            <div className="text-sm font-bold text-slate-200 flex items-center justify-between px-1">
+              <span>เลือกอาการที่ได้ยิน</span>
+              <span className="text-xs text-slate-400">แตะส่งให้ AI</span>
             </div>
 
             <div className="space-y-1.5">

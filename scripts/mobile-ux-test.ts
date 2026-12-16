@@ -668,12 +668,14 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
     && modalHtml.includes('กรองประเภทอะไหล่'));
-  check('Q10f Inventory bot: แสดงผลวิเคราะห์ออฟไลน์, ตั้งค่ารอบทำงาน, สูตรโปร่งใส และไม่เปลี่ยนสต็อก/ออก PO เอง',
+  check('Q10f Inventory bot: ตั้งค่ารอบทำงาน, เปิดเผยสูตรแบบพับได้ และยืนยันว่าไม่แก้สต็อก/สั่งซื้อเอง',
     modalHtml.includes('บอทวิเคราะห์สต็อก') && modalHtml.includes('วิเคราะห์ตอนนี้')
     && modalHtml.includes('ยอดย้อนหลัง') && modalHtml.includes('เป้าสต็อก')
-    && modalHtml.includes('ไม่ทำงานเบื้องหลังเมื่อปิดแอป')
-    && modalHtml.includes('ไม่ใช่โมเดลสร้างคำตอบ')
-    && modalHtml.includes('ไม่สร้าง PO/ไม่แก้สต็อกอัตโนมัติ')
+    && inventorySource.includes('ตรวจตามรอบเฉพาะขณะเปิดแอป')
+    && modalHtml.includes('บอทปิดอยู่ · เปิดเพื่อเริ่มตรวจตามรอบ')
+    && modalHtml.includes('ดูสูตรคำนวณและข้อจำกัด')
+    && modalHtml.includes('ใช้สูตรคำนวณที่ตรวจสอบได้ ไม่ใช้ AI สร้างคำตอบ')
+    && modalHtml.includes('ไม่สร้างใบสั่งซื้อหรือปรับสต็อกอัตโนมัติ')
     && modalHtml.includes('aria-label="ตรวจยอดตัดจริงจากบิลในเครื่อง"')
     && modalHtml.includes('ตรวจยอดตัดจริง'));
   const partsLibrarySource = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
@@ -1282,6 +1284,70 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       && offlineSyncSrc.includes('PIN ผ่าน · Cloud Sync พร้อมใช้')
       && offlineSyncSrc.includes('ยังไม่เชื่อม Cloud Sync')
       && !offlineSyncSrc.includes('ซิงค์ผ่านคลาวด์ของร้าน (Cloudflare D1)'));
+  check('SYNC4 ผล Cloud Sync ต้องมาจากผลลัพธ์จริง ไม่สรุปว่าสำเร็จจาก PIN หรือรายการคิวว่าง',
+    offlineSyncSrc.includes('result && result.cloudConnected')
+      && offlineSyncSrc.includes('เซิร์ฟเวอร์ตอบรับ Cloud Sync แล้ว')
+      && offlineSyncSrc.includes('Cloud Sync ยังไม่สำเร็จ')
+      && offlineSyncSrc.includes('ไม่มีงานที่รอในคิวเครื่องนี้ · สถานะ Cloud แสดงแยกด้านบน')
+      && offlineSyncSrc.includes('คิวงานและบิลนี้เก็บในเครื่อง'));
+  check('SYNC5 dialog รองรับ focus trap, Escape, focus restore และประกาศสถานะ',
+    offlineSyncSrc.includes('role="dialog"')
+      && offlineSyncSrc.includes('aria-modal="true"')
+      && offlineSyncSrc.includes("event.key === 'Escape'")
+      && offlineSyncSrc.includes("event.key !== 'Tab'")
+      && offlineSyncSrc.includes('previousActiveElement?.focus()')
+      && offlineSyncSrc.includes('document.body.style.overflow = \'hidden\'')
+      && offlineSyncSrc.includes('aria-live="polite"'));
+  const importHandler = offlineSyncSrc.slice(offlineSyncSrc.indexOf('const handleImportBackup'), offlineSyncSrc.indexOf('const handleConfirmRestore'));
+  check('SYNC6 import ต้อง preview + ยืนยันก่อน restore และจำกัดไฟล์/ตรวจโครงสร้าง',
+    importHandler.includes('MAX_BACKUP_FILE_BYTES')
+      && importHandler.includes('parseBackupPayload(JSON.parse(fileReader.result))')
+      && importHandler.includes('setPendingRestore')
+      && !importHandler.includes('onRestoreCustomers(')
+      && !importHandler.includes('onRestoreInventory(')
+      && !importHandler.includes('onRestoreBackup(')
+      && offlineSyncSrc.includes('handleConfirmRestore')
+      && offlineSyncSrc.includes('savePreRestoreSnapshot'));
+  check('SYNC7 ย้อน Snapshot ต้องยืนยันก่อน ทำ checkpoint ก่อนแทนที่ และไม่เขียนคิวซ้ำสองรอบ',
+    offlineSyncSrc.includes('ยืนยันแทนที่ข้อมูลจากจุดนี้')
+      && offlineSyncSrc.includes('await savePreRestoreSnapshot(')
+      && offlineSyncSrc.includes('const result = await onRestoreBackup(parsed.pendingItems)')
+      && !offlineSyncSrc.includes('await syncManager.replacePendingItems(payload.pendingItems)'));
+  check('SYNC8 export เตือนข้อมูลส่วนบุคคลและแจ้งว่า snapshot ไม่รวมภาพอะไหล่',
+    offlineSyncSrc.includes('เบอร์โทร ทะเบียนรถ และประวัติซ่อม')
+      && offlineSyncSrc.includes('จุดสำรองไม่รวมภาพอะไหล่')
+      && offlineSyncSrc.includes('ขนาดไม่เกิน 25 MB'));
+  const syncManagerSrc = fs.readFileSync('src/lib/syncManager.ts', 'utf8');
+  check('SYNC9 สถานะ failed ไม่ถูกนับว่าดี และการแทนที่คิวทำใน transaction เดียว',
+    offlineSyncSrc.includes("item.status === 'failed'")
+      && offlineSyncSrc.includes('failedCount > 0')
+      && syncManagerSrc.includes('pendingCount > 0 || failedCount > 0')
+      && syncManagerSrc.includes("dexieDb.transaction('rw', dexieDb.jobs")
+      && syncManagerSrc.includes('if (!remotePushHandler)')
+      && syncManagerSrc.includes('item remains local and pending')
+      && syncManagerSrc.includes("item.status = 'failed'")
+      && syncManagerSrc.includes('for (const snapshot of this.getSnapshotsSync())'));
+  const appSource = fs.readFileSync('src/App.tsx', 'utf8');
+  const pendingRestoreCallback = appSource.slice(appSource.indexOf('onRestoreBackup={async'), appSource.indexOf('onRestoreCustomers='));
+  check('SYNC10 คิวงานต้องตรวจผล Dexie และ LocalStorage ก่อนอัปเดต React state',
+    pendingRestoreCallback.indexOf('await syncManager.replacePendingItems(items)') >= 0
+      && pendingRestoreCallback.indexOf('await syncManager.replacePendingItems(items)') < pendingRestoreCallback.indexOf("window.localStorage.setItem('motorboy:pendingItems', serialized)")
+      && pendingRestoreCallback.indexOf("window.localStorage.setItem('motorboy:pendingItems', serialized)") < pendingRestoreCallback.indexOf('setPendingItems(items)')
+      && pendingRestoreCallback.includes('if (!replaced) return false;')
+      && pendingRestoreCallback.includes("window.localStorage.getItem('motorboy:pendingItems') !== serialized")
+      && pendingRestoreCallback.includes('return true;'));
+  const customersHook = fs.readFileSync('src/hooks/useCustomers.ts', 'utf8');
+  const inventoryHook = fs.readFileSync('src/hooks/useInventory.ts', 'utf8');
+  const customersRestoreFn = customersHook.slice(customersHook.indexOf('const restoreCustomers'), customersHook.indexOf('// migration ครั้งเดียว'));
+  const inventoryRestoreFn = inventoryHook.slice(inventoryHook.indexOf('const restoreItems'), inventoryHook.indexOf('const adjustStockBatch'));
+  check('SYNC11 restore ลูกค้า/คลังต้อง persist และตรวจ LocalStorage ก่อนอัปเดต state พร้อมจัดการ tombstones',
+    customersRestoreFn.indexOf('window.localStorage.setItem(CUSTOMERS_STORAGE_KEY, serialized)') >= 0
+      && customersRestoreFn.indexOf('window.localStorage.setItem(CUSTOMERS_STORAGE_KEY, serialized)') < customersRestoreFn.indexOf('setCustomers(restored)')
+      && customersRestoreFn.includes('return false;')
+      && inventoryRestoreFn.indexOf('window.localStorage.setItem(INVENTORY_STORAGE_KEY, serialized)') >= 0
+      && inventoryRestoreFn.indexOf('window.localStorage.setItem(INVENTORY_STORAGE_KEY, serialized)') < inventoryRestoreFn.indexOf('setItems(restoredItems)')
+      && inventoryRestoreFn.includes('saveInventoryTombstones(nextTombstones)')
+      && inventoryRestoreFn.includes('filter((record) => !restoredIds.has(record.id))'));
 }
 
 
@@ -1336,9 +1402,9 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
       onSendToChat: () => {},
     }),
   );
-  check('Y1 Inventory mobile: ใช้พื้นที่เต็ม viewport และซ่อน subtitle ที่ไม่จำเป็นบนจอเล็ก',
+  check('Y1 Inventory mobile: ใช้พื้นที่เต็ม viewport และตัด subtitle ที่ซ้ำกับหัวข้อ',
     inventorySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[92dvh]')
-    && inventorySource.includes('hidden sm:block text-xs text-slate-400')
+    && !inventorySource.includes('ควบคุมสต็อก จุดสั่งซื้อขั้นต่ำ และคำนวณกำไร')
     && inventoryHtml.includes('คลังอะไหล่และสต็อกสินค้า'));
   check('Y2 Inventory mobile: แสดงสถานะคลาวด์แบบบรรทัดเดียว และพับเครื่องมือเชื่อมต่อไว้จนกว่าจะเรียก',
     inventoryHtml.includes('จัดการคลาวด์')
@@ -1391,22 +1457,22 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const menuLabels = [
     'สรุปงานร้าน', 'คลังอะไหล่', 'สร้างบิล & ประเมินราคา', 'ฐานข้อมูลลูกค้า',
     'ประวัติงานซ่อมบันทึก', 'ตารางเช็คระยะบำรุงรักษา', 'ปฏิทินนัดหมายงานซ่อม',
-    'ระยะวาล์ว', 'วงจรสีสายไฟ', 'วิเคราะห์เสียงเครื่อง', 'ตรวจสอบสภาพอะไหล่',
+    'สแกน ECU ด้วย OBD-II', 'ระยะวาล์ว', 'วงจรสีสายไฟ', 'วิเคราะห์เสียงเครื่อง', 'ตรวจสอบสภาพอะไหล่',
     'ผังอะไหล่แท้', 'คู่มือซ่อมจักรยานไฟฟ้า', 'บำรุงเครื่องมือ',
     'โทรคุยกับน้อง Racing MotorBoy', 'โหมดมือเลอะ (Hands-Free)', 'สำรองข้อมูลร้าน',
   ];
   const menuRegion = sidebar.slice(sidebar.indexOf('{/* Main Services */}'), sidebar.indexOf('{/* Footer Status */}'));
   const callbackProps = [
     'onOpenDashboard', 'onOpenInventory', 'onOpenInvoice', 'onOpenCustomers',
-    'onOpenHistory', 'onOpenMaintenance', 'onOpenCalendar', 'onOpenValveSpecs',
+    'onOpenHistory', 'onOpenMaintenance', 'onOpenCalendar', 'onOpenObdScanner', 'onOpenValveSpecs',
     'onOpenWiringDiagram', 'onOpenSoundAnalyzer', 'onOpenPartInspector',
     'onOpenPartsLibrary', 'onOpenEvManual', 'onOpenToolMaintenance',
     'onOpenVoiceCall', 'onOpenHandsFree', 'onOpenBackup',
   ];
-  check('Z1 Sidebar: มีเมนูครบ 17 รายการ และครบทุกหมวดหลัก/เครื่องมือ/ระบบ',
+  check('Z1 Sidebar: มีเมนูครบ 18 รายการ และครบทุกหมวดหลัก/เครื่องมือ/ระบบ',
     menuLabels.every((label) => menuRegion.includes(`label="${label}"`))
-    && (menuRegion.match(/<NavItem/g) || []).length === 17);
-  check('Z2 Sidebar: callback ของเมนูทั้ง 17 รายการถูกส่งจาก App จริง ไม่ปล่อย optional handler ว่าง',
+    && (menuRegion.match(/<NavItem/g) || []).length === 18);
+  check('Z2 Sidebar: callback ของเมนูทั้ง 18 รายการถูกส่งจาก App จริง ไม่ปล่อย optional handler ว่าง',
     callbackProps.every((prop) => app.includes(`${prop}=`)));
   check('Z3 Sidebar: ปุ่มเมนูเป็น type=button ป้องกัน submit โดยไม่ตั้งใจ และมีพื้นที่แตะขั้นต่ำ 44px',
     /<button\s+type="button"\s+onClick=\{onClick\}/.test(sidebar)
@@ -1415,6 +1481,46 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     sidebar.includes('คิวซิงค์ออฟไลน์') && sidebar.includes('onClick={onOpenSyncModal}')
     && sidebar.includes('title="ตั้งค่าระบบ"') && sidebar.includes('onClick={onOpenSettings}')
     && app.includes('onOpenSyncModal=') && app.includes('onOpenSettings='));
+}
+
+// ─── AA: AI memory storage states must match real adapter behavior ───
+{
+  const memoryModal = fs.readFileSync('src/components/AIMemoryModal.tsx', 'utf8');
+  const memoryService = fs.readFileSync('src/services/aiMemoryService.ts', 'utf8');
+  const memoryAdapters = fs.readFileSync('src/services/memoryAdapters.ts', 'utf8');
+  check('AA1 AI memory: เริ่มจากเก็บในเครื่อง และไม่เลือก adapter ที่ยังไม่พร้อมใช้',
+    memoryService.includes("? saved!\n      : 'local_dexie'")
+    && memoryService.includes("adapter.descriptor.status === 'planned_adapter') return;")
+    && memoryModal.includes("adapter.status !== 'planned_adapter'")
+    && memoryModal.includes("adapter.id === 'local_dexie'")
+    && memoryModal.includes("'ใช้ในเครื่องเท่านั้น'"));
+  check('AA2 AI memory: ซิงค์ล้มเหลวไม่ตั้งสถานะ Google Drive ว่าสำเร็จ',
+    !memoryService.includes('syncToGoogleDrive')
+    && !memoryService.includes('syncedToGoogleDrive: true,')
+    && !memoryModal.includes('syncedToGoogleDrive &&'));
+  check('AA3 AI memory: แจ้งผลบันทึกในเครื่องแยกจากส่งสำเนาระยะไกล',
+    memoryModal.includes('remoteRequested')
+    && memoryModal.includes('บันทึกความจำในเครื่องแล้ว')
+    && memoryModal.includes('ส่งสำเนาไปปลายทางไม่สำเร็จ'));
+  check('AA4 AI memory: มี semantics ของ dialog และผูก label กับ input ที่มองเห็น',
+    memoryModal.includes('role="dialog"')
+    && memoryModal.includes('aria-modal="true"')
+    && memoryModal.includes('aria-labelledby="ai-memory-title"')
+    && memoryModal.includes('htmlFor="memory-title"')
+    && memoryModal.includes('id="memory-title"')
+    && memoryModal.includes('aria-label={`ลบความจำ ${item.title}`}'));
+  check('AA5 AI memory: สถานะ Google Drive/OneDrive/Dropbox ระบุชัดว่ายังเชื่อมต่อไม่ได้',
+    memoryAdapters.includes('ยังไม่เชื่อมต่อในเวอร์ชันนี้')
+    && memoryAdapters.includes('ยังไม่มีการเชื่อมต่อ OneDrive ในเวอร์ชันนี้')
+    && memoryAdapters.includes('ยังไม่มีการเชื่อมต่อ Dropbox ในเวอร์ชันนี้'));
+  check('AA6 AI memory: เมื่อ IndexedDB ใช้ไม่ได้ ให้รายงาน LocalStorage เฉพาะเมื่อข้อมูลตรงกับชุดปัจจุบัน',
+    memoryAdapters.includes('isMemoryBundleSavedLocally(bundle)')
+    && memoryAdapters.includes('IndexedDB ไม่พร้อมใช้งาน แต่ข้อมูลยังบันทึกใน LocalStorage แล้ว')
+    && memoryAdapters.includes('Object.entries(memory).every'));
+  check('AA7 AI memory: เตือนข้อมูลลูกค้าก่อนส่ง Webhook หรือเก็บไฟล์สำรอง',
+    memoryModal.includes('ไฟล์อาจมีชื่อลูกค้าและข้อมูลรถ')
+    && memoryModal.includes('ความจำอาจมีชื่อลูกค้าหรือข้อมูลรถ')
+    && memoryModal.includes('ปลายทางต้องรับข้อมูล JSON ผ่าน POST'));
 }
 
 console.log(`\n📱 ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติ + ฟอนต์ไทย + สั่นยืนยัน): ${pass} passed, ${failures.length} failed`);

@@ -36,11 +36,21 @@ interface AndroidShell {
   copyText?: (text: string) => boolean;
   copyImageBase64?: (name: string, mime: string, base64: string) => boolean;
   keepScreenOn?: (on: boolean) => void;
+  /** BLE OBD-II is requested only from the scanner screen; native shell prompts for permission then. */
+  obdConnect?: () => boolean;
+  obdWrite?: (text: string) => boolean;
+  obdDisconnect?: () => void;
+}
+
+interface AndroidShellEventBridge {
+  onObdEvent?: (payload: string) => void;
+  onSpeechEvent?: (payload: string) => void;
 }
 
 declare global {
   interface Window {
     MotorBoyShell?: AndroidShell;
+    MotorBoyShellBridge?: AndroidShellEventBridge;
   }
 }
 

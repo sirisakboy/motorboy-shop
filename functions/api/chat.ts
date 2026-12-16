@@ -34,7 +34,8 @@ import {
   routeDepartment, planForDepartment, routeLogLine, publicAiBlockedReason, DEPARTMENT_SHORT_NAME,
 } from '../../src/lib/aiDepartments';
 // ชุดสำรองฟรีไม่ใช้คีย์ (Pollinations -> DuckDuckGo) — ไฟล์นี้รันได้ทั้ง Node และ Workers (ไม่มี window/document)
-import { tryPublicAiCascade } from '../../src/services/publicAiService';
+import { createAiTextRedactor } from '../../src/lib/aiPrivacy';
+import { PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION, tryPublicAiCascade } from '../../src/services/publicAiService';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -228,10 +229,25 @@ tool ของ open_tool ที่ใช้ได้: ${validTools.join(', ')}
     } catch { /* ข้ามถ้า serialize ไม่ได้ */ }
   }
 
-  // ความจำสะสมของร้านที่ client เลือกมาให้
-  if (Array.isArray(body.memories) && body.memories.length > 0) {
-    const mem = body.memories.slice(0, 8).map((m: any) => clip(typeof m === 'string' ? m : m?.text || m?.content || '', 200)).filter(Boolean);
-    if (mem.length) s += `\n\n[ความจำสะสมของร้าน]:\n${mem.map((m: string) => `- ${m}`).join('\n')}`;
+  const storeDataRedacted = body?.storeContext?.customerDetailsRedacted === true
+    || body?.storeContext?.activeJob?.identityRedacted === true
+    || body?.storeContext?.appointments?.identitiesRedacted === true;
+  if (storeDataRedacted) {
+    s += `\n\n[ขอบเขตข้อมูลส่วนบุคคล]: ชื่อ เบอร์โทร ทะเบียน และหมายเหตุรายนัดถูกเก็บไว้ในเครื่องและไม่ได้แนบมา ห้ามคาดเดาหรือสร้างข้อมูลระบุตัวบุคคลแทน`;
+  }
+
+  // aiService sends its relevance-scored prompt as a string; accept the older array form too.
+  let memoryLines: string[] = [];
+  if (typeof body.memories === 'string') {
+    const memoryText = clip(body.memories, 12_000);
+    if (memoryText) memoryLines = [memoryText];
+  } else if (Array.isArray(body.memories) && body.memories.length > 0) {
+    memoryLines = body.memories.slice(0, 8)
+      .map((m: any) => clip(typeof m === 'string' ? m : m?.text || m?.content || '', 200))
+      .filter(Boolean);
+  }
+  if (memoryLines.length) {
+    s += `\n\n[ความจำสะสมของร้าน]:\n${memoryLines.map((m: string) => `- ${m}`).join('\n')}`;
   }
 
   // ความรู้กลางไร้ชื่อร้าน (client จัดระเบียบรายสัปดาห์แล้วส่งมาทุกคำขอ — เดิมไม่มีฝั่งไหนอ่านเลย)
@@ -543,6 +559,19 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   }
 
   const systemInstruction = await buildSystemInstruction(env, body, finalMessage);
+  // No-key Workers AI and public providers are external privacy boundaries too: never reuse the
+  // assembled private shop prompt, and redact known customer identifiers before sending user text.
+  const redactNoKeyText = createAiTextRedactor(
+    body.storeContext,
+    body.memories,
+    body.centralKnowledge,
+    body.screenContext,
+    body.voicePhoneticContext,
+    body.history,
+  );
+  const noKeyUserMessage = redactNoKeyText(
+    (message || 'กรุณาอธิบายอาการรถจากข้อความที่ให้มา').slice(0, 4_256),
+  ).slice(0, 4_000);
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -664,14 +693,19 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
           try {
             let text = '';
             let usedModel = WORKERS_AI_MODELS.chat[0];
+            // A user-selected public/no-key route must not inherit the private shop prompt or raw PII.
+            // Keep the existing richer prompt for the normal Gemini-first route, where Workers AI is
+            // only a fallback tier rather than the selected public-provider path.
+            const workersSystemInstruction = publicOnly ? PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION : systemInstruction;
+            const workersUserMessage = publicOnly ? noKeyUserMessage : finalMessage;
             if (task === 'vision') {
               const firstImage = images.find((i: any) => typeof i === 'string' && i.startsWith('data:image/'));
               if (firstImage) {
-                text = await workersAiVision(env, systemInstruction, finalMessage, firstImage, workersBudget);
+                text = await workersAiVision(env, workersSystemInstruction, workersUserMessage, firstImage, workersBudget);
                 usedModel = WORKERS_AI_MODELS.vision[0];
               }
             } else {
-              text = await workersAi(env, systemInstruction, finalMessage, workersBudget);
+              text = await workersAi(env, workersSystemInstruction, workersUserMessage, workersBudget);
             }
             if (text) {
               emitInChunks(text, send);
@@ -696,14 +730,11 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
           await sleep(step.delayBeforeMs);
           try {
             const pub = await tryPublicAiCascade({
-              systemInstruction,
-              history: (Array.isArray(body.history) ? body.history : [])
-                .slice(-6)
-                .map((h: any) => ({
-                  role: h?.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                  content: typeof h?.content === 'string' ? h.content : '',
-                })),
-              userMessage: finalMessage,
+              // Public AI gets a static, non-customer-specific prompt; never reuse the full shop prompt.
+              systemInstruction: PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION,
+              history: Array.isArray(body.history) ? body.history.slice(-6) : [],
+              userMessage: message || 'กรุณาอธิบายอาการรถจากข้อความที่ให้มา',
+              privacyContext: [body.storeContext, body.memories, body.centralKnowledge, body.screenContext, body.voicePhoneticContext, body.history],
               hasMedia,
               // แผนแคสเคด v2: เพดานนี้ต้องคุม "ทั้งชั้น" ไม่ใช่ต่อ provider
               // (เดิม timeoutMs ตกไปที่ Pollinations ตัวเดียว → ทั้งชั้นกินได้ 20+20+12 = 52 วิ)

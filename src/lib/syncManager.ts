@@ -390,10 +390,13 @@ export class SyncManager {
   public async replacePendingItems(items: PendingSyncItem[]): Promise<boolean> {
     try {
       if (dexieDb && dexieDb.jobs) {
-        await dexieDb.jobs.clear();
-        if (items.length > 0) {
-          await dexieDb.jobs.bulkPut(items);
-        }
+        if (!dexieDb.isOpen()) await dexieDb.open();
+        await dexieDb.transaction('rw', dexieDb.jobs, async () => {
+          await dexieDb.jobs.clear();
+          if (items.length > 0) {
+            await dexieDb.jobs.bulkPut(items);
+          }
+        });
       }
       return true;
     } catch (err) {
@@ -417,15 +420,18 @@ export class SyncManager {
     for (const item of pendingItems) {
       if (item.status !== 'sync_pending') continue;
 
-      try {
-        let success = true;
-        if (remotePushHandler) {
-          success = await remotePushHandler(item);
-        }
+      if (!remotePushHandler) {
+        failedCount++;
+        errors.push(`No remote sync handler configured for item ${item.id}; item remains local and pending`);
+        continue;
+      }
 
+      try {
+        const success = await remotePushHandler(item);
         if (success) {
           item.status = 'synced';
           item.syncedAt = new Date().toISOString();
+          delete item.error;
           syncedCount++;
 
           try {
@@ -433,6 +439,7 @@ export class SyncManager {
               await dexieDb.jobs.update(item.id, {
                 status: 'synced',
                 syncedAt: item.syncedAt,
+                error: undefined,
               });
             }
           } catch (dbErr) {
@@ -440,11 +447,29 @@ export class SyncManager {
           }
         } else {
           failedCount++;
+          item.status = 'failed';
+          item.error = 'ส่งข้อมูลไม่สำเร็จ';
           errors.push(`Failed to push item ${item.id} to remote server`);
+          try {
+            if (dexieDb && dexieDb.jobs) {
+              await dexieDb.jobs.update(item.id, { status: 'failed', error: item.error });
+            }
+          } catch (dbErr) {
+            console.warn('Dexie update error', dbErr);
+          }
         }
       } catch (err: any) {
         failedCount++;
+        item.status = 'failed';
+        item.error = 'ส่งข้อมูลไม่สำเร็จ';
         errors.push(`Error syncing ${item.id}: ${err?.message || err}`);
+        try {
+          if (dexieDb && dexieDb.jobs) {
+            await dexieDb.jobs.update(item.id, { status: 'failed', error: item.error });
+          }
+        } catch (dbErr) {
+          console.warn('Dexie update error', dbErr);
+        }
       }
     }
 
@@ -606,11 +631,11 @@ export class SyncManager {
     if (isOnline && typeof fetch !== 'undefined') {
       const startTime = performance.now();
       try {
-        // Lightweight cache-busted ping to same-origin or head request
-        await fetch(apiUrl('/api/health'), { method: 'HEAD', cache: 'no-store' });
-        pingLatencyMs = Math.round(performance.now() - startTime);
+        // Only report latency when the health endpoint actually answered successfully.
+        const response = await fetch(apiUrl('/api/health'), { method: 'HEAD', cache: 'no-store' });
+        if (response.ok) pingLatencyMs = Math.round(performance.now() - startTime);
       } catch {
-        pingLatencyMs = Math.round(performance.now() - startTime);
+        // No successful response means no latency value to show.
       }
     }
 
@@ -668,6 +693,7 @@ export class SyncManager {
 
     const pendingCount = pendingItems.filter((i) => i.status === 'sync_pending').length;
     const syncedCount = pendingItems.filter((i) => i.status === 'synced').length;
+    const failedCount = pendingItems.filter((i) => i.status === 'failed').length;
 
     const tables: TableDiagnostic[] = [
       {
@@ -701,16 +727,16 @@ export class SyncManager {
       {
         name: 'คิวงานออฟไลน์ (Sync Queue)',
         count: pendingItems.length,
-        status: pendingCount > 0 ? 'warning' : 'healthy',
+        status: pendingCount > 0 || failedCount > 0 ? 'warning' : 'healthy',
         storageType: indexedDbReady ? 'IndexedDB' : 'LocalStorage',
-        description: `${pendingCount} รายการรอซิงค์ • ${syncedCount} รายการซิงค์แล้ว • เก็บประวัติเก่า ${dexieArchivedCount}`,
+        description: `${pendingCount} รายการมีสถานะรอซิงค์ • ${syncedCount} รายการมีสถานะซิงค์แล้ว • ${failedCount} รายการล้มเหลว • เก็บประวัติเก่า ${dexieArchivedCount}`,
       },
     ];
 
     let overallHealth: 'excellent' | 'good' | 'needs_sync' | 'offline' = 'excellent';
     if (!isOnline) {
       overallHealth = 'offline';
-    } else if (pendingCount > 0) {
+    } else if (pendingCount > 0 || failedCount > 0) {
       overallHealth = 'needs_sync';
     } else if (!indexedDbReady) {
       overallHealth = 'good';
@@ -909,16 +935,20 @@ export class SyncManager {
   }
 
   public async getSnapshots(): Promise<SyncSnapshotRecord[]> {
+    const snapshotsById = new Map<string, SyncSnapshotRecord>();
+    for (const snapshot of this.getSnapshotsSync()) snapshotsById.set(snapshot.id, snapshot);
     try {
       if (dexieDb && dexieDb.syncSnapshots) {
         if (!dexieDb.isOpen()) await dexieDb.open();
         const rows = await dexieDb.syncSnapshots.orderBy('createdAt').reverse().toArray();
-        if (rows.length > 0) return rows;
+        for (const snapshot of rows) snapshotsById.set(snapshot.id, snapshot);
       }
     } catch {
-      // fallback
+      // Keep any snapshots readable from LocalStorage.
     }
-    return this.getSnapshotsSync();
+    return Array.from(snapshotsById.values())
+      .sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))
+      .slice(0, 5);
   }
 
   public async createSnapshot(

@@ -31,6 +31,9 @@ const oldAppGradle = read('app/build.gradle.kts');
 const capCore = pkg.dependencies?.['@capacitor/core'] || '';
 const capAndroid = pkg.dependencies?.['@capacitor/android'] || '';
 const capCli = pkg.devDependencies?.['@capacitor/cli'] || '';
+const blePlugin = pkg.dependencies?.['@capacitor-community/bluetooth-le'] || '';
+if (!/^[~^]?8\./.test(blePlugin)) fail(`BLE OBD-II plugin must stay on Capacitor 8.x (found ${blePlugin || 'missing'}).`);
+else pass(`Bluetooth LE plugin ${blePlugin} matches Capacitor 8.`);
 if (![capCore, capAndroid, capCli].every((version) => /^8\./.test(version))) {
   fail(`Capacitor core/android/CLI must stay on the Node 22-compatible 8.x line (found ${capCore}, ${capAndroid}, ${capCli}).`);
 } else {
@@ -78,9 +81,16 @@ for (const permission of [
   'MODIFY_AUDIO_SETTINGS',
   'RECORD_AUDIO',
   'VIBRATE',
+  'BLUETOOTH_SCAN',
+  'BLUETOOTH_CONNECT',
 ]) {
   requireText(androidManifest, new RegExp(`android\\.permission\\.${permission}`), `Android manifest declares ${permission}.`, `Missing Android permission: ${permission}.`);
 }
+requireText(androidManifest, /android:name="android\.permission\.BLUETOOTH_SCAN"[\s\S]{0,160}android:usesPermissionFlags="neverForLocation"/, 'BLE scanner does not request location.', 'Set BLUETOOTH_SCAN neverForLocation for the OBD scanner.');
+requireText(androidManifest, /android:name="android\.permission\.ACCESS_COARSE_LOCATION"[^>]*tools:node="remove"/, 'BLE plugin coarse-location permission is removed.', 'Remove the BLE dependency coarse-location permission from the merged app.');
+requireText(androidManifest, /android:name="android\.permission\.ACCESS_FINE_LOCATION"[^>]*tools:node="remove"/, 'BLE plugin fine-location permission is removed.', 'Remove the BLE dependency fine-location permission from the merged app.');
+requireText(read('src/services/obd2/transport.ts'), /androidSDKVersion < 31/, 'Native Android BLE is limited to Android 12+ without location permission.', 'Reject Android <12 before the BLE plugin can request location.');
+requireText(read('src/services/obd2/transport.ts'), /BleClient\.initialize\(\{\s*androidNeverForLocation:\s*true\s*\}\)/, 'Capacitor BLE requests only scan/connect permissions without deriving location.', 'Initialize Capacitor BLE with androidNeverForLocation true.');
 requireText(androidManifest, /android:allowBackup="false"/, 'Native app backup is disabled for local shop/customer data.', 'Set android:allowBackup="false".');
 requireText(androidManifest, /android:usesCleartextTraffic="false"/, 'Cleartext network traffic is disabled.', 'Set android:usesCleartextTraffic="false".');
 requireText(androidManifest, /android:requestLegacyExternalStorage="true"/, 'Legacy Documents export is bounded by maxSdkVersion 29.', 'Capacitor Documents exports need Android 10 legacy storage mode for old Android only.');

@@ -2,7 +2,7 @@ import { applyStockAdjustments, type StockDeltaRequest, type StockAdjustmentResu
 import { useLocalStorage } from './useLocalStorage';
 import { InventoryItem } from '../types';
 import { shopPartsForSeed } from '../services/shopPriceList';
-import { recordInventoryTombstone } from '../lib/inventorySync';
+import { loadInventoryTombstones, recordInventoryTombstone, saveInventoryTombstones } from '../lib/inventorySync';
 
 const VEHICLE_PREFIX: Record<string, string> = { motorcycle: 'M', bicycle: 'B', ebike: 'E' };
 const VEHICLE_LABEL: Record<string, string> = { motorcycle: 'มอเตอร์ไซค์', bicycle: 'จักรยาน', ebike: 'อีไบค์' };
@@ -33,10 +33,11 @@ function buildInitialInventory(): InventoryItem[] {
 }
 
 export const INITIAL_INVENTORY: InventoryItem[] = buildInitialInventory();
+const INVENTORY_STORAGE_KEY = 'motorboy:inventory:v3';
 
 export function useInventory() {
   // v3: preserve local inventory; never replace shop data automatically with a seed or cloud snapshot.
-  const [items, setItems] = useLocalStorage<InventoryItem[]>('motorboy:inventory:v3', INITIAL_INVENTORY);
+  const [items, setItems] = useLocalStorage<InventoryItem[]>(INVENTORY_STORAGE_KEY, INITIAL_INVENTORY);
 
   const updateStock = (id: string, newStock: number) => {
     setItems((prev) =>
@@ -73,15 +74,27 @@ export function useInventory() {
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
-  /** Restore is an intentional write: timestamp restored items and tombstone records omitted by the backup. */
-  const restoreItems = (restored: InventoryItem[]) => {
+  /** Restore is an intentional write: persist first, timestamp restored items, and reconcile tombstones. */
+  const restoreItems = (restored: InventoryItem[]): boolean => {
+    if (!Array.isArray(restored) || typeof window === 'undefined') return false;
     const now = new Date().toISOString();
-    const safeItems = Array.isArray(restored) ? restored : [];
-    const restoredIds = new Set(safeItems.map((item) => item.id));
-    for (const current of items) {
-      if (!restoredIds.has(current.id)) recordInventoryTombstone(current.id, now);
+    const restoredItems = restored.map((item) => ({ ...item, updatedAt: now }));
+    try {
+      const serialized = JSON.stringify(restoredItems);
+      window.localStorage.setItem(INVENTORY_STORAGE_KEY, serialized);
+      if (window.localStorage.getItem(INVENTORY_STORAGE_KEY) !== serialized) return false;
+    } catch {
+      return false;
     }
-    setItems(safeItems.map((item) => ({ ...item, updatedAt: now })));
+
+    const restoredIds = new Set(restoredItems.map((item) => item.id));
+    const nextTombstones = loadInventoryTombstones().filter((record) => !restoredIds.has(record.id));
+    for (const current of items) {
+      if (!restoredIds.has(current.id)) nextTombstones.push({ id: current.id, deletedAt: now });
+    }
+    saveInventoryTombstones(nextTombstones);
+    setItems(restoredItems);
+    return true;
   };
 
   const adjustStockBatch = (requests: StockDeltaRequest[]): StockAdjustmentResult => {

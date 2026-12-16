@@ -284,9 +284,6 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                   <span>ให้ AI จัดการร้านจากประวัติ</span>
                 </button>
               </div>
-              <p className="text-xs text-slate-400">
-                รายการงานซ่อม ใบเสนอราคา และเคสตรวจเช็คทั้งหมด สามารถเปิดเคสต่อหรือออกบิลต่อได้ทันที
-              </p>
             </div>
           </div>
           <button
@@ -466,12 +463,10 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                   <Wrench className="w-4 h-4" />
                 </span>
                 <div>
-                  <h4 className="text-xs font-bold text-amber-300">
-                    รายการจัดเตรียมเครื่องมือล่วงหน้าสำหรับงานซ่อม ({batchTools.totalTools} รายการ)
+                  <h4 className="text-sm font-bold text-amber-300">
+                    เครื่องมือที่ต้องเตรียม ({batchTools.totalTools} รายการ)
                   </h4>
-                  <p className="text-[11px] text-slate-400">
-                    เตรียมเครื่องมือใส่ถาดหรือรถเข็นก่อนเริ่มงาน ช่วยประหยัดเวลาซ่อมและลดความเสียหายของชิ้นส่วน
-                  </p>
+                  <p className="text-xs text-slate-400">จัดเครื่องมือใส่ถาดหรือรถเข็นก่อนเริ่มงาน</p>
                 </div>
               </div>
               <button
@@ -591,6 +586,15 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                 </div>
               )}
             </div>
+            <div role="note" className="rounded-lg border border-amber-400/50 bg-amber-500/10 p-2.5 flex items-start gap-2.5">
+              <span className="text-lg leading-none text-amber-300" aria-hidden="true">⚠️</span>
+              <div>
+                <div className="text-sm sm:text-base font-extrabold leading-tight text-amber-300">กันลืม — เก็บชิ้นส่วนรอประกอบ</div>
+                <p className="mt-0.5 text-sm font-medium leading-snug text-amber-100">
+                  แยกน็อตและชิ้นส่วนที่ถอดใส่ถาดติดป้าย เก็บตามตำแหน่งจนประกอบและตรวจครบ ระวังปนหรือหาย
+                </p>
+              </div>
+            </div>
           </div>
         )}
 
@@ -704,24 +708,31 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
 
                       {onDeletePendingItem && (
                         isConfirmDelete ? (
-                          <div className="flex items-center gap-1 bg-rose-950/60 border border-rose-500/40 rounded-lg px-2 py-0.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDeletePendingItem(item.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold cursor-pointer"
-                            >
-                              {item.type === 'invoice' && !isCancelled ? 'ลบ + คืนสต็อก' : 'ยืนยันลบ'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] cursor-pointer"
-                            >
-                              ยกเลิก
-                            </button>
+                          <div role="alert" className="flex flex-col items-start gap-1.5 bg-rose-950/70 border border-rose-500/50 rounded-lg px-2.5 py-2">
+                            <span className="text-sm text-rose-100 font-extrabold leading-tight">
+                              {item.type === 'invoice' && !isCancelled
+                                ? '⚠️ ลบบิลออกจากประวัติ คืนอะไหล่และปรับยอดลูกค้า?'
+                                : '⚠️ ลบรายการนี้ออกจากประวัติ?'}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeletePendingItem(item.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-extrabold cursor-pointer"
+                              >
+                                {item.type === 'invoice' && !isCancelled ? 'ลบ + คืนสต็อก' : 'ยืนยันลบ'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <button
@@ -871,25 +882,28 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
 
                     {item.type === 'invoice' && !isCancelled && onVoidInvoice && (
                       isConfirmVoid ? (
-                        <div className="flex items-center gap-1 bg-rose-950/60 border border-rose-500/40 rounded-lg px-2 py-1">
-                          <span className="text-[10px] text-rose-200 font-bold">ยกเลิกบิลและคืนสต็อก?</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onVoidInvoice(item);
-                              setConfirmVoidId(null);
-                            }}
-                            className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[10px] font-bold cursor-pointer"
-                          >
-                            ยืนยัน
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmVoidId(null)}
-                            className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] cursor-pointer"
-                          >
-                            ไม่
-                          </button>
+                        <div role="alert" className="flex flex-col gap-1.5 bg-rose-950/70 border border-rose-500/50 rounded-lg px-2.5 py-2">
+                          <div className="text-sm text-rose-100 font-extrabold">⚠️ ยกเลิกบิลและคืนอะไหล่เข้าคลัง?</div>
+                          <div className="text-xs text-rose-200">ยอดสะสมลูกค้าจะถูกปรับคืนด้วย</div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onVoidInvoice(item);
+                                setConfirmVoidId(null);
+                              }}
+                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-extrabold cursor-pointer"
+                            >
+                              ยืนยันยกเลิก
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmVoidId(null)}
+                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs cursor-pointer"
+                            >
+                              ยกเลิก
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <button

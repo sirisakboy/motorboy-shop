@@ -110,10 +110,10 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
   };
 
   const focusOptions = [
-    { id: 'wear', label: 'ตรวจความสึกหรอทั่วไป', desc: 'วิเคราะห์การกินข้าง สึกหรอ หรือหมดสภาพ' },
-    { id: 'spark', label: 'อ่านสีหัวเทียน/การเผาไหม้', desc: 'น้ำมันหนา-บาง, ไฟแก่-อ่อน, คราบเขม่า' },
-    { id: 'cvt', label: 'ตรวจชาม/สายพาน/คลัตช์', desc: 'ร่องชามสึก, สายพานแตกแตกลาย, คลัตช์ไหม้' },
-    { id: 'damage', label: 'ตรวจรอยร้าว/แตกลาย/ไหม้', desc: 'ประเมินความเสี่ยงและสาเหตุที่พัง' },
+    { id: 'wear', label: 'ตรวจความสึกหรอ', desc: 'ดูการกินข้างและการสึกไม่สม่ำเสมอ' },
+    { id: 'spark', label: 'อ่านสีหัวเทียน/การเผาไหม้', desc: 'ดูส่วนผสมหนา-บาง ไฟแก่-อ่อน และคราบเขม่า' },
+    { id: 'cvt', label: 'ตรวจชุด CVT', desc: 'ชาม สายพาน คลัตช์ และรอยไหม้' },
+    { id: 'damage', label: 'ตรวจความเสียหาย', desc: 'รอยร้าว บวม ไหม้ หรือผิดรูป' },
   ];
 
   const handleAnalyze = () => {
@@ -153,7 +153,6 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <h3 className="font-bold text-base text-white break-words">วิเคราะห์ชิ้นส่วนอะไหล่ด้วย AI Vision</h3>
-              <p className="text-xs text-slate-400 break-words">ถ่ายรูป อัปโหลดภาพ หรือคลิปวิดีโอเพื่อตรวจสภาพและประเมินราคาเบื้องต้น</p>
             </div>
           </div>
           <button
@@ -190,17 +189,17 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
           />
 
           {visionWarning && (
-            <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div role="status" className="p-3 rounded-xl bg-amber-950/60 border-2 border-amber-500/50 text-sm text-amber-100 flex items-start gap-2 leading-relaxed">
+              <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
               <span>{visionWarning}</span>
             </div>
           )}
 
           {mediaError && (
-            <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2">
+            <div role="alert" className="p-3 rounded-xl bg-rose-950/60 border-2 border-rose-500/60 text-sm text-rose-100 flex items-center justify-between gap-2">
               <span>{mediaError}</span>
-              <button onClick={() => setMediaError(null)} className="text-rose-300 hover:text-white">
-                <X className="w-3.5 h-3.5" />
+              <button onClick={() => setMediaError(null)} className="text-rose-300 hover:text-white" aria-label="ปิดข้อความผิดพลาด">
+                <X className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -260,10 +259,9 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
                 <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
                   <Camera className="w-4 h-4" />
                 </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-xs text-slate-200">ถ่ายรูปทันที</div>
-                  <span className="text-[10px] text-slate-500">กล้องมือถือ</span>
-                </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs text-slate-200">ถ่ายรูปทันที</div>
+                  </div>
               </button>
 
               <button
@@ -290,7 +288,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="font-bold text-xs text-slate-200">อัปโหลดวิดีโอ</div>
-                  <span className="text-[10px] text-slate-500">ดึง 4 เฟรม+เสียง</span>
+                  <span className="text-[10px] text-slate-500">4 เฟรม · ไฟล์ไม่เกิน 6MB รวมเสียง</span>
                 </div>
               </button>
             </div>
@@ -298,7 +296,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
 
           {/* Focus Selector */}
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-300">เลือกหัวข้อที่ต้องการให้ AI เน้นเป็นพิเศษ:</label>
+            <label className="text-sm font-bold text-slate-200">ให้ AI เน้นการตรวจ:</label>
             <div className="grid grid-cols-2 gap-2">
               {focusOptions.map((opt) => (
                 <button
@@ -312,7 +310,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
                   }`}
                 >
                   <div>{opt.label}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 line-clamp-1">{opt.desc}</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">{opt.desc}</div>
                 </button>
               ))}
             </div>
@@ -321,7 +319,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
           <div>
             <input
               type="text"
-              placeholder="ระบุเพิ่มเติม เช่น 'ถอดมาจาก Wave 110i ลูกค้าบอกรถอืด' (ไม่บังคับ)"
+              placeholder="ข้อมูลเพิ่มเติม (ไม่บังคับ) เช่น รุ่นรถหรืออาการ"
               value={customNote}
               onChange={(e) => setCustomNote(e.target.value)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-500/50"
@@ -338,7 +336,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
             }`}
           >
             <Sparkles className="w-4 h-4" />
-            <span>วิเคราะห์สภาพและประเมินราคาเบื้องต้นด้วย AI</span>
+            <span>วิเคราะห์สภาพและประเมินราคาเบื้องต้น</span>
           </button>
         </div>
       </div>

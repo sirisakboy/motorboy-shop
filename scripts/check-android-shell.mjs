@@ -270,18 +270,57 @@ export function checkAll(root = process.cwd()) {
     } else {
       oks.push('manifest ไม่มี uses-permission ซ้ำ — app-level RECORD_AUDIO มีรายการเดียว');
     }
-    const permissionAllowlist = new Set(['INTERNET', 'ACCESS_NETWORK_STATE', 'RECORD_AUDIO', 'CAMERA', 'WRITE_EXTERNAL_STORAGE', 'VIBRATE']);
+    const permissionAllowlist = new Set([
+      'INTERNET', 'ACCESS_NETWORK_STATE', 'RECORD_AUDIO', 'CAMERA', 'WRITE_EXTERNAL_STORAGE', 'VIBRATE',
+      'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT',
+    ]);
     const unnecessary = [...new Set(declared)].filter((name) => !permissionAllowlist.has(name));
     if (unnecessary.length) {
       errors.push(`manifest ขอสิทธิ์นอก allowlist ที่ฟีเจอร์ร้านใช้จริง: ${unnecessary.join(', ')} — ตรวจความจำเป็นก่อนเพิ่มสิทธิ์`);
     } else {
-      oks.push('manifest ใช้ allowlist 6 สิทธิ์เท่านั้น (เครือข่าย, ไมค์, กล้อง, ดาวน์โหลด Android เก่า, สั่น)');
+      oks.push('manifest ใช้ allowlist 10 สิทธิ์ตามฟีเจอร์จริง; BLE ขอเฉพาะตอนสแกน OBD-II');
+    }
+    if (declared.includes('BLUETOOTH_SCAN') &&
+        (!/android:usesPermissionFlags="neverForLocation"/.test(manifestCode) ||
+         !/android:name="android\.permission\.BLUETOOTH"[\s\S]{0,100}maxSdkVersion="30"/.test(manifestCode) ||
+         !/android:name="android\.permission\.BLUETOOTH_ADMIN"[\s\S]{0,100}maxSdkVersion="30"/.test(manifestCode))) {
+      errors.push('BLE ต้องใช้ neverForLocation และจำกัดสิทธิ์ Bluetooth รุ่นเก่าไว้ที่ API 30 หรือต่ำกว่า');
+    } else if (declared.includes('BLUETOOTH_SCAN')) {
+      oks.push('BLE scan ประกาศ neverForLocation; Bluetooth/ADMIN รุ่นเก่าจำกัด API ≤30 และไม่มี location permission');
     }
     if (declared.includes('WRITE_EXTERNAL_STORAGE') && !/android:name="android\.permission\.WRITE_EXTERNAL_STORAGE"[\s\S]{0,140}maxSdkVersion="28"/.test(manifestCode)) {
       errors.push('WRITE_EXTERNAL_STORAGE ต้องจำกัด maxSdkVersion="28" — Android 10+ ใช้ MediaStore โดยไม่ต้องขอสิทธิ์กว้าง');
     }
 
     const activitySource = ktAll;
+    const nativeObdBridgeComplete = [
+      'fun obdConnect()',
+      'fun obdWrite(text: String)',
+      'fun obdDisconnect()',
+      'private fun beginObdBleConnection()',
+      'private fun startObdBleScan()',
+      'private fun selectObdGattProfile(',
+      'private fun closeObdGatt(',
+      'BluetoothGattCallback()',
+      'onCharacteristicChanged(',
+      'text.length > 64',
+    ].every((marker) => activitySource.includes(marker));
+    const obdConnectIndex = activitySource.indexOf('fun obdConnect()');
+    const obdWriteIndex = activitySource.indexOf('fun obdWrite(text: String)');
+    const obdDisconnectIndex = activitySource.indexOf('fun obdDisconnect()');
+    const obdDestroyIndex = activitySource.indexOf('override fun onDestroy()');
+    const nativeObdCleanup = obdDestroyIndex >= 0 &&
+      activitySource.slice(obdDestroyIndex, obdDestroyIndex + 600).includes('stopObdBleScan()') &&
+      activitySource.slice(obdDestroyIndex, obdDestroyIndex + 600).includes('closeObdGatt(emitEvent = false)');
+    const nativeObdTrustedPage = obdConnectIndex >= 0 && activitySource.slice(obdConnectIndex, obdConnectIndex + 180).includes('isTrustedShellPage()') &&
+      obdWriteIndex >= 0 && activitySource.slice(obdWriteIndex, obdWriteIndex + 180).includes('isTrustedShellPage()') &&
+      obdDisconnectIndex >= 0 && activitySource.slice(obdDisconnectIndex, obdDisconnectIndex + 180).includes('isTrustedShellPage()');
+    if (!nativeObdBridgeComplete || !nativeObdCleanup || !nativeObdTrustedPage) {
+      errors.push('OBD-II native bridge ต้องมี connect/write/disconnect ที่จำกัด trusted shell และคำสั่ง ≤64 ตัว พร้อม cleanup BLE scan/GATT ใน lifecycle');
+    } else {
+      oks.push('OBD-II native BLE bridge จำกัด trusted shell/คำสั่งสั้น และปิด scan/GATT เมื่อ Activity ถูกทำลาย');
+    }
+
     const androidShellSource = read('src/lib/androidShell.ts') || '';
     const cloudSpeechSource = read('src/services/cloudSpeechRecognition.ts') || '';
     const providerIndependentSpeech = androidShellSource.includes('w.SpeechRecognition = CloudSpeechRecognition') &&
