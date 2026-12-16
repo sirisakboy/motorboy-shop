@@ -22,7 +22,7 @@
 (รวม App, Browser, Camera, Clipboard, Device, Filesystem, Haptics, Keyboard, Share, Splash Screen, Status Bar และ Bluetooth LE สำหรับ OBD-II)
 ไอคอน launcher, adaptive icon และ splash ที่สร้างจากโลโก้ Shine ถูกเก็บเป็น native resources ใน `android/`; ไม่เปลี่ยนไอคอน PWA/เว็บ
 
-ตั้งใจไม่ติดตั้ง Capacitor CLI และ `@capacitor/assets` เพราะทุกครั้งที่ CI build ต้องใช้เฉพาะ project/config, plugin registry, brand assets ที่ตรวจทานและเก็บใน Git อยู่แล้ว
+ตั้งใจไม่ติดตั้ง Capacitor CLI และ `@capacitor/assets` เพราะทุกครั้งที่ CI build ใช้เฉพาะ Android project/config, plugin registry, Gradle scaffolding และ brand assets ที่ตรวจทานและเก็บใน Git อยู่แล้ว
 `npm run android:capacitor:sync` สร้างเว็บสำหรับแอปแล้วคัดลอกเฉพาะ `dist/` ไปยัง Android assets; ไม่แก้ plugin wiring หรือสร้างภาพใหม่โดยเงียบ ๆ
 ถ้าเพิ่ม/เอา native plugin ออก ให้แก้ Gradle/plugin registry และ native permissions/resources ใน `android/` อย่างชัดเจน แล้วตรวจด้วย `npm run android:capacitor:check`
 ถ้าเปลี่ยนโลโก้หรือ brand assets ให้อัปเดตไฟล์ Android resources ที่เก็บใน Git พร้อมกัน
