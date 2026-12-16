@@ -600,18 +600,46 @@ import { applyCustomerTransaction, applyCustomerRevert } from '../src/hooks/useC
   eq('invalid backup rejected', bad.valid, false);
 
   const good1 = parseBackupPayload({
-    customers: [{ id: 'c1' }],
-    inventory: [{ id: 'i1' }, { id: 'i2' }],
-    pendingItems: [{ id: 'p1' }],
+    customers: [{
+      id: 'c1', name: 'สมชาย', phone: '', licensePlate: '', bikeModel: '',
+      totalSpent: 0, repairCount: 0, lastVisit: '',
+    }],
+    inventory: [
+      { id: 'i1', name: 'หัวเทียน', partNo: 'P-1', category: 'เครื่องยนต์', stock: 2, minThreshold: 1, costPrice: 10, sellPrice: 20 },
+      { id: 'i2', name: 'ผ้าเบรก', partNo: 'P-2', category: 'เบรก', stock: 3, minThreshold: 1, costPrice: 20, sellPrice: 40 },
+    ],
+    pendingItems: [{ id: 'p1', type: 'repair_note', title: 'ตรวจรถ', details: '', createdAt: '2026-11-12T00:00:00.000Z', status: 'sync_pending' }],
   });
-  eq('backup valid with inventory', good1.valid, true);
+  eq('backup valid with all supported datasets', good1.valid, true);
   eq('backup counts 1/2/1', [good1.counts.customers, good1.counts.inventory, good1.counts.pendingItems], [1, 2, 1]);
 
   const good2 = parseBackupPayload({
     customers: [],
-    inventoryItems: [{ id: 'i1' }],
+    inventoryItems: [{ id: 'i1', name: 'หัวเทียน', partNo: 'P-1', category: 'เครื่องยนต์', stock: 2, minThreshold: 1, costPrice: 10, sellPrice: 20 }],
   });
-  eq('backup supports inventoryItems key', good2.counts.inventory, 1);
+  eq('backup supports legacy inventoryItems key', good2.counts.inventory, 1);
+  eq('empty but explicitly selected collection remains a valid restore', parseBackupPayload({ customers: [] }).valid, true);
+  eq('backup rejects an object with no supported dataset', parseBackupPayload({ exportedAt: '2026-11-12' }).valid, false);
+  eq('backup rejects a present dataset with the wrong container type', parseBackupPayload({ customers: 'not-an-array' }).valid, false);
+  eq('backup rejects incomplete customer rows before replacement', parseBackupPayload({ customers: [{ id: 'c1' }] }).valid, false);
+  eq('backup rejects negative stock before inventory restore', parseBackupPayload({
+    inventory: [{ id: 'i1', name: 'หัวเทียน', partNo: 'P-1', category: 'เครื่องยนต์', stock: -1, minThreshold: 1, costPrice: 10, sellPrice: 20 }],
+  }).valid, false);
+  eq('backup rejects duplicate IDs that could make replacement ambiguous', parseBackupPayload({
+    pendingItems: [
+      { id: 'p1', type: 'repair_note', title: 'เคส 1', details: '', createdAt: '2026-11-12T00:00:00.000Z', status: 'sync_pending' },
+      { id: 'p1', type: 'repair_note', title: 'เคส 2', details: '', createdAt: '2026-11-12T00:00:00.000Z', status: 'sync_pending' },
+    ],
+  }).valid, false);
+  eq('backup rejects invalid timestamps and financial values in pending records', parseBackupPayload({
+    pendingItems: [{ id: 'p2', type: 'invoice', title: 'บิล', details: '', createdAt: 'not-a-date', status: 'sync_pending', amount: -50 }],
+  }).valid, false);
+  eq('backup rejects ambiguous inventory and legacy inventoryItems aliases', parseBackupPayload({
+    inventory: [], inventoryItems: [],
+  }).valid, false);
+  eq('backup rejects externally hosted job images that could trigger untrusted requests', parseBackupPayload({
+    pendingItems: [{ id: 'p3', type: 'repair_note', title: 'เคส', details: '', createdAt: '2026-11-12T00:00:00.000Z', status: 'sync_pending', imageUrl: 'https://tracker.example/image.png' }],
+  }).valid, false);
 }
 
 // --- 22. Priority #2: Sales Dashboard Net Profit, Date Range & Payment Analytics ---

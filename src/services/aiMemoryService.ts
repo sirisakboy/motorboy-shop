@@ -1,6 +1,6 @@
-import { syncManager } from '../lib/syncManager';
 import {
   MEMORY_STORAGE_ADAPTERS,
+  MEMORY_LOCAL_STORAGE_KEY,
   MEMORY_WEBHOOK_URL_KEY,
   MEMORY_ACTIVE_CLOUD_KEY,
   localDexieMemoryAdapter,
@@ -50,7 +50,7 @@ export interface AIMemoryItem {
   syncedToGoogleDrive: boolean;
 }
 
-const STORAGE_KEY = 'motorboy:ai_google_drive_memory';
+const STORAGE_KEY = MEMORY_LOCAL_STORAGE_KEY;
 const GOOGLE_DRIVE_OWNER_ACCOUNT = 'sirisakkhacha@gmail.com';
 
 const INITIAL_MEMORIES: AIMemoryItem[] = [
@@ -63,7 +63,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 10).toISOString(),
     confidence: 1.0,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
   {
     id: 'mem-style-1',
@@ -75,7 +75,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 9).toISOString(),
     confidence: 1.0,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
   {
     id: 'mem-2',
@@ -87,7 +87,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'repair_case',
     createdAt: new Date(Date.now() - 86400000 * 7).toISOString(),
     confidence: 0.98,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
   {
     id: 'mem-3',
@@ -98,7 +98,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
     confidence: 1.0,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
   {
     id: 'mem-4',
@@ -111,7 +111,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
     confidence: 0.95,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
   {
     id: 'mem-5',
@@ -123,7 +123,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'repair_case',
     createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
     confidence: 0.99,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
   {
     id: 'mem-6',
@@ -134,7 +134,7 @@ const INITIAL_MEMORIES: AIMemoryItem[] = [
     source: 'owner_taught',
     createdAt: new Date(Date.now() - 86400000).toISOString(),
     confidence: 1.0,
-    syncedToGoogleDrive: true,
+    syncedToGoogleDrive: false,
   },
 ];
 
@@ -172,20 +172,19 @@ class AIMemoryService {
   private memories: AIMemoryItem[] = [];
   private listeners: Set<Listener> = new Set();
   private lastSyncedAt: string | null = null;
-  private isSyncing: boolean = false;
   private backgroundSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.loadFromStorage();
   }
 
-  private scheduleBackgroundDriveSync() {
+  private scheduleBackgroundMemorySync() {
     if (this.backgroundSyncTimer) {
       clearTimeout(this.backgroundSyncTimer);
     }
     this.backgroundSyncTimer = setTimeout(() => {
       this.backgroundSyncTimer = null;
-      this.syncToGoogleDrive().catch(() => {});
+      this.syncWithAdapters().catch(() => {});
     }, 10_000);
   }
 
@@ -239,10 +238,6 @@ class AIMemoryService {
 
   public getMemories(): AIMemoryItem[] {
     return [...this.memories];
-  }
-
-  public getOwnerAccount(): string {
-    return GOOGLE_DRIVE_OWNER_ACCOUNT;
   }
 
   public getLastSyncedAt(): string | null {
@@ -317,8 +312,8 @@ class AIMemoryService {
     this.memories.unshift(newItem);
     this.saveToStorage();
 
-    // Debounced auto-sync (10s) to avoid Drive API burst on bulk imports/edits
-    this.scheduleBackgroundDriveSync();
+    // Debounced sync (10s) to avoid repeated adapter requests after rapid edits
+    this.scheduleBackgroundMemorySync();
 
     return newItem;
   }
@@ -395,7 +390,7 @@ class AIMemoryService {
     this.memories = this.memories.filter((m) => m.id !== id);
     if (this.memories.length !== initialLen) {
       this.saveToStorage();
-      this.scheduleBackgroundDriveSync();
+      this.scheduleBackgroundMemorySync();
       return true;
     }
     return false;
@@ -412,7 +407,7 @@ class AIMemoryService {
         syncedToGoogleDrive: false,
       };
       this.saveToStorage();
-      this.scheduleBackgroundDriveSync();
+      this.scheduleBackgroundMemorySync();
       return true;
     }
     return false;
@@ -490,10 +485,16 @@ class AIMemoryService {
 
   public getActiveCloudProvider(): CloudStorageProviderId {
     const saved = localStorage.getItem(MEMORY_ACTIVE_CLOUD_KEY) as CloudStorageProviderId | null;
-    return saved && MEMORY_STORAGE_ADAPTERS[saved] ? saved : 'google_drive';
+    const adapter = saved ? MEMORY_STORAGE_ADAPTERS[saved] : undefined;
+
+    return adapter?.descriptor.supportsPush && adapter.descriptor.status !== 'planned_adapter'
+      ? saved!
+      : 'local_dexie';
   }
 
   public setActiveCloudProvider(providerId: CloudStorageProviderId): void {
+    const adapter = MEMORY_STORAGE_ADAPTERS[providerId];
+    if (!adapter?.descriptor.supportsPush || adapter.descriptor.status === 'planned_adapter') return;
     localStorage.setItem(MEMORY_ACTIVE_CLOUD_KEY, providerId);
   }
 
@@ -506,7 +507,7 @@ class AIMemoryService {
   }
 
   /**
-   * Sync Local Memory via extensible adapter layer (Local IndexedDB + Google Drive / Cloud Webhook)
+   * Save local memory and send a backup to the selected, available adapter.
    */
   public async syncWithAdapters(providers?: CloudStorageProviderId[]): Promise<{
     results: AdapterSyncResult[];
@@ -514,9 +515,10 @@ class AIMemoryService {
     totalCount: number;
   }> {
     const bundle = this.buildBundle();
-    const targetList: CloudStorageProviderId[] = providers && providers.length > 0
+    const requestedProviders: CloudStorageProviderId[] = providers && providers.length > 0
       ? providers
-      : Array.from(new Set<CloudStorageProviderId>(['local_dexie', this.getActiveCloudProvider()]));
+      : ['local_dexie', this.getActiveCloudProvider()];
+    const targetList = Array.from(new Set(requestedProviders));
 
     const results: AdapterSyncResult[] = [];
     for (const pid of targetList) {
@@ -532,75 +534,9 @@ class AIMemoryService {
     } catch {
       // ignore
     }
-
-    const remoteSucceeded = results.some((r) => r.providerId !== 'local_dexie' && r.success);
-    if (remoteSucceeded) {
-      this.memories = this.memories.map((m) => ({ ...m, syncedToGoogleDrive: true }));
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.memories));
-      } catch {
-        // ignore
-      }
-      this.notify();
-    }
+    this.notify();
 
     return { results, syncedAt: now, totalCount: this.memories.length };
-  }
-
-  /**
-   * Backward-compatible Google Drive + Local Sync wrapper
-   */
-  public async syncToGoogleDrive(): Promise<{
-    success: boolean;
-    syncedCount: number;
-    timestamp: string;
-    account: string;
-    adapterResults?: AdapterSyncResult[];
-  }> {
-    if (this.isSyncing) {
-      return {
-        success: true,
-        syncedCount: this.memories.length,
-        timestamp: this.getLastSyncedAt() || new Date().toISOString(),
-        account: GOOGLE_DRIVE_OWNER_ACCOUNT,
-      };
-    }
-
-    this.isSyncing = true;
-    try {
-      const activeCloud = this.getActiveCloudProvider();
-      const targets: CloudStorageProviderId[] = ['local_dexie', 'google_drive'];
-      if (activeCloud === 'custom_webhook' && this.getCustomWebhookUrl()) {
-        targets.push('custom_webhook');
-      }
-
-      const { results, syncedAt } = await this.syncWithAdapters(targets);
-
-      this.memories = this.memories.map((m) => ({ ...m, syncedToGoogleDrive: true }));
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.memories));
-      } catch {
-        // ignore
-      }
-      this.notify();
-
-      syncManager.setSyncedByAccount({
-        email: GOOGLE_DRIVE_OWNER_ACCOUNT,
-        name: 'ช่างบอย (บอย อะไหล่ยนต์)',
-        role: 'owner',
-        isOwner: true,
-      });
-
-      return {
-        success: true,
-        syncedCount: this.memories.length,
-        timestamp: syncedAt,
-        account: GOOGLE_DRIVE_OWNER_ACCOUNT,
-        adapterResults: results,
-      };
-    } finally {
-      this.isSyncing = false;
-    }
   }
 
   /**
@@ -719,9 +655,17 @@ class AIMemoryService {
    * Relevance-scored retrieval:
    * - ยึดกฎร้าน + สไตล์ร้านบอยเป็นฐานหลักเสมอ
    * - ดึงวิธีซ่อม สเปกรถลูกค้า และราคาที่ตรงกับคำถามหรือรุ่นรถที่เปิดอยู่ขึ้นมาก่อน
+   * - ผู้เรียกสามารถปิดความจำเฉพาะลูกค้าก่อนส่ง prompt ไปยังบริการออนไลน์ได้
    */
-  public getMemoriesForPrompt(currentQuery?: string, bikeModelHint?: string): string {
-    if (this.memories.length === 0) return '';
+  public getMemoriesForPrompt(
+    currentQuery?: string,
+    bikeModelHint?: string,
+    options: { includeCustomerSpecific?: boolean } = {},
+  ): string {
+    const memories = options.includeCustomerSpecific === false
+      ? this.memories.filter((memory) => memory.category !== 'customer_bike' && !memory.customerName)
+      : this.memories;
+    if (memories.length === 0) return '';
 
     const q = `${currentQuery || ''} ${bikeModelHint || ''}`.toLowerCase().trim();
     const tokens = q
@@ -729,7 +673,7 @@ class AIMemoryService {
       .map((t) => t.trim())
       .filter((t) => t.length >= 2);
 
-    const scored = this.memories.map((m) => {
+    const scored = memories.map((m) => {
       let score = 0;
       if (m.category === 'repair_style') score += 18;
       if (m.category === 'shop_rule') score += 14;

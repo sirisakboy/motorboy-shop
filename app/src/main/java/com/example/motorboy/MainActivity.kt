@@ -4,6 +4,19 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +31,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.speech.RecognitionListener
@@ -52,6 +66,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 /**
  * MotorBoy WebView shell (v3 — รุ่นทำให้ฟีเจอร์ในแอปมือถือใช้ได้จริง)
@@ -81,6 +96,15 @@ class MainActivity : Activity() {
         private const val REQ_WEB_PERMISSIONS = 1002
         private const val REQ_MIC_PERMISSION = 1004
         private const val REQ_STORAGE = 1003
+        private const val REQ_OBD_BLUETOOTH = 1005
+        private const val OBD_NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+        private const val OBD_NUS_TX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+        private const val OBD_NUS_RX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+        private const val OBD_FFE0_SERVICE = "0000ffe0-0000-1000-8000-00805f9b34fb"
+        private const val OBD_FFE1_CHARACTERISTIC = "0000ffe1-0000-1000-8000-00805f9b34fb"
+        private const val OBD_FFF0_SERVICE = "0000fff0-0000-1000-8000-00805f9b34fb"
+        private const val OBD_FFF1_CHARACTERISTIC = "0000fff1-0000-1000-8000-00805f9b34fb"
+        private const val OBD_FFF2_CHARACTERISTIC = "0000fff2-0000-1000-8000-00805f9b34fb"
         private const val BG_DARK = "#050507"
         private const val CARD_DARK = "#151B24"
         private const val TEXT_MUTED = "#B6BEC9"
@@ -100,6 +124,19 @@ class MainActivity : Activity() {
     private val pendingMicrophonePermissionCallbacks = mutableListOf<(Boolean) -> Unit>()
     private var microphonePermissionRequestInFlight = false
     private val captureUris = mutableListOf<Uri>()
+
+    // BLE is opt-in from the ECU scanner only. Android < 12 BLE discovery is intentionally not
+    // enabled because it needs location permission, which this app does not request.
+    private val obdHandler = Handler(Looper.getMainLooper())
+    private val obdDiscoveredDevices = LinkedHashMap<String, BluetoothDevice>()
+    private var pendingObdPermissionRequest = false
+    private var obdScanCallback: ScanCallback? = null
+    private var obdScanTimeout: Runnable? = null
+    private var obdGatt: BluetoothGatt? = null
+    private var obdWriteCharacteristic: BluetoothGattCharacteristic? = null
+    private var obdNotifyCharacteristic: BluetoothGattCharacteristic? = null
+    private var obdWriteWithoutResponse = false
+    private var obdGattDeviceName = ""
 
     // เมนูของ shell (กดปุ่มย้อนกลับค้าง / ปุ่มเมนูของเครื่อง) + ตัวกันกดค้างซ้ำ
     private var shellMenu: AlertDialog? = null
@@ -648,6 +685,16 @@ class MainActivity : Activity() {
                     toast("ยังไม่ได้ให้สิทธิ์เก็บไฟล์ — บันทึกไฟล์บน Android 9 ลงไปไม่ได้")
                 }
             }
+
+            REQ_OBD_BLUETOOTH -> {
+                val pending = pendingObdPermissionRequest
+                pendingObdPermissionRequest = false
+                if (pending && granted && isTrustedShellPage()) {
+                    startObdBleScan()
+                } else if (pending) {
+                    emitObdEvent("error", JSONObject().put("message", "ไม่ได้รับสิทธิ์ Bluetooth สำหรับสแกน OBD-II"))
+                }
+            }
         }
     }
 
@@ -1051,6 +1098,30 @@ class MainActivity : Activity() {
             }
         }
 
+        /** เริ่มสแกนอะแดปเตอร์ BLE เฉพาะเมื่อช่างกดปุ่มในหน้าสแกน OBD-II */
+        @JavascriptInterface
+        fun obdConnect(): Boolean {
+            if (!isTrustedShellPage()) return false
+            runOnUiThread { beginObdBleConnection() }
+            return true
+        }
+
+        /** ส่งคำสั่ง ELM327 ASCII; ตัวเว็บจำกัดคำสั่งเป็น AT/OBD ที่กำหนดไว้แล้ว */
+        @JavascriptInterface
+        fun obdWrite(text: String): Boolean {
+            if (!isTrustedShellPage() || text.length > 64) return false
+            return writeObdCommand(text)
+        }
+
+        @JavascriptInterface
+        fun obdDisconnect() {
+            if (!isTrustedShellPage()) return
+            runOnUiThread {
+                stopObdBleScan()
+                closeObdGatt(emitEvent = false)
+            }
+        }
+
         @JavascriptInterface
         fun startSpeech(optionsJson: String): Boolean {
             // หน้านอกห้ามเปิดไมค์ผ่านแอปเด็ดขาด — บอกเว็บตรง ๆ ว่าไม่อนุญาต (ไม่เงียบหายไปเฉย ๆ)
@@ -1077,6 +1148,354 @@ class MainActivity : Activity() {
         fun stopSpeech() {
             runOnUiThread { stopSpeechInternal() }
         }
+    }
+
+    private data class ObdGattProfile(
+        val writeCharacteristic: BluetoothGattCharacteristic,
+        val notifyCharacteristic: BluetoothGattCharacteristic,
+        val writeWithoutResponse: Boolean,
+    )
+
+    private fun emitObdEvent(type: String, extra: JSONObject = JSONObject()) {
+        val payload = JSONObject().put("type", type)
+        val keys = extra.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key != "type") payload.put(key, extra.opt(key))
+        }
+        val js = "window.MotorBoyShellBridge&&window.MotorBoyShellBridge.onObdEvent&&window.MotorBoyShellBridge.onObdEvent(" +
+            JSONObject.quote(payload.toString()) + ");"
+        runOnUiThread { webView?.evaluateJavascript(js, null) }
+    }
+
+    private fun beginObdBleConnection() {
+        if (!isTrustedShellPage()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            emitObdEvent("error", JSONObject().put("message", "สแกน BLE โดยไม่ขอตำแหน่งได้ตั้งแต่ Android 12 (API 31) ขึ้นไป; แอปนี้จะไม่ขอสิทธิ์ตำแหน่ง"))
+            return
+        }
+        val required = listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        if (!hasRuntimePermissions(required)) {
+            pendingObdPermissionRequest = true
+            try {
+                requestPermissions(required.toTypedArray(), REQ_OBD_BLUETOOTH)
+            } catch (_: Exception) {
+                pendingObdPermissionRequest = false
+                emitObdEvent("error", JSONObject().put("message", "เปิดคำขอสิทธิ์ Bluetooth ไม่สำเร็จ"))
+            }
+            return
+        }
+        startObdBleScan()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startObdBleScan() {
+        stopObdBleScan()
+        val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = manager?.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            emitObdEvent("error", JSONObject().put("message", "เปิด Bluetooth ของเครื่องก่อน แล้วลองเชื่อมต่อใหม่"))
+            return
+        }
+        val scanner = adapter.bluetoothLeScanner
+        if (scanner == null) {
+            emitObdEvent("error", JSONObject().put("message", "เครื่องนี้ไม่มี BLE scanner ที่พร้อมใช้งาน"))
+            return
+        }
+
+        obdDiscoveredDevices.clear()
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val device = result.device ?: return
+                val address = try { device.address } catch (_: SecurityException) { return }
+                if (!address.isNullOrBlank()) obdDiscoveredDevices[address] = device
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                runOnUiThread {
+                    stopObdBleScan()
+                    emitObdEvent("error", JSONObject().put("message", "สแกน Bluetooth ไม่สำเร็จ (รหัส $errorCode)"))
+                }
+            }
+        }
+        obdScanCallback = callback
+        try {
+            scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
+            emitObdEvent("status", JSONObject().put("message", "กำลังค้นหาอะแดปเตอร์ BLE รอบตัว"))
+            val timeout = Runnable { showObdDevicePicker() }
+            obdScanTimeout = timeout
+            obdHandler.postDelayed(timeout, 8_000L)
+        } catch (error: SecurityException) {
+            stopObdBleScan()
+            emitObdEvent("error", JSONObject().put("message", "ไม่ได้รับสิทธิ์สแกน Bluetooth"))
+        } catch (error: Exception) {
+            stopObdBleScan()
+            emitObdEvent("error", JSONObject().put("message", error.message ?: "เริ่มสแกน BLE ไม่สำเร็จ"))
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopObdBleScan() {
+        obdScanTimeout?.let { obdHandler.removeCallbacks(it) }
+        obdScanTimeout = null
+        val callback = obdScanCallback ?: return
+        obdScanCallback = null
+        try {
+            val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            manager?.adapter?.bluetoothLeScanner?.stopScan(callback)
+        } catch (_: Exception) {
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun showObdDevicePicker() {
+        stopObdBleScan()
+        if (!isTrustedShellPage()) return
+        val devices = obdDiscoveredDevices.values.toList()
+        if (devices.isEmpty()) {
+            emitObdEvent("error", JSONObject().put("message", "ไม่พบอะแดปเตอร์ BLE; เปิดอะแดปเตอร์และลองสแกนใกล้รถอีกครั้ง"))
+            return
+        }
+        val labels = devices.map { device ->
+            val name = try { device.name?.takeIf { it.isNotBlank() } } catch (_: SecurityException) { null }
+            "${name ?: "อุปกรณ์ BLE"}  ••••${device.address.takeLast(4)}"
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("เลือกอะแดปเตอร์ OBD-II")
+            .setMessage("เลือกอะแดปเตอร์ BLE ที่ต่อกับรถคันนี้")
+            .setItems(labels.toTypedArray()) { _, index ->
+                devices.getOrNull(index)?.let(::connectObdGatt)
+            }
+            .setNegativeButton("ยกเลิก") { _, _ ->
+                emitObdEvent("error", JSONObject().put("message", "ยกเลิกการเลือกอะแดปเตอร์"))
+            }
+            .setOnCancelListener {
+                emitObdEvent("error", JSONObject().put("message", "ยกเลิกการเลือกอะแดปเตอร์"))
+            }
+            .show()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectObdGatt(device: BluetoothDevice) {
+        if (!isTrustedShellPage()) return
+        closeObdGatt(emitEvent = false)
+        obdGattDeviceName = try {
+            device.name?.takeIf { it.isNotBlank() } ?: "BLE OBD ••••${device.address.takeLast(4)}"
+        } catch (_: SecurityException) {
+            "BLE OBD adapter"
+        }
+        emitObdEvent("status", JSONObject().put("message", "กำลังเชื่อมต่อ ${obdGattDeviceName}"))
+
+        val callback = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (gatt !== obdGatt) {
+                    try { gatt.close() } catch (_: Exception) { }
+                    return
+                }
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    failObdGatt("เชื่อมต่อ GATT ไม่สำเร็จ (สถานะ $status)")
+                    return
+                }
+                when (newState) {
+                    BluetoothProfile.STATE_CONNECTED -> {
+                        val started = try { gatt.discoverServices() } catch (_: SecurityException) { false }
+                        if (!started) failObdGatt("เริ่มค้นหา BLE services ไม่สำเร็จ")
+                    }
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        runOnUiThread {
+                            closeObdGatt(emitEvent = false)
+                            emitObdEvent("disconnected", JSONObject().put("message", "อะแดปเตอร์ BLE ตัดการเชื่อมต่อ"))
+                        }
+                    }
+                }
+            }
+
+            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    failObdGatt("อ่าน BLE services ไม่สำเร็จ")
+                    return
+                }
+                val profile = selectObdGattProfile(gatt)
+                if (profile == null) {
+                    failObdGatt("ไม่พบ BLE UART characteristic ที่รองรับ; รองรับ NUS/FFE0/FFF0 หรือ UART ที่มี write และ notify")
+                    return
+                }
+                obdWriteCharacteristic = profile.writeCharacteristic
+                obdNotifyCharacteristic = profile.notifyCharacteristic
+                obdWriteWithoutResponse = profile.writeWithoutResponse
+                val notifyEnabled = try {
+                    gatt.setCharacteristicNotification(profile.notifyCharacteristic, true)
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (!notifyEnabled) {
+                    failObdGatt("เปิดการรับข้อมูลจากอะแดปเตอร์ไม่สำเร็จ")
+                    return
+                }
+
+                val cccd = profile.notifyCharacteristic.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+                if (cccd == null) {
+                    runOnUiThread { emitObdConnected(device) }
+                    return
+                }
+                val descriptorValue = if (
+                    profile.notifyCharacteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 &&
+                    profile.notifyCharacteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0
+                ) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                val descriptorStarted = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        gatt.writeDescriptor(cccd, descriptorValue) == BluetoothStatusCodes.SUCCESS
+                    } else {
+                        @Suppress("DEPRECATION")
+                        cccd.value = descriptorValue
+                        @Suppress("DEPRECATION")
+                        gatt.writeDescriptor(cccd)
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (!descriptorStarted) failObdGatt("เปิด BLE notifications ไม่สำเร็จ")
+            }
+
+            override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+                if (descriptor.uuid == UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) {
+                    if (status == BluetoothGatt.GATT_SUCCESS) runOnUiThread { emitObdConnected(device) }
+                    else failObdGatt("ตั้งค่า BLE notifications ไม่สำเร็จ")
+                }
+            }
+
+            @Suppress("DEPRECATION")
+            override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+                characteristic.value?.let { emitObdData(it) }
+            }
+
+            override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+                emitObdData(value)
+            }
+
+            override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    emitObdEvent("error", JSONObject().put("message", "ส่งข้อมูลไปอะแดปเตอร์ BLE ไม่สำเร็จ"))
+                }
+            }
+        }
+
+        try {
+            obdGatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE)
+            if (obdGatt == null) failObdGatt("เริ่มเชื่อมต่ออะแดปเตอร์ BLE ไม่สำเร็จ")
+        } catch (error: SecurityException) {
+            failObdGatt("ไม่ได้รับสิทธิ์เชื่อมต่อ Bluetooth")
+        } catch (error: Exception) {
+            failObdGatt(error.message ?: "เชื่อมต่ออะแดปเตอร์ BLE ไม่สำเร็จ")
+        }
+    }
+
+    private fun selectObdGattProfile(gatt: BluetoothGatt): ObdGattProfile? {
+        val services = try { gatt.services.orEmpty() } catch (_: Exception) { emptyList() }
+        val ordered = services.sortedBy { service ->
+            when (service.uuid.toString().lowercase()) {
+                OBD_NUS_SERVICE -> 0
+                OBD_FFE0_SERVICE -> 1
+                OBD_FFF0_SERVICE -> 2
+                else -> 3
+            }
+        }
+        for (service in ordered) {
+            val chars = service.characteristics
+            val writers = chars.filter { char ->
+                char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 ||
+                    char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
+            }
+            val notifiers = chars.filter { char ->
+                char.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 ||
+                    char.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
+            }
+            if (writers.isEmpty() || notifiers.isEmpty()) continue
+            val serviceId = service.uuid.toString().lowercase()
+            val writer = when {
+                serviceId == OBD_NUS_SERVICE -> writers.firstOrNull { it.uuid.toString().equals(OBD_NUS_TX, true) }
+                serviceId == OBD_FFE0_SERVICE -> writers.firstOrNull { it.uuid.toString().equals(OBD_FFE1_CHARACTERISTIC, true) }
+                serviceId == OBD_FFF0_SERVICE -> writers.firstOrNull { it.uuid.toString().equals(OBD_FFF1_CHARACTERISTIC, true) }
+                else -> null
+            } ?: writers.first()
+            val notifier = when {
+                serviceId == OBD_NUS_SERVICE -> notifiers.firstOrNull { it.uuid.toString().equals(OBD_NUS_RX, true) }
+                serviceId == OBD_FFE0_SERVICE -> notifiers.firstOrNull { it.uuid.toString().equals(OBD_FFE1_CHARACTERISTIC, true) }
+                serviceId == OBD_FFF0_SERVICE -> notifiers.firstOrNull { it.uuid.toString().equals(OBD_FFF2_CHARACTERISTIC, true) }
+                else -> null
+            } ?: notifiers.first()
+            val duplex = if (serviceId != OBD_NUS_SERVICE) chars.firstOrNull { char ->
+                (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 ||
+                    char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) &&
+                    (char.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 ||
+                        char.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0)
+            } else null
+            val finalWriter = duplex ?: writer
+            val finalNotifier = duplex ?: notifier
+            val noResponse = finalWriter.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
+                finalWriter.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
+            return ObdGattProfile(finalWriter, finalNotifier, noResponse)
+        }
+        return null
+    }
+
+    private fun emitObdConnected(device: BluetoothDevice) {
+        val address = try { device.address } catch (_: SecurityException) { "" }
+        emitObdEvent("connected", JSONObject().put("name", obdGattDeviceName).put("address", address))
+    }
+
+    private fun emitObdData(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        emitObdEvent("data", JSONObject().put("data", String(bytes, Charsets.US_ASCII)))
+    }
+
+    private fun failObdGatt(message: String) {
+        runOnUiThread {
+            closeObdGatt(emitEvent = false)
+            emitObdEvent("error", JSONObject().put("message", message))
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Synchronized
+    private fun writeObdCommand(text: String): Boolean {
+        val gatt = obdGatt ?: return false
+        val characteristic = obdWriteCharacteristic ?: return false
+        val payload = text.toByteArray(Charsets.US_ASCII)
+        if (payload.isEmpty() || payload.size > 64) return false
+        val writeType = if (obdWriteWithoutResponse) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(characteristic, payload, writeType) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.writeType = writeType
+                @Suppress("DEPRECATION")
+                characteristic.value = payload
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(characteristic)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun closeObdGatt(emitEvent: Boolean) {
+        val gatt = obdGatt
+        obdGatt = null
+        obdWriteCharacteristic = null
+        obdNotifyCharacteristic = null
+        obdWriteWithoutResponse = false
+        if (gatt != null) {
+            try { gatt.disconnect() } catch (_: Exception) { }
+            try { gatt.close() } catch (_: Exception) { }
+        }
+        if (emitEvent) emitObdEvent("disconnected")
     }
 
     /**
@@ -1325,12 +1744,17 @@ class MainActivity : Activity() {
         pendingSpeechStart = null
         pendingMicrophonePermissionCallbacks.clear()
         microphonePermissionRequestInFlight = false
+        pendingObdPermissionRequest = false
+        stopObdBleScan()
+        closeObdGatt(emitEvent = false)
         destroySpeech()
         destroyWebView()
         super.onDestroy()
     }
 
     private fun destroyWebView() {
+        stopObdBleScan()
+        closeObdGatt(emitEvent = false)
         pendingPermissionRequest?.deny()
         pendingPermissionRequest = null
         pendingWebPermissionResources = null

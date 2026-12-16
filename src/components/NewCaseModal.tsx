@@ -171,10 +171,10 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
   const safetyNotes = getJobPrecautions(bikeModel, symptoms);
   const quickSymptoms = isEvJob ? EV_QUICK_SYMPTOMS : QUICK_SYMPTOMS;
   const intakeSteps = [
-    { id: 1, title: 'เลือกรุ่นรถ', description: 'ระบุรถและเลขไมล์ที่เข้ารับบริการ' },
-    { id: 2, title: 'ข้อมูลลูกค้า', description: 'ค้นหาลูกค้าเดิมหรือกรอกข้อมูลใหม่' },
-    { id: 3, title: 'อาการและจุดตรวจ', description: 'บันทึกอาการที่ลูกค้าแจ้ง' },
-    { id: 4, title: 'ตรวจทานและเริ่มงาน', description: 'ตรวจข้อมูล เลือกสถานะ แล้วส่งต่องาน' },
+    { id: 1, title: 'เลือกรุ่นรถ' },
+    { id: 2, title: 'ข้อมูลลูกค้า' },
+    { id: 3, title: 'อาการและจุดตรวจ' },
+    { id: 4, title: 'ตรวจทานและเริ่มงาน' },
   ] as const;
 
   const buildActiveJob = (): ActiveJob => {
@@ -266,13 +266,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
               <Wrench className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-base text-white">เปิดเคสรับรถเข้าซ่อมใหม่</h3>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  New Job Intake
-                </span>
-              </div>
-              <p className="hidden sm:block text-xs text-slate-400">บันทึกข้อมูลรถและอาการ เชื่อมต่อฐานข้อมูลลูกค้า และส่งต่อ AI วิเคราะห์</p>
+              <h3 className="font-bold text-base text-white">เปิดเคสรับรถเข้าซ่อมใหม่</h3>
             </div>
           </div>
           <button
@@ -289,7 +283,6 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
             <div className="min-w-0">
               <div className="text-[10px] font-bold tracking-wide text-amber-400">ขั้นตอน {intakeStep} / 4</div>
               <div className="text-sm font-bold text-white truncate">{intakeSteps[intakeStep - 1].title}</div>
-              <div className="text-[11px] text-slate-400 truncate">{intakeSteps[intakeStep - 1].description}</div>
             </div>
             <div className="flex gap-1 shrink-0" aria-label={`ขั้นตอนที่ ${intakeStep} จาก 4`}>
               {intakeSteps.map((step) => (
@@ -309,7 +302,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-purple-400" />
-                <span>ค้นหาลูกค้าเดิมในระบบ (หรือกรอกใหม่ด้านล่าง)</span>
+                <span>ค้นหาลูกค้าเดิม</span>
               </label>
               {selectedCustomerId && (
                 <button
@@ -331,7 +324,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="พิมพ์ชื่อลูกค้า, เบอร์โทร, หรือทะเบียนเพื่อดึงประวัติด่วน..."
+                placeholder="ค้นหาด้วยชื่อ เบอร์โทร หรือทะเบียน"
                 value={customerSearch}
                 onChange={(e) => setCustomerSearch(e.target.value)}
                 className="w-full min-h-12 bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-3 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 transition"
@@ -350,9 +343,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                     <span className="text-[10px] text-amber-400 animate-pulse">กำลังวิเคราะห์...</span>
                   )}
                 </div>
-                {loadingInsights ? (
-                  <p className="text-slate-400 italic">กำลังสแกนประวัติการซ่อมและเครื่องมือที่ต้องใช้...</p>
-                ) : insights ? (
+                {loadingInsights ? null : insights ? (
                   <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-line bg-slate-900/80 p-3 rounded-lg border border-indigo-900/30">
                     {insights}
                   </div>
@@ -521,22 +512,22 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
               ))}
             </div>
 
-            {/* EV safety banner — งานรถไฟฟ้ามีข้อห้ามที่ต่างจากรถน้ำมันโดยสิ้นเชิง */}
+            {/* EV safety warning: danger text is intentionally prominent and red. */}
             {isEvJob && safetyNotes.length > 0 && (
-              <div className="pt-2 border-t border-slate-800/80 space-y-1">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-red-300">
-                  <span>⚠️</span>
-                  <span>งานรถไฟฟ้า (EV) — ข้อควรระวังความปลอดภัย:</span>
+              <div role="alert" className="mt-3 rounded-lg border border-red-500/50 bg-red-950/40 p-3 space-y-2">
+                <div className="flex items-start gap-2 text-base sm:text-lg font-extrabold leading-tight text-red-300">
+                  <span aria-hidden="true">⚠️</span>
+                  <span>อันตราย: งานรถไฟฟ้า (EV) — ข้อควรระวัง</span>
                 </div>
-                <ul className="space-y-0.5">
+                <ul className="space-y-1">
                   {safetyNotes.slice(1, 7).map((n, idx) => (
-                    <li key={idx} className="text-[10px] text-red-200/90 leading-snug pl-1 flex gap-1">
+                    <li key={idx} className="text-sm font-medium text-red-100 leading-snug pl-1 flex gap-2">
                       <span className="text-red-400 shrink-0">•</span>
                       <span>{n}</span>
                     </li>
                   ))}
                 </ul>
-                <p className="text-[10px] text-slate-400">
+                <p className="text-sm font-semibold text-red-200 leading-snug">
                   {safetyNotes[0]} — รถไฟฟ้าไม่มีวาล์ว/หัวเทียน/น้ำมันเครื่อง ค่าทั้งหมดต้องวัดด้วยมิเตอร์ยืนยันก่อนฟันธง
                 </p>
               </div>
@@ -563,6 +554,7 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
                 </div>
               </div>
             )}
+
           </div>
 
           </div>
@@ -616,10 +608,12 @@ ${job.mileage ? `- เลขไมล์: ${job.mileage.toLocaleString()} กม
 
         {/* Action Footer — ปุ่มนำทางอยู่ตำแหน่งเดิมทุกขั้น */}
         <div className="shrink-0 p-3 sm:p-4 bg-slate-950 border-t border-slate-800 flex flex-col gap-2">
-          <div className="text-[10px] sm:text-[11px] text-slate-400 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>ข้อมูลจะเชื่อมกับฐานลูกค้าและประวัติงานซ่อมเมื่อเริ่มงาน</span>
-          </div>
+          {intakeStep === 4 && (
+            <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>ข้อมูลจะเชื่อมกับฐานลูกค้าและประวัติงานซ่อมเมื่อเริ่มงาน</span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"

@@ -132,9 +132,6 @@ export const ValveSpecsModal: React.FC<ValveSpecsModalProps> = ({
               <h2 className="text-base sm:text-lg font-black text-[var(--color-text-primary)] flex items-center gap-2">
                 ⚙️ ระบบตั้งระยะห่างวาล์ว (Valve Clearance Specs)
               </h2>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                ตารางค่าระยะห่างวาล์วไอดี-ไอเสีย และขั้นตอนการตั้งวาล์วมาตรฐานโรงงาน
-              </p>
             </div>
           </div>
           <button
@@ -178,11 +175,11 @@ export const ValveSpecsModal: React.FC<ValveSpecsModalProps> = ({
         {/* Content Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 bg-[var(--color-bg)]">
           {/* Quick Guide Card */}
-          <div className="bg-amber-950/30 border border-amber-500/30 rounded-xl p-3.5 text-xs text-amber-200 space-y-2">
-            <h4 className="font-bold flex items-center gap-1.5 text-[var(--color-warning)]">
-              <Info className="w-4 h-4" /> 4 ขั้นตอนสำคัญในการตั้งวาล์วมอเตอร์ไซค์:
+          <div className="bg-amber-950/40 border border-amber-400/40 rounded-xl p-4 text-sm text-amber-100 space-y-2">
+            <h4 className="text-sm sm:text-base font-extrabold flex items-center gap-1.5 text-amber-300">
+              <Info className="w-4 h-4" /> ข้อควรระวัง — 4 ขั้นตอนตั้งวาล์ว
             </h4>
-            <ol className="list-decimal list-inside space-y-1 text-xs text-amber-100/90 leading-relaxed">
+            <ol className="list-decimal list-inside space-y-1.5 text-sm text-amber-100 leading-relaxed">
               <li>ตั้งขณะ <strong>เครื่องเย็นสนิท (ต่ำกว่า 35°C)</strong> เท่านั้น</li>
               <li>เปิดฝาจานไฟ หมุนเพลาข้อเหวี่ยงทวนเข็มนาฬิกาจน <strong>ขีดมาร์ค T ตรงกับรอยบาก</strong> (ศูนย์ตายบน TDC จังหวะอัด)</li>
               <li>ตรวจดูกระเดื่องวาล์วทั้ง 2 ตัว ต้องมีระยะขยับดิ้นได้อิสระ</li>
@@ -226,11 +223,11 @@ export const ValveSpecsModal: React.FC<ValveSpecsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="text-[11px] text-[var(--color-text-secondary)] space-y-1">
-                  <p className="flex items-center gap-1 font-mono text-[10px] text-slate-400">
-                    <CheckCircle2 className="w-3 h-3 text-sky-400" /> แรงขันน็อตล็อค: {spec.lockNutTorque}
+                <div className="text-xs text-[var(--color-text-secondary)] space-y-2">
+                  <p className="flex items-center gap-1 font-mono text-xs text-slate-300">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" /> แรงขันน็อตล็อค: {spec.lockNutTorque}
                   </p>
-                  <p className="text-[11px] text-slate-300 italic">
+                  <p role="note" className="text-xs sm:text-sm text-amber-100 bg-amber-500/10 border border-amber-500/25 rounded-lg p-2 leading-snug">
                     💡 {spec.notes}
                   </p>
                 </div>
@@ -267,7 +264,7 @@ export const ValveSpecsModal: React.FC<ValveSpecsModalProps> = ({
                   }}
                   className="text-xs text-[var(--color-warning)] underline cursor-pointer"
                 >
-                  คลิกที่นี่เพื่อให้ AI ค้นหาสเปกวาล์วของ "{searchTerm}" ทันที
+                  ให้ AI ค้นหาสเปกวาล์วรุ่นนี้
                 </button>
               )}
             </div>

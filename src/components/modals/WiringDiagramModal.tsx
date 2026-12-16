@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   X,
+  AlertTriangle,
   Zap,
   Search,
   ChevronRight,
@@ -140,9 +141,6 @@ export const WiringDiagramModal: React.FC<WiringDiagramModalProps> = ({
               <h2 className="text-base sm:text-lg font-black text-[var(--color-text-primary)] flex items-center gap-2">
                 ⚡ ไดอะแกรมวงจรไฟฟ้าและรหัสสีสายไฟ (Wiring Diagrams)
               </h2>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                คู่มือมาตรฐานสีสายไฟมอเตอร์ไซค์ Honda / Yamaha และวงจรระบบไฟหลัก
-              </p>
             </div>
           </div>
           <button
@@ -206,6 +204,12 @@ export const WiringDiagramModal: React.FC<WiringDiagramModalProps> = ({
 
         {/* Content Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 bg-[var(--color-bg)]">
+          {activeTab !== 'colors' && (
+            <div role="note" className="bg-amber-950/40 border border-amber-500/50 rounded-xl p-3 sm:p-4 text-sm text-amber-100">
+              <p className="font-extrabold text-base text-amber-300">⚠️ ตรวจผังและค่าตามรุ่น/ปีก่อนลงมือ</p>
+              <p className="mt-1 leading-relaxed">สีสาย ขา ECU และค่าแรงดันอาจต่างกัน ใช้คู่มือซ่อมของรุ่นและมัลติมิเตอร์ยืนยัน ห้ามต่อหรือลัดวงจรโดยอาศัยสีสายหรือค่าทั่วไปเพียงอย่างเดียว</p>
+            </div>
+          )}
           {activeTab === 'colors' && (
             <div className="space-y-4">
               <div className="relative">
@@ -220,12 +224,11 @@ export const WiringDiagramModal: React.FC<WiringDiagramModalProps> = ({
               </div>
 
               {/* Warning Callout */}
-              <div className="bg-rose-950/30 border border-rose-500/30 rounded-xl p-3 text-xs text-rose-200">
-                <p className="font-bold">⚠️ ข้อควรจำสำคัญของช่างมอเตอร์ไซค์:</p>
-                <p className="text-[11px] text-rose-300 mt-0.5">
-                  • <strong>Honda:</strong> สีเขียว = กราวด์ (ลบ) | สีดำ = ไฟสวิตช์กุญแจ (+12V) <br />
-                  • <strong>Yamaha:</strong> สีดำ = กราวด์ (ลบ) | สีแดง = ไฟแบตเตอรี่ (+12V) <br />
-                  *ระวังห้ามจำสับสนระหว่างสองค่ายนี้เด็ดขาด เพราะสายดำ Honda มีไฟ 12V แต่ Yamaha เป็นสายดิน!*
+              <div role="alert" className="bg-rose-950/50 border-2 border-rose-500/70 rounded-xl p-4 text-base text-rose-100">
+                <p className="font-extrabold flex items-center gap-2 text-lg text-rose-300"><AlertTriangle className="w-5 h-5 shrink-0" /> อันตราย — ตรวจรุ่นรถและวัดยืนยันก่อนต่อสาย</p>
+                <p className="text-sm sm:text-base text-rose-100 mt-1 leading-relaxed">
+                  Honda: สีเขียว = กราวด์ (−), สีดำ = ไฟหลังสวิตช์กุญแจ (+12V) · Yamaha: สีดำ = กราวด์ (−), สีแดง = ไฟแบตเตอรี่ (+12V)
+                  <br /><strong>ห้ามอาศัยสีสายเพียงอย่างเดียว — ผังอาจต่างตามรุ่น/ปี และสายดำของ Honda กับ Yamaha ทำหน้าที่ต่างกัน</strong> ใช้ผังรถและมัลติมิเตอร์ยืนยันก่อนจ่ายไฟ เพื่อป้องกันช็อตหรือทำให้อุปกรณ์เสียหาย
                 </p>
               </div>
 
@@ -290,22 +293,25 @@ export const WiringDiagramModal: React.FC<WiringDiagramModalProps> = ({
               <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
                 <h3 className="font-bold text-sm text-[var(--color-warning)] flex items-center gap-2">
                   <BatteryCharging className="w-4 h-4 text-emerald-400" />
-                  วงจรระบบชาร์จไฟและแผ่นชาร์จ (Rectifier / Regulator)
+                  แผ่นชาร์จ (Rectifier / Regulator)
                 </h3>
-                <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed">
-                  <strong>หลักการทำงาน:</strong> ขดลวดสเตเตอร์ (มัดไฟ AC) ผลิตไฟกระแสสลับ 30-70V AC ส่งผ่านสายสีขาว/เหลือง เข้าแผ่นชาร์จ แปลงเป็นไฟกระแสตรง (13.8V - 14.5V DC) เพื่อชาร์จเข้าแบตเตอรี่ (สายสีแดง) และจ่ายระบบรถ
+                <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed">
+                  สเตเตอร์ผลิตไฟ AC ส่งเข้าแผ่นชาร์จเพื่อแปลงเป็น DC สำหรับชาร์จแบตเตอรี่และจ่ายให้ระบบรถ
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
                   <div className="bg-[var(--color-surface-2)] p-3 rounded-xl border border-[var(--color-border)] space-y-1">
-                    <span className="text-[10px] font-bold text-emerald-400">แรงดันไฟปกติ:</span>
-                    <p className="font-mono text-slate-200 font-bold">13.8V - 14.8V DC (ที่ 5,000 RPM)</p>
-                    <p className="text-[10px] text-slate-400">ถ้าเกิน 15.0V = แผ่นชาร์จพัง แบตบวม/น้ำกรดเดือด</p>
+                    <span className="text-sm font-bold text-emerald-300">ค่าอ้างอิง:</span>
+                    <p className="font-mono text-base text-slate-100 font-bold">13.8V–14.8V DC ที่ 5,000 RPM</p>
+                    <p className="text-xs text-amber-200">ค่าจริงขึ้นกับรุ่นรถและวิธีวัด — ตรวจคู่มือประจำรุ่น</p>
+                  </div>
+                  <div role="alert" className="bg-rose-950/50 border-2 border-rose-500/70 p-3 rounded-xl space-y-1 text-sm text-rose-100">
+                    <span className="font-extrabold text-base text-rose-300">อันตราย — แรงดันเกิน 15.0V</span>
+                    <p>อาจทำให้แบตเตอรี่บวมหรือเกิดน้ำกรดเดือด อย่าชาร์จต่อ ให้ตรวจระบบชาร์จตามคู่มือรถ</p>
                   </div>
                   <div className="bg-[var(--color-surface-2)] p-3 rounded-xl border border-[var(--color-border)] space-y-1">
-                    <span className="text-[10px] font-bold text-rose-400">อาการแผ่นชาร์จเสีย:</span>
-                    <p className="text-slate-200 text-[11px]">• แบตหมดเร็ว ขี่ไปดับกลางทาง</p>
-                    <p className="text-slate-200 text-[11px]">• หลอดไฟหน้าขาดบ่อยเมื่อเร่งเครื่อง</p>
+                    <span className="text-sm font-bold text-[var(--color-text-secondary)]">อาการที่อาจพบเมื่อระบบชาร์จขัดข้อง:</span>
+                    <p className="text-sm text-slate-200">แบตหมดเร็ว หรือไฟหน้าขาดบ่อยเมื่อเร่งเครื่อง</p>
                   </div>
                 </div>
               </div>
@@ -317,19 +323,24 @@ export const WiringDiagramModal: React.FC<WiringDiagramModalProps> = ({
               <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
                 <h3 className="font-bold text-sm text-[var(--color-warning)] flex items-center gap-2">
                   <Power className="w-4 h-4 text-amber-400" />
-                  วงจรระบบสตาร์ทมือและรีเลย์สตาร์ท (Starter Circuit)
+                  การทำงานและตรวจระบบสตาร์ท
                 </h3>
-                <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed">
-                  <strong>ลำดับการทำงาน:</strong> กุญแจ On → สวิตช์เบรกซ้าย/ขวาทำงาน (ไฟเบรกติด จ่ายไฟเลี้ยงรีเลย์) → กดปุ่มสตาร์ท (ต่อกราวด์ลงดิน) → ขดลวดรีเลย์สตาร์ทดูดหน้าสัมผัส → ไฟตรงจากแบตเตอรี่จ่ายเข้าไดสตาร์ทโดยตรง
+                <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed">
+                  เมื่อวงจรนิรภัยพร้อม ปุ่มสตาร์ทสั่งรีเลย์จ่ายไฟจากแบตเตอรี่ไปยังมอเตอร์สตาร์ท ลำดับวงจรอาจต่างกันตามรุ่น
                 </p>
 
-                <div className="bg-[var(--color-surface-2)] p-3 rounded-xl border border-[var(--color-border)] space-y-1 text-xs">
-                  <span className="text-[10px] font-bold text-amber-400">ขั้นตอนเช็คเมื่อกดสตาร์ทเงียบ:</span>
-                  <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-300">
-                    <li>เช็คสวิตช์ขาตั้งข้าง (Side Stand Switch) มีขี้เกลือหรือค้างหรือไม่</li>
-                    <li>เช็คสวิตช์ไฟเบรก (ไฟเบรกต้องสว่างเมื่อกำเบรก)</li>
-                    <li>ใช้ไขควงแตะลัดขั้วขารีเลย์สตาร์ท 2 ขั้วใหญ่ หากไดหมุน = รีเลย์หรือสวิตช์แฮนด์เสีย</li>
-                    <li>ตรวจแปรงถ่านไดสตาร์ท (Carbon Brushes)</li>
+                <div role="alert" className="bg-rose-950/50 border-2 border-rose-500/70 rounded-xl p-3 sm:p-4 text-base text-rose-100">
+                  <p className="font-extrabold text-lg text-rose-300">อันตราย — ห้ามใช้ไขควงหรือโลหะลัดขั้วรีเลย์/แบตเตอรี่</p>
+                  <p className="mt-1 leading-relaxed">กระแสสูงอาจทำให้เกิดประกายไฟ ไฟไหม้ หรืออุปกรณ์เสียหาย ให้ช่างที่มีเครื่องมือและขั้นตอนตามคู่มือเป็นผู้ทดสอบ</p>
+                </div>
+
+                <div className="bg-[var(--color-surface-2)] p-3 rounded-xl border border-[var(--color-border)] space-y-1 text-sm">
+                  <span className="text-base font-bold text-amber-300">เช็กเบื้องต้นเมื่อกดสตาร์ทแล้วเงียบ:</span>
+                  <ol className="list-decimal list-inside space-y-1.5 text-sm text-slate-200">
+                    <li>ตรวจสวิตช์ขาตั้งข้างว่าค้างหรือมีคราบกัดกร่อน</li>
+                    <li>ตรวจว่าไฟเบรกติดเมื่อกำเบรก และฟังว่ารีเลย์มีเสียงคลิกหรือไม่</li>
+                    <li>วัดแบตเตอรี่และตรวจสาย/ขั้วต่อกับคู่มือประจำรุ่น หากไม่ชำนาญให้ช่างตรวจ</li>
+                    <li>หากมอเตอร์หมุนช้า ให้ช่างตรวจแปรงถ่านไดสตาร์ทและวงจรที่เกี่ยวข้อง</li>
                   </ol>
                 </div>
               </div>
@@ -341,24 +352,28 @@ export const WiringDiagramModal: React.FC<WiringDiagramModalProps> = ({
               <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
                 <h3 className="font-bold text-sm text-[var(--color-warning)] flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-sky-400" />
-                  ระบบหัวฉีด PGM-FI และขาสัญญาณเซนเซอร์หลัก (Sensor Pinouts)
+                  ขาสัญญาณเซนเซอร์หลัก (Sensor Pinouts)
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div role="alert" className="bg-rose-950/50 border-2 border-rose-500/70 rounded-xl p-3 sm:p-4 text-base text-rose-100">
+                  <p className="font-extrabold text-lg text-rose-300">อันตราย — ห้ามจ่าย 12V หรือลัดขาเซนเซอร์/ECU</p>
+                  <p className="mt-1 leading-relaxed">อาจทำให้เซนเซอร์หรือกล่อง ECU เสียหาย ตรวจ pinout และใช้เครื่องมือวัดตามคู่มือซ่อมของรุ่นเท่านั้น</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
                   <div className="bg-[var(--color-surface-2)] p-2.5 rounded-lg border border-[var(--color-border)]">
                     <span className="font-bold text-sky-400">CKP Sensor (พัลเซอร์):</span>
-                    <p className="text-[11px] text-slate-300">สร้างสัญญาณกระแสสลับ ส่งจังหวะลูกสูบเข้ากล่อง</p>
+                    <p className="text-sm text-slate-200">ส่งสัญญาณตำแหน่งและจังหวะการหมุนของเครื่องยนต์ไปยังกล่องควบคุม</p>
                   </div>
                   <div className="bg-[var(--color-surface-2)] p-2.5 rounded-lg border border-[var(--color-border)]">
                     <span className="font-bold text-sky-400">TP Sensor (ตำแหน่งลิ้นเร่ง):</span>
-                    <p className="text-[11px] text-slate-300">ไฟเลี้ยง 5V สัญญาณส่งกลับ 0.5V (ปิด) - 4.5V (เปิดสุด)</p>
+                    <p className="text-sm text-slate-200">แรงดันสัญญาณโดยทั่วไปประมาณ 0.5–4.5V; ค่าขึ้นกับรุ่น</p>
                   </div>
                   <div className="bg-[var(--color-surface-2)] p-2.5 rounded-lg border border-[var(--color-border)]">
-                    <span className="font-bold text-sky-400">EOT / ECT (อุณหภูมิน้ำมัน/น้ำ):</span>
-                    <p className="text-[11px] text-slate-300">เซนเซอร์ NTC ความต้านทานลดลงเมื่อเครื่องร้อน</p>
+                    <span className="font-bold text-sky-400">EOT / ECT (อุณหภูมิเครื่องยนต์):</span>
+                    <p className="text-sm text-slate-200">เทอร์มิสเตอร์ NTC: ความต้านทานลดลงเมื่ออุณหภูมิสูงขึ้น</p>
                   </div>
                   <div className="bg-[var(--color-surface-2)] p-2.5 rounded-lg border border-[var(--color-border)]">
                     <span className="font-bold text-sky-400">O2 Sensor (ออกซิเจนเซนเซอร์):</span>
-                    <p className="text-[11px] text-slate-300">วัดความหนาบางของไอเสีย 0.1V - 0.9V วนสลับกัน</p>
+                    <p className="text-sm text-slate-200">แรงดันของเซนเซอร์ narrowband โดยทั่วไปแกว่งประมาณ 0.1–0.9V</p>
                   </div>
                 </div>
               </div>

@@ -1367,6 +1367,15 @@ export const QuickInvoiceModal: React.FC<QuickInvoiceModalProps> = ({
                     🧰 เตรียมก่อนรื้อ: <span className="text-amber-200">{repairSummaryState.toolsToPrepare.join(', ')}</span>
                   </div>
                 )}
+                <div role="note" className="rounded-lg border border-amber-400/50 bg-amber-500/10 p-2.5 flex items-start gap-2">
+                  <span className="text-lg leading-none text-amber-300" aria-hidden="true">⚠️</span>
+                  <div className="min-w-0">
+                    <div className="text-sm sm:text-base font-extrabold leading-tight text-amber-300">กันลืม — เก็บชิ้นส่วนรอประกอบ</div>
+                    <p className="mt-0.5 text-xs sm:text-sm font-medium leading-snug text-amber-100">
+                      แยกน็อตและชิ้นส่วนที่ถอดใส่ถาด/กล่องติดป้าย เก็บให้ตรงตำแหน่งจนประกอบกลับครบและตรวจงานเสร็จ อย่าปนหรือทำหาย
+                    </p>
+                  </div>
+                </div>
                 {repairSummaryState.workDone.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {repairSummaryState.workDone.slice(0, 6).map((w) => (

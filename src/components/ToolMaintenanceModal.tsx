@@ -35,7 +35,7 @@ const DEFAULT_TOOLS: ToolItem[] = [
     categoryName: 'ระบบลม & ปั๊มลม',
     interval: 'ทุกวัน / ทุกสัปดาห์',
     priority: 'high',
-    description: 'หัวใจหลักของอู่ซ่อม ใช้ขับเคลื่อนบล็อกลม กาพ่นสี และเติมลมยาง',
+    description: 'ใช้ขับเคลื่อนบล็อกลม กาพ่นสี และเติมลมยาง',
     checkSteps: [
       'เปิดวาล์วเดรนน้ำก้นถังลมทิ้งทุกวันหลังปิดอู่ (ป้องกันถังเป็นสนิมผุและน้ำปนสายลม)',
       'ตรวจระดับน้ำมันหล่อลื่นคอมเพรสเซอร์ (ตาแมวให้อยู่กึ่งกลางสีแดง ใช้น้ำมัน ISO VG 68/100)',
@@ -192,6 +192,8 @@ const DEFAULT_TOOLS: ToolItem[] = [
   }
 ];
 
+const HIGH_RISK_TOOL_IDS = new Set(['tool-1', 'tool-6', 'tool-7']);
+
 interface ToolMaintenanceModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -257,7 +259,7 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
   };
 
   const handleResetChecklist = () => {
-    if (confirm('ต้องการรีเซ็ตประวัติการตรวจเช็คเครื่องมือทั้งหมดกลับสู่ค่าเริ่มต้นใช่หรือไม่?')) {
+    if (confirm('ล้างวันที่ตรวจเช็คล่าสุดของเครื่องมือทั้งหมดหรือไม่?')) {
       setTools(DEFAULT_TOOLS);
       setSelectedTool(DEFAULT_TOOLS[0]);
       localStorage.removeItem('motorboy:tool_maintenance_list');
@@ -274,6 +276,7 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
   });
 
   const checkedCount = tools.filter((t) => Boolean(t.lastCheckedDate)).length;
+  const selectedToolIsHazard = selectedTool ? HIGH_RISK_TOOL_IDS.has(selectedTool.id) : false;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs animate-fadeIn">
@@ -286,17 +289,7 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
               <Wrench className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-sm sm:text-base text-white">
-                  โหมดบำรุงรักษาเครื่องมือช่าง (Workshop Tool Care)
-                </h3>
-                <span className="text-[10px] bg-amber-500/20 text-amber-400 font-bold px-2 py-0.5 rounded-full border border-amber-500/30">
-                  มาตรฐานอู่มืออาชีพ
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 hidden sm:block">
-                ระบบตรวจเช็คประจำวัน, รอบสอบเทียบด้ามปอนด์, ไล่น้ำถังลม, หยอดน้ำมันปืนลม และคู่มือดูแลเครื่องมือ
-              </p>
+              <h3 className="font-bold text-sm sm:text-base text-white">บำรุงรักษาเครื่องมือช่าง</h3>
             </div>
           </div>
 
@@ -323,7 +316,7 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
         <div className="bg-slate-950/40 px-3.5 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
           {/* Progress tracker */}
           <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400 font-medium">สถานะการตรวจเช็คในอู่:</span>
+            <span className="text-slate-400 font-medium">ตรวจแล้ว</span>
             <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
               <span className="font-bold text-emerald-400">{checkedCount}</span>
@@ -413,9 +406,11 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
                       )}
                     </div>
 
-                    <p className="text-[11px] text-slate-400 line-clamp-1">
-                      {tool.description}
-                    </p>
+                    {!isSelected && (
+                      <p className="text-[11px] text-slate-400 line-clamp-1">
+                        {tool.description}
+                      </p>
+                    )}
 
                     <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-800/60 font-mono">
                       <span>รอบ: {tool.interval}</span>
@@ -492,7 +487,7 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
                 <div className="flex items-center justify-between">
                   <h5 className="font-bold text-xs uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    <span>ขั้นตอนการตรวจเช็คและบำรุงรักษา (Maintenance Checklist)</span>
+                    <span>รายการตรวจบำรุงรักษา</span>
                   </h5>
                   <span className="text-[11px] text-slate-500 font-mono">
                     {selectedTool.checkSteps.length} ขั้นตอน
@@ -525,12 +520,20 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
                 </div>
               )}
 
-              {/* Warnings / Precautions */}
-              <div className="bg-rose-950/20 border border-rose-800/40 rounded-xl p-3 text-xs flex items-start gap-2.5 text-rose-200">
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div
+                role={selectedToolIsHazard ? 'alert' : 'note'}
+                className={`rounded-xl border-2 p-3 sm:p-4 text-base leading-relaxed flex items-start gap-2.5 ${
+                  selectedToolIsHazard
+                    ? 'bg-rose-950/50 border-rose-500/70 text-rose-100'
+                    : 'bg-amber-950/50 border-amber-500/60 text-amber-100'
+                }`}
+              >
+                <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${selectedToolIsHazard ? 'text-rose-300' : 'text-amber-300'}`} />
                 <div>
-                  <span className="font-bold text-rose-300">ข้อควรระวังสำคัญสำหรับช่าง: </span>
-                  <span>{selectedTool.precautions}</span>
+                  <span className={`font-extrabold text-lg ${selectedToolIsHazard ? 'text-rose-300' : 'text-amber-300'}`}>
+                    {selectedToolIsHazard ? 'อันตราย —' : 'ข้อควรระวัง —'}
+                  </span>
+                  <span className="ml-1">{selectedTool.precautions}</span>
                 </div>
               </div>
 
@@ -547,14 +550,14 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
                     className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-600/10 to-transparent border border-amber-500/30 hover:border-amber-500/60 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
                   >
                     <Sparkles className="w-4 h-4 text-amber-400" />
-                    <span>ถาม Racing MotorBoy (RCMB) เกี่ยวกับการดูแลและซ่อมบำรุง {selectedTool.name}</span>
+                    <span>ถาม AI เรื่อง {selectedTool.name}</span>
                   </button>
                 </div>
               )}
             </div>
           ) : (
             <div className="flex-1 flex items-center justify-center p-8 text-slate-500 text-xs">
-              เลือกเครื่องมือจากรายการทางซ้ายเพื่อดูรายละเอียด
+              เลือกเครื่องมือเพื่อดูรายละเอียด
             </div>
           )}
         </div>
@@ -563,7 +566,7 @@ export const ToolMaintenanceModal: React.FC<ToolMaintenanceModalProps> = ({
         <div className="p-3 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between text-xs text-slate-400">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>ระบบบันทึกประวัติการบำรุงรักษาเครื่องมือช่างอัตโนมัติ (ออฟไลน์ 100%)</span>
+            <span>บันทึกประวัติในเครื่องอัตโนมัติ · ใช้งานออฟไลน์ได้</span>
           </div>
           <button
             onClick={onClose}

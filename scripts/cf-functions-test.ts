@@ -412,7 +412,7 @@ async function main() {
         message: 'เปิดตารางวาล์วให้หน่อย',
         screenContext: { id: 'invoice', title: 'ออกบิลด่วน', focus: 'ลูกค้า Wave 110i', facts: ['สต็อกผ้าเบรกเหลือ 1'] },
         storeContext: { lowStock: 78, openJobs: 2 },
-        memories: [{ text: 'ลูกค้าเคยเปลี่ยนแหวนลูกสูบเมื่อ 3 เดือนก่อน' }],
+        memories: 'บันทึกงานซ่อม: เปลี่ยนแหวนลูกสูบเมื่อ 3 เดือนก่อน',
         preliminaryEstimate: true,
         hasVideoFrames: true,
         conciseVoiceMode: true,
@@ -1702,10 +1702,14 @@ async function main() {
       let geminiCalls = 0;
       const pubText = 'ตรวจสอบโซ่สเตอร์และแรงตึงโซ่ก่อน แล้วค่อยดูว่าฟันสเตอร์หน้าแหลมจนต้องเปลี่ยนหรือไม่ครับ';
       const realFetch = globalThis.fetch;
-      (globalThis as any).fetch = async (input: any) => {
+      const publicBodies: string[] = [];
+      const publicUrls: string[] = [];
+      (globalThis as any).fetch = async (input: any, init: any) => {
         const url = typeof input === 'string' ? input : String(input?.url || '');
         if (url.includes('generativelanguage')) { geminiCalls++; return geminiSse(['GEMINI_ANSWER']); }
         if (url.includes('text.pollinations.ai/openai')) {
+          publicUrls.push(url);
+          publicBodies.push(String(init?.body || ''));
           return new Response(JSON.stringify({ choices: [{ message: { content: pubText } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         return new Response('nope', { status: 500 });
@@ -1713,11 +1717,34 @@ async function main() {
       try {
         // ไม่ผูก Workers AI ในเคสนี้ เพื่อวัดชั้น AI สาธารณะโดยตรง (มี binding = Workers AI ตอบก่อนตามลำดับชั้น)
         const env = { DB: db, GEMINI_API_KEY: KEY_OK };
-        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: { message: 'โซ่ดังทำไงดี', provider: 'public' } })));
+        const sensitiveBody = {
+          message: 'โซ่ดังของ CF_CUSTOMER_SENTINEL เบอร์ 081-234-5678 ทะเบียน 1กข 1234',
+          provider: 'public',
+          history: [{ role: 'user', content: 'ก่อนนี้คุย CF_CUSTOMER_SENTINEL เบอร์ 0812345678; โทรหาคุณวาสนา เบอร์ 087-111-2233' }],
+          memories: 'CF_MEMORY_SENTINEL ชื่อลูกค้า: CF_CUSTOMER_SENTINEL',
+          storeContext: { activeJob: { bikeModel: 'Honda Wave 110i', customerName: 'CF_CUSTOMER_SENTINEL', phone: '081-234-5678', licensePlate: '1กข 1234' } },
+          screenContext: { title: 'CF_CUSTOMER_SENTINEL', facts: ['CF_CUSTOMER_SENTINEL'] },
+          voicePhoneticContext: { rawTranscript: 'CF_CUSTOMER_SENTINEL โทร 081-234-5678', phoneticPinyin: 'CF_CUSTOMER_SENTINEL' },
+          centralKnowledge: [{ customerName: 'CF_CUSTOMER_SENTINEL', symptomPattern: 'CF_KB_SENTINEL' }],
+        };
+        const sse = await readSse(await chat(makeCtx(env, { method: 'POST', url: 'https://x/api/chat', body: sensitiveBody })));
+        const publicRequestBody = publicBodies.join('\n');
         check('chat: provider=public → ไม่แตะคีย์ Gemini ของร้านเลย', geminiCalls === 0, `geminiCalls=${geminiCalls}`);
         check('chat: provider=public → ได้คำตอบจาก AI สาธารณะพร้อม meta บอกชั้น', sse.texts.join('').includes('ตรวจสอบโซ่สเตอร์') && parseMeta(sse.raw)[0]?.source === 'backup_ai', sse.texts.join('').slice(0, 60));
-        const sseW = await readSse(await chat(makeCtx({ ...env, AI: { run: async () => ({ response: 'WORKERS_ANSWER โซ่ตึง 25-35 มม. ตั้งตามสเปกรุ่น' }) } }, { method: 'POST', url: 'https://x/api/chat', body: { message: 'โซ่ดังทำไงดี', provider: 'public' } })));
+        check('chat: public request redacts PII from user text and history', !/CF_CUSTOMER_SENTINEL|081-?234-?5678|1กข\s*1234|วาสนา|087-?111-?2233/.test(publicRequestBody), publicRequestBody.slice(0, 300));
+        check('chat: public request does not reuse private shop prompt, memories, voice, or screen facts', !/CF_MEMORY_SENTINEL|CF_KB_SENTINEL|phoneticPinyin|rawTranscript|CF_CUSTOMER_SENTINEL/.test(publicRequestBody), publicRequestBody.slice(0, 300));
+        check('chat: Pollinations request has no prompt/API key in its URL', publicUrls.length === 1 && publicUrls[0] === 'https://text.pollinations.ai/openai');
+        const workerPrompts: string[] = [];
+        const { PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION } = await import('../src/services/publicAiService');
+        const sseW = await readSse(await chat(makeCtx({ ...env, AI: { run: async (_model: string, inputs: any) => {
+          workerPrompts.push(JSON.stringify(inputs));
+          return { response: 'WORKERS_ANSWER โซ่ตึง 25-35 มม. ตั้งตามสเปกรุ่น' };
+        } } }, { method: 'POST', url: 'https://x/api/chat', body: sensitiveBody })));
+        const workerPayload = workerPrompts[0] ? JSON.parse(workerPrompts[0]) : null;
+        const workerMessages = workerPayload?.messages;
         check('chat: provider=public ยังให้ Workers AI (กลุ่มไม่ใช้คีย์) ตอบก่อน AI สาธารณะ', geminiCalls === 0 && parseMeta(sseW.raw)[0]?.source === 'workers_ai');
+        check('chat: Workers AI receives the fixed public system instruction', workerMessages?.[0]?.role === 'system' && workerMessages[0]?.content === PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION);
+        check('chat: Workers AI receives redacted user text, not private shop context', workerMessages?.[1]?.role === 'user' && workerMessages[1]?.content.includes('[ชื่อลูกค้า]') && !/CF_CUSTOMER_SENTINEL|CF_MEMORY_SENTINEL|CF_KB_SENTINEL|081-?234-?5678|1กข\s*1234|วาสนา|087-?111-?2233|rawTranscript|phoneticPinyin/.test(workerPrompts[0] || ''), workerPrompts[0]?.slice(0, 300));
       } finally {
         (globalThis as any).fetch = realFetch;
       }
@@ -1752,10 +1779,63 @@ async function main() {
       } finally {
         (globalThis as any).fetch = realFetch;
       }
+
+      const privacyRequests: Array<{ url: string; method: string; body: string }> = [];
+      const privacyFetch = globalThis.fetch;
+      let pollinationsAttempts = 0;
+      let directPollinationsBody = '';
+      (globalThis as any).fetch = async (input: any, init: any = {}) => {
+        const url = typeof input === 'string' ? input : String(input?.url || '');
+        const method = String(init.method || 'GET').toUpperCase();
+        const body = String(init.body || '');
+        privacyRequests.push({ url, method, body });
+        if (url.includes('text.pollinations.ai')) {
+          pollinationsAttempts++;
+          if (pollinationsAttempts === 1) return new Response('unavailable', { status: 503 });
+          directPollinationsBody = body;
+          return new Response(JSON.stringify({ choices: [{ message: { content: 'ข้อมูลทั่วไปสำหรับตรวจเช็กอาการรถอย่างปลอดภัยครับ' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.includes('duckchat/v1/status')) return new Response('blocked', { status: 503 });
+        if (url.includes('api.duckduckgo.com')) return new Response(JSON.stringify({ AbstractText: 'ข้อมูลทั่วไปสำหรับตรวจเช็กอาการรถมอเตอร์ไซค์อย่างปลอดภัย' }), { status: 200 });
+        return new Response('unavailable', { status: 503 });
+      };
+      try {
+        const { tryPublicAiCascade, PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION } = await import('../src/services/publicAiService');
+        const result = await tryPublicAiCascade({
+          systemInstruction: 'Private shop prompt for CF_PRIVATE_CUSTOMER at 081-234-5678',
+          history: [{ role: 'user', content: 'CF_PRIVATE_CUSTOMER 0812345678 1กข 1234' }],
+          userMessage: 'วิเคราะห์อาการรถของ CF_PRIVATE_CUSTOMER เบอร์ 081-234-5678 ทะเบียน 1กข 1234 private-owner@example.test',
+          searchQuery: 'CF_PRIVATE_CUSTOMER 081-234-5678 ทะเบียน 1กข 1234 private-owner@example.test',
+          privacyContext: { activeJob: { customerName: 'CF_PRIVATE_CUSTOMER', phone: '0812345678', licensePlate: '1กข 1234' } },
+          timeoutMs: 10_000,
+          deadlineMs: 10_000,
+        });
+        const pollen = privacyRequests.find((request) => request.url.includes('text.pollinations.ai'));
+        const search = privacyRequests.find((request) => request.url.includes('api.duckduckgo.com'));
+        const publicPayload = pollen?.body || '';
+        const pollenMessages = publicPayload ? JSON.parse(publicPayload).messages : [];
+        const searchQuery = search ? new URL(search.url).searchParams.get('q') || '' : '';
+        check('publicAi: Pollinations only POSTs sanitized messages; the plaintext GET fallback is gone', result?.provider === 'ducksearch' && pollen?.method === 'POST' && !privacyRequests.some((request) => request.url.includes('text.pollinations.ai') && request.method !== 'POST'));
+        check('publicAi: custom shop/Gemini prompt is replaced with the fixed public instruction', pollenMessages[0]?.role === 'system' && pollenMessages[0]?.content === PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION && !publicPayload.includes('Private shop prompt'));
+        check('publicAi: user text and history redact known customer PII before Pollinations', !/CF_PRIVATE_CUSTOMER|081-?234-?5678|1กข\s*1234|private-owner@example\.test/.test(publicPayload), publicPayload.slice(0, 300));
+        check('publicAi: DuckDuckGo GET query is redacted before URL encoding', Boolean(search) && !/CF_PRIVATE_CUSTOMER|081-?234-?5678|1กข\s*1234|private-owner@example\.test/.test(searchQuery), searchQuery);
+        check('publicAi: Pollinations prompt and key are not embedded in any URL', privacyRequests.filter((request) => request.url.includes('text.pollinations.ai')).every((request) => request.url === 'https://text.pollinations.ai/openai'));
+
+        const { fetchPollinationsChat } = await import('../src/services/publicAiService');
+        await fetchPollinationsChat([
+          { role: 'system', content: 'DIRECT_PRIVATE_SHOP_GEMINI_PROMPT_SENTINEL' },
+          { role: 'user', content: 'โทรหา DIRECT_CUSTOMER_SENTINEL เบอร์ 089-222-3344 ทะเบียน 2กข 5678' },
+        ], 10_000, { activeJob: { customerName: 'DIRECT_CUSTOMER_SENTINEL', phone: '0892223344', licensePlate: '2กข 5678' } });
+        const directMessages = JSON.parse(directPollinationsBody || '{}').messages || [];
+        check('publicAi: provider-level Pollinations guard ignores arbitrary system prompts and re-redacts PII', directMessages[0]?.content === PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION && !/DIRECT_PRIVATE_SHOP_GEMINI_PROMPT_SENTINEL|DIRECT_CUSTOMER_SENTINEL|089-?222-?3344|2กข\s*5678/.test(directPollinationsBody), directPollinationsBody.slice(0, 300));
+      } finally {
+        (globalThis as any).fetch = privacyFetch;
+      }
+
       const srv = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
       const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
       check('สองรันไทม์ส่งเพดานระดับชั้น (deadlineMs) ให้ AI สาธารณะทั้งคู่', srv.includes('deadlineMs: budget') && chatTs.includes('deadlineMs: publicBudget'));
-      check('DuckSearch ได้รับเพดานเวลาด้วย (เดิมใช้ default ของตัวเองจนชั้นคุมไม่ถึง)', fs.readFileSync(new URL('../src/services/publicAiService.ts', import.meta.url), 'utf-8').includes('fetchDuckInstantAnswer(searchQuery || userMessage, budget)'));
+      check('DuckSearch ได้รับเพดานเวลาด้วย (เดิมใช้ default ของตัวเองจนชั้นคุมไม่ถึง)', fs.readFileSync(new URL('../src/services/publicAiService.ts', import.meta.url), 'utf-8').includes('fetchDuckInstantAnswer(publicSearchQuery, budget, privacyContext)'));
     }
 
     // 26.5 งบเวลารวมทั้งสาย (AI_TOTAL_BUDGET_MS) — กันร้านรอนานเป็นนาทีกว่าจะได้ Local-0.1
@@ -1946,7 +2026,8 @@ async function main() {
     check('manifest ไม่ประกาศ permission ซ้ำ — WebView media capture ใช้ RECORD_AUDIO รายการเดียว', new Set(declaredPermissions).size === declaredPermissions.length && declaredPermissions.filter((permission) => permission === 'RECORD_AUDIO').length === 1);
     check('สิทธิ์เขียนไฟล์จำกัดไว้ที่ Android 9 ลงไป (API 29+ ใช้ MediaStore ได้โดยไม่ต้องขอ)', /WRITE_EXTERNAL_STORAGE[\s\S]{0,140}maxSdkVersion="28"/.test(manifest));
     check('ไม่ขอสิทธิ์ตำแหน่งที่ตั้งตามนโยบายร้าน และ WebView ปฏิเสธเองเมื่อหน้าเว็บขอ', !manifestCode.includes('ACCESS_FINE_LOCATION') && !manifestCode.includes('ACCESS_COARSE_LOCATION') && activity.includes('onGeolocationPermissionsShowPrompt') && activity.includes('invoke(origin, false, false)'));
-    check('ไม่ขอสิทธิ์ระบบที่เว็บไม่มีฟีเจอร์ใช้ (ตำแหน่ง/SMS/รายชื่อ/ปฏิทิน/โทร/Bluetooth/NFC/สื่อ/แจ้งเตือน/ตั้งค่าเสียง)', !['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'BLUETOOTH', 'BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'BLUETOOTH_ADVERTISE', 'NFC', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE', 'POST_NOTIFICATIONS', 'MODIFY_AUDIO_SETTINGS'].some((permission) => manifestCode.includes(permission)));
+    check('OBD-II BLE ขอ scan/connect เมื่อผู้ใช้เริ่มสแกนเท่านั้น และไม่ขอตำแหน่ง', manifestCode.includes('android.permission.BLUETOOTH_SCAN') && manifestCode.includes('android.permission.BLUETOOTH_CONNECT') && manifestCode.includes('neverForLocation') && activity.includes('REQ_OBD_BLUETOOTH') && activity.includes('startObdBleScan') && !manifestCode.includes('ACCESS_FINE_LOCATION') && !manifestCode.includes('ACCESS_COARSE_LOCATION'));
+    check('ไม่ขอสิทธิ์ระบบที่ยังไม่มีฟีเจอร์ใช้ (ตำแหน่ง/SMS/รายชื่อ/ปฏิทิน/โทร/NFC/สื่อ/แจ้งเตือน/ตั้งค่าเสียง)', !['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'BLUETOOTH_ADVERTISE', 'NFC', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_EXTERNAL_STORAGE', 'POST_NOTIFICATIONS', 'MODIFY_AUDIO_SETTINGS'].some((permission) => manifestCode.includes(permission)));
     check('Android 11+ package visibility ครอบคลุมกล้อง/แชร์; RecognitionService query ระบุไว้เฉพาะ native bridge รุ่นเก่า (cloud STT ไม่พึ่ง)', manifest.includes('<queries>') && manifest.includes('android.media.action.IMAGE_CAPTURE') && manifest.includes('android.speech.RecognitionService') && manifest.includes('android.intent.action.SEND') && manifest.includes('รุ่นเก่า'));
 
     // ---------- ความสามารถที่ WebView ไม่มี ต้องมีใน shell ----------
@@ -2886,8 +2967,9 @@ async function main() {
       && chatSrc.includes('offlineIsanProbe(message, offlineCtx, partsKnowledgeText)')
       && srvSrc.includes('groundedShopPartsAnswer(sanitizedMessage')
       && srvSrc.includes('groundedPartsAnswer(sanitizedMessage, {'));
-    check('parts: คำค้นภายนอกต้องผ่านคำแคตตาล็อก/คำเรียกมาตรฐาน + บันทึกความเข้าใจออนไลน์ลงคลังเครื่อง',
-      aiSrc.includes('primarySearchTerm(cleanItemName) ||')
+    check('parts: คำค้นภายนอกต้องผ่านตัวแปลที่รักษารุ่น/สเปกก่อน fallback คำมาตรฐาน + บันทึกความเข้าใจออนไลน์ลงคลังเครื่อง',
+      aiSrc.includes('biggoService.cleanPartSearchQuery(cleanItemName) ||')
+      && aiSrc.includes('primarySearchTerm(cleanItemName) ||')
       && aiSrc.includes('shopPartSearchAliases(cleanItemName)')
       && aiSrc.includes("rememberPartNames(defaultKnowledgeStore(), message, learnedNames, 'online')"));
     check('parts: เปิดผังอะไหล่แท้สำเร็จต้องจำชื่อทางการ+รหัสลงคลังเครื่อง (แหล่ง fiche = เชื่อถือสูงสุด)',

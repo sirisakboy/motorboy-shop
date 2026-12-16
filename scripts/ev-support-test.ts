@@ -139,6 +139,15 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('ความปลอดภัย: ห้ามสายเฟสแตะกัน (MOSFET พัง)', EV_SAFETY_RULES.some((r) => r.includes('สายเฟส') && r.includes('MOSFET')));
   check('ความปลอดภัย: แบตลิเธียมบวมห้ามชาร์จ/ห้ามผ่า', EV_SAFETY_RULES.some((r) => r.includes('บวม')));
   check('ความปลอดภัย: มีการทดสอบก่อนส่งรถ', EV_SAFETY_RULES.some((r) => r.includes('ก่อนส่งรถ')));
+  const safetyModal = src('src/components/EvBikeManualModal.tsx');
+  const riskIndexesMatch = safetyModal.match(/HIGH_RISK_SAFETY_RULE_INDEXES = new Set\(\[([^\]]*)\]\)/);
+  const riskIndexes = riskIndexesMatch?.[1].split(',').map((index) => Number(index.trim())) || [];
+  check('ความปลอดภัย: index อันตรายตรงกับกฎที่มีความเสี่ยงสูง รวมทั้งการชาร์จ',
+    JSON.stringify(riskIndexes) === JSON.stringify([0, 1, 4, 5, 6, 7, 8, 9])
+      && riskIndexes.every((index) => index >= 0 && index < EV_SAFETY_RULES.length)
+      && EV_SAFETY_RULES[4].includes('แบตลิเธียม')
+      && EV_SAFETY_RULES[6].includes('ฟิวส์')
+      && EV_SAFETY_RULES[9].includes('ชาร์จ'));
 
   check('ตารางเช็คระยะ EV มีอย่างน้อย 3 ช่วง', EV_MAINTENANCE_SCHEDULE.length >= 3);
   const schedText = EV_MAINTENANCE_SCHEDULE.map((m) => m.items.join(' ')).join(' ');
@@ -288,6 +297,10 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('บล็อก prompt EV: จับอาการชาร์จไม่เข้าได้', promptBlock.includes('ชาร์จไม่เข้า') || promptBlock.includes('ที่ชาร์จ'));
   check('บล็อก prompt EV: แนบคำเตือนสีสายไฟ/โค้ดจอ', promptBlock.includes(EV_WIRING_WARNING) && promptBlock.includes(EV_ERROR_CODE_WARNING));
   check('กฎ EV สำหรับ AI: ครอบคลุมลำดับวินิจฉัยและความปลอดภัย', EV_AI_RULES.includes('ลำดับวินิจฉัย') && EV_AI_RULES.includes('มือเร่งค้าง') && EV_AI_RULES.includes('vehicleType = ebike'));
+  check('กฎ EV สำหรับ AI: แบตลิเธียมอันตรายห้ามสัมผัส/เคลื่อนย้ายและต้องถอยออก',
+    EV_AI_RULES.includes('ห้ามสัมผัส เคลื่อนย้าย เจาะ หรือเปิดแพ็ก')
+      && EV_AI_RULES.includes('กันคนออกจากพื้นที่')
+      && !EV_AI_RULES.includes('แยกออกนอกอาคารและเปลี่ยนใหม่'));
 }
 
 // ---------- 9. ความรู้กลาง (Central Knowledge) มีงาน EV ----------
@@ -341,7 +354,7 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
     check(`คู่มือ EV แสดงผล ${needle}`, modal.includes(needle));
   }
   check('คู่มือ EV: มีปุ่มถาม AI ต่อ', modal.includes('onAskAI'));
-  check('คู่มือ EV: เตือนว่าต้องวัดยืนยัน/ห้ามฟันธง', modal.includes('ห้ามฟันธงก่อนวัดจริง'));
+  check('คู่มือ EV: ย้ำให้ตรวจป้าย/คู่มือก่อนวัดและสรุปงาน', modal.includes('ตรวจป้ายรถและคู่มือ') && modal.includes('ก่อนวัดและสรุปงาน'));
 
   const app = src('src/App.tsx');
   check('App: โหลดคู่มือ EV แบบ lazy', app.includes("lazy(() => import('./components/EvBikeManualModal')"));
@@ -362,7 +375,7 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   const nc = src('src/components/NewCaseModal.tsx');
   check('เปิดเคสใหม่: มีรุ่นจักรยานไฟฟ้า 350W ให้เลือก', nc.includes('จักรยานไฟฟ้า 350W 48V (รุ่นทั่วไป)'));
   check('เปิดเคสใหม่: อาการด่วนสลับเป็นชุด EV เมื่อเป็นงานรถไฟฟ้า', nc.includes('EV_QUICK_SYMPTOMS') && nc.includes('isEvJob ? EV_QUICK_SYMPTOMS : QUICK_SYMPTOMS'));
-  check('เปิดเคสใหม่: แสดงป้ายความปลอดภัยงาน EV', nc.includes('งานรถไฟฟ้า (EV) — ข้อควรระวังความปลอดภัย'));
+  check('เปิดเคสใหม่: เตือนความปลอดภัยงาน EV ด้วยหัวข้อแดงเด่น', nc.includes('role="alert"') && nc.includes('text-red-300') && nc.includes('อันตราย: งานรถไฟฟ้า (EV) — ข้อควรระวัง'));
   check('เปิดเคสใหม่: บอก AI ว่าเคสนี้เป็นรถไฟฟ้า (กันตอบสเปกเครื่องยนต์)', nc.includes('ประเภทรถ: จักรยานไฟฟ้า/รถไฟฟ้า'));
 
   const ms = src('src/components/MaintenanceScheduleModal.tsx');

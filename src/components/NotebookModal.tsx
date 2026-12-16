@@ -84,12 +84,10 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
     fetch(apiUrl('/api/voice-note/status'))
       .then((r) => r.json())
       .then((s) => {
-        if (s?.geminiReady && s?.whisperReady) setProviderStatus('ถอดเสียง: Gemini → Cloudflare Whisper');
-        else if (s?.geminiReady) setProviderStatus('ถอดเสียง: Google Gemini AI');
-        else if (s?.whisperReady) setProviderStatus('ถอดเสียง: Cloudflare Whisper');
-        else setProviderStatus('ถอดเสียง AI ไม่พร้อม • พิมพ์โน้ตเองได้');
+        if (s?.geminiReady || s?.whisperReady) setProviderStatus('');
+        else setProviderStatus('AI ถอดเสียงไม่พร้อม · พิมพ์โน้ตเองได้');
       })
-      .catch(() => setProviderStatus(''));
+      .catch(() => setProviderStatus('ตรวจสถานะ AI ไม่ได้ · พิมพ์โน้ตเองได้'));
   }, [isOpen]);
 
   // ปิดหน้าต่างกลางคัน -> ยกเลิกการอัด (ไม่บันทึกขยะ)
@@ -227,8 +225,8 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
               <NotebookPen className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <h3 className="font-bold text-sm text-white break-words">สมุดโน๊ตช่าง {caseLabel ? <span className="text-amber-300">• {caseLabel}</span> : null}</h3>
-              <p className="text-[11px] text-slate-400 break-words">จดด้วยเสียง ไม่ต้องวางเครื่องมือ{providerStatus ? ` • ${providerStatus}` : ''}</p>
+              <h3 className="font-bold text-sm text-white break-words">สมุดโน้ตช่าง {caseLabel ? <span className="text-amber-300">• {caseLabel}</span> : null}</h3>
+              {providerStatus && <p role="status" className="text-xs text-amber-300 break-words">{providerStatus}</p>}
             </div>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer">
@@ -258,7 +256,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
                     <span className="text-sm font-bold text-white font-mono">{formatElapsed(elapsed)}</span>
-                    <span className="text-[11px] text-slate-400">กำลังบันทึกเสียง... แตะปุ่มสี่เหลี่ยมเพื่อหยุด</span>
+                    <span className="text-xs text-slate-300">กำลังบันทึก · แตะเพื่อหยุด</span>
                   </div>
                 </>
               ) : isStartingRecording ? (
@@ -273,13 +271,13 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="text-sm font-bold text-white">แตะไมค์เพื่อจดงาน (ไม่ต้องกดค้าง)</div>
-                  <p className="text-[11px] text-slate-400">แตะอีกทีเพื่อสิ้นสุดการบันทึก • ระบบถอดเสียงหลังอัดเสร็จ</p>
+                  <div className="text-sm font-bold text-white">แตะไมค์เพื่อเริ่มหรือหยุด (ไม่ต้องกดค้าง)</div>
                 </>
               )}
             </div>
           </div>
-          {recError && <div className="text-[11px] text-amber-300 bg-amber-950/50 border border-amber-500/30 rounded-lg px-2.5 py-1.5">{recError}</div>}
+          <p className="text-[11px] text-slate-400">แตะปุ่มเพื่อหยุดได้เลย · ระบบถอดเสียงหลังอัดเสร็จ</p>
+          {recError && <div role="alert" className="text-sm font-medium text-amber-100 bg-amber-950/60 border-2 border-amber-500/50 rounded-lg px-3 py-2 leading-relaxed">{recError}</div>}
 
           {/* พิมพ์เอง */}
           <div className="flex flex-wrap gap-1.5">
@@ -327,7 +325,7 @@ export const NotebookModal: React.FC<NotebookModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3.5 space-y-2">
           {filtered.length === 0 ? (
             <div className="text-center py-8 text-slate-500 text-xs">
-              {notes.length === 0 ? 'ยังไม่มีโน้ต — แตะไมค์แล้วพูดได้เลยจ้า 🎙️' : 'ไม่มีโน้ตในหมวดนี้'}
+              {notes.length === 0 ? 'ยังไม่มีโน้ต' : 'ไม่มีโน้ตในหมวดนี้'}
             </div>
           ) : (
             filtered.map((note) => (

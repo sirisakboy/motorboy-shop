@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- Ask for sensitive permissions only when the user starts the matching feature.
          WebChromeClient in Capacitor requests CAMERA / RECORD_AUDIO at runtime for
-         <input capture> and getUserMedia; no microphone prompt is shown at launch. -->
+         <input capture> and getUserMedia; no microphone prompt is shown at launch.
+         BLE OBD-II is opt-in and asserts neverForLocation; remove legacy location permissions
+         contributed by the BLE plugin so Android 8-11 are not asked for location. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:node="replace"
+    />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:node="replace" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />

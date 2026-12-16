@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { PendingSyncItem, OnlinePartsCache, PurchaseOrder } from '../types/job';
 import type { InventoryItem, Customer, RepairRecord } from '../types';
+import type { ObdScanRecord } from '../types/obd';
 
 export interface OfflineSymptomPhotoRecord {
   id: string;
@@ -160,6 +161,8 @@ export class MotorBoyDatabase extends Dexie {
   aiMemories!: Table<AIMemoryDbRecord, string>;
   repairAppointments!: Table<RepairAppointmentRecord, string>;
   inventoryOutbox!: Table<InventoryOutboxRecord, string>;
+  /** Local-only OBD-II reports; intentionally excluded from cloud sync and shared knowledge. */
+  obdScans!: Table<ObdScanRecord, string>;
 
   constructor() {
     super('MotorBoyDB');
@@ -241,6 +244,25 @@ export class MotorBoyDatabase extends Dexie {
     // inventoryOutbox is a dormant legacy store; active inventory sync uses the shared Cloud Sync flow.
     this.version(7).stores({
       inventoryOutbox: 'id, idempotencyKey, entityId, operation, status, createdAt, updatedAt, [status+createdAt]',
+    });
+    // v8: OBD scan reports stay in the browser's IndexedDB on this device; never cloud-synced.
+    this.version(8).stores({
+      jobs: 'id, type, status, customerName, licensePlate, createdAt',
+      inventory: 'id, name, partNo, category, stock',
+      customers: 'id, name, phone, licensePlate',
+      repairs: 'id, customerName, bikeModel, status, createdAt',
+      onlineCache: 'query, updatedAt',
+      purchaseOrders: '++id, billId, status, createdAt',
+      symptomLogs: 'id, customerName, licensePlate, bikeModel, partNo, createdAt, updatedAt',
+      bikeModels: 'id, name, updatedAt',
+      syncSnapshots: 'id, reason, createdAt',
+      syncConflicts: 'id, entityType, recordId, winner, resolvedAt',
+      centralKnowledge: 'id, bikeModel, system, updatedAt',
+      archivedJobs: 'id, type, status, archivedAt, createdAt',
+      aiMemories: 'id, category, bikeModel, customerName, updatedAt, createdAt',
+      repairAppointments: 'id, date, time, customerName, status, kind, createdAt',
+      inventoryOutbox: 'id, idempotencyKey, entityId, operation, status, createdAt, updatedAt, [status+createdAt]',
+      obdScans: 'id, customerId, customerName, licensePlate, bikeModel, createdAt',
     });
   }
 }

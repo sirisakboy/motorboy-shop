@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Pencil, Trash2, Check, Camera, Eye, Cloud, CloudOff, RefreshCw, Bot, TrendingUp, Clock3 } from 'lucide-react';
+import { X, Package, Search, Plus, Minus, AlertTriangle, Send, ShoppingCart, CheckCircle2, ExternalLink, Pencil, Trash2, Check, Camera, Eye, Cloud, CloudOff, RefreshCw, Bot, TrendingUp } from 'lucide-react';
 import { InventoryItem } from '../types';
 import type { InventoryBotSettings, InventoryDemandReport } from '../services/inventoryPlanning';
 import { RCMB_MASCOT_AVATAR } from '../assets/logo';
@@ -229,7 +229,6 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-sm sm:text-base text-white truncate">คลังอะไหล่และสต็อกสินค้า</h3>
-              <p className="hidden sm:block text-xs text-slate-400">ควบคุมสต็อก จุดสั่งซื้อขั้นต่ำ และคำนวณกำไร</p>
             </div>
           </div>
           <button
@@ -341,7 +340,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                 <input type="text" value={compatibleModels} onChange={(e) => setCompatibleModels(e.target.value)}
                   placeholder="เช่น Wave 110i, Wave 125i (คั่นด้วย ,)"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
-                <p className="mt-1 text-[10px] text-slate-500">บันทึกเฉพาะรุ่นที่ช่างตรวจสอบแล้ว ไม่เดาจากชื่ออะไหล่</p>
+                <p role="note" className="mt-1 text-xs font-semibold text-amber-200">⚠️ ระบุเฉพาะรุ่นที่ตรวจสอบแล้ว อย่าเดาจากชื่ออะไหล่</p>
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">จำนวนคงเหลือ</label>
@@ -382,7 +381,12 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
                 </select>
                 <input type="text" value={costReference} onChange={(e) => setCostReference(e.target.value)} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="mt-1.5 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
-                {costPrice > 0 && (!costSource || !costReference.trim()) && <p className="mt-1 text-[10px] text-amber-300">ยังขาดหลักฐานอ้างอิง — ซิงค์เป็นต้นทุนที่ยังไม่ยืนยันจนกว่าจะระบุแหล่งที่มาและเลขอ้างอิง</p>}
+                {costPrice > 0 && (!costSource || !costReference.trim()) && (
+                  <p role="note" className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs font-semibold leading-snug text-amber-200">
+                    <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-300" />
+                    <span>ยังขาดหลักฐานอ้างอิง — ซิงค์เป็นต้นทุนที่ยังไม่ยืนยันจนกว่าจะระบุแหล่งที่มาและเลขอ้างอิง</span>
+                  </p>
+                )}
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">ราคาขายหน้าร้าน (บาท)</label>
@@ -404,7 +408,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   placeholder="ใส่ 0 หากไม่มีราคาชุดบริการ"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                 />
-                <p className="mt-1 text-[10px] text-slate-500">ราคาแยกจากราคาขายปกติ และรวมค่าบริการไว้แล้ว</p>
+                <p className="mt-1 text-xs text-slate-400">รวมค่าบริการแล้ว · แยกจากราคาขายอะไหล่</p>
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-400 block mb-1">ตำแหน่งจัดเก็บ</label>
@@ -428,8 +432,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
         )}
 
         {storageReport.overBudget && (
-          <div className="mx-3 mt-3 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-semibold leading-snug flex items-start gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <div role="note" className="mx-3 mt-3 px-3 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs sm:text-sm font-semibold leading-snug flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
             <span>{storageReport.warning}</span>
           </div>
         )}
@@ -491,10 +495,10 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[10px] leading-snug text-slate-400">
+            <p className="text-[11px] leading-snug text-slate-400">
               {inventoryBotSettings.enabled
-                ? 'ตรวจเมื่อเปิดแอป/ระหว่างเปิดค้างไว้เท่านั้น ไม่ทำงานเบื้องหลังเมื่อปิดแอป'
-                : 'บอทยังปิดอยู่ · เปิดเพื่อให้ตรวจตามรอบขณะเปิดแอป · ไม่ทำงานเบื้องหลังเมื่อปิดแอป'}
+                ? 'ตรวจตามรอบเฉพาะขณะเปิดแอป'
+                : 'บอทปิดอยู่ · เปิดเพื่อเริ่มตรวจตามรอบ'}
             </p>
             <button
               type="button"
@@ -506,7 +510,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
           </div>
 
           <div className="rounded-xl border border-slate-700/70 bg-slate-950/60 p-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-200">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
               <TrendingUp className="w-3.5 h-3.5 text-violet-300" />
               <span>{demandReport.recommendations.length} รายการควรตรวจ · {demandRecommendationCount} รายการมีจำนวนเติมคำนวณได้</span>
             </div>
@@ -516,22 +520,34 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                   <div key={item.itemId} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 text-[10px]">
                     <span className="min-w-0 truncate text-slate-200">{item.name}{item.partNo ? ` · ${item.partNo}` : ''}</span>
                     <span className="shrink-0 text-slate-400 tabular-nums">
-                      เหลือ {item.stock} · ตัด {item.soldUnits}/{demandReport.salesWindowDays} วัน ·{' '}
-                      {item.suggestedOrderQty > 0 ? <strong className="text-amber-200">พิจารณาเติม {item.suggestedOrderQty}</strong> : <strong className="text-amber-200">ถึงเกณฑ์ขั้นต่ำ</strong>}
+                      <span className={item.stock <= 0 ? 'font-bold text-rose-300' : ''}>เหลือ {item.stock}</span> · ตัด {item.soldUnits}/{demandReport.salesWindowDays} วัน ·{' '}
+                      {item.suggestedOrderQty > 0
+                        ? <strong className={item.stock <= 0 ? 'text-rose-300' : 'text-amber-200'}>พิจารณาเติม {item.suggestedOrderQty}</strong>
+                        : <strong className="text-amber-200">ถึงเกณฑ์ขั้นต่ำ</strong>}
                     </span>
                   </div>
                 ))}
-                {demandReport.recommendations.length > 5 && <p className="text-[10px] text-slate-500">และอีก {demandReport.recommendations.length - 5} รายการ · เปิดตัวกรอง “ถึงจุดสั่งซื้อ” ด้านล่างเพื่อดูทั้งหมด</p>}
+                {demandReport.recommendations.length > 5 && <p className="text-xs text-slate-400">และอีก {demandReport.recommendations.length - 5} รายการ</p>}
               </div>
             ) : demandReport.salesDataAvailable ? (
               <p className="mt-1.5 text-[10px] text-emerald-200">ยังไม่พบรายการต่ำกว่าเกณฑ์หรือยอดเติมเกินเป้าสต็อก</p>
             ) : (
-              <p className="mt-1.5 text-[10px] leading-snug text-amber-200/90">ยังไม่มีบิลในช่วงนี้ที่จับคู่ยอดตัดสต็อกได้ จึงไม่เดายอดขายหรือจำนวนซื้อ · {demandReport.lowStockCount} รายการถึงเกณฑ์ขั้นต่ำ</p>
+              <p role="note" className="mt-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs sm:text-sm font-semibold leading-snug text-amber-200">
+                ยังไม่มีบิลในช่วงนี้ที่จับคู่ยอดตัดสต็อกได้ จึงไม่เดายอดขายหรือจำนวนซื้อ · {demandReport.lowStockCount} รายการถึงเกณฑ์ขั้นต่ำ
+              </p>
             )}
-            <p className="mt-2 pt-2 border-t border-slate-800 text-[9px] leading-snug text-slate-500 flex items-start gap-1">
-              <Clock3 className="w-3 h-3 shrink-0 mt-0.5" />
-              คำนวณตามสูตรที่ตรวจสอบได้ ไม่ใช่โมเดลสร้างคำตอบ · จำนวนเติม = max(ขั้นต่ำ, เฉลี่ยยอดตัด/วัน × เป้าสต็อก {demandReport.targetCoverageDays} วัน) − คงเหลือ; ไม่รวม lead time, MOQ, ฤดูกาล หรือสินค้านอกบิล · ไม่สร้าง PO/ไม่แก้สต็อกอัตโนมัติ
+            <p role="note" className="mt-2 pt-2 border-t border-slate-800 text-xs sm:text-sm leading-snug font-semibold text-amber-200 flex items-start gap-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              คำแนะนำเท่านั้น — ไม่สร้างใบสั่งซื้อหรือปรับสต็อกอัตโนมัติ
             </p>
+            <details className="border-t border-slate-800 pt-2">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-400 hover:text-slate-200">
+                ดูสูตรคำนวณและข้อจำกัด
+              </summary>
+              <p className="mt-1 text-xs leading-snug text-slate-400">
+                ใช้สูตรคำนวณที่ตรวจสอบได้ ไม่ใช้ AI สร้างคำตอบ · จำนวนเติม = max(ขั้นต่ำ, ยอดตัดเฉลี่ย/วัน × เป้าสต็อก {demandReport.targetCoverageDays} วัน) − คงเหลือ · ไม่รวมระยะเวลารอสินค้า จำนวนสั่งซื้อขั้นต่ำ ฤดูกาล หรือยอดขายนอกบิล
+              </p>
+            </details>
           </div>
         </section>
 
@@ -567,7 +583,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
             ))}
           </div>
           <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
-            <span>จัดกลุ่มจากชื่อ/หมวดเดิมอัตโนมัติ ไม่แก้ข้อมูลสินค้า</span>
+            <span>จัดกลุ่มจากข้อมูลเดิม · ไม่แก้สินค้า</span>
             <span className="tabular-nums">{filtered.length} / {items.length} รายการ</span>
           </div>
         </div>
@@ -696,6 +712,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           onChange={(e) => setEditForm((f) => ({ ...f, compatibleModels: e.target.value }))}
                           placeholder="Wave 110i, Wave 125i"
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                        <p role="note" className="mt-1 text-xs font-semibold text-amber-200">⚠️ ระบุเฉพาะรุ่นที่ตรวจสอบแล้ว อย่าเดาจากชื่ออะไหล่</p>
                       </div>
                       <div>
                         <label className="text-[10px] text-slate-400 block mb-0.5">คงเหลือ</label>
@@ -708,7 +725,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] text-slate-400 block mb-0.5">จุดแจ้งเตือน</label>
+                        <label className="text-[10px] text-slate-400 block mb-0.5">จุดสั่งซื้อขั้นต่ำ</label>
                         <input
                           type="number"
                           min={0}
@@ -739,7 +756,12 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                               <option value="owner_confirmed">เจ้าของร้านยืนยัน</option>
                             </select>
                             <input type="text" value={editForm.costReference} onChange={(e) => setEditForm((f) => ({ ...f, costReference: e.target.value }))} maxLength={160} placeholder="เลขที่เอกสาร / เลขอ้างอิง" className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[10px] text-white" />
-                            {(!editForm.costSource || !editForm.costReference.trim()) && <p className="text-[10px] text-amber-300">ต้นทุนจะยังไม่ถือเป็นราคาซื้อจริงจนกว่าจะระบุแหล่งที่มาและเลขอ้างอิง</p>}
+                            {(!editForm.costSource || !editForm.costReference.trim()) && (
+                              <p role="note" className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs font-semibold leading-snug text-amber-200">
+                                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-300" />
+                                <span>ต้นทุนยังไม่ถือเป็นราคาซื้อจริงจนกว่าจะระบุแหล่งที่มาและเลขอ้างอิง</span>
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>
@@ -762,7 +784,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                           onChange={(e) => setEditForm((f) => ({ ...f, servicePrice: parseFloat(e.target.value) || 0 }))}
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums"
                         />
-                        <p className="mt-1 text-[10px] text-slate-500">ยอดนี้รวมค่าบริการแล้ว; 0 = ไม่มีราคาชุดบริการ</p>
+                        <p className="mt-1 text-xs text-slate-400">รวมค่าบริการแล้ว · 0 = ไม่มีราคาชุดบริการ</p>
                       </div>
                     </div>
                     <PartImageField
@@ -815,8 +837,8 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-bold text-sm text-white">{item.name}</h4>
                         {isLow && (
-                          <span className="flex items-center gap-1 px-2 py-px rounded-full text-[10px] font-bold bg-yellow-400/15 text-yellow-400 border border-yellow-400/30">
-                            <AlertTriangle className="w-3 h-3" /> ใกล้หมด
+                          <span className={`flex items-center gap-1 px-2 py-px rounded-full text-xs font-bold border ${item.stock <= 0 ? 'bg-rose-500/15 text-rose-300 border-rose-500/35' : 'bg-amber-500/15 text-amber-300 border-amber-500/35'}`}>
+                            <AlertTriangle className="w-3 h-3" /> {item.stock <= 0 ? 'สินค้าหมด' : 'ใกล้หมด'}
                           </span>
                         )}
                       </div>
@@ -825,7 +847,11 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         <span>รหัส: <strong className="text-slate-200 font-mono">{item.partNo}</strong></span>
                         {item.location && <span>ตำแหน่ง: {item.location}</span>}
                         <span>
-                          {item.costPriceKnown === true ? `ทุน ฿${item.costPrice.toLocaleString()}` : 'ทุนยังไม่ยืนยัน'}
+                          {item.costPriceKnown === true ? (
+                            `ทุน ฿${item.costPrice.toLocaleString()}`
+                          ) : (
+                            <strong className="font-extrabold text-amber-300">⚠️ ทุนยังไม่ยืนยัน</strong>
+                          )}
                           {' | ขาย ฿'}{item.sellPrice.toLocaleString()}
                           {Number(item.servicePrice) > 0 && <>{' | พร้อมบริการ ฿'}{Number(item.servicePrice).toLocaleString()}</>}
                         </span>
@@ -843,7 +869,7 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
                         >
                           <Minus className="w-4 h-4" />
                         </button>
-                        <span className="w-8 text-center font-bold text-sm text-amber-300 tabular-nums">
+                        <span className={`w-8 text-center font-bold text-sm tabular-nums ${item.stock <= 0 ? 'text-rose-300' : isLow ? 'text-amber-300' : 'text-emerald-300'}`}>
                           {item.stock}
                         </span>
                         <button
@@ -886,24 +912,27 @@ export const InventoryTrackerModal: React.FC<InventoryTrackerModalProps> = ({
 
                       {onDeleteItem && (
                         isConfirmingDelete ? (
-                          <div className="flex items-center gap-1 bg-rose-950/50 border border-rose-500/40 rounded-xl px-2 py-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDeleteItem(item.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="px-2 py-0.5 bg-rose-600 hover:bg-rose-500 text-white rounded text-[11px] font-bold cursor-pointer"
-                            >
-                              ยืนยันลบ
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[11px] cursor-pointer"
-                            >
-                              ยกเลิก
-                            </button>
+                          <div role="alert" className="flex flex-col items-start gap-1.5 bg-rose-950/70 border border-rose-500/50 rounded-xl px-2.5 py-2">
+                            <span className="text-sm font-extrabold leading-tight text-rose-100">⚠️ ลบอะไหล่รายการนี้ออกจากคลัง?</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteItem(item.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-extrabold cursor-pointer"
+                              >
+                                ลบอะไหล่
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <button

@@ -4,6 +4,7 @@ import { Customer } from '../types';
 
 /** ฐานลูกค้าเริ่มว่าง — ไม่ seed ข้อมูลปลอมแล้ว (ร้านจริงต้องเห็นแต่ลูกค้าจริง) */
 export const INITIAL_CUSTOMERS: Customer[] = [];
+const CUSTOMERS_STORAGE_KEY = 'motorboy:customers';
 
 /**
  * ลายเซ็นลูกค้าตัวอย่างยุคเก่า (ลบครั้งเดียวแล้วจบ)
@@ -165,7 +166,21 @@ export function applyCustomerRevert(
 }
 
 export function useCustomers() {
-  const [customers, setCustomers] = useLocalStorage<Customer[]>('motorboy:customers', INITIAL_CUSTOMERS);
+  const [customers, setCustomers] = useLocalStorage<Customer[]>(CUSTOMERS_STORAGE_KEY, INITIAL_CUSTOMERS);
+
+  /** Persist a validated backup before changing React state so quota/security failures are reported. */
+  const restoreCustomers = (restored: Customer[]): boolean => {
+    if (!Array.isArray(restored) || typeof window === 'undefined') return false;
+    try {
+      const serialized = JSON.stringify(restored);
+      window.localStorage.setItem(CUSTOMERS_STORAGE_KEY, serialized);
+      if (window.localStorage.getItem(CUSTOMERS_STORAGE_KEY) !== serialized) return false;
+      setCustomers(restored);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   // migration ครั้งเดียว: ล้างลูกค้าตัวอย่างยุคเก่าออกจากเครื่องที่เคยเปิดแล้ว
   const migratedRef = useRef(false);
@@ -242,6 +257,7 @@ export function useCustomers() {
   return {
     customers,
     setCustomers,
+    restoreCustomers,
     addCustomer,
     updateCustomer,
     deleteCustomer,

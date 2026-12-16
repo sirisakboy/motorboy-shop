@@ -91,7 +91,6 @@ export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> =
             </div>
             <div>
               <h3 className="font-bold text-base text-white">ตารางตรวจเช็คระยะบำรุงรักษา</h3>
-              <p className="text-xs text-slate-400">เลือกกลุ่มรถก่อน — รถน้ำมันกับรถไฟฟ้ามีรายการดูแลคนละชุดกันโดยสิ้นเชิง</p>
             </div>
           </div>
           <button
@@ -122,8 +121,8 @@ export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> =
               </button>
             ))}
           </div>
-          <p className="text-[11px] text-slate-400 leading-snug">
-            <span className="text-slate-200 font-medium">{activeClass.label}</span> — {activeClass.note}
+          <p className={`text-xs sm:text-sm leading-snug ${activeClass.id === 'ebike' ? 'text-amber-100 font-semibold' : 'text-slate-400'}`}>
+            <span className={`font-bold ${activeClass.id === 'ebike' ? 'text-amber-300' : 'text-slate-200'}`}>{activeClass.label}</span> — {activeClass.note}
           </p>
         </div>
 
@@ -134,23 +133,30 @@ export const MaintenanceScheduleModal: React.FC<MaintenanceScheduleModalProps> =
               key={idx}
               className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2.5"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className={`text-sm font-bold ${activeClass.id === 'ebike' ? 'text-yellow-300' : 'text-teal-300'}`}>{item.mileage}</span>
                   <span className="text-xs text-slate-400">({item.month})</span>
                 </div>
-                <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
+                <span className="max-w-full whitespace-normal text-xs px-2 py-1 rounded bg-amber-500/10 text-amber-200 border border-amber-500/30 font-semibold">
                   {item.note}
                 </span>
               </div>
 
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                {item.items.map((sub, sIdx) => (
-                  <li key={sIdx} className="flex items-center gap-2 text-xs text-slate-300">
-                    <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${activeClass.id === 'ebike' ? 'text-yellow-400' : 'text-teal-400'}`} />
-                    <span>{sub}</span>
-                  </li>
-                ))}
+                {item.items.map((sub, sIdx) => {
+                  const isProhibition = sub.includes('ห้าม');
+                  return (
+                    <li key={sIdx} className="flex items-center gap-2">
+                      {isProhibition ? (
+                        <span className="text-sm text-amber-300 shrink-0" aria-hidden="true">⚠️</span>
+                      ) : (
+                        <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${activeClass.id === 'ebike' ? 'text-yellow-400' : 'text-teal-400'}`} />
+                      )}
+                      <span className={isProhibition ? 'text-sm font-bold text-amber-200' : 'text-xs text-slate-300'}>{sub}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}

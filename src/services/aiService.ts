@@ -1,18 +1,20 @@
 import { apiUrl } from '../lib/apiUrl';
 import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../types';
 import { biggoService } from './biggoService';
-import { buildOfferGroups } from '../lib/biggoOfferGroups';
+import { buildOfferGroups, MAX_ITEMS_PER_MESSAGE } from '../lib/biggoOfferGroups';
 import type { BigGoPartOfferGroup } from '../types/chat';
 import { speechService } from './speechService';
 import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
 import { keyHeaders } from '../lib/apiKeyUtils';
 import { getLocalGeminiKey } from '../lib/apiKeyStore';
+import { AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
+import { createAiTextRedactor, type AiTextRedactor } from '../lib/aiPrivacy';
 // ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
 import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
 import type { OfflineCtx, OfflineInventoryItem } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import { detectOfflineActionCard } from './garageActionEngine';
-import type { VoicePhoneticContext } from './voiceTranslationBridge';
+import { analyzeVoiceForAI, type VoicePhoneticContext } from './voiceTranslationBridge';
 import { groundedShopPartsAnswer, relevantFicheKnowledge, shopPartSearchAliases, shopPartSearchBlocked, fichePartSearchAliases } from '../lib/shopKnowledgeBridge';
 
 export interface AIResponseMeta {
@@ -64,6 +66,294 @@ export interface SendMessageOptions {
   voicePhoneticContext?: VoicePhoneticContext | null;
   onMeta?: (meta: AIResponseMeta) => void;
   onChunk?: (chunk: string) => void;
+}
+
+const VALID_AI_SOURCES = new Set<AISourceType>([
+  'gemini',
+  'workers_ai',
+  'backup_ai',
+  'offline_isan',
+  'offline_fallback',
+]);
+
+const APPOINTMENT_KIND_LABELS = [
+  'รับรถเข้าอู่',
+  'ส่งรถให้ลูกค้า',
+  'เช็คระยะ/บำรุงรักษา',
+  'ซ่อมต่อ/รออะไหล่',
+  'เคลมอะไหล่/รับประกัน',
+  'นัดอื่น ๆ',
+];
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Clip untrusted local context before it is serialized into an online AI request. */
+function contextText(value: unknown, maxLength = 160): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+  return text || undefined;
+}
+
+function finiteNumber(value: unknown, minimum = Number.NEGATIVE_INFINITY): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= minimum ? value : undefined;
+}
+
+function nonNegativeCount(value: unknown): number | undefined {
+  const n = finiteNumber(value, 0);
+  return n === undefined ? undefined : Math.floor(n);
+}
+
+function safeContextText(value: unknown, maxLength: number, redact: AiTextRedactor): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength + 256);
+  const text = redact(normalized).slice(0, maxLength).trim();
+  return text || undefined;
+}
+
+function projectHistory(value: unknown, redact: AiTextRedactor): Array<{ role: 'user' | 'assistant'; content: string }> {
+  if (!Array.isArray(value)) return [];
+  return value.slice(-6).flatMap((raw) => {
+    if (!isRecord(raw) || (raw.role !== 'user' && raw.role !== 'assistant')) return [];
+    const content = safeContextText(raw.content, 1_500, redact);
+    return content ? [{ role: raw.role, content }] : [];
+  });
+}
+
+function projectCentralKnowledge(value: unknown, redact: AiTextRedactor): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const records = value.slice(0, 12).flatMap((raw) => {
+    if (typeof raw === 'string') {
+      const content = safeContextText(raw, 200, redact);
+      return content ? [{ content }] : [];
+    }
+    if (!isRecord(raw)) return [];
+    const entry: Record<string, unknown> = {};
+    const bikeModel = safeContextText(raw.bikeModel, 80, redact);
+    const system = safeContextText(raw.system, 60, redact);
+    const symptomPattern = safeContextText(raw.symptomPattern, 160, redact);
+    if (bikeModel) entry.bikeModel = bikeModel;
+    if (system) entry.system = system;
+    if (symptomPattern) entry.symptomPattern = symptomPattern;
+    if (Array.isArray(raw.recommendedParts)) {
+      entry.recommendedParts = raw.recommendedParts.slice(0, 4)
+        .map((part: unknown) => safeContextText(part, 60, redact))
+        .filter((part): part is string => Boolean(part));
+    }
+    for (const key of ['estimatedPartsMin', 'estimatedPartsMax', 'estimatedLaborMin', 'estimatedLaborMax', 'frequency'] as const) {
+      const number = finiteNumber(raw[key], 0);
+      if (number !== undefined) entry[key] = number;
+    }
+    return Object.keys(entry).length ? [entry] : [];
+  });
+  return records.length ? records : undefined;
+}
+
+function projectVoicePhoneticContext(value: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(value)) return undefined;
+  const transcript = contextText(value.rawTranscript, 1_000) || contextText(value.normalizedText, 1_000);
+  if (!transcript) return undefined;
+  const mode = value.mode === 'voice-call' ? 'voice-call' : 'hands-free';
+  const hints = analyzeVoiceForAI(transcript, mode).detectedHints;
+  return hints.length ? { detectedHints: hints.slice(0, 6) } : undefined;
+}
+
+/** Keep only appointment type + date/time; names, plates and free-form notes stay on-device. */
+function redactAppointmentSummary(value: unknown): string | undefined {
+  const line = contextText(value, 320);
+  if (!line) return undefined;
+  const kind = APPOINTMENT_KIND_LABELS.find((label) => line.startsWith(`นัด${label}:`));
+  const separator = line.indexOf(' — ');
+  if (!kind || separator < 0) return undefined;
+
+  const schedule = line.slice(separator + 3);
+  const thaiDate = schedule.match(
+    /^([\p{L}\p{M}.]+\s+\d{1,2}\s+[\p{L}\p{M}.]+\s+\d{4})(?:\s+เวลา\s+(\d{1,2}:\d{2})\s*น\.)?/u,
+  );
+  const isoDate = schedule.match(/^(\d{4}-\d{2}-\d{2})(?:\s+เวลา\s+(\d{1,2}:\d{2})\s*น\.)?/);
+  const date = thaiDate || isoDate;
+  if (!date) return undefined;
+  return `นัด${kind}: ${date[1]}${date[2] ? ` เวลา ${date[2]} น.` : ''}`;
+}
+
+function projectInventoryItems(value: unknown, redact: AiTextRedactor): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.slice(0, 20).flatMap((raw) => {
+    if (!isRecord(raw)) return [];
+    const name = safeContextText(raw.name, 100, redact);
+    if (!name) return [];
+    const partNo = safeContextText(raw.partNo, 48, redact);
+    const stock = finiteNumber(raw.stock);
+    const minThreshold = finiteNumber(raw.minThreshold, 0);
+    const sellPrice = finiteNumber(raw.sellPrice, 0);
+    const servicePrice = finiteNumber(raw.servicePrice, 0);
+    return [{
+      name,
+      ...(partNo ? { partNo } : {}),
+      ...(stock !== undefined ? { stock } : {}),
+      ...(minThreshold !== undefined ? { minThreshold } : {}),
+      ...(sellPrice !== undefined ? { sellPrice } : {}),
+      ...(servicePrice !== undefined ? { servicePrice } : {}),
+    }];
+  });
+  return items;
+}
+
+/**
+ * The online endpoint needs a compact shop snapshot, not the private records available in App state.
+ * In particular, never serialize customer names/phones/plates, raw appointment notes, invoice archives,
+ * or arbitrary extra fields. Public AI gets only the active bike model so department routing can still
+ * reject an EV question; all other shop data stays out of that request.
+ */
+function buildOnlineStoreContext(
+  storeContext: unknown,
+  message: string,
+  redact: AiTextRedactor,
+  publicProvider = false,
+): Record<string, unknown> | undefined {
+  const source = isRecord(storeContext) ? storeContext : {};
+  const output: Record<string, unknown> = {};
+
+  if (publicProvider) {
+    if (isRecord(source.activeJob)) {
+      const bikeModel = safeContextText(source.activeJob.bikeModel, 100, redact);
+      output.activeJob = { identityRedacted: true, ...(bikeModel ? { bikeModel } : {}) };
+    }
+    return Object.keys(output).length ? output : undefined;
+  }
+
+  if (isRecord(source.activeJob)) {
+    const job = source.activeJob;
+    const safeJob: Record<string, unknown> = { identityRedacted: true };
+    const bikeModel = safeContextText(job.bikeModel, 100, redact);
+    const symptoms = safeContextText(job.symptoms, 400, redact);
+    const status = safeContextText(job.status, 40, redact);
+    const mileage = safeContextText(job.mileage, 40, redact);
+    if (bikeModel) safeJob.bikeModel = bikeModel;
+    if (symptoms) safeJob.symptoms = symptoms;
+    if (status) safeJob.status = status;
+    if (mileage) safeJob.mileage = mileage;
+
+    if (Array.isArray(job.partsUsed)) {
+      safeJob.partsUsed = job.partsUsed.slice(0, 12).flatMap((raw: unknown) => {
+        if (!isRecord(raw)) return [];
+        const name = safeContextText(raw.name, 100, redact);
+        if (!name) return [];
+        const partNo = safeContextText(raw.partNo, 48, redact);
+        const quantity = finiteNumber(raw.quantity, 0);
+        const price = finiteNumber(raw.price, 0);
+        const cost = finiteNumber(raw.cost, 0);
+        return [{
+          name,
+          ...(partNo ? { partNo } : {}),
+          ...(quantity !== undefined ? { quantity } : {}),
+          ...(price !== undefined ? { price } : {}),
+          ...(cost !== undefined ? { cost } : {}),
+        }];
+      });
+    }
+    if (Array.isArray(job.laborItems)) {
+      safeJob.laborItems = job.laborItems.slice(0, 12).flatMap((raw: unknown) => {
+        if (!isRecord(raw)) return [];
+        const name = safeContextText(raw.name, 100, redact);
+        if (!name) return [];
+        const price = finiteNumber(raw.price, 0);
+        return [{ name, ...(price !== undefined ? { price } : {}) }];
+      });
+    }
+    const totalPartsCost = finiteNumber(job.totalPartsCost, 0);
+    const totalLaborCost = finiteNumber(job.totalLaborCost, 0);
+    if (totalPartsCost !== undefined) safeJob.totalPartsCost = totalPartsCost;
+    if (totalLaborCost !== undefined) safeJob.totalLaborCost = totalLaborCost;
+    output.activeJob = safeJob;
+  }
+
+  const customersCount = nonNegativeCount(source.customersCount)
+    ?? (Array.isArray(source.customers) ? source.customers.length : undefined);
+  if (customersCount !== undefined || Array.isArray(source.customers)) {
+    output.customerDetailsRedacted = true;
+    if (customersCount !== undefined) output.customersCount = customersCount;
+  }
+
+  if (isRecord(source.appointments)) {
+    const appointments = source.appointments;
+    const safeAppointments: Record<string, unknown> = { identitiesRedacted: true };
+    for (const key of ['today', 'overdue', 'next7Days'] as const) {
+      const count = nonNegativeCount(appointments[key]);
+      if (count !== undefined) safeAppointments[key] = count;
+    }
+    const rawUpcoming = Array.isArray(appointments.upcoming) ? appointments.upcoming : [];
+    const upcoming = rawUpcoming
+      .slice(0, 6)
+      .map(redactAppointmentSummary)
+      .filter((line): line is string => Boolean(line));
+    if (Array.isArray(appointments.upcoming)) {
+      safeAppointments.upcoming = upcoming;
+      safeAppointments.upcomingCount = rawUpcoming.length;
+    } else {
+      const count = nonNegativeCount(appointments.upcomingCount);
+      if (count !== undefined) safeAppointments.upcomingCount = count;
+    }
+    output.appointments = safeAppointments;
+  }
+
+  if (isRecord(source.inventoryStats)) {
+    const stats = source.inventoryStats;
+    const inventoryStats: Record<string, unknown> = {};
+    const totalItems = nonNegativeCount(stats.totalItems);
+    const lowStockCount = nonNegativeCount(stats.lowStockCount ?? stats.lowCount);
+    if (totalItems !== undefined) inventoryStats.totalItems = totalItems;
+    if (lowStockCount !== undefined) inventoryStats.lowStockCount = lowStockCount;
+    const lowStock = projectInventoryItems(stats.lowStock, redact);
+    const topItems = projectInventoryItems(stats.topItems, redact);
+    if (lowStock) inventoryStats.lowStock = lowStock;
+    if (topItems) inventoryStats.topItems = topItems;
+    if (Object.keys(inventoryStats).length) output.inventoryStats = inventoryStats;
+  }
+
+  // OEM fiche snippets are already query-filtered locally; copy only the fields the server validates.
+  const partsKnowledge = relevantFicheKnowledge(message).slice(0, 6).flatMap((entry) => {
+    const q = safeContextText(entry.q, 160, redact);
+    const names = Array.isArray(entry.names)
+      ? entry.names.slice(0, 4).map((name) => safeContextText(name, 180, redact)).filter((name): name is string => Boolean(name))
+      : [];
+    if (!q || !names.length) return [];
+    return [{ q, names, source: 'fiche', ts: finiteNumber(entry.ts, 0) ?? 0 }];
+  });
+  if (partsKnowledge.length) output.partsKnowledge = partsKnowledge;
+
+  return Object.keys(output).length ? output : undefined;
+}
+
+function projectScreenContext(
+  screenContext: SendMessageOptions['screenContext'],
+  redact: AiTextRedactor,
+): SendMessageOptions['screenContext'] {
+  if (!screenContext || typeof screenContext !== 'object') return undefined;
+  const id = safeContextText(screenContext.id, 40, redact);
+  const title = safeContextText(screenContext.title, 80, redact);
+  const focus = safeContextText(screenContext.focus, 300, redact);
+  if (!id && !title && !focus) return undefined;
+  // facts are assembled from live dashboard/customer data and can contain names or registration plates.
+  return { id: id || '', title: title || '', focus: focus || '', facts: [] };
+}
+
+function moneyAmount(value: unknown): number | undefined {
+  if (typeof value === 'number') return finiteNumber(value, 0);
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.replace(/,/g, '').trim();
+  if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(normalized)) return undefined;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) && amount >= 0 ? amount : undefined;
 }
 
 /**
@@ -159,11 +449,26 @@ function buildOfflineContext(
   };
 }
 
+/** Remove internal response tags and hide incomplete comment/tag suffixes from chat bubbles. */
 export function stripHiddenTags(text: string, streaming = false): string {
-  let out = (text || '').replace(/<!--(?:SUGGESTIONS|RECOMMENDED_PARTS|LEARN_MEMORY):[\s\S]*?-->/g, '');
+  let out = text || '';
+  const hiddenTagStart = /<!--\s*(?:SUGGESTIONS|RECOMMENDED_PARTS|LEARN_MEMORY)\s*:/i;
+  while (true) {
+    const match = hiddenTagStart.exec(out);
+    if (!match) break;
+    const close = out.indexOf('-->', match.index + match[0].length);
+    if (close < 0) {
+      // An incomplete internal tag is never user-facing, even after the stream has ended.
+      out = out.slice(0, match.index);
+      break;
+    }
+    out = `${out.slice(0, match.index)}${out.slice(close + 3)}`;
+  }
   if (streaming) {
-    // แท็กที่ยังมาไม่ครบ (ค้างท้ายข้อความ) — ซ่อนไว้ก่อนจนกว่าจะปิด -->
-    out = out.replace(/<!--(?![\s\S]*-->)[\s\S]*$/, '').replace(/<(?:!-?)?$/, '');
+    // Hide any unfinished comment suffix while chunks are still arriving.
+    const openComment = out.lastIndexOf('<!--');
+    if (openComment >= 0 && out.indexOf('-->', openComment) < 0) out = out.slice(0, openComment);
+    out = out.replace(/<(?:!-?)?$/, '');
   }
   return out;
 }
@@ -230,9 +535,31 @@ export const aiService = {
       mediaAnalyzed: hasAttachedMedia ? config?.provider !== 'public' : undefined,
     };
 
-    // Fetch relevant memories + Boy's shop repair style from Local Memory
-    const activeBikeModel = storeContext?.activeJob?.bikeModel || '';
-    const promptMemories = aiMemoryService.getMemoriesForPrompt(message, activeBikeModel);
+    const publicProvider = config?.provider === 'public';
+    const activeBikeModel = contextText(storeContext?.activeJob?.bikeModel, 100) || '';
+    let localMemories: AIMemoryItem[] = [];
+    if (!publicProvider) {
+      try {
+        localMemories = aiMemoryService.getMemories();
+      } catch {
+        localMemories = [];
+      }
+    }
+    const redactPrivateText = createAiTextRedactor(storeContext, localMemories, screenContext, voicePhoneticContext, centralKnowledge, history);
+
+    // Customer-specific memories stay local. Corrupt local memory must not prevent chat from working.
+    let promptMemories = '';
+    if (!publicProvider) {
+      try {
+        promptMemories = redactPrivateText(
+          aiMemoryService.getMemoriesForPrompt(message, activeBikeModel, { includeCustomerSpecific: false }),
+        ).slice(0, 12_000);
+      } catch {
+        promptMemories = '';
+      }
+    }
+    let requestController: AbortController | undefined;
+    let requestTimeout: ReturnType<typeof setTimeout> | undefined;
 
     try {
       if (!canReachNetwork) throw new Error('Offline mode is active; using Local-0.1 without a network request');
@@ -242,36 +569,48 @@ export const aiService = {
         ...(Array.isArray(videoFrames) ? videoFrames.slice(0, 4) : []),
       ];
 
-      // คีย์ที่ลูกพี่ตั้งเองในเมนูตั้งค่า (เก็บในเครื่องนี้) ถูกส่งไปให้เซิร์ฟเวอร์ของเราเท่านั้น
-      // เพื่อใช้เรียก Gemini แทนคีย์ของเซิร์ฟเวอร์ — ถ้าไม่มีคีย์ ระบบยังใช้สายสำรองตามเดิม
-      const localApiKey = config?.geminiApiKey || getLocalGeminiKey();
+      // Do not transmit the shop Gemini key or private local context when the user selected public AI.
+      const localApiKey = publicProvider ? '' : config?.geminiApiKey || getLocalGeminiKey();
+      const safeStoreContext = buildOnlineStoreContext(storeContext, message, redactPrivateText, publicProvider);
+      const safeScreenContext = publicProvider ? undefined : projectScreenContext(screenContext, redactPrivateText);
+      const safeHistory = publicProvider ? undefined : projectHistory(history, redactPrivateText);
+      const safeCentralKnowledge = publicProvider ? undefined : projectCentralKnowledge(centralKnowledge, redactPrivateText);
+      const safeVoiceContext = publicProvider ? undefined : projectVoicePhoneticContext(voicePhoneticContext);
+      const rawPartsCost = moneyAmount(partsCost);
+      const rawLaborFee = moneyAmount(laborFee);
+      // Preserve routing signals without sending actual shop pricing to a selected public provider.
+      const requestPartsCost = publicProvider ? (rawPartsCost === undefined ? undefined : 0) : rawPartsCost;
+      const requestLaborFee = publicProvider ? (rawLaborFee === undefined ? undefined : 0) : rawLaborFee;
+      requestController = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+      if (requestController) {
+        // The backend cascade has a 40s budget; leave a small margin for SSE shutdown, then fall back locally.
+        requestTimeout = setTimeout(() => requestController?.abort(), AI_TOTAL_BUDGET_MS + 5_000);
+      }
       const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...keyHeaders(localApiKey) },
+        signal: requestController?.signal,
         body: JSON.stringify({
-          message,
+          message: safeContextText(message, 6_000, redactPrivateText) || '[ข้อความถูกกรองเพื่อความเป็นส่วนตัว]',
           images: mergedImages.slice(0, 5),
           audios: audio ? [audio] : [],
           videos: videoClip ? [videoClip] : [],
           hasVideoFrames: Boolean(videoFrames && videoFrames.length > 0),
           preliminaryEstimate: Boolean(preliminaryEstimate),
           conciseVoiceMode: isConciseVoice,
-          history: history || [],
-          partsCost,
-          laborFee,
+          history: publicProvider ? undefined : (safeHistory || []),
+          partsCost: requestPartsCost,
+          laborFee: requestLaborFee,
           provider: config?.provider || 'gemini',
           model: config?.geminiModel || undefined,
           dialect: activeDialect,
-          memories: promptMemories,
-          storeContext: {
-            ...(storeContext && typeof storeContext === 'object' ? storeContext : {}),
-            // ส่งเฉพาะรายการ OEM ที่เกี่ยวข้องกับคำถามนี้ ไม่ส่งคลังทั้งก้อนขึ้น API
-            partsKnowledge: relevantFicheKnowledge(message),
-          },
-          // syncContext ไม่ถูกส่งขึ้นเซิร์ฟเวอร์แล้ว (ไม่มีฝั่งไหนอ่าน) — ใช้เฉพาะตอนตอบออฟไลน์ในเครื่อง
-          centralKnowledge: Array.isArray(centralKnowledge) ? centralKnowledge.slice(0, 12) : undefined,
-          screenContext: screenContext || undefined,
-          voicePhoneticContext: voicePhoneticContext || undefined,
+          // Public providers never receive Local Memory, user facts, voice transcripts, or screen context.
+          memories: promptMemories || undefined,
+          storeContext: safeStoreContext,
+          // syncContext and OfflineCtx stay on-device; only minimized, PII-redacted context is forwarded.
+          centralKnowledge: safeCentralKnowledge,
+          screenContext: safeScreenContext,
+          voicePhoneticContext: safeVoiceContext,
         })
       });
 
@@ -288,8 +627,8 @@ export const aiService = {
         let buffer = '';
         let streamError: string | null = null;
         const handleLine = (line: string) => {
-          if (!line.startsWith('data: ')) return;
-          const dataStr = line.slice(6).trim();
+          if (!line.startsWith('data:')) return;
+          const dataStr = line.slice(5).trim();
           if (!dataStr || dataStr === '[DONE]') return;
           let parsed: any;
           try {
@@ -297,16 +636,24 @@ export const aiService = {
           } catch {
             return; // บรรทัดเสีย ข้ามไป
           }
+          if (!parsed || typeof parsed !== 'object') return;
           if (parsed.meta && typeof parsed.meta === 'object') {
+            const incoming = parsed.meta;
             resolvedMeta = {
-              source: parsed.meta.source || resolvedMeta.source,
-              model: parsed.meta.model,
-              mediaAnalyzed: parsed.meta.mediaAnalyzed,
-              reason: parsed.meta.reason,
-              departmentNote: parsed.meta.departmentNote,
+              ...resolvedMeta,
+              ...(VALID_AI_SOURCES.has(incoming.source) ? { source: incoming.source as AISourceType } : {}),
+              ...(typeof incoming.model === 'string' ? { model: incoming.model } : {}),
+              ...(typeof incoming.mediaAnalyzed === 'boolean' ? { mediaAnalyzed: incoming.mediaAnalyzed } : {}),
+              ...(typeof incoming.reason === 'string' ? { reason: incoming.reason } : {}),
+              ...(typeof incoming.department === 'string' ? { department: incoming.department } : {}),
+              ...(typeof incoming.departmentName === 'string' ? { departmentName: incoming.departmentName } : {}),
+              ...(typeof incoming.departmentNote === 'string' ? { departmentNote: incoming.departmentNote } : {}),
+              ...(typeof incoming.offlineTopic === 'string' ? { offlineTopic: incoming.offlineTopic } : {}),
+              ...(typeof incoming.grounded === 'boolean' ? { grounded: incoming.grounded } : {}),
+              ...(typeof incoming.realShopData === 'boolean' ? { realShopData: incoming.realShopData } : {}),
             };
             onMeta?.(resolvedMeta);
-          } else if (parsed.response) {
+          } else if (typeof parsed.response === 'string' && parsed.response.length > 0) {
             fullText += parsed.response;
             onChunk?.(fullText);
           } else if (parsed.error) {
@@ -360,6 +707,8 @@ export const aiService = {
           groundedPartsAnswer(message, { store: defaultKnowledgeStore() }),
       );
       onChunk?.(fullText);
+    } finally {
+      if (requestTimeout) clearTimeout(requestTimeout);
     }
 
     // A Local-0.1 response is generated in the browser/server, so direct shop commands can
@@ -384,20 +733,26 @@ export const aiService = {
       try {
         const rawList = JSON.parse(partsTagMatch[1]);
         if (Array.isArray(rawList)) {
-          for (const item of rawList) {
-            const cleanItemName = typeof item === 'string' ? item.trim() : '';
-            if (cleanItemName) {
-              if (shopPartSearchBlocked(`${message} ${cleanItemName}`)) continue;
-              // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
-              const searchQuery =
-                fichePartSearchAliases(`${message} ${cleanItemName}`)[0] ||
-                primarySearchTerm(cleanItemName) ||
-                shopPartSearchAliases(cleanItemName)[0] ||
-                cleanItemName;
-              const matches = await biggoService.searchParts(searchQuery);
-              recommendedParts.push(...matches);
-              partsByQuery.push({ label: cleanItemName, query: searchQuery, parts: matches });
-            }
+          const searchedQueries = new Set<string>();
+          // The UI can display at most six groups; do not let a malformed model tag fan out into
+          // unbounded sequential market/inventory searches before those extra groups are discarded.
+          for (const item of rawList.slice(0, MAX_ITEMS_PER_MESSAGE)) {
+            const cleanItemName = contextText(item, 120) || '';
+            if (!cleanItemName || shopPartSearchBlocked(`${message} ${cleanItemName}`)) continue;
+            // คำที่ AI สกัดมาอาจเป็นคำปากตลาด → แปลงเป็นคำการค้า/แคตตาล็อกก่อนค้น (ค้นตรงขึ้น ลดการค้นซ้ำ)
+            const rawSearchQuery =
+              fichePartSearchAliases(`${message} ${cleanItemName}`)[0] ||
+              biggoService.cleanPartSearchQuery(cleanItemName) ||
+              primarySearchTerm(cleanItemName) ||
+              shopPartSearchAliases(cleanItemName)[0] ||
+              cleanItemName;
+            const searchQuery = contextText(rawSearchQuery, 120) || '';
+            const queryKey = searchQuery.toLowerCase();
+            if (queryKey.length < 2 || searchedQueries.has(queryKey)) continue;
+            searchedQueries.add(queryKey);
+            const matches = await biggoService.searchParts(searchQuery);
+            recommendedParts.push(...matches);
+            partsByQuery.push({ label: cleanItemName, query: searchQuery, parts: matches });
           }
         }
       } catch (e) {
@@ -413,6 +768,7 @@ export const aiService = {
         if (cleanUserPart && !shopPartSearchBlocked(message)) {
           const enrichedQuery =
             fichePartSearchAliases(message)[0] ||
+            cleanUserPart ||
             primarySearchTerm(cleanUserPart) ||
             shopPartSearchAliases(cleanUserPart)[0] ||
             cleanUserPart;

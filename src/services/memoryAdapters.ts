@@ -1,8 +1,7 @@
 /**
  * Pluggable Memory Storage & Cloud Drive Adapter Architecture
- * รองรับฐานความรู้ส่วนตัว (Local Memory: IndexedDB + LocalStorage) เป็นแกนหลัก
- * และออกแบบ Adapter Interface ไว้เชื่อมต่อ Cloud Webhook / OneDrive / Dropbox ในอนาคต
- * (Google Drive ถูกปิดไว้ — โปรเจกต์นี้ไม่ผูกกับบัญชี Google/Google Cloud แล้ว)
+ * เก็บความจำในเครื่อง (IndexedDB + LocalStorage) เป็นหลัก และรองรับสำเนาสำรองผ่าน Cloud Webhook ที่ตั้งค่าเอง
+ * Google Drive, OneDrive และ Dropbox ยังไม่มีการเชื่อมต่อในเวอร์ชันนี้
  */
 
 import { db as dexieDb, type AIMemoryDbRecord } from '../lib/db';
@@ -49,6 +48,7 @@ export interface MemoryStorageAdapter {
   pullBundle?(): Promise<MemoryExportBundle | null>;
 }
 
+export const MEMORY_LOCAL_STORAGE_KEY = 'motorboy:ai_google_drive_memory';
 export const MEMORY_WEBHOOK_URL_KEY = 'motorboy:ai_memory_webhook_url';
 export const MEMORY_ACTIVE_CLOUD_KEY = 'motorboy:ai_memory_cloud_provider';
 const GOOGLE_DRIVE_FILE_ID_KEY = 'motorboy:ai_memory_drive_file_id';
@@ -72,13 +72,41 @@ function computeMemoriesHash(memories: AIMemoryDbRecord[]): string {
   return (h >>> 0).toString(16);
 }
 
+function isMemoryBundleSavedLocally(bundle: MemoryExportBundle): boolean {
+  try {
+    const raw = localStorage.getItem(MEMORY_LOCAL_STORAGE_KEY);
+    if (!raw) return false;
+
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length !== bundle.memories.length) return false;
+
+    const savedById = new Map<string, Record<string, unknown>>();
+    for (const value of parsed) {
+      if (!value || typeof value !== 'object') continue;
+      const record = value as Record<string, unknown>;
+      if (typeof record.id === 'string') savedById.set(record.id, record);
+    }
+    if (savedById.size !== bundle.memories.length) return false;
+
+    return bundle.memories.every((memory) => {
+      const saved = savedById.get(memory.id);
+      return Boolean(
+        saved &&
+          Object.entries(memory).every(([key, value]) => JSON.stringify(saved[key]) === JSON.stringify(value))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
 export const localDexieMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
     id: 'local_dexie',
-    name: 'Local Memory (IndexedDB + Browser)',
-    shortLabel: 'Local DB',
+    name: 'เก็บข้อมูลในเครื่อง',
+    shortLabel: 'ในเครื่อง',
     status: 'active',
-    description: 'ฐานความรู้ส่วนตัวในเครื่อง ออฟไลน์ได้ 100% ค้นหาเร็วและเป็นแกนหลักของร้าน',
+    description: 'บันทึกในเครื่อง ใช้งานออฟไลน์ได้ และเป็นแหล่งหลักของร้าน',
     supportsPush: true,
     supportsPull: true,
   },
@@ -94,22 +122,26 @@ export const localDexieMemoryAdapter: MemoryStorageAdapter = {
         return {
           providerId: 'local_dexie',
           success: true,
-          detail: `บันทึกฐานความรู้ลง IndexedDB (${bundle.memories.length} รายการ)`,
+          detail: `บันทึกความจำ ${bundle.memories.length} รายการในเครื่องแล้ว`,
           syncedAt: now,
         };
       }
     } catch (err: any) {
+      const localStorageSaved = isMemoryBundleSavedLocally(bundle);
       return {
         providerId: 'local_dexie',
-        success: false,
-        detail: err?.message || 'IndexedDB ไม่พร้อมใช้งาน (ใช้ LocalStorage แทน)',
+        success: localStorageSaved,
+        detail: localStorageSaved
+          ? 'IndexedDB ไม่พร้อมใช้งาน แต่ข้อมูลยังบันทึกใน LocalStorage แล้ว'
+          : err?.message || 'บันทึกไม่สำเร็จทั้งใน IndexedDB และ LocalStorage',
         syncedAt: now,
       };
     }
+    const localStorageSaved = isMemoryBundleSavedLocally(bundle);
     return {
       providerId: 'local_dexie',
-      success: true,
-      detail: 'บันทึกผ่าน LocalStorage สำเร็จ',
+      success: localStorageSaved,
+      detail: localStorageSaved ? 'บันทึกความจำใน LocalStorage แล้ว' : 'ไม่พบสำเนาความจำใน LocalStorage',
       syncedAt: now,
     };
   },
@@ -145,10 +177,10 @@ export const localDexieMemoryAdapter: MemoryStorageAdapter = {
 export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
     id: 'google_drive',
-    name: 'Google Drive (ยังไม่พร้อมใช้ในเวอร์ชันนี้)',
+    name: 'Google Drive',
     shortLabel: 'Google Drive',
     status: 'planned_adapter',
-    description: 'ปิดการใช้งานชั่วคราว — ใช้ "ฐานความรู้ในเครื่อง" หรือ "Cloud Webhook (NAS/Server ร้าน)" แทนได้ทันที',
+    description: 'ยังไม่เชื่อมต่อในเวอร์ชันนี้ — ใช้ไฟล์ JSON หรือกำหนด Webhook ที่รองรับแทน',
     supportsPush: false,
     supportsPull: false,
   },
@@ -163,7 +195,7 @@ export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
     return {
       providerId: 'google_drive',
       success: false,
-      detail: 'Google Drive ไม่พร้อมใช้ในเวอร์ชันนี้ (โปรเจกต์ไม่ผูกกับบัญชี Google แล้ว) — สำรองในเครื่องไว้ให้แล้ว',
+      detail: 'ยังไม่ได้เชื่อมต่อ Google Drive — สำเนาความจำเก็บอยู่ในเครื่องเท่านั้น',
       syncedAt: now,
     };
   },
@@ -173,10 +205,10 @@ export const googleDriveMemoryAdapter: MemoryStorageAdapter = {
 export const customWebhookMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
     id: 'custom_webhook',
-    name: 'Custom Cloud / NAS / Apps Script Webhook',
-    shortLabel: 'Cloud Webhook',
+    name: 'Webhook / NAS / Server ร้าน',
+    shortLabel: 'Webhook',
     status: 'configurable',
-    description: 'ส่ง JSON Snapshot ไปยัง URL ปลายทางของแพลตฟอร์มอื่น (n8n, NAS, Apps Script หรือ Server ของร้าน)',
+    description: 'ส่งสำเนาความจำแบบ JSON ไปยัง URL ที่ตั้งค่าไว้ (ปลายทางต้องรับ POST จากเว็บแอปนี้)',
     supportsPush: true,
     supportsPull: false,
   },
@@ -201,7 +233,7 @@ export const customWebhookMemoryAdapter: MemoryStorageAdapter = {
       return {
         providerId: 'custom_webhook',
         success: true,
-        detail: `ส่งข้อมูล ${bundle.totalMemories} รายการไปยัง Cloud Endpoint สำเร็จ`,
+        detail: `ส่งสำเนาความจำ ${bundle.totalMemories} รายการไปยัง Webhook แล้ว`,
         syncedAt: now,
       };
     } catch (err: any) {
@@ -218,10 +250,10 @@ export const customWebhookMemoryAdapter: MemoryStorageAdapter = {
 export const oneDriveMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
     id: 'onedrive',
-    name: 'Microsoft OneDrive (Adapter Ready)',
+    name: 'Microsoft OneDrive',
     shortLabel: 'OneDrive',
     status: 'planned_adapter',
-    description: 'โครงสร้าง Adapter เตรียมพร้อมสำหรับ Microsoft Graph OAuth ในอนาคต (ใช้ Export JSON ชั่วคราวได้)',
+    description: 'ยังไม่มีการเชื่อมต่อ OneDrive ในเวอร์ชันนี้',
     supportsPush: false,
     supportsPull: false,
   },
@@ -229,7 +261,7 @@ export const oneDriveMemoryAdapter: MemoryStorageAdapter = {
     return {
       providerId: 'onedrive',
       success: false,
-      detail: 'OneDrive Adapter พร้อมต่อยอดเมื่อเพิ่ม Microsoft OAuth Client ในอนาคต',
+      detail: 'ยังไม่มีการเชื่อมต่อ OneDrive ในเวอร์ชันนี้',
       syncedAt: new Date().toISOString(),
     };
   },
@@ -238,10 +270,10 @@ export const oneDriveMemoryAdapter: MemoryStorageAdapter = {
 export const dropboxMemoryAdapter: MemoryStorageAdapter = {
   descriptor: {
     id: 'dropbox',
-    name: 'Dropbox (Adapter Ready)',
+    name: 'Dropbox',
     shortLabel: 'Dropbox',
     status: 'planned_adapter',
-    description: 'โครงสร้าง Adapter เตรียมพร้อมสำหรับ Dropbox Files API ในอนาคต (ใช้ Export JSON ชั่วคราวได้)',
+    description: 'ยังไม่มีการเชื่อมต่อ Dropbox ในเวอร์ชันนี้',
     supportsPush: false,
     supportsPull: false,
   },
@@ -249,7 +281,7 @@ export const dropboxMemoryAdapter: MemoryStorageAdapter = {
     return {
       providerId: 'dropbox',
       success: false,
-      detail: 'Dropbox Adapter พร้อมต่อยอดเมื่อเพิ่ม Dropbox App Token ในอนาคต',
+      detail: 'ยังไม่มีการเชื่อมต่อ Dropbox ในเวอร์ชันนี้',
       syncedAt: new Date().toISOString(),
     };
   },

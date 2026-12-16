@@ -77,6 +77,7 @@ const RepairCalendarModal = lazy(() => import('./components/RepairCalendarModal'
 const PartInspectorModal = lazy(() => import('./components/PartInspectorModal').then((m) => ({ default: m.PartInspectorModal })));
 const EngineSoundAnalyzerModal = lazy(() => import('./components/EngineSoundAnalyzerModal').then((m) => ({ default: m.EngineSoundAnalyzerModal })));
 const PartsVisualLibrary = lazy(() => import('./components/PartsVisualLibrary').then((m) => ({ default: m.PartsVisualLibrary })));
+const ObdScannerModal = lazy(() => import('./components/ObdScannerModal').then((m) => ({ default: m.ObdScannerModal })));
 const VoiceCallModal = lazy(() => import('./components/VoiceCallModal').then((m) => ({ default: m.VoiceCallModal })));
 const HandsFreeDashboardModal = lazy(() => import('./components/HandsFreeDashboardModal').then((m) => ({ default: m.HandsFreeDashboardModal })));
 const NotebookModal = lazy(() => import('./components/NotebookModal').then((m) => ({ default: m.NotebookModal })));
@@ -192,6 +193,7 @@ export default function App() {
   const [isPartInspectorOpen, setIsPartInspectorOpen] = useState(false);
   const [isSoundAnalyzerOpen, setIsSoundAnalyzerOpen] = useState(false);
   const [isPartsLibraryOpen, setIsPartsLibraryOpen] = useState(false);
+  const [isObdScannerOpen, setIsObdScannerOpen] = useState(false);
   const [isVoiceCallOpen, setIsVoiceCallOpen] = useState(false);
   const [isHandsFreeOpen, setIsHandsFreeOpen] = useState(false);
   // สมุดโน๊ตเสียงช่างมือเลอะ (เปิด + อัดทันทีเมื่อสั่ง "จดงาน")
@@ -218,6 +220,7 @@ export default function App() {
   const {
     customers,
     setCustomers,
+    restoreCustomers,
     addCustomer,
     updateCustomer,
     deleteCustomer,
@@ -446,6 +449,7 @@ export default function App() {
       />,
       result.cloudConnected ? 'success' : result.requiresAuth ? 'info' : 'warning'
     );
+    return result;
   }, [customers, inventoryItems, pendingItems, isOnline, setCustomers, setInventoryItems, setPendingItems, refreshArchivedInvoiceHistory, showToast]);
 
   const syncInventoryMutation = useCallback(async (updatedItems: InventoryItem[]) => {
@@ -2241,6 +2245,7 @@ export default function App() {
       onOpenWiringDiagram={() => setIsWiringDiagramOpen(true)}
       onOpenEvManual={() => { setEvManualTab('spec'); setIsEvManualOpen(true); }}
       onOpenSoundAnalyzer={() => setIsSoundAnalyzerOpen(true)}
+      onOpenObdScanner={() => setIsObdScannerOpen(true)}
       onOpenPartInspector={() => setIsPartInspectorOpen(true)}
       onOpenPartsLibrary={() => setIsPartsLibraryOpen(true)}
     >
@@ -2257,6 +2262,7 @@ export default function App() {
             onOpenMaintenance={() => setIsMaintenanceOpen(true)}
             onOpenPartInspector={() => setIsPartInspectorOpen(true)}
             onOpenSoundAnalyzer={() => setIsSoundAnalyzerOpen(true)}
+            onOpenObdScanner={() => setIsObdScannerOpen(true)}
             onOpenPartsLibrary={() => setIsPartsLibraryOpen(true)}
             onOpenVoiceCall={() => {
               speechService.primeSpeech();
@@ -2469,10 +2475,19 @@ export default function App() {
         onUpdateItem={handleUpdatePendingItem}
         onClearSynced={handleClearSynced}
         onRestoreBackup={async (items) => {
+          const replaced = await syncManager.replacePendingItems(items);
+          if (!replaced) return false;
+          try {
+            const serialized = JSON.stringify(items);
+            window.localStorage.setItem('motorboy:pendingItems', serialized);
+            if (window.localStorage.getItem('motorboy:pendingItems') !== serialized) return false;
+          } catch {
+            return false;
+          }
           setPendingItems(items);
-          await syncManager.replacePendingItems(items);
+          return true;
         }}
-        onRestoreCustomers={(restored) => setCustomers(restored)}
+        onRestoreCustomers={restoreCustomers}
         onRestoreInventory={restoreInventoryItems}
         onRunWeeklyHygiene={handleRunWeeklyHygiene}
         onSendToChat={(prompt) => {
@@ -2489,7 +2504,7 @@ export default function App() {
         onUpdateItem={updateItem}
         onDeleteItem={handleDeleteInventoryItem}
         onAddItem={handleAddInventoryItem}
-        onSyncInventory={handleSyncAll}
+        onSyncInventory={async () => { await handleSyncAll(); }}
         onOpenCloudSync={() => {
           setIsInventoryOpen(false);
           setIsSyncModalOpen(true);
@@ -2543,6 +2558,15 @@ export default function App() {
           openMascot();
           handleSendMessage(prompt, null, audioBase64);
         }}
+      />
+
+      <ObdScannerModal
+        isOpen={isObdScannerOpen}
+        onClose={() => setIsObdScannerOpen(false)}
+        activeJob={activeJob}
+        customers={customers}
+        pendingItems={pendingItems}
+        onAddPendingItem={handleAddPendingItem}
       />
 
       <PartsVisualLibrary

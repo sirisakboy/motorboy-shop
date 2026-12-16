@@ -15,6 +15,8 @@
  * ไฟล์นี้ตั้งใจให้รันได้ทั้งฝั่ง server (Node/tsx) — ห้ามใช้ window/document ใดๆ
  */
 
+import { createAiTextRedactor, projectPublicAiHistory } from '../lib/aiPrivacy';
+
 export type PublicAiProvider = 'pollinations' | 'duckchat' | 'ducksearch';
 
 export interface PublicAiMessage {
@@ -26,6 +28,14 @@ export interface PublicAiResult {
   provider: PublicAiProvider;
   text: string;
 }
+
+/** Static public-tier instructions only; never reuse the private shop/Gemini system prompt here. */
+export const PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION = `คุณคือผู้ช่วยช่างซ่อมรถจักรยานยนต์ ให้คำแนะนำภาษาไทยที่ชัดเจน สุภาพ และระมัดระวัง
+ตอบจากข้อความที่ผู้ใช้ให้มาเท่านั้น อย่าอ้างว่ามองเห็นข้อมูลร้าน สต็อก ลูกค้า ประวัติซ่อม หรือไฟล์แนบที่คุณไม่ได้รับ
+อย่าสร้างหรือเดาชื่อ เบอร์โทร ทะเบียน ที่อยู่ ราคาในร้าน หรือข้อมูลเฉพาะลูกค้า หากไม่ทราบให้ถามเพิ่ม
+หากเป็นอาการที่อาจไม่ปลอดภัย ให้แนะนำหยุดใช้รถและตรวจโดยช่างก่อน อย่าสั่งทำธุรกรรมหรือเปลี่ยนข้อมูลในร้าน`;
+
+const PUBLIC_AI_MEDIA_NOTE = '\n[หมายเหตุระบบ: ผู้ใช้แนบรูปภาพ/เสียงมาด้วย แต่ช่องทางสำรองนี้อ่านไฟล์แนบไม่ได้ ให้ตอบจากข้อความและบริบทเท่านั้น แล้วแนะนำให้สลับไป Gemini เพื่อวิเคราะห์รูป]';
 
 const POLLINATIONS_BASE = 'https://text.pollinations.ai';
 const DUCKCHAT_STATUS_URL = 'https://duckduckgo.com/duckchat/v1/status';
@@ -44,6 +54,23 @@ function withTimeout(ms: number): { signal: AbortSignal; done: () => void } {
 function cleanAiText(text: unknown): string {
   if (typeof text !== 'string') return '';
   return text.replace(/\s+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Provider-level guard: callers may supply arbitrary `system` messages, but public endpoints always
+ * receive this fixed instruction. Only user/assistant conversation text is projected and redacted.
+ */
+function buildPublicProviderMessages(messages: PublicAiMessage[], privacyContext?: unknown): PublicAiMessage[] {
+  const redact = createAiTextRedactor(privacyContext);
+  const mediaNote = messages.some((message) =>
+    message?.role === 'system' && typeof message.content === 'string' && message.content.includes(PUBLIC_AI_MEDIA_NOTE.trim()),
+  ) ? PUBLIC_AI_MEDIA_NOTE : '';
+  const conversation = messages.filter((message) => message && (message.role === 'user' || message.role === 'assistant'));
+  const safeConversation = projectPublicAiHistory(conversation.slice(-9), redact, 9, 6_000);
+  return [
+    { role: 'system', content: `${PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION}${mediaNote}` },
+    ...safeConversation,
+  ];
 }
 
 /**
@@ -112,53 +139,33 @@ function getPollinationsKey(): string {
 export async function fetchPollinationsChat(
   messages: PublicAiMessage[],
   timeoutMs = 45_000,
+  privacyContext?: unknown,
 ): Promise<string> {
   const apiKey = getPollinationsKey();
   const authHeaders: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-  // วิธีหลัก: POST แบบ OpenAI-compatible (รองรับ system prompt + history)
+  const safeMessages = buildPublicProviderMessages(messages, privacyContext);
+  const { signal, done } = withTimeout(timeoutMs);
   try {
-    const { signal, done } = withTimeout(timeoutMs);
-    try {
-      const res = await fetch(`${POLLINATIONS_BASE}/openai`, {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          model: 'openai',
-          messages: messages.map((m) => ({ role: m.role, content: m.content })).slice(-10),
-          stream: false,
-          private: true,
-        }),
-      });
-      if (!res.ok) throw new Error(`Pollinations POST status ${res.status}`);
-      const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const text = cleanAiText(data.choices?.[0]?.message?.content);
-      if (text) return text;
-      throw new Error('Pollinations POST returned empty content');
-    } finally {
-      done();
-    }
-  } catch (postErr) {
-    // วิธีสำรอง: GET plain-text (เรียบง่ายสุด เสถียรสุด)
-    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-    const system = messages.find((m) => m.role === 'system');
-    const prompt = `${lastUser?.content || 'สวัสดี'}`.slice(0, 3000);
-    const url =
-      `${POLLINATIONS_BASE}/${encodeURIComponent(prompt)}?model=openai` +
-      (system ? `&system=${encodeURIComponent(system.content.slice(0, 2000))}` : '') +
-      (apiKey ? `&key=${encodeURIComponent(apiKey)}` : '');
-    const { signal, done } = withTimeout(timeoutMs);
-    try {
-      const res = await fetch(url, { signal, headers: { 'User-Agent': DEFAULT_UA } });
-      if (!res.ok) throw new Error(`Pollinations GET status ${res.status}`);
-      const text = cleanAiText(await res.text());
-      if (!text) throw new Error('Pollinations GET returned empty content');
-      return text;
-    } finally {
-      done();
-    }
+    const res = await fetch(`${POLLINATIONS_BASE}/openai`, {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        model: 'openai',
+        messages: safeMessages,
+        stream: false,
+        private: true,
+      }),
+    });
+    if (!res.ok) throw new Error(`Pollinations POST status ${res.status}`);
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = cleanAiText(data.choices?.[0]?.message?.content);
+    if (text) return text;
+    throw new Error('Pollinations POST returned empty content');
+  } finally {
+    done();
   }
 }
 
@@ -169,7 +176,9 @@ export async function fetchPollinationsChat(
 export async function fetchDuckChat(
   messages: PublicAiMessage[],
   timeoutMs = 30_000,
+  privacyContext?: unknown,
 ): Promise<string> {
+  const safeMessages = buildPublicProviderMessages(messages, privacyContext);
   // ขั้น 1: ขอ VQD token
   const { signal: s1, done: d1 } = withTimeout(15_000);
   let vqd = '';
@@ -198,7 +207,7 @@ export async function fetchDuckChat(
       },
       body: JSON.stringify({
         model: 'gpt-4o-mini',
-        messages: messages.map((m) => ({ role: m.role, content: m.content })).slice(-10),
+        messages: safeMessages,
       }),
     });
     if (!chatRes.ok) throw new Error(`DuckChat chat status ${chatRes.status}`);
@@ -240,8 +249,10 @@ export async function fetchDuckChat(
 export async function fetchDuckInstantAnswer(
   query: string,
   timeoutMs = 12_000,
+  privacyContext?: unknown,
 ): Promise<string | null> {
-  const q = query.trim().slice(0, 300);
+  // DuckDuckGo receives query text in the URL, so apply privacy filtering before it reaches fetch/logs.
+  const q = createAiTextRedactor(privacyContext)(query.slice(0, 556)).trim().slice(0, 300);
   if (!q) return null;
   const { signal, done } = withTimeout(timeoutMs);
   try {
@@ -290,9 +301,12 @@ export async function fetchDuckInstantAnswer(
 }
 
 export interface PublicAiCascadeOptions {
+  /** Deprecated compatibility field; public providers always receive PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION. */
   systemInstruction: string;
   history?: Array<{ role: string; content: string }>;
   userMessage: string;
+  /** Local-only records used only to redact identifiers; never copied into provider messages. */
+  privacyContext?: unknown;
   /** ข้อความผู้ใช้ฉบับเต็ม (รวมบริบทประวัติ) ใช้เฉพาะตอนค้นหา */
   searchQuery?: string;
   /** รองรับรูป/เสียงไหม — public AI เป็นข้อความล้วน จะเติมโน้ตเตือนให้ AI ตอบตามข้อความ */
@@ -324,9 +338,9 @@ export async function tryPublicAiCascade(
   options: PublicAiCascadeOptions,
 ): Promise<PublicAiResult | null> {
   const {
-    systemInstruction,
     history = [],
     userMessage,
+    privacyContext,
     searchQuery,
     hasMedia = false,
     timeoutMs = 45_000,
@@ -334,6 +348,10 @@ export async function tryPublicAiCascade(
     onBeforeEmit,
     onChunk,
   } = options;
+  const redact = createAiTextRedactor(privacyContext);
+  const publicUserMessage = redact(userMessage.slice(0, 4_256)).slice(0, 4_000);
+  const publicHistory = projectPublicAiHistory(history, redact, 6, 2_000);
+  const publicSearchQuery = redact((searchQuery || userMessage).slice(0, 556)).trim().slice(0, 300);
 
   // เพดานระดับชั้น: แต่ละ provider ได้เวลา = min(เพดานของตัวเอง, เวลาที่เหลือของทั้งชั้น)
   // เหลือต่ำกว่า AI_MIN_ATTEMPT_MS ถือว่าไม่คุ้มจะเริ่ม → ข้ามไปชั้นออฟไลน์ให้ร้านได้คำตอบไว
@@ -345,29 +363,20 @@ export async function tryPublicAiCascade(
     return budget >= 2_000 ? budget : 0;
   };
 
-  const mediaNote = hasMedia
-    ? '\n[หมายเหตุระบบ: ผู้ใช้แนบรูปภาพ/เสียงมาด้วย แต่ช่องทางสำรองนี้อ่านไฟล์แนบไม่ได้ ให้ตอบจากข้อความและบริบทเท่านั้น แล้วแนะนำให้สลับไป Gemini เพื่อวิเคราะห์รูป]'
-    : '';
+  const mediaNote = hasMedia ? PUBLIC_AI_MEDIA_NOTE : '';
   const messages: PublicAiMessage[] = [
-    { role: 'system', content: `${systemInstruction}${mediaNote}`.slice(0, 6000) },
+    { role: 'system', content: `${PUBLIC_AI_SAFE_SYSTEM_INSTRUCTION}${mediaNote}` },
+    ...publicHistory,
   ];
-  for (const h of history.slice(-6)) {
-    const content = typeof h.content === 'string' ? h.content : '';
-    if (!content.trim()) continue;
-    messages.push({
-      role: h.role === 'assistant' ? 'assistant' : 'user',
-      content: content.slice(0, 2000),
-    });
-  }
-  messages.push({ role: 'user', content: userMessage.slice(0, 4000) });
+  messages.push({ role: 'user', content: publicUserMessage });
 
   // 1) Pollinations AI
   try {
     const budget = providerBudget(timeoutMs);
     if (!budget) throw new Error('หมดเพดานเวลาของชั้น AI สาธารณะก่อนเริ่ม Pollinations');
     console.log('[PublicAI] Trying Pollinations (no key)...');
-    const text = await fetchPollinationsChat(messages, budget);
-    const check = validateThaiPublicAiResponse(text, userMessage);
+    const text = await fetchPollinationsChat(messages, budget, privacyContext);
+    const check = validateThaiPublicAiResponse(text, publicUserMessage);
     if (!check.valid) {
       throw new Error(`Pollinations failed quality filter: ${check.reason}`);
     }
@@ -384,8 +393,8 @@ export async function tryPublicAiCascade(
     const budget = providerBudget(Math.min(timeoutMs, 30_000));
     if (!budget) throw new Error('หมดเพดานเวลาของชั้น AI สาธารณะก่อนเริ่ม DuckChat');
     console.log('[PublicAI] Trying DuckDuckGo Chat (no key)...');
-    const text = await fetchDuckChat(messages, budget);
-    const check = validateThaiPublicAiResponse(text, userMessage);
+    const text = await fetchDuckChat(messages, budget, privacyContext);
+    const check = validateThaiPublicAiResponse(text, publicUserMessage);
     if (!check.valid) {
       throw new Error(`DuckChat failed quality filter: ${check.reason}`);
     }
@@ -402,7 +411,7 @@ export async function tryPublicAiCascade(
     // เดิมไม่ส่ง timeout ให้ขั้นนี้เลย (ใช้ default 12 วิ ของตัวเอง) — เพดานชั้นจึงคุมไม่ถึง
     const budget = providerBudget(12_000);
     if (!budget) throw new Error('หมดเพดานเวลาของชั้น AI สาธารณะก่อนเริ่ม DuckSearch');
-    const text = await fetchDuckInstantAnswer(searchQuery || userMessage, budget);
+    const text = await fetchDuckInstantAnswer(publicSearchQuery, budget, privacyContext);
     if (text) {
       console.log('[PublicAI] DuckSearch success');
       onBeforeEmit?.('ducksearch');

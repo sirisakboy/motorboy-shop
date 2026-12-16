@@ -387,7 +387,8 @@ async function main() {
   check('เหตุผล Local-0.1 ที่ได้จาก SSE ถูกเก็บและแสดงใต้ป้ายคำตอบ',
     badgeSrc.includes('ai-src-fallback-reason') && badgeSrc.includes('เหตุผลที่ใช้ Local-0.1:')
       && read('../src/components/chat/aiSourceBadge.css').includes('.ai-src-fallback-reason')
-      && read('../src/services/aiService.ts').includes('departmentNote: parsed.meta.departmentNote')
+      && read('../src/services/aiService.ts').includes('departmentNote: incoming.departmentNote')
+      && read('../src/services/aiService.ts').includes('departmentName: incoming.departmentName')
       && read('../src/App.tsx').includes('aiNotice: meta.reason || meta.departmentNote'));
   check('ตารางแผนกถูกอ้างจากที่เดียวจริง (ไม่มีใครคัดลำดับชั้นไป hard-code ซ้ำ)', (() => {
     const dupes = [chatSrc, serverSrc].filter((src) => /'gemini',\s*'workers-ai',\s*'public-ai',\s*'offline-isan'/.test(src));
