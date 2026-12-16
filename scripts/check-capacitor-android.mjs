@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -15,6 +16,21 @@ const read = (path) => {
   }
 };
 const requireText = (text, pattern, label, message) => (pattern.test(text) ? pass(label) : fail(message));
+
+for (const path of [
+  'android/app/src/main/assets/capacitor.config.json',
+  'android/app/src/main/assets/capacitor.plugins.json',
+  'android/capacitor-cordova-android-plugins/build.gradle',
+  'android/capacitor-cordova-android-plugins/cordova.variables.gradle',
+  'android/capacitor-cordova-android-plugins/src/main/AndroidManifest.xml',
+]) {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', path], { cwd: root, stdio: 'ignore' });
+    pass(`CLI-free Android build input is tracked: ${path}`);
+  } catch {
+    fail(`CLI-free Android build input must be checked into Git: ${path}`);
+  }
+}
 
 const pkg = JSON.parse(read('package.json') || '{}');
 const capacitorConfig = read('capacitor.config.ts');
