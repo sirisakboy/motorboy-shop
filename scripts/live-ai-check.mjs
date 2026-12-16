@@ -1,16 +1,14 @@
 #!/usr/bin/env node
 /**
- * ตรวจว่าสาย AI บน production พร้อมแค่ไหน — npm run cf:ai:check
+ * ตรวจสถานะ chat, Notebook transcription/Android speech-to-text และ TTS จาก runtime — npm run cf:ai:check
  *
  *   npm run cf:ai:check                          # ตรวจ https://motorboy-shop.pages.dev
  *   npm run cf:ai:check -- --url http://localhost:3000   # ตรวจเครื่องตัวเอง (รัน npm run dev ไว้)
  *   npm run cf:ai:check -- --json                # ดูคำตอบดิบของ /api/health
  *
- * ทำไมต้องมี: แดชบอร์ด Cloudflare ล็อกหน้า Bindings ไว้ ("Bindings for this project are being
- * managed through wrangler.toml") จึงดูจากในเว็บไม่ได้ว่า Workers AI ผูกไว้จริงหรือเปล่า —
- * ต้องถามจาก endpoint ของแอปเอง (`/api/health` → workersAiReady) ซึ่งเป็นความจริงตอนรัน ไม่ใช่ค่าในไฟล์
- *
- * สคริปต์นี้ไม่รับ/ไม่ส่งคีย์ใด ๆ ทั้งสิ้น (อ่านแค่สถานะที่เซิร์ฟเวอร์ตั้งใจเปิดเผย)
+ * ตรวจ readiness ของ Gemini server key/chat cascade แยกจาก Workers AI Whisper speech-to-text (Notebook และ Android input)
+ * (`/api/health` → ai.geminiReady / ai.voiceTranscription.workersAiReady) โดยอ่านเฉพาะสถานะจริง
+ * ไม่รับ/ไม่ส่ง key และไม่ลองเรียก provider
  */
 
 export const DEFAULT_URL = 'https://motorboy-shop.pages.dev';
@@ -39,93 +37,90 @@ export function explainHealth(health) {
     };
   }
 
-  // ทั้งสองรันไทม์ (Cloudflare Pages Functions และ Express ในเครื่อง) ซ่อนข้อมูล AI ไว้ใต้คีย์ "ai"
-  // — อ่านจากตรงนั้นก่อน แล้วค่อยถอยมาอ่านระดับบนเผื่อรูปตอบเก่า
   const ai = health.ai && typeof health.ai === 'object' ? health.ai : health;
   const runtime = String(health.runtime || '');
-  // โหมดเครื่องตัวเอง (Express) ไม่มี Workers AI อยู่แล้ว และเซิร์ฟเวอร์จะส่งเหตุผลมาใน workersAiNote
-  const localMode = Boolean(ai.workersAiNote) || runtime.includes('express');
   if (runtime) lines.push(`ℹ️  รันไทม์: ${runtime}`);
-
-  // 1) Workers AI — ชั้นที่ 2 ของแคสเคด (ฟรี ไม่ต้องมีคีย์) ต้องมี binding `[ai]` ใน wrangler.toml
   if (ai.voice && Array.isArray(ai.voice.stt)) {
     lines.push(`🎙️ สายเสียง: ถอดเสียง = ${ai.voice.stt.join(' → ')} · พูดตอบ = ${ai.voice.tts || '-'} · ทางด่วนคำสั่ง = ${ai.voice.commandFastPath || '-'}`);
   }
-  if (ai.workersAiReady === true) {
-    lines.push('✅ Workers AI พร้อม (binding AI ผูกไว้จริงตอนรัน) — แคสเคดชั้นที่ 2 ใช้ได้จริง ไม่ต้องมีคีย์');
-  } else if (localMode) {
-    lines.push(`ℹ️  Workers AI ไม่มีในโหมดนี้ — ${clip(ai.workersAiNote || 'รันในเครื่องตัวเอง (Express) จึงไม่มี Workers AI', 150)}`);
+
+  // Gemini readiness means that the server has a configured key; it does not verify the key or quota.
+  const geminiTier = Array.isArray(ai.chatCascade)
+    ? ai.chatCascade.find((tier) => tier?.id === 'gemini')
+    : Array.isArray(ai.cascade) ? ai.cascade.find((tier) => tier?.id === 'gemini') : null;
+  const geminiReady = ai.geminiReady === true || geminiTier?.ready === true;
+  if (geminiReady) {
+    lines.push('✅ Google Gemini ตั้งค่า server-side แล้ว (รายงานแค่ readiness; ไม่ทดสอบ key/โควต้า)');
   } else {
-    lines.push('❌ Workers AI ไม่พร้อม — env.AI เป็น undefined ตอนรันจริง แคสเคดจะข้ามชั้น 2 ไปชั้น 3 เสมอ');
-    help.push(
-      'แก้ Workers AI: เพิ่มใน wrangler.toml →  [ai]  และ  binding = "AI"  แล้ว deploy ใหม่ (npm run cf:deploy)\n' +
-        '         เพิ่มในแดชบอร์ดไม่ได้เพราะ Cloudflare ล็อกไว้: "Bindings for this project are being managed through wrangler.toml"\n' +
-        '         ตรวจซ้ำหลัง deploy: npm run cf:ai:check → บรรทัดนี้ต้องกลายเป็น ✅',
-    );
+    lines.push('ℹ️  Gemini server key ยังไม่พร้อม — chat ยังตอบได้ด้วย Local-0.1');
   }
 
-  // 2) คีย์ Gemini — บอกตรง ๆ ว่าคำขอถัดไปจะใช้คีย์จากไหน (ไม่เคยแสดงตัวคีย์ มีแต่ค่าปกปิด)
-  const keySource = ai.geminiKeySource || (ai.clientKeyReceived ? 'client' : ai.geminiKeyConfigured ? 'server' : '');
-  const masked = ai.geminiKeyMasked ? ` · ${clip(ai.geminiKeyMasked, 24)}` : '';
-  if (keySource === 'client') {
-    lines.push(`✅ Gemini จะใช้คีย์จากเครื่องนี้ (ตั้งในแอป → ตั้งค่า > เชื่อมต่อ AI)${masked} — คีย์ไม่ถูกเก็บบนเซิร์ฟเวอร์`);
-  } else if (keySource === 'server') {
-    lines.push(`✅ Gemini จะใช้คีย์ของเซิร์ฟเวอร์ (Cloudflare secret)${masked}`);
+  // Notebook/Android speech-to-text shares a separate Workers AI Whisper endpoint; it never changes chat routing.
+  const voiceTranscription = ai.voiceTranscription && typeof ai.voiceTranscription === 'object'
+    ? ai.voiceTranscription
+    : health.voiceNote && typeof health.voiceNote === 'object' ? health.voiceNote : null;
+  if (voiceTranscription?.ready === true || voiceTranscription?.workersAiReady === true) {
+    const model = voiceTranscription.model ? ` · model ${clip(voiceTranscription.model, 48)}` : '';
+    const maxBytes = Number(voiceTranscription.maxRawBytes);
+    lines.push(`ℹ️  Notebook/Android speech-to-text: Workers AI Whisper พร้อม${model}${maxBytes > 0 ? ` · ไฟล์ดิบไม่เกิน ${maxBytes.toLocaleString()} ไบต์` : ''} — ผลจริงยืนยันเมื่อส่งคลิป`);
   } else {
-    lines.push('⚠️  ไม่มีคีย์ Gemini ทั้งของเครื่องและของเซิร์ฟเวอร์ — งานเฉพาะทาง (เงิน/ราคา/EV/รูป/เรื่องร้าน) จะตอบจากเครื่องร้าน (Local-0.1) ส่วนงานคุยทั่วไปยังมี Workers AI + ชุดสำรองไม่ใช้คีย์');
-    help.push('อยากให้ตอบแม่นขึ้น: npm run cf:secret:gemini → npm run cf:deploy (หรือใส่คีย์ในแอป → ตั้งค่า > เชื่อมต่อ AI เฉพาะเครื่องนั้น)');
-  }
-  if (ai.geminiAuthBlocked) {
-    lines.push('⚠️  เซิร์ฟเวอร์รายงานว่าคีย์ Gemini ถูกปฏิเสธ (geminiAuthBlocked) — คีย์อาจหมดโควต้าหรือถูกระงับ');
-    help.push('ตรวจคีย์ที่ https://aistudio.google.com/app/apikey · ถ้าเคยหลุดให้ revoke แล้วสร้างใหม่เสมอ');
+    const note = voiceTranscription?.note || 'Workers AI Whisper ไม่มีใน runtime นี้';
+    lines.push(`ℹ️  Whisper speech-to-text (Notebook/Android) ไม่พร้อม: ${clip(note, 130)} — ใช้การพิมพ์แทนได้`);
   }
 
-  // 3) ชั้นที่เหลือในแคสเคด — อ่านจากตารางที่เซิร์ฟเวอร์ส่งมา ไม่เดาเอง
-  const cascade = Array.isArray(ai.cascade) ? ai.cascade : [];
+  // Chat tiers must be exactly Gemini followed by the guaranteed local fallback.
+  const cascade = Array.isArray(ai.chatCascade) ? ai.chatCascade : Array.isArray(ai.cascade) ? ai.cascade : [];
+  const chainText = Array.isArray(ai.chatChain) ? ai.chatChain.join(' -> ') : String(ai.chain || '');
   if (cascade.length > 0) {
-    const ready = cascade.filter((t) => t.ready).map((t) => t.id);
-    const notReady = cascade.filter((t) => !t.ready).map((t) => t.id);
-    lines.push(`ℹ️  ชั้นที่พร้อม: ${ready.join(', ') || '(ไม่มี)'}${notReady.length ? ` · ยังไม่พร้อม: ${notReady.join(', ')}` : ''}`);
-    lines.push(`ℹ️  ลำดับการใช้จริง: ${clip(ai.chain || '(เซิร์ฟเวอร์ไม่ได้ส่งมา)', 90)} · เพดานเวลารวม ${ai.totalBudgetMs ?? '?'} ms`);
+    const ids = cascade.map((tier) => tier?.id).filter(Boolean);
+    const ready = cascade.filter((tier) => tier?.ready).map((tier) => tier.id);
+    const notReady = cascade.filter((tier) => !tier?.ready).map((tier) => tier.id);
+    lines.push(`ℹ️  Chat tiers พร้อม: ${ready.join(', ') || '(ไม่มี)'}${notReady.length ? ` · ยังไม่พร้อม: ${notReady.join(', ')}` : ''}`);
+    lines.push(`ℹ️  chat route: ${clip(chainText || ids.join(' -> '), 90)} · เพดานออนไลน์ก่อน Local-0.1 ${ai.totalBudgetMs ?? '?'} ms`);
+    if (ids.join(',') !== 'gemini,offline-isan') {
+      lines.push(`❌ Chat tiers ไม่ตรง allowlist Gemini → Local-0.1: ${ids.join(', ') || '(ว่าง)'}`);
+      help.push('ตรวจ chatCascade ใน /api/health และ src/lib/aiModelCatalog.ts — public providers และ Workers AI Whisper ห้ามอยู่ใน chat chain');
+    }
+    if (!cascade.some((tier) => tier?.id === 'offline-isan' && tier?.ready === true)) {
+      lines.push('❌ Local-0.1 fallback ไม่พร้อม');
+      help.push('ตรวจ src/lib/offlineIsanAi.ts แล้วรัน npm run test:cf');
+    }
   } else {
-    lines.push('ℹ️  คำตอบนี้ไม่มีตารางแคสเคด (โหมด Express ในเครื่อง) — ดูของจริงบน production: npm run cf:ai:check');
+    lines.push('❌ /api/health ไม่มีรายการ chatCascade');
+    help.push('deploy API health รุ่นล่าสุด และให้ /api/health รายงาน Gemini → Local-0.1');
   }
 
-  // 4) แผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (ดู src/lib/aiDepartments.ts) ตารางนี้สร้างจาก
-  //    ความสามารถจริงของรันไทม์นั้น ๆ จึงบอกว่า "ร้านจะเจออะไรจริง" ไม่ใช่ภาพในอุดมคติ
+  // Department summaries should use only the Gemini/Local chat allowlist; transcription is separate.
   const departments = Array.isArray(ai.departments) ? ai.departments : [];
   if (departments.length > 0) {
     lines.push(`ℹ️  แผนก AI ${departments.length} แผนก — งานไหนให้ใครตอบก่อน:`);
-    for (const d of departments) {
-      lines.push(`      ${d.emoji || '•'} ${clip(d.name || d.id, 44)} → ${clip(d.plan || '—', 58)}${d.localFirst ? ' (ถามเครื่องก่อน)' : ''}`);
-    }
-    // กติกาความปลอดภัยของแผนก: งานเงิน/ราคา/EV/รูป/ข้อมูลร้าน ต้องไม่ดึงแชทสาธารณะเข้ามาเด็ดขาด
-    const noPublic = { money: 'บัญชี (ออกบิล/สต็อก)', estimate: 'ประเมินราคา', ev: 'รถไฟฟ้า', vision: 'ดูรูป/คลิป', shop: 'ข้อมูลในร้าน' };
-    for (const d of departments) {
-      if (noPublic[d.id] && String(d.plan || '').includes('public-ai')) {
-        lines.push(`❌ แผนก${noPublic[d.id]} ดึง "แชทสาธารณะ" กลับเข้ามาในแผน — เสี่ยงเดาราคา/ปนสเปค EV/อ่านรูปไม่ได้/ข้อมูลร้านหลุดออกนอก`);
-        help.push(`ตรวจ src/lib/aiDepartments.ts → tierOrder และ notUsed ของแผนก \`${d.id}\` แล้วรัน npm run test:dept`);
+    for (const dept of departments) {
+      lines.push(`      ${dept.emoji || '•'} ${clip(dept.name || dept.id, 44)} → ${clip(dept.plan || '—', 58)}${dept.localFirst ? ' (ถามเครื่องก่อน)' : ''}`);
+      if (dept.id === 'transcribe') continue;
+      if (/https?:\/\/|workers-ai|pollinations|duckchat/i.test(String(dept.plan || ''))) {
+        lines.push(`❌ แผนก ${clip(dept.name || dept.id, 40)} มี provider ที่ไม่อนุญาตใน chat plan`);
+        help.push(`ตรวจ src/lib/aiDepartments.ts → tierOrder ของแผนก ${dept.id} แล้วรัน npm run test:dept`);
       }
     }
   } else {
-    lines.push('ℹ️  คำตอบนี้ยังไม่มีตารางแผนก AI — เป็น deploy รุ่นก่อนแยกแผนก (อัปเดตโค้ดแล้ว deploy ใหม่)');
+    lines.push('ℹ️  คำตอบนี้ยังไม่มีตารางแผนก AI — เป็น deploy รุ่นก่อนแยกแผนก');
   }
 
-  // 5) ชั้นออฟไลน์สุดท้าย (Local-0.1 ภาษาอีสาน) — ต้องพร้อมเสมอ เพราะอยู่ในโค้ดฝั่งเว็บ
+  // Local-0.1 is always expected to be available regardless of Gemini configuration.
   if (ai.offline?.ready === true) {
-    lines.push(`✅ ชั้นสุดท้ายพร้อมเสมอ: ${clip(ai.offline.id || 'offline-isan', 30)} / ${clip(ai.offline.model || '', 20)} (${clip(ai.offline.language || 'th', 20)}) — เน็ตหลุดหรือโควต้าหมดก็ยังตอบได้ ไม่เดามั่ว`);
-  } else if (ai.offline) {
-    lines.push('❌ ชั้นออฟไลน์ (Local-0.1) ไม่พร้อม — ร้านจะไม่มีคำตอบสำรองตอนทุกชั้นข้างบนล่ม');
+    lines.push(`✅ Chat fallback พร้อมเสมอ: ${clip(ai.offline.id || 'offline-isan', 30)} / ${clip(ai.offline.model || '', 20)} (${clip(ai.offline.language || 'th', 20)})`);
+  } else {
+    lines.push('❌ ชั้นออฟไลน์ (Local-0.1) ไม่พร้อม — ร้านจะไม่มีคำตอบสำรองเมื่อ Gemini ใช้ไม่ได้');
     help.push('ตรวจ src/lib/offlineIsanAi.ts แล้วรัน npm run test:cf / test:ev');
   }
 
-  const bad = lines.filter((l) => l.startsWith('❌')).length;
-  const warn = lines.filter((l) => l.startsWith('⚠️')).length;
+  const bad = lines.filter((line) => line.startsWith('❌')).length;
+  const warn = lines.filter((line) => line.startsWith('⚠️')).length;
   const headline = bad > 0
     ? `❌ สาย AI ยังไม่ครบ — เจอ ${bad} ปัญหา${warn ? ` + ${warn} คำเตือน` : ''}`
     : warn > 0
       ? `⚠️  สาย AI ใช้ได้ (มี ${warn} คำเตือน)`
-      : '✅ สาย AI พร้อมครบทุกชั้น';
+      : '✅ Chat route ตรวจแล้ว: Gemini server key (ถ้ามี) → Local-0.1 fallback';
   return { ok: bad === 0, headline, lines, help };
 }
 
@@ -183,7 +178,7 @@ async function main() {
   process.stdout.write(`\n   ${verdict.headline}\n`);
   for (const line of verdict.lines) process.stdout.write(`   ${line}\n`);
 
-  // สถานะชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) — คนละ endpoint
+  // Public-provider probes are diagnostics only; they never produce chat answers.
   try {
     const pub = await getJson(`${url}/api/public-ai/status`);
     if (pub.data) {
@@ -191,7 +186,7 @@ async function main() {
       const ready = providers.filter((p) => p.reachable).map((p) => p.id || p.name);
       process.stdout.write(
         providers.length > 0
-          ? `   ℹ️  ชุดสำรองไม่ใช้คีย์: ${ready.length > 0 ? `พร้อม ${ready.join(', ')}` : 'ยังไม่พร้อมสักตัว'} (จาก ${providers.length} ตัว)\n`
+          ? `   ℹ️  Public AI endpoint probes (diagnostic only; not used by chat): ${ready.length > 0 ? `reachable ${ready.join(', ')}` : 'none reachable'} (จาก ${providers.length} ตัว)\n`
           : `   ℹ️  /api/public-ai/status ตอบมาแต่ไม่มีตาราง providers\n`,
       );
     }

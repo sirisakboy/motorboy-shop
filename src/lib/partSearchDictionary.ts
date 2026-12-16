@@ -47,9 +47,9 @@ export const PART_SEARCH_DICTIONARY: readonly PartSearchDictionaryEntry[] = [
   { id: 'headlight-bulb', primary: 'หลอดไฟหน้ามอเตอร์ไซค์ headlight bulb', aliases: ['หลอดไฟหน้า', 'headlight bulb'] },
   { id: 'motorcycle-mirror-film', primary: 'ฟิล์มกันฝ้ากันน้ำติดกระจกมองข้างมอเตอร์ไซค์ motorcycle anti-fog mirror film', aliases: ['ฟิล์มกระจกมอเตอร์ไซค์', 'ฟิล์มกระจก', 'ฟิล์มมอเตอร์ไซค์ mirror film'], alternatives: ['motorcycle mirror rain film', 'anti fog mirror film motorcycle'] },
   { id: 'motorcycle-battery', primary: 'แบตเตอรี่มอเตอร์ไซค์ motorcycle battery', aliases: ['แบตเตอรี่มอเตอร์ไซค์', 'แบตมอเตอร์ไซค์'] },
-  { id: 'motorcycle-outer-tire', primary: 'ยางนอกมอเตอร์ไซค์ motorcycle tire', aliases: ['ยางนอกขอบ', 'ยางนอกมอเตอร์ไซค์', 'ยางนอก', 'motorcycle tire'] },
-  { id: 'motorcycle-inner-tube', primary: 'ยางในมอเตอร์ไซค์ motorcycle inner tube', aliases: ['ยางในขอบ', 'ยางในมอเตอร์ไซค์', 'ยางใน', 'motorcycle inner tube'] },
-  { id: 'ebike-inner-tube', primary: 'ยางในจักรยานไฟฟ้า e-bike inner tube', aliases: ['ยางในอีไบค์', 'ยางในจักรยานไฟฟ้า', 'ยางใน e-bike', 'ยางใน', 'e-bike inner tube'] },
+  { id: 'motorcycle-outer-tire', primary: 'ยางนอกมอเตอร์ไซค์ motorcycle tire', aliases: ['ยางนอกขอบ', 'ยางนอกมอเตอร์ไซค์', 'ยางนอก', 'motorcycle tire', 'motorbike tire', 'motorcycle tyre', 'motorbike tyre'] },
+  { id: 'motorcycle-inner-tube', primary: 'ยางในมอเตอร์ไซค์ motorcycle inner tube', aliases: ['ยางในขอบ', 'ยางในมอเตอร์ไซค์', 'ยางใน', 'motorcycle inner tube', 'motorbike inner tube', 'motorcycle tube', 'motorbike tube', 'inner tube motorcycle', 'tube motorcycle'] },
+  { id: 'ebike-inner-tube', primary: 'ยางในจักรยานไฟฟ้า e-bike inner tube', aliases: ['ยางในอีไบค์', 'ยางในจักรยานไฟฟ้า', 'ยางใน e-bike', 'ยางใน', 'e-bike inner tube', 'electric bike inner tube', 'electric bicycle inner tube', 'e-bike tube', 'electric bike tube', 'electric bicycle tube', 'inner tube ebike', 'tube ebike'] },
   { id: 'ebike-tire', primary: 'ยางนอกจักรยานไฟฟ้า e-bike tire', aliases: ['ยางนอกอีไบค์', 'ยางนอก e-bike', 'ยางนอกจักรยานไฟฟ้า', 'ยางนอก', 'ยางจักรยานไฟฟ้า', 'e-bike tire', 'electric bike tire', 'electric bicycle tire'] },
   { id: 'clutch-set', primary: 'ชุดคลัตช์มอเตอร์ไซค์ clutch set', aliases: ['คลัชจับ', 'คลัตช์', 'คลัช', 'clutch set', 'clutch assembly'] },
   { id: 'fuse', primary: 'ฟิวส์มอเตอร์ไซค์ fuse', aliases: ['สายฟูเซอร์', 'ฟูเซอร์', 'ฟิวส์', 'fuse'] },
@@ -59,8 +59,8 @@ export const PART_SEARCH_DICTIONARY: readonly PartSearchDictionaryEntry[] = [
   { id: 'ignition-switch', primary: 'สวิตช์กุญแจมอเตอร์ไซค์ ignition switch', aliases: ['คีย์มอเตอร์ไซค์', 'คีย์รถ', 'กุญแจสวิตช์', 'สวิตช์กุญแจ', 'ignition switch'] },
   { id: 'motorcycle-battery-lithium', primary: 'แบตเตอรี่ลิเธียม e-bike', aliases: ['แบตเตอรี่ลิเธียม', 'แบตลิเธียม', 'lithium battery', 'lithium-ion battery'] },
   { id: 'motorcycle-battery-lead-acid', primary: 'แบตเตอรี่ตะกั่ว จักรยานไฟฟ้า', aliases: ['แบตเตอรี่ตะกั่ว', 'แบตตะกั่ว', 'lead acid battery', 'lead-acid battery'] },
-  { id: 'bicycle-inner-tube', primary: 'ยางในจักรยาน bicycle inner tube', aliases: ['ยางในจักรยาน', 'จักรยานยางใน', 'ยางใน', 'bicycle inner tube', 'inner tube bicycle'] },
-  { id: 'bicycle-outer-tire', primary: 'ยางนอกจักรยาน bicycle tire', aliases: ['ยางนอกจักรยาน', 'จักรยานยางนอก', 'ยางนอก', 'bicycle tire', 'bike tire'] },
+  { id: 'bicycle-inner-tube', primary: 'ยางในจักรยาน bicycle inner tube', aliases: ['ยางในจักรยาน', 'จักรยานยางใน', 'ยางใน', 'bicycle inner tube', 'inner tube bicycle', 'bike inner tube', 'bicycle tube', 'bike tube', 'tube bicycle'] },
+  { id: 'bicycle-outer-tire', primary: 'ยางนอกจักรยาน bicycle tire', aliases: ['ยางนอกจักรยาน', 'จักรยานยางนอก', 'ยางนอก', 'bicycle tire', 'bike tire', 'bicycle tyre', 'bike tyre'] },
   { id: 'bicycle-gear-cable', primary: 'สายเกียร์จักรยาน bicycle gear cable', aliases: ['สายเกียร์จักรยาน', 'สายเกียร์', 'bicycle gear cable', 'shift cable bicycle'] },
   { id: 'bicycle-spoke', primary: 'ซี่ลวดจักรยาน bicycle spokes', aliases: ['ซี่ลวดจักรยาน', 'ซี่ลวด', 'bicycle spokes', 'spokes bicycle'] },
   { id: 'bicycle-saddle', primary: 'เบาะจักรยาน bicycle saddle', aliases: ['เบาะจักรยาน', 'เบาะปั่น', 'bicycle saddle', 'bike saddle'] },
@@ -73,8 +73,8 @@ export const PART_SEARCH_DICTIONARY: readonly PartSearchDictionaryEntry[] = [
   { id: 'bicycle-fender', primary: 'บังโคลนจักรยาน bicycle fender', aliases: ['fender', 'ฟีเซอร์', 'บังโคลนจักรยาน', 'mudguard bicycle'] },
   { id: 'bicycle-steerer', primary: 'แกนคอจักรยาน steerer tube', aliases: ['steerer', 'หัวขจร', 'โฟล์ด', 'steerer tube'] },
   { id: 'bicycle-derailleur', primary: 'ตีนผีจักรยาน rear derailleur', aliases: ['derailleur', 'verailleur', 'ดู๊กซ์เซอร์', 'ตีนผี', 'rear derailleur'] },
-  { id: 'tire-lever', primary: 'ที่งัดยาง tire lever จักรยาน', aliases: ['tire lever', 'หนีฟัน', 'เครื่องมือแทงยาง', 'ที่งัดยาง'] },
-  { id: 'ebike-tire-lever', primary: 'ที่งัดยาง tire lever จักรยานไฟฟ้า e-bike', aliases: ['กระแสยางอีไบค์', 'ที่งัดยางอีไบค์', 'ebike tire lever'] },
+  { id: 'tire-lever', primary: 'ที่งัดยาง tire lever จักรยาน', aliases: ['tire lever', 'bicycle tire lever', 'bike tire lever', 'หนีฟัน', 'เครื่องมือแทงยาง', 'ที่งัดยาง'] },
+  { id: 'ebike-tire-lever', primary: 'ที่งัดยาง tire lever จักรยานไฟฟ้า e-bike', aliases: ['กระแสยางอีไบค์', 'ที่งัดยางอีไบค์', 'ebike tire lever', 'electric bike tire lever', 'electric bicycle tire lever'] },
   { id: 'bicycle-led-light', primary: 'ไฟจักรยาน LED bicycle light', aliases: ['ไฟจักรยาน led', 'ไฟจักรยาน', 'bicycle led light', 'bike light', 'led'], alternatives: ['ไฟ LED จักรยาน'] },
   { id: 'front-hub-motor', primary: 'มอเตอร์ฮับล้อหน้าจักรยานไฟฟ้า front hub motor', aliases: ['มอเตอร์หน้า 250w', 'มอเตอร์หน้า', 'hub front', 'front hub motor'] },
   { id: 'hub-motor', primary: 'มอเตอร์ฮับจักรยานไฟฟ้า hub motor', aliases: ['มอเตอร์ฮับล้อหลัง', 'มอเตอร์ฮับ', 'hub motor', 'rear hub motor'] },
@@ -130,7 +130,7 @@ const MOTORCYCLE_MODEL_HINTS = [
 ];
 
 function inferVehicleContext(query: string): ShopPriceEntry['vehicleType'] | null {
-  if (/(?:จักรยานไฟฟ้า|รถไฟฟ้า|e\s?-?bike|electric\s+(?:bike|bicycle)|ebike)/i.test(query)) return 'ebike';
+  if (/(?:จักรยานไฟฟ้า|รถไฟฟ้า|\be[\s-]?bike\b|\belectric[\s-]+(?:bike|bicycle)\b)/i.test(query)) return 'ebike';
   if (/(?:มอเตอร์ไซค์|รถจักรยานยนต์|motorcycle|motorbike)/i.test(query)) return 'motorcycle';
   if (/(?:จักรยาน|bicycle)/i.test(query)) return 'bicycle';
   const normalizedQuery = normalize(query);
@@ -195,8 +195,8 @@ function findDictionaryHit(query: string, minAliasLength = 3): TranslationHit | 
       hits.push({ entry, alias, aliasLength });
     }
   }
-  hits.sort((a, b) => b.aliasLength - a.aliasLength);
   if (!hits.length) return null;
+  hits.sort((a, b) => b.aliasLength - a.aliasLength);
   const bestLength = hits[0].aliasLength;
   const bestHits = hits.filter((hit) => hit.aliasLength === bestLength);
   const bestEntries = new Set(bestHits.map((hit) => hit.entry.id));
@@ -326,6 +326,65 @@ function appendVehicleContext(term: string, vehicleType: ShopPriceEntry['vehicle
   return `${term} ${VEHICLE_CONTEXT[vehicleType]}`.trim();
 }
 
+type TireTubeKind = 'tire' | 'tube';
+const TIRE_TUBE_ENTRY_IDS: Record<ShopPriceEntry['vehicleType'], Record<TireTubeKind, string>> = {
+  motorcycle: { tire: 'motorcycle-outer-tire', tube: 'motorcycle-inner-tube' },
+  bicycle: { tire: 'bicycle-outer-tire', tube: 'bicycle-inner-tube' },
+  ebike: { tire: 'ebike-tire', tube: 'ebike-inner-tube' },
+};
+
+function tireTubeKinds(query: string): TireTubeKind[] {
+  const hasTire = /(?:ยางนอก|\b(?:tires?|tyres?)\b)/i.test(query);
+  const hasTube = /(?:ยางใน|\b(?:inner[\s-]*tubes?|tubes?)\b)/i.test(query);
+  return [...(hasTire ? ['tire' as const] : []), ...(hasTube ? ['tube' as const] : [])];
+}
+
+function cleanAmbiguousTireTubeQuery(query: string): string {
+  let cleaned = query;
+  for (const word of QUERY_NOISE) cleaned = cleaned.replace(new RegExp(escapeRegExp(word), 'gi'), ' ');
+  for (const unit of NON_SEARCH_UNITS) cleaned = cleaned.replaceAll(unit, ' ');
+  // Keep slashes and hyphens intact because they are common tire-size separators.
+  return cleaned.replace(/[()[\]{}|,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function tireTubeQualifiers(query: string): string {
+  let remainder = cleanAmbiguousTireTubeQuery(query);
+  return remainder
+    .replace(/\b(?:electric[\s-]+(?:bike|bicycle)|e[\s-]?bike|motorcycles?|motorbikes?|bicycles?|bikes?)\b/gi, ' ')
+    .replace(/\b(?:outer[\s-]*)?(?:tires?|tyres?)\b/gi, ' ')
+    .replace(/\b(?:inner[\s-]*)?tubes?\b/gi, ' ')
+    .replace(/จักรยานไฟฟ้า|รถไฟฟ้า|รถจักรยานยนต์|มอเตอร์ไซค์|จักรยาน|ยางนอก|ยางใน/g, ' ')
+    .replace(/\b(?:and|or)\b/gi, ' ')
+    .replace(/[()[\]{}|,;:&]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function contextualTireTubeQueries(query: string, max: number): string[] | null {
+  const kinds = tireTubeKinds(query);
+  if (!kinds.length) return null;
+
+  // Keep specific tools such as "tire lever" and "steerer tube" on their own dictionary entries.
+  const existingHit = findDictionaryHit(query);
+  if (existingHit && !CONTEXTUAL_TIRE_ENTRIES[existingHit.entry.id]) return null;
+
+  const vehicleContext = inferVehicleContext(query);
+  if (!vehicleContext) {
+    const unambiguousRaw = cleanAmbiguousTireTubeQuery(query);
+    return unambiguousRaw ? uniqueTerms([unambiguousRaw], max) : [];
+  }
+
+  const qualifiers = tireTubeQualifiers(query);
+  const terms = kinds.flatMap((kind) => {
+    const entryId = TIRE_TUBE_ENTRY_IDS[vehicleContext][kind];
+    const entry = PART_SEARCH_DICTIONARY.find((candidate) => candidate.id === entryId);
+    if (!entry) return [];
+    const translated = appendMissingQualifiers(entry.primary, qualifiers);
+    return [appendVehicleContext(translated, vehicleContext)];
+  });
+  return uniqueTerms(terms, max);
+}
+
 /**
  * Return prioritized Thai/English market-query candidates. The first candidate is
  * suitable for BigGo's text-search URL; later candidates can be used for retries.
@@ -337,14 +396,11 @@ export function partMarketSearchQueries(query: string, max = 5): string[] {
   const seedEntry = exactShopPart(raw);
   if (seedEntry) return uniqueTerms(seedPartSearchTerms(raw, seedEntry), max);
 
+  const tireTubeTerms = contextualTireTubeQueries(raw, max);
+  if (tireTubeTerms !== null) return tireTubeTerms;
+
   const translated = translatedTerms(raw);
   if (translated.length) return uniqueTerms(translated, max);
-
-  // Do not let the old broad tire synonym silently choose motorcycle or combine tire and tube.
-  if (!inferVehicleContext(raw) && /(?:ยางนอก|ยางใน|\b(?:tire|tube)\b)/i.test(raw)) {
-    const unambiguousRaw = stripQueryNoise(raw);
-    return unambiguousRaw ? uniqueTerms([unambiguousRaw], max) : [];
-  }
 
   const known = searchTermsForPart(raw);
   if (known.length) {

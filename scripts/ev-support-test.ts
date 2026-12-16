@@ -313,15 +313,14 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('คลังความรู้กลาง: ระบบ motor (มอเตอร์ดุม) ถูกระบุในบันทึก EV', evCk.some((r) => r.system === 'motor'));
 }
 
-// ---------- 10. สาย AI ฝั่ง Express (server.ts) ต้องรู้เรื่อง EV ----------
+// ---------- 10. สาย AI ฝั่ง Express ใช้ Cloudflare chat prompt ร่วมกัน ----------
 {
   const s = src('server.ts');
-  check('server.ts: import ฐานความรู้ EV', s.includes('./src/data/evBikeDatabase.ts'));
-  check('server.ts: แนบกฎ EV ใน system prompt', s.includes('${EV_AI_RULES}'));
-  check('server.ts: มีตัวอย่าง open_tool ev_manual ให้ AI สั่งเปิดคู่มือ', s.includes('"tool": "ev_manual"'));
-  check('server.ts: ตรวจจับเคส EV จากข้อความ+รถในเคส', s.includes('isEvBikeQuery(evProbeText)'));
-  check('server.ts: เคส EV ต้องไม่ดึงสเปกเครื่องยนต์ (matchedSpec = null)', s.includes('const matchedSpec = isEvJob\n    ? null'));
-  check('server.ts: ฉีดบล็อกความรู้ EV เข้า prompt', s.includes('buildEvPromptBlock(evProbeText)'));
+  const chatRoute = src('functions/api/chat.ts');
+  check('server.ts: ใช้ตัวสร้าง system prompt ร่วมกับ Cloudflare', s.includes('import { buildSystemInstruction } from "./functions/api/chat.ts"'));
+  check('server.ts: ส่ง system prompt ผ่านข้อมูล EV ของเคส', s.includes('await buildSystemInstruction(body, finalMessage)'));
+  check('chat route: prompt กลางแนบกฎ EV', chatRoute.includes('${EV_AI_RULES}') || chatRoute.includes('EV_PROMPT_RULES'));
+  check('chat route: prompt กลางสั่งเปิดคู่มือ EV', chatRoute.includes('"tool": "ev_manual"') || chatRoute.includes('open_tool ev_manual'));
   const s2 = src('src/lib/offlineIsanAi.ts');
   check('offlineIsanAi: โหมดสำรองมีสาขา EV (ภาษาอีสาน)', s2.includes('evIsan()'));
   // สาขาต่างๆ อยู่ในกลุ่ม composeOfflineIsan (answerOfflineIsan เป็นแค่ตัวครอบแท็ก/คำเตือน)
@@ -391,9 +390,10 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   for (const f of ['src/services/toolSuggestionEngine.ts', 'src/components/NewCaseModal.tsx', 'src/services/autoBillService.ts', 'src/services/shopPriceList.ts']) {
     check(`${f}: ไม่ import เนื้อหาคู่มือ EV ก้อนหนัก`, !src(f).includes(heavy));
   }
-  for (const f of ['src/components/EvBikeManualModal.tsx', 'src/components/MaintenanceScheduleModal.tsx', 'server.ts']) {
-    check(`${f}: ใช้เนื้อหาหนักจาก ${heavy} (lazy/Node เท่านั้น)`, src(f).includes(heavy));
+  for (const f of ['src/components/EvBikeManualModal.tsx', 'src/components/MaintenanceScheduleModal.tsx']) {
+    check(`${f}: ใช้เนื้อหาหนักจาก ${heavy} (lazy-load เท่านั้น)`, src(f).includes(heavy));
   }
+  check('server.ts: แชร์พรอมป์ตกับ Cloudflare โดยไม่โหลดฐานคู่มือหนักเข้าเซิร์ฟเวอร์ซ้ำ', src('server.ts').includes('await buildSystemInstruction(body, finalMessage)') && !src('server.ts').includes(heavy));
   check('อาการด่วน EV อยู่ในไฟล์เบา (ใช้ในหน้าเปิดเคสใหม่ได้โดยไม่ลากก้อนหนักมา)', EV_QUICK_SYMPTOMS.length >= 6);
   check('คู่มือ EV โหลดแบบ lazy ใน App', src('src/App.tsx').includes("lazy(() => import('./components/EvBikeManualModal')"));
 }

@@ -20,7 +20,7 @@
 ตรรกะอยู่ที่ **`src/lib/approvalQuickRow.ts`** (pure function — เทสต์ได้ไม่ต้องมี DOM)
 ใช้ร่วมกันทั้ง **กล่องข้อความมาสคอต** (`MascotBubble`) และ **แชทเต็ม** (`MascotChatPanel`)
 
-กฎ 4 ข้อ (ล็อกด้วย `npm run test:ux` · 237 ข้อ ณ audit 2026-11-12):
+กฎ 4 ข้อ (ล็อกด้วย `npm run test:ux` · 252 ข้อ ณ audit 2026-11-12):
 
 | # | กฎ | เหตุผลหน้างาน |
 |---|---|---|

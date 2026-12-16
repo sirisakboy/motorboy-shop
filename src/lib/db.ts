@@ -5,25 +5,27 @@ import type { ObdScanRecord } from '../types/obd';
 
 export interface OfflineSymptomPhotoRecord {
   id: string;
-  customerName: string;
+  /** A lightweight deletedAt row is retained as a sync tombstone; active rows contain the full record. */
+  deletedAt?: string;
+  customerName?: string;
   phone?: string;
   licensePlate?: string;
-  bikeModel: string;
-  symptomTitle: string;
-  visualObservation: string;
-  realCause: string;
-  practicalSolution: string;
+  bikeModel?: string;
+  symptomTitle?: string;
+  visualObservation?: string;
+  realCause?: string;
+  practicalSolution?: string;
   antiForgetNote?: string;
   partName?: string;
   partNo?: string;
   diagramTitle?: string;
   marker?: string;
-  imageDataUrl: string;
-  severity: 'high' | 'medium' | 'tip';
-  syncedToCustomerHistory: boolean;
+  imageDataUrl?: string;
+  severity?: 'high' | 'medium' | 'tip';
+  syncedToCustomerHistory?: boolean;
   revision?: number;
   syncHash?: string;
-  createdAt: string;
+  createdAt?: string;
   updatedAt: string;
 }
 

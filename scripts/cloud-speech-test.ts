@@ -147,7 +147,7 @@ try {
   audioLevel = 0;
   await waitUntil(() => results.length === 1, 'a voice-activity segment to be transcribed');
   assert.equal(results[0], 'เปลี่ยนผ้าเบรก');
-  assert.equal(requestBodies[0]?.provider, 'workers-ai', 'the cloud path must select Whisper-only mode');
+  assert.equal(requestBodies[0]?.provider, undefined, 'the client must not send a provider override');
   assert.equal(requestBodies[0]?.mimeType, 'audio/webm;codecs=opus');
   assert.ok(mediaRecorderStarts >= 1 && mediaRecorderStops >= 1);
   assert.deepEqual(errors, []);
@@ -179,7 +179,7 @@ try {
   ptt.stop();
   await pttEnded;
   assert.deepEqual(pttResults, ['เปลี่ยนผ้าเบรก']);
-  assert.equal(requestBodies.at(-1)?.provider, 'workers-ai');
+  assert.equal(requestBodies.at(-1)?.provider, undefined);
 
   // The chat walkie-talkie must await SpeechService's flush promise, not abort the clip on release.
   const walkieSource = readFileSync(new URL('../src/components/chat/WalkieTalkieButton.tsx', import.meta.url), 'utf8');

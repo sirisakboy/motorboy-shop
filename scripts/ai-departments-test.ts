@@ -1,10 +1,10 @@
 /**
  * ชุดทดสอบ "แผนก AI ของร้าน" — รันออฟไลน์ 100% (ไม่ต้องมีเน็ต ไม่ต้องมีคีย์ ไม่ต้องมี D1 จริง)
  *
- * ทำไมต้องมี: เดิมทุกคำถามวิ่งสายเดียวกัน (Gemini → Workers AI → แชทสาธารณะ → Local-0.1) ทำให้
- *   • งานเงิน/ประเมินราคา ตกไปถึงแชทสาธารณะที่เดาตัวเลขเก่ง → ร้านเสียหาย
- *   • งาน EV ตกไปถึงโมเดลทั่วไปที่ปนสเปคเครื่องยนต์น้ำมัน
- *   • คำถามคิวงาน/สต็อก (คำตอบอยู่ในเครื่อง) ถูกส่งขึ้นคลาวด์ให้เดา + เผาโควต้าฟรี
+ * ทำไมต้องมี: เดิมทุกคำถามวิ่งสายเดียวกัน ทำให้
+ *   • งานเงิน/ประเมินราคาเสี่ยงได้คำตอบที่ไม่ grounded → ร้านเสียหาย
+ *   • งาน EV เสี่ยงปนสเปคเครื่องยนต์น้ำมัน
+ *   • คำถามคิวงาน/สต็อก (คำตอบอยู่ในเครื่อง) ถูกส่งขึ้นคลาวด์ทั้งที่ไม่จำเป็น
  * ตอนนี้แยกเป็น 7 แผนก (src/lib/aiDepartments.ts) สิ่งที่เทสต์ชุดนี้การันตี:
  *   1. ตารางแผนกครบ/ไม่ขัดแย้งกันเอง/จบที่ Local-0.1 เสมอ (ร้านไม่มีวันเงียบ)
  *   2. การแยกแผนกจากคำถามจริงของช่าง — รวมเคสหลอก "โซ่ตึงเท่าไหร่" ที่ต้องไม่กลายเป็นงานราคา
@@ -18,14 +18,13 @@
 import * as fs from 'node:fs';
 import { onRequestPost as chat } from '../functions/api/chat';
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_GROUNDED_TOPICS } from '../src/lib/offlineIsanAi';
-import { AI_TOTAL_BUDGET_MS, CASCADE_TIERS } from '../src/lib/aiModelCatalog';
+import { AI_TOTAL_BUDGET_MS, CASCADE_TIERS, GEMINI_MODELS } from '../src/lib/aiModelCatalog';
 import {
   AI_DEPARTMENTS,
   DEPARTMENT_SHORT_NAME,
   departmentSpec,
   departmentSummary,
   planForDepartment,
-  publicAiBlockedReason,
   routeDepartment,
   type DepartmentId,
 } from '../src/lib/aiDepartments';
@@ -98,17 +97,39 @@ async function readSse(res: Response) {
   return { texts, metas, done, text: texts.join('') };
 }
 
-const FULL_CAPS = { geminiKey: true, workersAi: true, publicAi: true, offline: true };
+const TEST_GEMINI_KEY = `AIza${'a'.repeat(35)}`;
+async function withGeminiMock<T>(text: string, run: () => T | Promise<T>, onRequest?: (url: string, body: any, init?: RequestInit) => void): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+    onRequest?.(url, body, init);
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await run();
+    // Consume a clone before restoring fetch because Pages chat performs Gemini I/O inside SSE start().
+    if (result instanceof Response && result.body) await result.clone().arrayBuffer();
+    return result;
+  } finally { globalThis.fetch = originalFetch; }
+}
+
+const FULL_CAPS = { geminiReady: true, workersAiReady: true } as const;
+const CHAT_DEPT_IDS = DEPT_IDS.filter((id) => id !== 'transcribe');
 
 async function main() {
   // ===== 1) โครงสร้างตารางแผนก =====
   check('มี 7 แผนก และ id ไม่ซ้ำกัน', AI_DEPARTMENTS.length === 7 && new Set(DEPT_IDS).size === 7, JSON.stringify(DEPT_IDS));
   check('ทุกแผนกมีชื่อ/หน้าที่/งานที่รับผิดชอบเป็นภาษาไทย', AI_DEPARTMENTS.every((d) => hasThai(d.name) && hasThai(d.mission) && d.bestFor.length >= 3 && d.bestFor.every(hasThai)));
   check('ทุกแผนกมีเหตุผลของลำดับชั้น (why) เป็นภาษาไทยและยาวพอให้อ่านรู้เรื่อง', AI_DEPARTMENTS.every((d) => hasThai(d.why) && d.why.length > 60));
-  check('ทุกแผนกมีชั้น Local-0.1 ปิดท้ายเสมอ (ร้านไม่มีวันได้คำตอบว่าง)', AI_DEPARTMENTS.every((d) => d.tierOrder.includes('offline-isan')));
-  check('ชั้นทั้งหมดในแผนมีอยู่จริงในแคตตาล็อกกลาง (ไม่สร้างชั้นขึ้นมาเอง)', AI_DEPARTMENTS.every((d) => d.tierOrder.every((t) => tierIds.includes(t)) && d.notUsed.every((n) => tierIds.includes(n.tier))));
-  check('ชั้นที่ประกาศว่า "ไม่ใช้" ต้องไม่โผล่ในลำดับชั้นของแผนกเดียวกัน (ไม่ขัดแย้งกันเอง)', AI_DEPARTMENTS.every((d) => d.notUsed.every((n) => !d.tierOrder.includes(n.tier))));
-  check('เหตุผลที่ไม่ใช้ชั้นไหนเป็นภาษาไทยและอธิบายความเสี่ยงจริง (ไม่ใช่ข้อความลอย ๆ)', AI_DEPARTMENTS.flatMap((d) => d.notUsed).every((n) => hasThai(n.reason) && n.reason.length > 30));
+  check('ทุกแผนกแชทมี Local-0.1 ปิดท้ายเสมอ; speech-to-text ไม่มี chat steps',
+    AI_DEPARTMENTS.filter((d) => d.id !== 'transcribe').every((d) => d.tierOrder.includes('offline-isan'))
+      && departmentSpec('transcribe').tierOrder.length === 0);
+  check('ลำดับทำงานมีเฉพาะ chat tier ที่อนุญาตในแคตตาล็อกกลาง',
+    AI_DEPARTMENTS.every((d) => d.tierOrder.every((t) => tierIds.includes(t))));
   check('งบเวลาของแต่ละแผนกไม่เกินงบรวมทั้งสาย และแผนกที่ตอบในเครื่องได้ไม่ต้องให้ร้านรอ 40 วิ',
     AI_DEPARTMENTS.every((d) => d.budgetMs > 0 && d.budgetMs <= AI_TOTAL_BUDGET_MS)
     && departmentSpec('shop').budgetMs < AI_TOTAL_BUDGET_MS && departmentSpec('general').budgetMs === AI_TOTAL_BUDGET_MS);
@@ -119,8 +140,8 @@ async function main() {
     DEPT_IDS.every((id) => DEPARTMENT_SHORT_NAME[id] && visualLen(DEPARTMENT_SHORT_NAME[id]) <= 8),
     DEPT_IDS.map((id) => `${id}:${visualLen(DEPARTMENT_SHORT_NAME[id] || '')}`).join(' '));
   check('แผนกถอดเสียงบอกทางสำรองแบบพิมพ์เอง และไม่เปิดไมค์ซ้อน/ซ้ำอัตโนมัติ',
-    departmentSpec('transcribe').clientFallback?.includes('พิมพ์โน้ตเอง') === true
-      && departmentSpec('transcribe').clientFallback?.includes('ไม่เปิด SpeechRecognition ซ้อน') === true);
+    departmentSpec('transcribe').clientFallback?.includes('พิมพ์ข้อความแทน') === true
+      && departmentSpec('transcribe').clientFallback?.includes('Android native SpeechRecognizer') === true);
   check('ตารางแผนกไม่มีอักขระต่างภาษาปน (จีน/ญี่ปุ่น/เกาหลี/ซีริลลิก)', !FOREIGN.test(read('../src/lib/aiDepartments.ts')));
   check('aiDepartments เป็น pure module: import แค่แคตตาล็อกกลาง ไม่แตะ window/document/fetch', (() => {
     const src = read('../src/lib/aiDepartments.ts');
@@ -148,7 +169,7 @@ async function main() {
   check('ของใกล้หมด/สถานะซิงค์/ตั้งค่าแอป/วันเวลา → แผนกรู้เรื่องร้าน',
     deptOf({ message: 'ของอะไรใกล้หมดบ้าง' }) === 'shop' && deptOf({ message: 'สถานะซิงค์เป็นยังไง' }) === 'shop'
     && deptOf({ message: 'ตั้งค่าเสียงพูดตรงไหน' }) === 'shop' && deptOf({ message: 'วันนี้วันอะไร' }) === 'shop');
-  check('อาการรถทั่วไป → แผนกช่างคุย (สายครบ 4 ชั้นเหมือนเดิม)', deptOf({ message: 'เบรกดังทำไงดี' }) === 'general' && deptOf({ message: 'ควันขาวเกิดจากอะไร' }) === 'general');
+  check('อาการรถทั่วไป → แผนกช่างคุย (Gemini server-side → Local-0.1 fallback)', deptOf({ message: 'เบรกดังทำไงดี' }) === 'general' && deptOf({ message: 'ควันขาวเกิดจากอะไร' }) === 'general');
   check('ทุกคำขอได้เหตุผลภาษาไทยอย่างน้อย 1 ข้อ (เอาไป log/โชว์ได้ ไม่ต้องเดาว่าทำไม)', ['ออกบิลให้หน่อย', 'ราคาเท่าไหร่', 'ดูรูปนี้ให้หน่อย', 'มื้อนี้มีกี่คิว', 'สวัสดี'].every((m) => {
     const r = routeDepartment({ message: m });
     return r.signals.length > 0 && r.signals.every(hasThai);
@@ -158,72 +179,86 @@ async function main() {
 
   // ===== 3) แผนตามความสามารถจริงของรันไทม์ =====
   const prodGeneral = planForDepartment('general', FULL_CAPS);
-  check('production + แผนกช่างคุย = แคสเคด v2 ครบ 4 ชั้นตามลำดับเดิม',
-    JSON.stringify(prodGeneral.steps.map((s) => s.tier)) === JSON.stringify(['gemini', 'workers-ai', 'public-ai', 'offline-isan']));
-  check('ทุกชั้นในแผนเก็บเพดานเวลา/จังหวะหายใจมาจากแคตตาล็อกกลาง และชั้นออฟไลน์ timeout = 0',
-    prodGeneral.steps.every((s) => s.delayBeforeMs >= 0) && prodGeneral.steps.find((s) => s.tier === 'offline-isan')!.timeoutMs === 0
-    && prodGeneral.steps.filter((s) => s.tier !== 'offline-isan').every((s) => s.timeoutMs > 0));
-  check('เพดานเวลาต่อชั้นไม่เกินงบของแผนกนั้น', AI_DEPARTMENTS.every((d) => planForDepartment(d.id, FULL_CAPS).steps.every((s) => s.timeoutMs <= d.budgetMs)));
-  check('ไม่มีคีย์ Gemini → ทุกแผนกยังเหลือชั้นตอบ และจบด้วย Local-0.1',
-    DEPT_IDS.every((id) => {
-      const p = planForDepartment(id, { ...FULL_CAPS, geminiKey: false });
+  check('Chat plan ใช้ Gemini → Local-0.1',
+    JSON.stringify(prodGeneral.steps.map((s) => s.tier)) === JSON.stringify(['gemini', 'offline-isan']));
+  check('แคตตาล็อก executable chat tiers มี Gemini และ Local-0.1 เท่านั้น',
+    JSON.stringify(tierIds) === JSON.stringify(['gemini', 'offline-isan']));
+  check('ชั้น Gemini มี timeout จากแคตตาล็อก; Local-0.1 ไม่มี timeout',
+    prodGeneral.steps.find((s) => s.tier === 'gemini')?.timeoutMs === 30_000
+      && prodGeneral.steps.find((s) => s.tier === 'gemini')!.delayBeforeMs === 0
+      && prodGeneral.steps.find((s) => s.tier === 'offline-isan')!.timeoutMs === 0);
+  check('เพดานเวลาต่อชั้นไม่เกินงบของแผนกนั้น',
+    AI_DEPARTMENTS.filter((d) => d.id !== 'transcribe').every((d) => planForDepartment(d.id, FULL_CAPS).steps.every((s) => s.timeoutMs <= d.budgetMs)));
+  check('ทุกแผนกแชทจบ Local-0.1; Whisper speech-to-text เป็น route แยกที่ไม่มี chat plan',
+    CHAT_DEPT_IDS.every((id) => {
+      const p = planForDepartment(id, FULL_CAPS);
       return p.steps.length > 0 && p.steps[p.steps.length - 1].tier === 'offline-isan' && !p.steps[p.steps.length - 1].probe;
-    }));
-  check('ไม่มีคีย์ Gemini → บอกเหตุผลเป็นภาษาไทยพร้อมวิธีตั้งคีย์ (ไม่ใช่เงียบหายไป)',
-    planForDepartment('general', { ...FULL_CAPS, geminiKey: false }).skipped.some((s) => s.tier === 'gemini' && s.reason.includes('cf:secret:gemini')));
-  check('Express (ไม่มี Workers AI) → ตัดชั้น Workers AI ออกพร้อมเหตุผลที่ชี้ไปที่ wrangler.toml/cf:ai:check', (() => {
-    const p = planForDepartment('general', { ...FULL_CAPS, workersAi: false });
-    return !p.steps.some((s) => s.tier === 'workers-ai')
-      && p.skipped.some((s) => s.tier === 'workers-ai' && s.reason.includes('wrangler.toml') && s.reason.includes('cf:ai:check'));
+    }) && planForDepartment('transcribe', FULL_CAPS).steps.length === 0);
+  check('ไม่มี Gemini server key → Local-0.1 โดยตรงพร้อมเหตุผลตั้ง secret ฝั่ง server', (() => {
+    const p = planForDepartment('general', { geminiReady: false, workersAiReady: false });
+    return JSON.stringify(p.steps.map((s) => s.tier)) === JSON.stringify(['offline-isan'])
+      && p.skipped.some((s) => s.tier === 'gemini' && s.reason.includes('GEMINI_API_KEY') && s.reason.includes('cf:ai:check'));
   })());
-  check('ร้านเลือกสายไม่ใช้คีย์ (provider=public) → ข้ามชั้น Gemini ตามสั่ง พร้อมเหตุผล', (() => {
-    const p = planForDepartment('general', { ...FULL_CAPS, publicOnly: true });
-    return !p.steps.some((s) => s.tier === 'gemini') && p.skipped.some((s) => s.tier === 'gemini' && s.reason.includes('provider=public'));
-  })());
-  check('แผนกรู้เรื่องร้าน: ชั้นแรกคือ Local-0.1 แบบ probe (ถามเครื่องก่อน) และไม่ใช่ขั้นปิดท้าย', (() => {
+  check('chat plan จำกัด providers ไว้เฉพาะ Gemini และ Local-0.1',
+    CHAT_DEPT_IDS.every((id) => planForDepartment(id, FULL_CAPS).steps.every((s) => ['gemini', 'offline-isan'].includes(s.tier))));
+  check('แผนกรู้เรื่องร้าน: Local-0.1 probe ก่อนเมื่อ Gemini พร้อม และมี final response', (() => {
     const p = planForDepartment('shop', FULL_CAPS);
-    return p.steps[0].tier === 'offline-isan' && p.steps[0].probe === true && p.steps[p.steps.length - 1].probe !== true;
+    return p.steps[0].tier === 'offline-isan' && p.steps[0].probe === true
+      && p.steps[p.steps.length - 1].tier === 'offline-isan' && p.steps[p.steps.length - 1].probe !== true;
   })());
-  check('แผนกบัญชี/ประเมินราคา: probe เครื่องก่อนใช้โมเดลฟรี (ราคาจากบิลจริงแม่นกว่าการเดา)', (() => {
+  check('แผนกบัญชี/ประเมินราคา: probe ข้อมูลจริงก่อน Gemini', (() => {
     for (const id of ['money', 'estimate'] as DepartmentId[]) {
-      const p = planForDepartment(id, { ...FULL_CAPS, geminiKey: false });
+      const p = planForDepartment(id, FULL_CAPS);
       if (!p.steps.some((s) => s.probe)) return false;
     }
     return true;
   })());
-  check('probe ต้องมีขั้นปิดท้ายเสมอ (ถ้าคลังในเครื่องตอบไม่ได้อิงของจริง ร้านยังได้คำตอบ)',
-    DEPT_IDS.every((id) => {
-      const p = planForDepartment(id, { ...FULL_CAPS, geminiKey: false, workersAi: false });
+  check('หาก Gemini ไม่พร้อม ทุกแผนกแชทยังจบด้วย Local-0.1 แบบไม่ใช่ probe',
+    CHAT_DEPT_IDS.every((id) => {
+      const p = planForDepartment(id, { geminiReady: false, workersAiReady: false });
       const last = p.steps[p.steps.length - 1];
-      return last.tier === 'offline-isan' && !last.probe;
+      return last?.tier === 'offline-isan' && !last.probe;
     }));
-  check('งานรูป: ชั้น Workers AI ใช้โมเดล vision ไม่ใช่โมเดลแชท', (() => {
+  check('งานรูป: Gemini ใช้ model vision จาก catalog และ route Vision จริง', (() => {
     const p = planForDepartment('vision', FULL_CAPS, 'vision');
-    const w = p.steps.find((s) => s.tier === 'workers-ai');
-    return Boolean(w) && w!.model.includes('vision');
+    const gemini = p.steps.find((s) => s.tier === 'gemini');
+    return Boolean(gemini) && gemini!.model === GEMINI_MODELS.vision[0]
+      && p.task === 'vision' && p.steps.every((s) => s.tier === 'gemini' || s.tier === 'offline-isan');
   })());
-  check('แนบสื่อมาแต่แผนกเป็นงานข้อความ → ข้าม Workers AI สายแชท (มองรูปไม่เห็น จึงไม่เดา)', (() => {
-    const p = planForDepartment('general', { ...FULL_CAPS, hasMedia: true }, 'chat');
-    return !p.steps.some((s) => s.tier === 'workers-ai') && p.skipped.some((s) => s.reason.includes('มองรูปไม่เห็น'));
+  check('แนบสื่อแต่แผนกเป็นงานข้อความ → ข้าม Gemini chat และไม่เดาจากสื่อ', (() => {
+    const p = planForDepartment('general', { geminiReady: true, hasMedia: true }, 'chat');
+    return !p.steps.some((s) => s.tier === 'gemini')
+      && p.skipped.some((s) => s.reason.includes('โมเดลแชทอ่านข้อความไม่ได้'))
+      && p.steps[p.steps.length - 1].tier === 'offline-isan';
   })());
-  check('note ของแผนเป็นภาษาไทย บอกชื่อแผนก ลำดับชั้น และงบเวลา', DEPT_IDS.every((id) => {
-    const n = planForDepartment(id, FULL_CAPS).note;
-    return hasThai(n) && n.includes('→') && n.includes('วิ');
-  }));
+  check('note ของแผนแชทเป็นภาษาไทย บอกแผนก ลำดับชั้น และงบเวลา; transcription ชี้ route แยก',
+    CHAT_DEPT_IDS.every((id) => {
+      const n = planForDepartment(id, FULL_CAPS).note;
+      return hasThai(n) && n.includes('→') && n.includes('วิ');
+    }) && /Whisper speech-to-text route แยกจาก chat/.test(planForDepartment('transcribe', FULL_CAPS).note));
 
   // ===== 4) กติกาความปลอดภัยของแต่ละแผนก =====
-  const NO_PUBLIC: DepartmentId[] = ['money', 'estimate', 'ev', 'vision', 'shop', 'transcribe'];
-  check('แผนกงานเงิน/ราคา/EV/รูป/ข้อมูลร้าน/ถอดเสียง ไม่มีแชทสาธารณะในแผน แม้ความสามารถครบทุกอย่าง',
-    NO_PUBLIC.every((id) => !planForDepartment(id, FULL_CAPS).steps.some((s) => s.tier === 'public-ai')));
-  check('ทุกแผนกที่ห้ามแชทสาธารณะ ระบุเหตุผลไว้ให้เจ้าของร้านอ่านได้',
-    NO_PUBLIC.every((id) => departmentSpec(id).notUsed.some((n) => n.tier === 'public-ai' && n.reason.length > 20)));
-  check('publicAiBlockedReason() คืนเหตุผลเมื่อแผนกห้าม และคืนค่าว่างเมื่อแผนกใช้ได้',
-    publicAiBlockedReason(planForDepartment('money', FULL_CAPS)).length > 20 && publicAiBlockedReason(planForDepartment('general', FULL_CAPS)) === '');
-  check('มีเฉพาะแผนกช่างคุยเท่านั้นที่ยังใช้แชทสาธารณะได้ (งานที่ตัวไหนตอบก็ได้ประโยชน์)',
-    DEPT_IDS.filter((id) => planForDepartment(id, FULL_CAPS).steps.some((s) => s.tier === 'public-ai')).join(',') === 'general');
-  check('แผนกถอดเสียงไม่อ้างว่ามี Workers AI ทั้งที่แคตตาล็อกประกาศว่าไม่มี', (() => {
+  check('ไม่มีแผนก chat ใดเรียก public provider endpoints',
+    CHAT_DEPT_IDS.every((id) => planForDepartment(id, FULL_CAPS).steps.every((s) => String(s.tier) !== 'public-ai')));
+  check('public-ai/status เป็น diagnostics-only โดยไม่ทดสอบ provider/ส่งข้อความผู้ใช้', (() => {
+    const src = read('../functions/api/public-ai/status.ts');
+    return src.includes("purpose: 'diagnostics-only'")
+      && src.includes('GEMINI_API_KEY')
+      && src.includes('ไม่ทดสอบ key')
+      && !src.includes('getPublicAiStatus')
+      && CHAT_DEPT_IDS.every((id) => !planForDepartment(id, FULL_CAPS).steps.some((s) => /pollinations|duckchat|public-ai/i.test(s.tier)));
+  })());
+  check('Whisper speech-to-text แยกจาก chat; Notebook/Android ใช้ route เดียวกัน; เมื่อ runtime ไม่มี binding ให้พิมพ์แทน', (() => {
     const p = planForDepartment('transcribe', FULL_CAPS, 'transcribe');
-    return !p.steps.some((s) => s.tier === 'workers-ai') && p.skipped.some((s) => s.tier === 'workers-ai');
+    const express = departmentSummary({ workersAiReady: false }).find((row) => row.id === 'transcribe');
+    const aiSource = read('../src/lib/aiDepartments.ts');
+    const androidService = read('../src/services/cloudSpeechRecognition.ts');
+    return p.task === 'transcribe' && p.steps.length === 0 && p.skipped.length === 0
+      && p.note.includes('route แยกจาก chat')
+      && express?.plan.includes('พิมพ์ข้อความแทน') === true
+      && aiSource.includes('Notebook และ Android speech input')
+      && androidService.includes('transcribeVoiceNote(blob, mimeType)')
+      && !/\bnew\s+(?:window\.)?SpeechRecognition\s*\(/.test(androidService);
   })());
 
   // ===== 5) คลังออฟไลน์: อะไรนับว่า "อิงของจริง" =====
@@ -272,7 +307,7 @@ async function main() {
     const b = offlineIsanProbe('ซอยด์เวอรัสคือหยัง');
     return a.grounded === false && a.topic === 'greeting' && b.grounded === false && b.topic === 'none';
   })());
-  check('answerOfflineIsan ยังการันตีคำตอบพร้อมแท็กออฟไลน์เหมือนเดิม (ไม่พังเพราะเพิ่ม probe)',
+  check('answerOfflineIsan ยังการันตีคำตอบพร้อมแท็กออฟไลน์เหมือนเดิม',
     answerOfflineIsan('สวัสดีครับ').includes('[AI ออฟไลน์ร้าน · ภาษาอีสาน · Local-0.1]'));
   check('probe เตือนตรง ๆ เมื่อแนบสื่อมาแต่อ่านไม่ได้ (ยกเว้นคำตอบที่มาจากข้อมูลจริงในเครื่อง)', (() => {
     const a = offlineIsanProbe('เบรกดังทำไงดี', { mediaAttached: true });
@@ -281,61 +316,71 @@ async function main() {
   })());
 
   // ===== 6) ยิง HTTP จริงเข้า handler (พิสูจน์ว่าแผนกเปลี่ยนพฤติกรรมจริง ไม่ใช่แค่ตารางสวย) =====
-  const envBase = { DB: new MiniD1(), APP_NAME: 'MotorBoy', GEMINI_MODEL: 'gemini-2.5-flash' };
+  const envBase = { DB: new MiniD1(), APP_NAME: 'MotorBoy' };
   {
     let aiCalls = 0;
-    const envAi = { ...envBase, AI: { run: async () => { aiCalls++; return { response: 'คำตอบจาก Workers AI' }; } } };
-    const res: any = await chat(makeCtx(envAi, {
+    const envAi = { ...envBase, GEMINI_API_KEY: TEST_GEMINI_KEY };
+    const res: any = await withGeminiMock('Gemini reply', () => chat(makeCtx(envAi, {
       message: 'มื้อนี้มีกี่คิว',
       storeContext: { appointments: { today: 4, overdue: 0, next7Days: 2, upcoming: ['คุณแดง 10:00'] }, inventoryStats: { totalItems: 120, lowStock: [{ name: 'ผ้าเบรก' }] } },
-    }));
+    })), () => { aiCalls++; });
     const { text, metas, done } = await readSse(res);
     check('แผนกรู้เรื่องร้าน: ตอบ 200 + ปิด [DONE] ครบ', res.status === 200 && done);
-    check('แผนกรู้เรื่องร้าน: ตอบจากข้อมูลจริงในเครื่อง (คิว 4 คิว) โดย "ไม่เรียก AI คลาวด์เลย" = ไม่เผาโควต้า', aiCalls === 0 && text.includes('4 คิว'), `aiCalls=${aiCalls}`);
-    check('แผนกรู้เรื่องร้าน: meta บอกแผนก + บอกว่า grounded/topic อะไร (UI โชว์ได้ ไม่ต้องเดา)',
+    check('แผนกรู้เรื่องร้าน: ตอบจากข้อมูลจริงในเครื่อง (คิว 4 คิว) โดยไม่เรียก Gemini', aiCalls === 0 && text.includes('4 คิว'), `aiCalls=${aiCalls}`);
+    check('แผนกรู้เรื่องร้าน: meta บอกแผนก + grounded/topic',
       metas[0]?.department === 'shop' && metas[0]?.departmentName === 'เรื่องร้าน' && metas[0]?.grounded === true && metas[0]?.offlineTopic === 'appointments', JSON.stringify(metas[0]));
   }
   {
     let aiCalls = 0;
-    const envAi = { ...envBase, AI: { run: async () => { aiCalls++; return { response: 'คำตอบจาก Workers AI' }; } } };
-    const res: any = await chat(makeCtx(envAi, {
+    const envAi = { ...envBase, GEMINI_API_KEY: TEST_GEMINI_KEY };
+    const res: any = await withGeminiMock('Gemini reply', () => chat(makeCtx(envAi, {
       message: 'สต็อกน้ำมันเครื่องเหลือกี่ขวด',
       storeContext: { inventoryStats: {
         totalItems: 2,
         lowStock: [{ name: 'น้ำมันเครื่อง 4T 0.8L', partNo: 'OIL-08', stock: 4, minThreshold: 5 }],
         topItems: [{ name: 'หัวเทียน NGK', partNo: 'NGK-01', stock: 8, minThreshold: 2 }],
       } },
-    }));
+    })), () => { aiCalls++; });
     const { text, metas } = await readSse(res);
-    check('Functions: ถามสต็อกตอบจำนวนในเครื่องก่อน โดยไม่เรียก AI และรายงาน grounded',
+    check('Functions: ถามสต็อกตอบจำนวนในเครื่องก่อน โดยไม่เรียก Gemini และรายงาน grounded',
       aiCalls === 0 && text.includes('เหลือ 4 หน่วย') && metas[0]?.grounded === true && metas[0]?.offlineTopic === 'app-usage', JSON.stringify(metas[0]));
   }
   {
     let aiCalls = 0;
-    const envAi = { ...envBase, AI: { run: async () => { aiCalls++; return { response: 'คำตอบจาก Workers AI' }; } } };
-    const res: any = await chat(makeCtx(envAi, { message: 'ของอะไรใกล้หมดบ้าง' }));
+    const envAi = { ...envBase, GEMINI_API_KEY: TEST_GEMINI_KEY };
+    const res: any = await withGeminiMock('ข้อมูลสต็อกยังไม่พอ', () => chat(makeCtx(envAi, { message: 'ของอะไรใกล้หมดบ้าง' })), () => { aiCalls++; });
     const { metas } = await readSse(res);
-    check('แผนกรู้เรื่องร้านแต่เครื่องไม่มีข้อมูลสต็อกจริง → ยกให้ชั้นออนไลน์ตอบต่อ (ไม่ดันทุรังตอบมั่ว)', aiCalls > 0 && metas[0]?.department === 'shop', `aiCalls=${aiCalls}`);
+    check('แผนกรู้เรื่องร้านแต่ไม่มีข้อมูลจริง → ยกให้ Gemini ตอบต่อ', aiCalls > 0 && metas[0]?.department === 'shop', `aiCalls=${aiCalls}`);
   }
   {
-    let capturedModel = '';
-    const envAi = { ...envBase, AI: { run: async (model: string) => { capturedModel = model; return { response: ' Workers AI ตอบ ' }; } } };
-    const res: any = await chat(makeCtx(envAi, { message: 'โซ่ตึงเท่าไหร่ถึงจะพอดี' }));
+    let capturedUrl = '';
+    const envAi = { ...envBase, GEMINI_API_KEY: TEST_GEMINI_KEY };
+    const res: any = await withGeminiMock('Gemini ตอบ', () => chat(makeCtx(envAi, { message: 'โซ่ตึงเท่าไหร่ถึงจะพอดี' })), (url) => { capturedUrl = url; });
     const { text, metas } = await readSse(res);
-    check('แผนกช่างคุย (ไม่มีคีย์ Gemini) → Workers AI ฟรีได้ตอบ พร้อม meta บอกแผนก',
-      aiTextOk(text) && capturedModel.includes('llama') && metas[0]?.source === 'workers_ai' && metas[0]?.department === 'general', `${capturedModel} ${JSON.stringify(metas[0])}`);
+    check('แผนกช่างคุย → Gemini ได้ตอบ พร้อม metadata และ model จาก catalog',
+      aiTextOk(text) && capturedUrl.includes(GEMINI_MODELS.chat[0]) && metas[0]?.source === 'gemini' && metas[0]?.department === 'general', `${capturedUrl} ${JSON.stringify(metas[0])}`);
   }
   {
-    let capturedModel = '';
-    const envAi = { ...envBase, AI: { run: async (model: string) => { capturedModel = model; return { response: 'มองเห็นรูปแล้ว' }; } } };
-    const res: any = await chat(makeCtx(envAi, { message: 'ดูรูปนี้ให้หน่อย', images: ['data:image/jpeg;base64,/9j/4AAQSkZJRg=='] }));
+    let capturedUrl = '';
+    let capturedBody: any = null;
+    let sentApiKey = '';
+    const envAi = { ...envBase, GEMINI_API_KEY: TEST_GEMINI_KEY };
+    const res: any = await withGeminiMock('มองเห็นรูปแล้ว', () => chat(makeCtx(envAi, { message: 'ดูรูปนี้ให้หน่อย', images: ['data:image/jpeg;base64,/9j/4AAQSkZJRg=='] })), (url, body, init) => {
+      capturedUrl = url;
+      capturedBody = body;
+      sentApiKey = new Headers(init?.headers).get('x-goog-api-key') || '';
+    });
     const { metas } = await readSse(res);
-    check('แผนกตาช่าง → ใช้โมเดล vision ของ Workers AI ไม่ใช่โมเดลแชท', capturedModel.includes('vision') && metas[0]?.department === 'vision', `${capturedModel} ${JSON.stringify(metas[0])}`);
+    check('แผนกตาช่าง → ใช้ Gemini vision พร้อมส่งภาพจริงและ meta mediaAnalyzed=true',
+      capturedUrl.includes(GEMINI_MODELS.vision[0])
+        && capturedBody?.contents?.[0]?.parts?.some((part: any) => part.inlineData?.mimeType === 'image/jpeg')
+        && sentApiKey === TEST_GEMINI_KEY
+        && metas[0]?.source === 'gemini' && metas[0]?.mediaAnalyzed === true && metas[0]?.department === 'vision', `${capturedUrl} ${JSON.stringify(metas[0])}`);
   }
   {
     const res: any = await chat(makeCtx(envBase, { message: 'ไฟติดแต่บิดไม่ไป ซ่อมราคาเท่าไหร่' }));
     const { text, metas } = await readSse(res);
-    check('แผนกประเมินราคาแบบไม่มีคีย์/ไม่มี Workers AI → ได้ช่วงราคาจากบิลจริงของร้าน ไม่ใช่ตัวเลขมั่ว',
+    check('แผนกประเมินราคาแบบไม่มี Gemini server key → ได้ช่วงราคาจากบิลจริงของร้าน ไม่ใช่ตัวเลขมั่ว',
       metas[0]?.department === 'estimate' && metas[0]?.offlineTopic === 'bill-price' && /\d{2,}/.test(text) && text.includes('หน้างาน'), JSON.stringify(metas[0]));
   }
   {
@@ -359,30 +404,37 @@ async function main() {
   check('Functions: probe ยอมรับคำตอบจากเครื่องเฉพาะตอน "อิงของจริง" (grounded)', chatSrc.includes('if (probe.grounded)'));
   check('Functions: ไม่เหลือลำดับชั้นเก่าแบบ hard-code (if (!answered && env.AI && task === …))',
     !/if \(!answered && env\.AI && task ===/.test(chatSrc) && !/if \(!answered && publicBudget > 0\)/.test(chatSrc));
-  check('Express: ใช้ตารางแผนกชุดเดียวกัน + ส่ง workersAi:false ตรงความจริง (Express ไม่มี Workers AI)',
-    serverSrc.includes('routeDepartment({') && serverSrc.includes('planForDepartment(route.department.id') && serverSrc.includes('workersAi: false'));
-  check('Express: ชั้นแชทสาธารณะเคารพกติกาแผนก (return null เมื่อแผนกห้าม)',
-    serverSrc.includes('if (!publicStep)') && serverSrc.includes('ไปชั้นถัดไปตามแผน'));
-  check('Express: แผนกที่ถามเครื่องก่อน ตอบจากเครื่องทันทีโดยไม่เรียกคลาวด์',
-    serverSrc.includes('const probeFirst = Boolean(plan.steps[0]?.probe)') && serverSrc.includes('ไม่เรียกคลาวด์'));
-  check('Express: meta ทุกชั้นแนบแผนก (parity กับ Functions — UI เดียวกันอ่านได้ทั้งสองรันไทม์)',
-    serverSrc.includes('res.write(`data: ${JSON.stringify({ meta: { ...meta, ...deptMeta } })}\\n\\n`)'));
+  check('Express: ใช้ตารางแผนกเดียวกันและส่ง readiness ของ server-side Gemini',
+    serverSrc.includes('routeDepartment({') && serverSrc.includes('planForDepartment(route.department.id') && serverSrc.includes('geminiReady,'));
+  check('Express: route รับ key จาก process.env เท่านั้นและมี Local-0.1 fallback',
+    serverSrc.includes('apiKey: process.env.GEMINI_API_KEY ||')
+      && serverSrc.includes('generateGeminiContent({')
+      && serverSrc.includes('answerOfflineIsan(message, offlineContext, partsKnowledge)'));
+  const expressChatSrc = serverSrc.slice(serverSrc.indexOf('app.post("/api/chat"'), serverSrc.indexOf('// --- ผังอะไหล่แท้ OEM'));
+  check('Express: grounded probe/answer อยู่ใน Local-0.1 route และไม่เรียกเครือข่ายภายนอก',
+    expressChatSrc.includes('const probe = offlineIsanProbe(message, offlineContext, partsKnowledge)')
+      && expressChatSrc.includes('probe.grounded ? probe.text : answerOfflineIsan(message, offlineContext, partsKnowledge)')
+      && !/fetch\s*\(/.test(expressChatSrc));
+  check('Express: meta ของ Local-0.1 แนบแผนกให้ UI',
+    serverSrc.includes('...deptMeta') && serverSrc.includes('department: route.department.id')
+      && serverSrc.includes('departmentName: DEPARTMENT_SHORT_NAME'));
   check('health ทั้งสองฝั่งรายงานตารางแผนกจากความสามารถจริงของรันไทม์นั้น',
     healthSrc.includes('departments: departmentSummary({') && serverSrc.includes('departments: departmentSummary({'));
-  check('cf:ai:check แสดงตารางแผนก และจับผิดถ้าแชทสาธารณะโผล่ในแผนกที่ต้องห้าม',
-    liveCheckSrc.includes('แผนก AI') && liveCheckSrc.includes("includes('public-ai')"));
+  check('cf:ai:check แสดงตารางแผนกและจับ public providers หากหลุดเข้า chat plan',
+    liveCheckSrc.includes('แผนก AI') && liveCheckSrc.includes('/api/public-ai/status')
+      && liveCheckSrc.includes('diagnostics only') && liveCheckSrc.includes('Notebook/Android speech-to-text'));
   check('หน้าตั้งค่าโชว์ตารางแผนกให้เจ้าของร้านเห็น (ไม่ต้องอ่านโค้ด)',
     settingsSrc.includes('AI_DEPARTMENTS.map') && settingsSrc.includes('แผนก AI ของร้าน'));
-  check('หน้าตั้งค่าระบุ provider ที่เลือกจากค่า Settings แยกจากผลตรวจคีย์/ปลายทาง',
+  check('หน้าตั้งค่าระบุเส้นทางแชทแบบตายตัวและไม่เปิดตัวเลือก provider สำรองเป็นผู้ตอบ',
     settingsSrc.includes('data-testid="active-ai-route"') && settingsSrc.includes('data-provider={provider}')
-      && settingsSrc.includes('กรอบสีฟ้าคือค่าผู้ให้บริการที่เลือกอยู่') && settingsSrc.includes('ไม่ได้ยืนยันว่าโมเดลจะตอบคำถามนี้หรือเป็นตัวหลัก'));
-  check('ปุ่มแตะครั้งเดียวเลือก Gemini โดยคงค่าอื่นไว้ ไม่ต้องเปิด editor ก่อน',
-    settingsSrc.includes('data-testid="select-gemini-primary"') && settingsSrc.includes('onClick={handleUseGeminiAsPrimary}')
-      && settingsSrc.includes('min-h-12 px-4 py-3')
-      && /onSaveAIConfig\(\{ \.\.\.aiConfig, provider: 'gemini', dialect: selectedDialect \}\)/.test(settingsSrc));
-  check('ป้าย Gemini รายงานแค่ตรวจพบคีย์ ไม่อ้างว่าทดสอบการสร้างคำตอบแล้ว',
-    settingsSrc.includes("c.id === 'gemini' ? 'พบคีย์' : 'ตรวจสถานะผ่าน'")
-      && settingsSrc.includes('ยังไม่ได้ทดสอบให้โมเดลสร้างคำตอบ'));
+      && settingsSrc.includes("const provider: AIProvider = 'gemini'")
+      && settingsSrc.includes('เส้นทางแชท (กำหนดตายตัว)')
+      && !settingsSrc.includes('provider-key editor'));
+  check('หน้าตั้งค่าแสดงสถานะ Whisper speech-to-text สำหรับ Notebook/Android และไม่เปิดช่อง provider key',
+    settingsSrc.includes('Notebook / Android — ถอดเสียง Whisper')
+      && settingsSrc.includes('Workers AI Whisper')
+      && settingsSrc.includes('พิมพ์ข้อความแทนได้')
+      && !/<input[^>]*(?:type=["']password["']|(?:name|id)=["'][^"']*(?:api.?key|credential))/i.test(settingsSrc));
   check('ป้ายใต้ฟองแชทบอกชื่อแผนกที่ตอบ', badgeSrc.includes('department?: string') && badgeSrc.includes('แผนก{department}'));
   check('เหตุผล Local-0.1 ที่ได้จาก SSE ถูกเก็บและแสดงใต้ป้ายคำตอบ',
     badgeSrc.includes('ai-src-fallback-reason') && badgeSrc.includes('เหตุผลที่ใช้ Local-0.1:')
@@ -391,7 +443,7 @@ async function main() {
       && read('../src/services/aiService.ts').includes('departmentName: incoming.departmentName')
       && read('../src/App.tsx').includes('aiNotice: meta.reason || meta.departmentNote'));
   check('ตารางแผนกถูกอ้างจากที่เดียวจริง (ไม่มีใครคัดลำดับชั้นไป hard-code ซ้ำ)', (() => {
-    const dupes = [chatSrc, serverSrc].filter((src) => /'gemini',\s*'workers-ai',\s*'public-ai',\s*'offline-isan'/.test(src));
+    const dupes = [chatSrc, serverSrc].filter((src) => /'gemini',\s*'public-ai',\s*'offline-isan'/.test(src));
     return dupes.length === 0;
   })());
 
@@ -399,8 +451,8 @@ async function main() {
   const summary = departmentSummary(FULL_CAPS);
   check('departmentSummary คืนครบทุกแผนก พร้อมแผน/ตัวหลัก/เหตุผลที่ข้าม/งบเวลา',
     summary.length === AI_DEPARTMENTS.length && summary.every((r) => r.plan.length > 0 && r.primary.length > 0 && r.budgetMs > 0 && hasThai(r.why)));
-  check('departmentSummary ของ Express ไม่มี Workers AI แต่กติกายังเหมือนเดิม',
-    departmentSummary({ geminiKey: true, workersAi: false }).every((r) => !r.plan.includes('workers-ai')));
+  check('departmentSummary ของ Express ที่ไม่มี Gemini key ใช้ Local-0.1 สำหรับ chat',
+    departmentSummary({ workersAiReady: false }).filter((r) => r.id !== 'transcribe').every((r) => !r.plan.includes('gemini') && r.plan.includes('offline-isan')));
   check('departmentSummary บอกว่าแผนกไหนถามเครื่องก่อน', departmentSummary(FULL_CAPS).find((r) => r.id === 'shop')!.localFirst === true);
 
   // ---------- สรุป ----------
@@ -410,12 +462,12 @@ async function main() {
     console.log('');
     process.exit(1);
   }
-  console.log('  ✅ ผ่านครบ — ทุกแผนกมีเจ้าของชัดเจน งานเงิน/ราคา/EV/รูป ไม่โดนแชทสาธารณะเดา และเรื่องร้านตอบจากเครื่องก่อน\n');
+  console.log('  ✅ ผ่านครบ — chat ใช้ Gemini server key → Local-0.1 fallback ในทั้ง Pages และ Express; Whisper speech-to-text สำหรับ Notebook/Android ยังคงเป็น route แยก\n');
   process.exit(0);
 }
 
 function aiTextOk(text: string): boolean {
-  return text.includes('Workers AI ตอบ');
+  return text.includes('Gemini ตอบ');
 }
 
 main().catch((err) => {

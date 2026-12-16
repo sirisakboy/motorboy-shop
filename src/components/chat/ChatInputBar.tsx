@@ -137,7 +137,6 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     try {
       const audio = await prepareAudioFile(file);
       setSelectedAudio(audio);
-      if (setPreliminaryEstimate) setPreliminaryEstimate(true);
     } catch (err: any) {
       setMediaError(err?.message || 'แนบไฟล์เสียงไม่สำเร็จ');
     } finally {
@@ -261,7 +260,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       {isExtractingMedia && (
         <div className="mx-1 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 flex items-center gap-2">
           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-          <span>กำลังเตรียมไฟล์สื่อและดึงเฟรมภาพสำคัญให้ AI วิเคราะห์...</span>
+          <span>กำลังเตรียมไฟล์ในเครื่อง; วิดีโอจะแยกเป็นภาพเฟรม ส่วนไฟล์เสียงไม่ถูกส่งให้แชท</span>
         </div>
       )}
 
@@ -272,8 +271,8 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             <div className="relative inline-flex items-center gap-2 bg-white/[0.04] p-2 rounded-xl border border-[var(--border)]">
               <img src={selectedImage} alt="ภาพอาการเสีย" className="h-14 w-14 object-cover rounded-lg" />
               <div className="text-left pr-4">
-                <span className="text-[11px] font-bold text-amber-400 block">แนบภาพวิเคราะห์แล้ว</span>
-                <span className="text-[10px] text-slate-400 block">ตรวจจุดสึกหรอ + ประเมินราคา</span>
+                <span className="text-[11px] font-bold text-amber-400 block">แนบภาพแล้ว</span>
+                <span className="text-[10px] text-slate-400 block">Gemini Vision วิเคราะห์เมื่อ server key พร้อม; Local-0.1 อาจอ่านภาพไม่ได้</span>
               </div>
               <button
                 type="button"
@@ -293,7 +292,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
               </div>
               <div className="text-left min-w-0">
                 <span className="text-[11px] font-bold text-rose-300 block truncate max-w-[160px]">{selectedAudio.fileName}</span>
-                <span className="text-[10px] text-slate-400 font-mono tabular-nums block">{selectedAudio.sizeMb} MB · วิเคราะห์เสียงเครื่อง</span>
+                <span className="text-[10px] text-slate-400 block">{selectedAudio.sizeMb} MB · เก็บไว้ฟังในเครื่อง ไม่ส่งให้แชท</span>
               </div>
               <button
                 type="button"
@@ -314,7 +313,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
               <div className="text-left min-w-0">
                 <span className="text-[11px] font-bold text-sky-300 block truncate max-w-[160px]">{selectedVideo.fileName}</span>
                 <span className="text-[10px] text-slate-400 font-mono tabular-nums block">
-                  {selectedVideo.frames.length} เฟรม · {selectedVideo.durationSec} วินาที{selectedVideo.inlineClip ? ' + เสียงในคลิป' : ''}
+                  {selectedVideo.frames.length} เฟรม · {selectedVideo.durationSec} วินาที · ส่งเฉพาะภาพ ไม่ส่งเสียงคลิป
                 </span>
               </div>
               <button
@@ -338,7 +337,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           onClick={() => fileInputRef.current?.click()}
           className="p-2 text-slate-400 hover:text-amber-400 hover:bg-white/[0.05] rounded-xl transition cursor-pointer shrink-0"
           aria-label="แนบรูปถ่าย"
-          title="แนบรูปถ่ายอาการเสียเพื่อวิเคราะห์และประเมินราคา"
+          title="แนบภาพ — Gemini Vision วิเคราะห์เมื่อ server key พร้อม; Local-0.1 อาจอ่านภาพไม่ได้"
         >
           <Camera className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
@@ -350,7 +349,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             onClick={() => audioInputRef.current?.click()}
             className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${selectedAudio ? 'text-rose-300 bg-rose-500/15' : 'text-slate-400 hover:text-rose-300 hover:bg-white/[0.05]'}`}
             aria-label="แนบไฟล์เสียง"
-            title="แนบไฟล์เสียงเครื่องยนต์/อาการเพื่อวิเคราะห์และประเมินราคา"
+            title="แนบไฟล์เสียงไว้ฟังในเครื่องเท่านั้น — แชทไม่รับหรือวิเคราะห์ไฟล์เสียง"
           >
             <FileAudio className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -363,7 +362,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             onClick={() => videoInputRef.current?.click()}
             className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${selectedVideo ? 'text-sky-300 bg-sky-500/15' : 'text-slate-400 hover:text-sky-300 hover:bg-white/[0.05]'}`}
             aria-label="แนบวิดีโอ"
-            title="แนบวิดีโอสั้น ดึงเฟรมสำคัญให้ AI วิเคราะห์และประเมินราคา"
+            title="แนบวิดีโอสั้นเพื่อดึงภาพเฟรม — ส่งเฉพาะภาพให้ Gemini Vision เมื่อ server key พร้อม ไม่ส่งเสียงคลิป"
           >
             <Video className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -398,10 +397,10 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           onKeyDown={handleKeyDown}
           placeholder={
             compact
-              ? (dialect === 'isan' ? 'พิมพ์อาการ แนบรูป/เสียง/วิดีโอ...' : 'พิมพ์อาการ แนบรูป/เสียง/วิดีโอ...')
+              ? (dialect === 'isan' ? 'พิมพ์อาการ แนบรูป/เสียงไว้ฟังในเครื่อง/วิดีโอ...' : 'พิมพ์อาการ แนบรูป/เสียงไว้ฟังในเครื่อง/วิดีโอ...')
               : dialect === 'isan'
-              ? 'พิมพ์อาการ รถเป็นหยังมา หรือแนบรูป/เสียง/วิดีโอ...'
-              : 'พิมพ์อาการ กดไมค์พูด หรือแนบรูป/เสียง/วิดีโอ...'
+              ? 'พิมพ์อาการ รถเป็นหยังมา หรือแนบรูป/เสียงไว้ฟังในเครื่อง/วิดีโอ...'
+              : 'พิมพ์อาการ กดไมค์พูด หรือแนบรูป/เสียงไว้ฟังในเครื่อง/วิดีโอ...'
           }
           rows={1}
           aria-label="ข้อความถึง AI"

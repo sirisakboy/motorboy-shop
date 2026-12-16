@@ -21,144 +21,12 @@ import {
   Pencil,
   RotateCcw,
 } from 'lucide-react';
-import { PendingSyncItem } from '../types';
+import type { PendingSyncItem } from '../types';
+import { getCustomerRepairSummary } from '../services/customerRepairHistory';
 import { PAYMENT_METHOD_LABELS } from '../services/invoiceMath';
 import { getSuggestedTools, summarizeBatchTools } from '../services/toolSuggestionEngine';
-
-export interface CustomerRepairSummary {
-  customerKey: string;
-  displayName: string;
-  totalCases: number;
-  totalInvoices: number;
-  totalSpent: number;
-  lastVisit: string | null;
-  lastBikeModel?: string;
-  lastLicensePlate?: string;
-  frequentSymptoms: string[];
-  commonBikeModels: string[];
-  recentItems: PendingSyncItem[];
-  billingHint: string;
-  referenceText: string;
-}
-
-const HISTORY_KEYWORDS = [
-  'สตาร์ทไม่ติด', 'เบาดับ', 'สตาร์ทติดยาก', 'ควันขาว', 'ควันดำ', 'กินน้ำมัน',
-  'เบรก', 'ผ้าเบรก', 'จานเบรก', 'โซ่', 'สเตอร์', 'สายพาน', 'เม็ดชาม', 'คลัตช์',
-  'หัวเทียน', 'หัวฉีด', 'ปั๊มติ๊ก', 'แบตเตอรี่', 'แผ่นชาร์จ', 'ไฟไม่ชาร์จ',
-  'น้ำมันเครื่อง', 'กรองอากาศ', 'กรองน้ำมัน', 'วาล์ว', 'วาล์วยัน', 'ลูกสูบ',
-  'โช้ค', 'ซีลโช้ค', 'ยาง', 'ไฟหน้า', 'แตร', 'สวิตช์', 'คาบู', 'ล้างคาบู',
-  'ตั้งวาล์ว', 'ผ่าเครื่อง', 'คว้าน', 'ฟิตเครื่อง', 'ระบบไฟ', 'รีเลย์',
-];
-
-function normalizeKey(v?: string): string {
-  return (v || '').trim().toLowerCase().replace(/\s+/g, ' ');
-}
-
-function matchCustomer(item: PendingSyncItem, nameKey: string, plateKey: string): boolean {
-  if (!nameKey && !plateKey) return false;
-  const itemName = normalizeKey(item.customerName);
-  const itemPlate = normalizeKey(item.licensePlate).replace(/\s+/g, '');
-  const qPlate = plateKey.replace(/\s+/g, '');
-  if (nameKey && itemName && (itemName === nameKey || itemName.includes(nameKey) || nameKey.includes(itemName))) {
-    return true;
-  }
-  if (qPlate && itemPlate && (itemPlate === qPlate || itemPlate.includes(qPlate) || qPlate.includes(itemPlate))) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * ดึงรายการซ่อมล่าสุดของลูกค้านั้นๆ มาสรุปเป็นประวัติย่อ (Summary)
- * ใช้เป็นฐานข้อมูลอ้างอิงในการออกบิลครั้งถัดไปให้แม่นยำขึ้น
- */
-export function getCustomerRepairSummary(
-  pendingItems: PendingSyncItem[],
-  customerName?: string | null,
-  licensePlate?: string | null,
-  limit = 5,
-): CustomerRepairSummary | null {
-  const nameKey = normalizeKey(customerName || '');
-  const plateKey = normalizeKey(licensePlate || '');
-  if (!nameKey && !plateKey) return null;
-
-  const matched = pendingItems
-    .filter((i) => matchCustomer(i, nameKey, plateKey))
-    .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
-  if (matched.length === 0) return null;
-
-  const recentItems = matched.slice(0, Math.max(1, Math.min(limit, 10)));
-  const invoices = matched.filter((i) => i.type === 'invoice');
-  const cases = matched.filter((i) => i.type !== 'invoice');
-  const totalSpent = invoices.reduce((s, i) => s + (typeof i.amount === 'number' && !Number.isNaN(i.amount) ? i.amount : 0), 0);
-
-  const symptomCount = new Map<string, number>();
-  for (const item of matched) {
-    const text = `${item.symptoms || ''} ${item.details || ''} ${item.title || ''}`;
-    for (const kw of HISTORY_KEYWORDS) {
-      if (text.includes(kw)) symptomCount.set(kw, (symptomCount.get(kw) || 0) + 1);
-    }
-  }
-  const frequentSymptoms = [...symptomCount.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
-    .map(([kw]) => kw);
-
-  const bikeCount = new Map<string, number>();
-  for (const item of matched) {
-    const bike = (item.bikeModel || '').trim();
-    if (bike) bikeCount.set(bike, (bikeCount.get(bike) || 0) + 1);
-  }
-  const commonBikeModels = [...bikeCount.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([bike]) => bike);
-
-  const latest = matched[0];
-  const displayName = latest.customerName || customerName || 'ลูกค้าหน้าร้าน';
-  const lastVisit = latest.createdAt || null;
-
-  const hintParts: string[] = [];
-  if (frequentSymptoms.length > 0) hintParts.push(`อาการประจำ: ${frequentSymptoms.slice(0, 3).join(', ')}`);
-  if (invoices.length > 0) {
-    const avg = Math.round(totalSpent / Math.max(1, invoices.length));
-    hintParts.push(`เคยออกบิล ${invoices.length} ครั้ง ยอดรวม ฿${totalSpent.toLocaleString()} (เฉลี่ยครั้งละ ฿${avg.toLocaleString()})`);
-  } else if (cases.length > 0) {
-    hintParts.push(`เคยเปิดเคสซ่อม ${cases.length} ครั้ง ยังไม่เคยออกบิลในระบบ`);
-  }
-  if (commonBikeModels.length > 0) hintParts.push(`รถที่ใช้ประจำ: ${commonBikeModels.join(', ')}`);
-  const billingHint = hintParts.length > 0 ? hintParts.join(' • ') : 'ยังไม่มีประวัติย้อนหลังสำหรับอ้างอิง';
-
-  const recentLines = recentItems.map((i, idx) => {
-    const date = i.createdAt ? new Date(i.createdAt).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }) : '-';
-    const amt = typeof i.amount === 'number' && i.amount > 0 ? ` ยอด ฿${i.amount.toLocaleString()}` : '';
-    const detail = (i.details || i.symptoms || i.title || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-    return `${idx + 1}. [${date}] ${i.type === 'invoice' ? 'บิล' : 'เคส'} ${i.bikeModel || ''}${amt}${detail ? ` — ${detail}` : ''}`;
-  });
-
-  const referenceText =
-    `ประวัติย่อ ${displayName}${latest.licensePlate ? ` (ทะเบียน ${latest.licensePlate})` : ''}:\n` +
-    `- เข้าร้านทั้งหมด ${matched.length} ครั้ง (เคสซ่อม ${cases.length} / บิล ${invoices.length}) ยอดสะสม ฿${totalSpent.toLocaleString()}\n` +
-    (frequentSymptoms.length ? `- อาการที่เจอบ่อย: ${frequentSymptoms.join(', ')}\n` : '') +
-    (commonBikeModels.length ? `- รถ: ${commonBikeModels.join(', ')}\n` : '') +
-    `รายการล่าสุด:\n${recentLines.join('\n')}`;
-
-  return {
-    customerKey: plateKey || nameKey,
-    displayName,
-    totalCases: cases.length,
-    totalInvoices: invoices.length,
-    totalSpent,
-    lastVisit,
-    lastBikeModel: latest.bikeModel,
-    lastLicensePlate: latest.licensePlate,
-    frequentSymptoms,
-    commonBikeModels,
-    recentItems,
-    billingHint,
-    referenceText,
-  };
-}
+export { getCustomerRepairSummary } from '../services/customerRepairHistory';
+export type { CustomerRepairSummary } from '../services/customerRepairHistory';
 
 interface CustomerRepairHistoryModalProps {
   isOpen: boolean;
@@ -235,8 +103,8 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
     // Type/Status filter
     if (filterType === 'repair_note' && i.type !== 'repair_note') return false;
     if (filterType === 'invoice' && i.type !== 'invoice') return false;
-    if (filterType === 'pending' && i.status !== 'sync_pending') return false;
-    if (filterType === 'synced' && i.status !== 'synced') return false;
+    if (filterType === 'pending' && (i.source === 'visual-library' || i.status !== 'sync_pending')) return false;
+    if (filterType === 'synced' && (i.source === 'visual-library' || i.status !== 'synced')) return false;
 
     // Text search
     if (search.trim()) {
@@ -245,8 +113,13 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
       const matchCust = i.customerName ? i.customerName.toLowerCase().includes(q) : false;
       const matchBike = i.bikeModel ? i.bikeModel.toLowerCase().includes(q) : false;
       const matchPlate = i.licensePlate ? i.licensePlate.toLowerCase().includes(q) : false;
+      const queryPhoneDigits = q.replace(/\D/g, '');
+      const itemPhoneDigits = (i.phone || '').replace(/\D/g, '');
+      const matchPhone = queryPhoneDigits.length >= 6 && itemPhoneDigits.includes(queryPhoneDigits);
       const matchDetails = i.details ? i.details.toLowerCase().includes(q) : false;
-      return matchTitle || matchCust || matchBike || matchPlate || matchDetails;
+      const matchVisual = [i.visualObservation, i.realCause, i.partName, i.partNo, i.diagramTitle]
+        .some((value) => typeof value === 'string' && value.toLowerCase().includes(q));
+      return matchTitle || matchCust || matchBike || matchPlate || matchPhone || matchDetails || matchVisual;
     }
 
     return true;
@@ -641,6 +514,14 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                         >
                           {isCancelled ? 'บิลยกเลิกแล้ว' : item.type === 'invoice' ? 'ใบเสร็จ/บิล' : 'เคสตรวจเช็ค'}
                         </span>
+                        {item.source === 'visual-library' && (
+                          <span
+                            className="text-[9px] font-bold px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-cyan-200"
+                            title="ประวัตินี้บันทึกในเครื่องนี้ ไม่ได้ซิงค์ไป Cloud"
+                          >
+                            เฉพาะเครื่องนี้
+                          </span>
+                        )}
                         {item.billNo && (
                           <span className="text-[10px] font-mono text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
                             #{item.billNo}
@@ -696,7 +577,11 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                         </div>
                       )}
 
-                      {item.status === 'synced' ? (
+                      {item.source === 'visual-library' ? (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/10 text-cyan-200 border border-cyan-500/30">
+                          <CheckCircle2 className="w-3 h-3" /> เก็บในเครื่อง
+                        </span>
+                      ) : item.status === 'synced' ? (
                         <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                           <CheckCircle2 className="w-3 h-3" /> ซิงค์แล้ว
                         </span>
@@ -706,7 +591,7 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                         </span>
                       )}
 
-                      {onDeletePendingItem && (
+                      {onDeletePendingItem && item.source !== 'visual-library' && (
                         isConfirmDelete ? (
                           <div role="alert" className="flex flex-col items-start gap-1.5 bg-rose-950/70 border border-rose-500/50 rounded-lg px-2.5 py-2">
                             <span className="text-sm text-rose-100 font-extrabold leading-tight">
@@ -750,6 +635,38 @@ export const CustomerRepairHistoryModal: React.FC<CustomerRepairHistoryModalProp
                       )}
                     </div>
                   </div>
+
+                  {item.source === 'visual-library' && item.imageUrl?.startsWith('data:image/') && (
+                    <figure className="rounded-lg border border-cyan-500/20 bg-slate-900/80 p-2 space-y-1.5">
+                      <img
+                        src={item.imageUrl}
+                        alt={`ภาพตรวจอาการ: ${item.title}`}
+                        className="max-h-64 w-auto max-w-full mx-auto rounded-md object-contain"
+                        loading="lazy"
+                      />
+                      <figcaption className="text-[10px] text-slate-400">ภาพแนบจากบันทึกหน้างาน · เก็บในเครื่องนี้</figcaption>
+                    </figure>
+                  )}
+
+                  {item.visualObservation && (
+                    <div className="text-xs text-sky-100 bg-sky-950/30 p-2.5 rounded-lg border border-sky-500/25 leading-relaxed whitespace-pre-line">
+                      <span className="block text-[10px] font-bold text-sky-300 mb-1">สิ่งที่เห็น/ตรวจพบ</span>
+                      {item.visualObservation}
+                    </div>
+                  )}
+                  {item.realCause && (
+                    <div className="text-xs text-amber-100 bg-amber-950/25 p-2.5 rounded-lg border border-amber-500/25 leading-relaxed whitespace-pre-line">
+                      <span className="block text-[10px] font-bold text-amber-300 mb-1">สาเหตุที่ช่างระบุ</span>
+                      {item.realCause}
+                    </div>
+                  )}
+                  {(item.partName || item.partNo || item.diagramTitle) && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      {item.partName && <span className="rounded bg-slate-800 px-2 py-1 text-amber-200">อะไหล่: {item.partName}</span>}
+                      {item.partNo && <span className="rounded bg-slate-800 px-2 py-1 font-mono text-amber-300">OEM: {item.partNo}</span>}
+                      {item.diagramTitle && <span className="rounded bg-slate-800 px-2 py-1 text-slate-200">ผัง: {item.diagramTitle}{item.marker ? ` (#${item.marker})` : ''}</span>}
+                    </div>
+                  )}
 
                   <div className="text-xs text-slate-300 bg-slate-900/90 p-2.5 rounded-lg border border-slate-800/80 leading-relaxed whitespace-pre-line">
                     {item.details}

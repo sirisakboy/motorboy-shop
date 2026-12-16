@@ -104,7 +104,7 @@ export interface PendingSyncItem {
   cancelReason?: string;
   createdAt: string;
   updatedAt?: string;
-  status: 'sync_pending' | 'synced' | 'failed';
+  status: 'sync_pending' | 'synced' | 'failed' | 'local_only';
   syncedAt?: string;
   error?: string;
   requiredTools?: SuggestedToolItem[];
@@ -125,6 +125,10 @@ export interface PendingSyncItem {
   partNo?: string;
   /** ชื่อผัง OEM ที่อ้างอิง */
   diagramTitle?: string;
+  /** หมายเลข marker ในผัง OEM */
+  marker?: string;
+  /** ID ของบันทึกภาพที่เป็นต้นทาง; ใช้ลบรายการที่ผูกกันในเครื่องเท่านั้น */
+  sourceRecordId?: string;
   /** รายการสินค้า/ค่าแรงในบิล */
   items?: InvoiceLineRecord[];
 }

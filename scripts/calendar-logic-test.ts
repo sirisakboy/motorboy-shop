@@ -327,7 +327,7 @@ async function main() {
 
   // ===== 8) ฝั่ง Cloudflare: ไม่มี AI ตัวไหนตอบได้ ก็ยังเล่าคิวงานจาก storeContext ได้ =====
   {
-    const envNoAi = { DB: fakeDb(), GEMINI_MODEL: 'gemini-2.5-flash' };
+    const envNoAi = { DB: fakeDb() };
     const res: any = await chat(makeCtx(envNoAi, {
       message: 'พรุ่งนี้มีคิวกี่คัน',
       dialect: 'auto',

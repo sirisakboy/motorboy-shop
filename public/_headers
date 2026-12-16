@@ -7,7 +7,7 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(self), microphone=(self), geolocation=()
-  # CSP: กันสคริปต์แปลกปลอมขโมยคีย์ Gemini ที่เก็บใน localStorage ของเครื่องร้าน
+  # CSP: จำกัดการโหลดสคริปต์และการเชื่อมต่อให้อยู่ในขอบเขตที่แอปใช้งานจริง
   #   - script-src 'self'  : ห้าม inline script ทั้งหมด (ตัวกรอง WebSocket ย้ายไป main.tsx แล้ว)
   #   - font-src 'self'    : ฟอนต์โฮสต์เองใน /assets (ไม่ดึง CDN) — แอป Android/ออฟไลน์จึงได้ฟอนต์ไทยครบเสมอ
   #   - style-src มี 'unsafe-inline' เพราะ React/Tailwind แทรก style attribute ตอนรัน

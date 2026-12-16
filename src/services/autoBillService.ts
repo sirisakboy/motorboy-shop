@@ -5,13 +5,14 @@
  *
  *   ชั้นที่ 1 Rule-based  (เร็วที่สุด)  - POPULAR_PARTS_CATALOG (= service_catalog ของร้าน) + กฎอาการ->งาน
  *   ชั้นที่ 2 Memory-based (แม่นที่สุด) - aiMemoryService ทับราคากลางด้วยราคาที่ช่างเคยสอน (เช่น mem-3 โซ่สเตอร์ 80฿)
- *   ชั้นที่ 3 AI-based    (ฉลาดที่สุด)  - Gemini วินิจฉัยอาการ เติมเฉพาะส่วนที่ 2 ชั้นแรกขาด (async)
+ *   ชั้นที่ 3 AI-based    (คำแนะนำ)     - aiService chat route ช่วยวินิจฉัย เติมเฉพาะส่วนที่ 2 ชั้นแรกขาด (async)
  *
  * ออกแบบให้รันใน browser ได้ทั้งหมด (garageActionEngine เรียกชั้น 1+2 แบบ sync ได้ทันที)
  */
 
 import { POPULAR_PARTS_CATALOG, biggoService } from './biggoService';
 import { aiMemoryService } from './aiMemoryService';
+import { loadAIService } from './aiServiceLoader';
 import { getSuggestedTools } from './toolSuggestionEngine';
 import {
   LABOR_CATALOG,
@@ -968,12 +969,19 @@ function extractTaughtPrices(
  * ชั้นที่ 2: เอาราคาที่ช่างเคยสอนใน aiMemoryService มาทับราคากลาง
  * ตัวอย่าง mem-3 "เปลี่ยนชุดโซ่สเตอร์ Wave คิด 80 บาท" -> ค่าแรงโซ่สเตอร์เหลือ 80 ทันที
  */
-export function applyMemoryPricing(items: AutoBillItem[]): AutoBillItem[] {
-  let memories: Array<{ category: string; title: string; content: string }> = [];
+export type MemoryPricingRule = {
+  category: 'part_pricing' | 'shop_rule' | 'learned_solution';
+  title: string;
+  content: string;
+};
+
+export function applyMemoryPricing(items: AutoBillItem[], memorySnapshot?: MemoryPricingRule[]): AutoBillItem[] {
+  let memories: MemoryPricingRule[] = [];
   try {
-    memories = aiMemoryService
+    // Optional explicit snapshot keeps tests/import workflows deterministic; production reads only shop-taught memories.
+    memories = memorySnapshot ?? aiMemoryService
       .getMemories()
-      .filter((m) => m.category === 'part_pricing' || m.category === 'shop_rule' || m.category === 'learned_solution');
+      .filter((m): m is typeof m & MemoryPricingRule => m.category === 'part_pricing' || m.category === 'shop_rule' || m.category === 'learned_solution');
   } catch {
     return items;
   }
@@ -1009,7 +1017,7 @@ export function applyMemoryPricing(items: AutoBillItem[]): AutoBillItem[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* ชั้นที่ 3: AI-based — Gemini เติมเฉพาะส่วนที่ 2 ชั้นแรกขาด (async)   */
+/* ชั้นที่ 3: AI-based — aiService chat route เติมส่วนที่ 2 ชั้นแรกขาด (async) */
 /* ------------------------------------------------------------------ */
 
 export interface AiDiagnosis {
@@ -1052,13 +1060,13 @@ function parseAiDiagnosisJson(text: string): AiDiagnosis {
 }
 
 /**
- * ชั้นที่ 3: ให้ Gemini วินิจฉัยอาการ แล้วตอบเป็น JSON {diagnosis, suggestedItems}
- * ล้มเหลวเมื่อไหร่คืนค่าว่าง (ไม่พัง flow หลัก) — มี timeout กันค้าง 25 วิ
+ * ชั้นที่ 3: ขอคำแนะนำผ่าน aiService chat route แล้ว parse เป็น JSON {diagnosis, suggestedItems}
+ * Cloudflare/Express ใช้ Gemini เมื่อมี server key → Local-0.1 fallback · ล้มเหลวคืนค่าว่าง
  */
 export async function getAiDiagnosis(symptoms: string, historyText = ''): Promise<AiDiagnosis> {
   const empty: AiDiagnosis = { diagnosis: '', items: [] };
   try {
-    const { aiService } = await import('./aiService');
+    const aiService = await loadAIService();
     const prompt =
       `คุณเป็นช่างซ่อมมอเตอร์ไซค์ ตอบเป็น JSON เท่านั้น ห้ามมีข้อความอื่น:\n` +
       `อาการ: ${symptoms.slice(0, 500)}\n` +

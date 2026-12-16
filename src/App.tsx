@@ -12,17 +12,22 @@ import {
   type StockAdjustmentResult,
 } from './services/invoiceMath';
 import { useLocalStorage } from './hooks/useLocalStorage';
+import { migrateAIConfig } from './lib/aiConfigMigration';
 import { useInventory } from './hooks/useInventory';
 import { useCustomers } from './hooks/useCustomers';
 import { GarageLayout } from './layouts/GarageLayout';
-import { AIChatAnalyzer } from './components/chat/AIChatAnalyzer';
-import { JobPartsTracker } from './components/chat/JobPartsTracker';
-import { ChatInputBar } from './components/chat/ChatInputBar';
 import { parseActionFromText } from './services/garageActionEngine';
 import { applyInventoryMutationOperations, inventoryOperationsFromActionData } from './services/inventoryBotActions';
-import { CustomerRepairHistoryModal } from './components/CustomerRepairHistoryModal';
 import { syncManager } from './lib/syncManager';
-import { syncLocalGeminiKey } from './lib/apiKeyStore';
+import {
+  fieldSymptomHistoryItemId,
+  normalizeLocalOnlyVisualHistoryItems,
+  PENDING_SYNC_ITEMS_STORAGE_KEY,
+  removeLocalOnlyVisualHistoryItem,
+  saveLocalOnlyVisualHistoryItem,
+  toFieldSymptomHistoryItem,
+  type VisualSymptomRecord,
+} from './services/fieldSymptomService';
 import type { ExtractedVideoResult } from './lib/mediaExtractor';
 import { approvalPromptForAction, APPROVAL_CANCEL_ID, APPROVAL_CONFIRM_INVOICE_ID } from './lib/approvalQuickRow';
 import { haptic, HAPTIC_CANCEL_MS, HAPTIC_CONFIRM_MS } from './lib/haptics';
@@ -38,12 +43,22 @@ import {
   type AppointmentStats,
 } from './services/appointmentService';
 import { SyncNotification } from './components/SyncNotification';
-import { AI_MASCOT_FEMININE, AI_MASCOT_MASCULINE, RCMB_MASCOT_AVATAR } from './assets/logo';
-import { mascotCharacterForScreen, shouldShowMascotDuo } from './components/mascot/mascot.character';
-import { aiService, stripHiddenTags } from './services/aiService';
+import { RCMB_MASCOT_AVATAR, RCMB_MASCOT_CHARACTER, RCMB_MASCOT_POSES } from './assets/logo';
+import { shouldShowMascotFallbackNotice } from './components/mascot/mascot.character';
+import { stripHiddenTags } from './services/aiText';
+import { loadAIService } from './services/aiServiceLoader';
 import { MascotChatPanel, type MascotMode } from './components/mascot/MascotChatPanel';
 import { MascotOverlay } from './components/mascot/MascotOverlay';
 import { useMascotUi } from './components/mascot/useMascotUi';
+import { MASCOT_ACTIVITY_PRESENTATION, mascotActivityForState, mascotStateForActivity } from './components/mascot/mascot.activity';
+import { useMascotRuntime } from './components/mascot/useMascotRuntime';
+import {
+  createMascotPageMenuActions,
+  findMascotPageRoot,
+  getMascotPageControlLabel,
+  getVisibleMascotPageControls,
+  MASCOT_PAGE_CONTROL_SELECTOR,
+} from './components/mascot/mascot.pageMenu';
 import type { MascotActivity, MascotAccent, MascotVisualState } from './components/mascot/mascot.types';
 import { buildScreenContext, buildSuggestions, type MascotScreenId, type MascotLiveData } from './services/mascotContext';
 import { speechService } from './services/speechService';
@@ -54,7 +69,7 @@ import {
   type RepairSummary,
   type ChatSnippet,
 } from './services/repairSummaryService';
-import { getCustomerRepairSummary } from './components/CustomerRepairHistoryModal';
+import { getCustomerRepairSummary } from './services/customerRepairHistory';
 import { getAiDiagnosis } from './services/autoBillService';
 import {
   analyzeInventoryDemand,
@@ -68,6 +83,7 @@ import {
 // เดิมทุกอย่างรวมก้อนเดียว ~1.9 MB ต้องโหลดจบก่อนถึงจะเห็นหน้าแรก (ช้ามากบนเน็ตมือถือหน้าร้าน)
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const CustomerDatabase = lazy(() => import('./components/CustomerDatabase').then((m) => ({ default: m.CustomerDatabase })));
+const CustomerRepairHistoryModal = lazy(() => import('./components/CustomerRepairHistoryModal').then((m) => ({ default: m.CustomerRepairHistoryModal })));
 const QuickInvoiceModal = lazy(() => import('./components/QuickInvoiceModal').then((m) => ({ default: m.QuickInvoiceModal })));
 const NewCaseModal = lazy(() => import('./components/NewCaseModal').then((m) => ({ default: m.NewCaseModal })));
 const OfflineSyncModal = lazy(() => import('./components/OfflineSyncModal').then((m) => ({ default: m.OfflineSyncModal })));
@@ -87,6 +103,9 @@ const WiringDiagramModal = lazy(() => import('./components/modals/WiringDiagramM
 const EvBikeManualModal = lazy(() => import('./components/EvBikeManualModal').then((m) => ({ default: m.EvBikeManualModal })));
 const AIMemoryModal = lazy(() => import('./components/AIMemoryModal').then((m) => ({ default: m.AIMemoryModal })));
 const Dashboard = lazy(() => import('./components/Dashboard').then((m) => ({ default: m.Dashboard })));
+const AIChatAnalyzer = lazy(() => import('./components/chat/AIChatAnalyzer').then((m) => ({ default: m.AIChatAnalyzer })));
+const JobPartsTracker = lazy(() => import('./components/chat/JobPartsTracker').then((m) => ({ default: m.JobPartsTracker })));
+const ChatInputBar = lazy(() => import('./components/chat/ChatInputBar').then((m) => ({ default: m.ChatInputBar })));
 
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -126,11 +145,11 @@ export default function App() {
     provider: 'gemini',
   });
 
-  // คีย์ AI ที่ลูกพี่ตั้งเองจากเมนูตั้งค่า — เก็บไว้ในเครื่องนี้ (localStorage ก้อนเดียวกับ aiConfig)
-  // ซิงก์เข้าคลังคีย์ไว้ให้ service อื่นๆ (แชท / ถอดเสียง) แนบไปกับคำขอได้โดยไม่ต้องส่ง props ทะลุทุกชั้น
+  // Migrate old provider settings and erase legacy credentials from this browser's local storage.
   useEffect(() => {
-    syncLocalGeminiKey(aiConfig.geminiApiKey);
-  }, [aiConfig.geminiApiKey]);
+    const migrated = migrateAIConfig(aiConfig);
+    if (migrated) setAiConfig(migrated);
+  }, [aiConfig, setAiConfig]);
 
   // มาสคอต AI ลอยอิสระ: พับ / กาง / เต็มจอ — แทนหน้าแชทเดิม ตามช่างไปทุกหน้าต่าง
   const [mascotMode, setMascotMode] = useState<MascotMode>('closed');
@@ -142,16 +161,24 @@ export default function App() {
   useEffect(() => speechService.subscribeSpeaking((speaking) => setAiSpeaking(speaking)), []);
   // ส่งข้อความล่าสุดไม่สำเร็จ → มาสคอตขึ้นสถานะเตือน
   const [chatFailed, setChatFailed] = useState(false);
-  const [mascotActivityOverride, setMascotActivityOverride] = useState<MascotActivity | null>(null);
+  const {
+    snapshot: mascotRuntimeSnapshot,
+    setState: setMascotRuntimeState,
+    reset: resetMascotRuntime,
+  } = useMascotRuntime();
+  const requestMascotActivity = useCallback((activity: MascotActivity, requestId: number | undefined, reason: string) => {
+    setMascotRuntimeState(
+      mascotStateForActivity(activity),
+      { source: 'chat', ...(requestId === undefined ? {} : { flowId: `chat:${requestId}` }) },
+      reason,
+    );
+  }, [setMascotRuntimeState]);
   const mascotRequestIdRef = useRef(0);
   const mascotRequestInFlightRef = useRef(false);
   const mascotActivityWaitTimerRef = useRef<number | null>(null);
-  const mascotActivityResetTimerRef = useRef<number | null>(null);
   const clearMascotActivityTimers = useCallback(() => {
     if (mascotActivityWaitTimerRef.current !== null) window.clearTimeout(mascotActivityWaitTimerRef.current);
-    if (mascotActivityResetTimerRef.current !== null) window.clearTimeout(mascotActivityResetTimerRef.current);
     mascotActivityWaitTimerRef.current = null;
-    mascotActivityResetTimerRef.current = null;
   }, []);
   useEffect(() => () => {
     clearMascotActivityTimers();
@@ -164,6 +191,7 @@ export default function App() {
   const [aiSuggestions, setAiSuggestions] = useState<{ screenId: string; items: string[] } | null>(null);
   const [suggestionSeed, setSuggestionSeed] = useState(0);
   const [mascotPageMenuActions, setMascotPageMenuActions] = useState<Array<{ id: string; label: string; kind: string; onRun: () => void }>>([]);
+  const mascotScreenIdRef = useRef<MascotScreenId>('dashboard');
   const [lastUserText, setLastUserText] = useState('');
   const [partsCost, setPartsCost] = useState('');
   const [laborFee, setLaborFee] = useState('');
@@ -174,6 +202,11 @@ export default function App() {
   const [isInventoryOpen, setIsInventoryOpen] = useState(false);
   const [isCustomerDatabaseOpen, setIsCustomerDatabaseOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [hasOpenedHistoryModal, setHasOpenedHistoryModal] = useState(false);
+  const openHistoryModal = () => {
+    setHasOpenedHistoryModal(true);
+    setIsHistoryOpen(true);
+  };
   const [isQuickInvoiceOpen, setIsQuickInvoiceOpen] = useState(false);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
@@ -285,7 +318,7 @@ export default function App() {
 
   // Pending items for sync
   // คิวเริ่มว่าง — ไม่ seed งานซ่อมตัวอย่างแล้ว (ร้านจริงต้องเห็นแต่งานจริง ยอดขาย/ประวัติจะได้ไม่เพี้ยน)
-  const [pendingItems, setPendingItems] = useLocalStorage<PendingSyncItem[]>('motorboy:pendingItems', []);
+  const [pendingItems, setPendingItems] = useLocalStorage<PendingSyncItem[]>(PENDING_SYNC_ITEMS_STORAGE_KEY, []);
   const [inventoryBotSettings, setInventoryBotSettings] = useLocalStorage<InventoryBotSettings>(
     'motorboy:inventory_bot_settings_v1',
     DEFAULT_INVENTORY_BOT_SETTINGS,
@@ -301,20 +334,58 @@ export default function App() {
   );
   const [archivedInvoiceHistory, setArchivedInvoiceHistory] = useState<PendingSyncItem[]>([]);
 
-  // migration ครั้งเดียว: ล้างรายการตัวอย่างยุคเก่า (item-1 "คุณสมชาย ใจดี") ออกจากเครื่องที่เคยเปิดแล้ว
+  // Migration: remove the old fake repair card and force every visual-library history row to local_only.
   useEffect(() => {
-    setPendingItems((prev) => {
-      if (!Array.isArray(prev)) return [];
-      const cleaned = prev.filter(
-        (i) => !(i.id === 'item-1' && i.customerName === 'คุณสมชาย ใจดี' && (i.title || '').includes('(Local Mode)'))
-      );
-      return cleaned.length === prev.length ? prev : cleaned;
-    });
-  }, [setPendingItems]);
+    if (!Array.isArray(pendingItems)) return;
+    const cleaned = pendingItems.filter(
+      (item) => !(item.id === 'item-1' && item.customerName === 'คุณสมชาย ใจดี' && (item.title || '').includes('(Local Mode)'))
+    );
+    const normalized = normalizeLocalOnlyVisualHistoryItems(cleaned);
+    if (JSON.stringify(normalized) === JSON.stringify(pendingItems)) return;
+    try {
+      const serialized = JSON.stringify(normalized);
+      window.localStorage.setItem(PENDING_SYNC_ITEMS_STORAGE_KEY, serialized);
+      if (window.localStorage.getItem(PENDING_SYNC_ITEMS_STORAGE_KEY) !== serialized) {
+        throw new Error('LocalStorage read-back did not match');
+      }
+      setPendingItems(normalized);
+    } catch (error) {
+      console.warn('Could not migrate local-only visual history; generic queue still blocks visual-library rows:', error);
+    }
+  }, [pendingItems, setPendingItems]);
 
   const handleAddPendingItem = async (item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'>) => {
     const newItem = await syncManager.queueOfflineItem(item);
     setPendingItems(prev => [newItem, ...prev]);
+  };
+
+  const handleSyncSymptomToCustomerHistory = async (record: VisualSymptomRecord) => {
+    const historyItem = toFieldSymptomHistoryItem({ ...record, syncedToCustomerHistory: true });
+    const existing = pendingItems.find((item) => item.id === historyItem.id);
+    const localHistoryItem = {
+      ...historyItem,
+      createdAt: existing?.createdAt || historyItem.createdAt,
+      updatedAt: record.updatedAt,
+      status: 'local_only' as const,
+    };
+    const savedItems = saveLocalOnlyVisualHistoryItem(
+      localHistoryItem,
+      pendingItems,
+      typeof window !== 'undefined' ? window.localStorage : null,
+    );
+    setPendingItems(savedItems);
+    // No generic sync-queue write: persisted localStorage read-back is the success condition.
+  };
+
+  const handleRemoveSymptomFromCustomerHistory = async (recordId: string) => {
+    const historyId = fieldSymptomHistoryItemId(recordId);
+    const savedItems = removeLocalOnlyVisualHistoryItem(
+      historyId,
+      pendingItems,
+      typeof window !== 'undefined' ? window.localStorage : null,
+    );
+    setPendingItems(savedItems);
+    await syncManager.removeOfflineItem(historyId);
   };
 
   // Inventory Hook
@@ -822,7 +893,13 @@ export default function App() {
     const baseSummary = buildRepairSummary(jobForSummary, snippets, aiLineItems, extra);
 
     // ดึงประวัติย่อลูกค้ามาเป็นฐานอ้างอิงบิลครั้งนี้ให้แม่นขึ้น
-    const history = getCustomerRepairSummary(pendingItems, jobForSummary.customerName, jobForSummary.licensePlate, 5);
+    const history = getCustomerRepairSummary(
+      pendingItems,
+      jobForSummary.customerName,
+      jobForSummary.licensePlate,
+      5,
+      jobForSummary.phone,
+    );
     const summary: RepairSummary = history
       ? {
           ...baseSummary,
@@ -906,7 +983,7 @@ export default function App() {
       billMode: data.billMode,
     };
     let result = generateRepairSummaryForInvoice(aiLines, undefined, extra);
-    // ชั้น 3 (AI): บิลว่างเปล่า (rule+memory จับอาการไม่ได้) -> ให้ Gemini วินิจฉัยเติมให้
+    // ชั้น 3 (AI): บิลว่างเปล่า (rule+memory จับอาการไม่ได้) -> ขอคำแนะนำผ่าน aiService chat route
     if (result.summary.grandTotal === 0) {
       showToast('🤖 กฎร้านจับอาการไม่ได้ กำลังให้ AI วินิจฉัยเติมรายการ...', 'info');
       try {
@@ -1328,7 +1405,7 @@ export default function App() {
           case 'sound_analyzer':
           case 'sound':
             setIsSoundAnalyzerOpen(true);
-            showToast('🔊 เปิดเครื่องมือตรวจวิเคราะห์เสียงเครื่องยนต์ให้แล้วจ้า', 'success');
+            showToast('🔊 เปิดเครื่องมือบันทึกและฟังเสียงเครื่องยนต์ให้แล้ว — แชทไม่วิเคราะห์ไฟล์เสียงจ้า', 'success');
             break;
           case 'part_inspector':
           case 'inspector':
@@ -1346,7 +1423,7 @@ export default function App() {
             showToast('👥 เปิดฐานข้อมูลลูกค้าและประวัติทะเบียนให้แล้วจ้า', 'success');
             break;
           case 'history':
-            setIsHistoryOpen(true);
+            openHistoryModal();
             showToast('📜 เปิดประวัติงานซ่อมให้แล้วจ้า', 'success');
             break;
           case 'invoice':
@@ -1451,11 +1528,11 @@ export default function App() {
       role: 'assistant',
       content: aiText,
       action: action,
-      provider: aiConfig.provider,
+      provider: 'gemini',
       timestamp: timeStr,
     };
     setMessages((prev) => [...prev, userMsg, aiMsg]);
-  }, [aiConfig.provider]);
+  }, []);
 
   useEffect(() => {
     void refreshAppointmentCtx();
@@ -1580,6 +1657,11 @@ export default function App() {
     : isAIMemoryOpen ? 'memory'
     : isSettingsOpen ? 'settings'
     : 'dashboard';
+  mascotScreenIdRef.current = mascotScreenId;
+
+  useEffect(() => {
+    setMascotPageMenuActions([]);
+  }, [mascotScreenId]);
 
   const mascotData: MascotLiveData = useMemo(() => {
     const draftParts = (activeJob.partsUsed || []).length;
@@ -1624,40 +1706,42 @@ export default function App() {
       ? 'minimized'
       : 'idle';
   const mascotShowsReply = replyScreenId === mascotScreen.id && !!lastAssistantMsg;
-  const mascotCharacterVariant = mascotCharacterForScreen(mascotScreenId);
-  const mascotCompanionVariant = mascotCharacterVariant === 'feminine' ? 'masculine' : 'feminine';
-  const mascotUsesDuo = shouldShowMascotDuo({
+  // RCMB has one locked identity across every screen/state; fallback is communicated by UI status, not a second character.
+  const mascotUsesFallback = shouldShowMascotFallbackNotice({
     isOnline,
     source: lastAssistantMsg?.aiSource,
     notice: lastAssistantMsg?.aiNotice,
     requestFailed: chatFailed && mascotShowsReply,
   });
-  const mascotCharacterSrc = mascotCharacterVariant === 'feminine' ? AI_MASCOT_FEMININE : AI_MASCOT_MASCULINE;
-  const mascotCompanionSrc = mascotUsesDuo
-    ? mascotCompanionVariant === 'feminine' ? AI_MASCOT_FEMININE : AI_MASCOT_MASCULINE
-    : undefined;
+  const mascotCharacterSrc = RCMB_MASCOT_CHARACTER;
   const mascotAccent: MascotAccent = chatFailed
     ? 'critical'
-    : mascotUsesDuo || !isOnline || (mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false)
+    : mascotUsesFallback || !isOnline || (mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false)
     ? 'warning'
     : 'normal';
-  const mascotActivity: MascotActivity = chatFailed
+  const runtimeMascotActivity = mascotRuntimeSnapshot.state
+    ? mascotActivityForState(mascotRuntimeSnapshot.state)
+    : null;
+  const mascotActivity: MascotActivity = runtimeMascotActivity ?? (chatFailed
     ? 'error'
-    : mascotActivityOverride ?? (loading
-      ? 'working'
-      : !isOnline
-      ? 'tired'
-      : mascotHasUnread
-      ? 'happy'
-      : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false
-      ? 'alert'
-      : mascotShowsReply && typeof lastAssistantMsg?.content === 'string' && !lastAssistantMsg.content.trim()
-      ? 'waiting'
-      : mascotShowsReply
-      ? 'explain'
-      : mascotOverlayState === 'talking'
-      ? 'welcome'
-      : 'idle');
+    : loading
+    ? 'working'
+    : !isOnline
+    ? 'tired'
+    : mascotHasUnread
+    ? 'happy'
+    : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false
+    ? 'alert'
+    : mascotShowsReply && typeof lastAssistantMsg?.content === 'string' && !lastAssistantMsg.content.trim()
+    ? 'waiting'
+    : mascotShowsReply
+    ? 'explain'
+    : mascotOverlayState === 'talking'
+    ? 'welcome'
+    : 'idle');
+  const mascotActivityLabel = mascotRuntimeSnapshot.state
+    ? mascotRuntimeSnapshot.config.states[mascotRuntimeSnapshot.state].labelTH
+    : MASCOT_ACTIVITY_PRESENTATION[mascotActivity].label;
   const mascotBubbleMessage = useMemo(() => {
     if (!mascotShowsReply || typeof lastAssistantMsg?.content !== 'string') return mascotScreen.hint;
     const flat = lastAssistantMsg.content
@@ -1672,16 +1756,13 @@ export default function App() {
   const mascotSourceNotice = useMemo(() => {
     if (!mascotShowsReply || !lastAssistantMsg) return undefined;
     if (lastAssistantMsg.mediaAnalyzed === false) {
-      return `⚠️ ยังไม่ได้สแกนรูป/เสียงอัตโนมัติ${lastAssistantMsg.aiNotice ? ` · ${lastAssistantMsg.aiNotice}` : ''}`;
-    }
-    if (lastAssistantMsg.aiSource === 'backup_ai') {
-      return `ใช้ AI สำรอง (${lastAssistantMsg.aiModel || 'ข้อความเท่านั้น'})`;
+      return `⚠️ Local-0.1 ยังไม่ได้วิเคราะห์รูป/เฟรมวิดีโอ${lastAssistantMsg.aiNotice ? ` · ${lastAssistantMsg.aiNotice}` : ''}`;
     }
     if (lastAssistantMsg.aiSource === 'offline_isan' || lastAssistantMsg.aiSource === 'offline_fallback') {
       return `โหมดออฟไลน์ · Local-0.1 ตอบจากคลังความรู้ในเครื่องร้าน${lastAssistantMsg.aiModel ? ` (${lastAssistantMsg.aiModel})` : ''}`;
     }
-    if (lastAssistantMsg.aiSource === 'workers_ai') {
-      return `Workers AI สำรอง 1 (${lastAssistantMsg.aiModel || 'ฟรี ไม่ต้องใช้คีย์'})`;
+    if (lastAssistantMsg.aiSource === 'gemini') {
+      return `Gemini (${lastAssistantMsg.aiModel || 'Google AI'})`;
     }
     return undefined;
   }, [mascotShowsReply, lastAssistantMsg]);
@@ -1724,30 +1805,29 @@ export default function App() {
     if (action.type !== 'update_stock') showToast('✅ ดำเนินการเรียบร้อยแล้วครับลูกพี่!', 'success');
   }, [pendingApprovalAction, markActionStatus, showToast, handleConfirmAndInvoice, executeGarageAction]);
 
-  // Send Chat Message Handler (Unified with Gemini + BigGo + Multimodal Audio/Video)
+  // Send Chat Message Handler (fixed Gemini API key → Local-0.1 route + local BigGo/parts enrichment)
   const handleSendMessage = useCallback(async (
     content?: string,
     image?: string | null,
-    audio?: string | null,
     videoOverride?: ExtractedVideoResult | null
   ) => {
     const textToSend = (content !== undefined ? content : input).trim();
     const imageToSend = image !== undefined ? image : selectedImage;
-    const audioToSend = audio !== undefined ? audio : (selectedAudio?.dataUrl || null);
+    const audioToKeepLocal = selectedAudio?.dataUrl || null;
     const videoToSend = videoOverride !== undefined ? videoOverride : selectedVideo;
-    if (!textToSend && !imageToSend && !audioToSend && !videoToSend) return;
+    if (!textToSend && !imageToSend && !audioToKeepLocal && !videoToSend) return;
 
     const requestId = ++mascotRequestIdRef.current;
-    const hasAttachedMedia = Boolean(imageToSend || audioToSend || videoToSend?.frames?.length);
+    const hasAiMediaToAnalyze = Boolean(imageToSend || videoToSend?.frames?.length);
     const canConnectRemotely = isOnline && (typeof navigator === 'undefined' || navigator.onLine !== false);
     mascotRequestInFlightRef.current = true;
     clearMascotActivityTimers();
-    setMascotActivityOverride(hasAttachedMedia ? 'scanning' : canConnectRemotely ? 'connecting' : 'working');
+    requestMascotActivity(hasAiMediaToAnalyze ? 'scanning' : canConnectRemotely ? 'connecting' : 'working', requestId, 'chat-request-start');
     const scheduleMascotWaiting = () => {
       if (mascotActivityWaitTimerRef.current !== null) window.clearTimeout(mascotActivityWaitTimerRef.current);
       mascotActivityWaitTimerRef.current = window.setTimeout(() => {
         if (mascotRequestIdRef.current === requestId && mascotRequestInFlightRef.current) {
-          setMascotActivityOverride('waiting');
+          requestMascotActivity('waiting', requestId, 'chat-request-waiting');
         }
       }, 6500);
     };
@@ -1763,17 +1843,29 @@ export default function App() {
     const assistantMsgId = `ai-${Date.now()}`;
 
     const fallbackLabel = videoToSend
-      ? `🎬 [แนบวิดีโอ ${videoToSend.fileName} · ${videoToSend.frames.length} เฟรม]`
-      : audioToSend
-      ? '🎙️ [ส่งไฟล์/เสียงเครื่องยนต์ให้ AI วิเคราะห์]'
+      ? `🎬 [แนบวิดีโอ ${videoToSend.fileName} · ใช้เฉพาะ ${videoToSend.frames.length} เฟรมภาพ ไม่ส่งเสียงคลิป]`
+      : audioToKeepLocal
+      ? '🎙️ [ไฟล์เสียงเก็บไว้ฟังในเครื่อง — ไม่ได้ส่งให้แชทวิเคราะห์]'
       : '';
+    const messageForAi = [
+      textToSend || (videoToSend
+        ? `ช่วยแนะนำจากเฟรมภาพ ${videoToSend.frames.length} เฟรมที่แนบจากวิดีโอ โดยไม่อ้างถึงเสียงในคลิป`
+        : imageToSend
+          ? 'ช่วยตรวจภาพที่แนบ โดยระบุข้อจำกัดหากระบบไม่สามารถวิเคราะห์ภาพได้'
+          : audioToKeepLocal
+            ? 'มีไฟล์เสียงอยู่บนอุปกรณ์เพื่อให้ช่างฟังเอง แต่ไม่ได้ส่งไฟล์ให้แชท'
+            : ''),
+      audioToKeepLocal
+        ? 'ข้อจำกัด: ไฟล์เสียงถูกเก็บไว้ฟังในเครื่องและไม่ได้ส่งให้ AI. อย่าอ้างว่าได้ยินหรือวิเคราะห์เสียงแล้ว; หากต้องการคำแนะนำ ให้ขอช่างพิมพ์คำบรรยายเสียงและอาการที่เกิดร่วมด้วย'
+        : '',
+    ].filter(Boolean).join('\n\n');
 
     const userMsg: ChatMessage = {
       id: userMsgId,
       role: 'user',
       content: textToSend || fallbackLabel,
       image: imageToSend || undefined,
-      audio: audioToSend || undefined,
+      audio: audioToKeepLocal || undefined,
       videoName: videoToSend?.fileName,
       videoFrames: videoToSend?.frames,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -1791,13 +1883,14 @@ export default function App() {
       id: assistantMsgId,
       role: 'assistant',
       content: '',
-      provider: aiConfig.provider,
+      provider: 'gemini',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
     setMessages((prev) => [...prev, aiMsgPlaceholder]);
 
     try {
+      const aiService = await loadAIService();
       const history = messages
         .filter((m) => typeof m.content === 'string' && m.content.trim().length > 0)
         .slice(-6)
@@ -1840,11 +1933,8 @@ export default function App() {
         aiNotice,
       } = await aiService.sendMessage({
         screenContext: { id: mascotScreen.id, title: mascotScreen.title, focus: mascotScreen.focus, facts: mascotScreen.facts },
-        message: textToSend || (videoToSend
-          ? 'ช่วยวิเคราะห์อาการเสียจากคลิปวิดีโอนี้ พร้อมประเมินราคาค่าอะไหล่และค่าแรงเบื้องต้นครับ'
-          : 'กรุณาวิเคราะห์เสียงเครื่องยนต์ที่แนบมานี้ พร้อมประเมินราคาค่าซ่อมเบื้องต้นครับ'),
+        message: messageForAi,
         image: imageToSend,
-        audio: audioToSend,
         videoFrames: videoToSend?.frames,
         preliminaryEstimate,
         conciseVoiceMode: speechService.getConciseVoiceMode(),
@@ -1904,11 +1994,11 @@ export default function App() {
         isOnline,
         onMeta: (meta) => {
           if (mascotRequestIdRef.current === requestId && mascotRequestInFlightRef.current) {
-            setMascotActivityOverride(hasAttachedMedia && meta.mediaAnalyzed === false
+            requestMascotActivity(hasAiMediaToAnalyze && meta.mediaAnalyzed === false
               ? 'alert'
               : meta.source === 'offline_isan' || meta.source === 'offline_fallback'
               ? 'think'
-              : 'working');
+              : 'working', requestId, 'chat-response-meta');
             scheduleMascotWaiting();
           }
           setMessages((prev) =>
@@ -1933,7 +2023,7 @@ export default function App() {
           const displayChunk = stripHiddenTags(rawText, true);
           if (mascotRequestIdRef.current === requestId && mascotRequestInFlightRef.current) {
             setLoading(false);
-            setMascotActivityOverride(displayChunk.trim() ? 'explain' : 'working');
+            requestMascotActivity(displayChunk.trim() ? 'explain' : 'working', requestId, 'chat-response-stream');
             scheduleMascotWaiting();
           }
 
@@ -1955,12 +2045,7 @@ export default function App() {
         mascotRequestInFlightRef.current = false;
         if (mascotActivityWaitTimerRef.current !== null) window.clearTimeout(mascotActivityWaitTimerRef.current);
         mascotActivityWaitTimerRef.current = null;
-        setMascotActivityOverride('success');
-        if (mascotActivityResetTimerRef.current !== null) window.clearTimeout(mascotActivityResetTimerRef.current);
-        mascotActivityResetTimerRef.current = window.setTimeout(() => {
-          if (mascotRequestIdRef.current === requestId) setMascotActivityOverride(null);
-          mascotActivityResetTimerRef.current = null;
-        }, 1800);
+        requestMascotActivity('success', requestId, 'chat-request-success');
       }
       const { cleanText, action: parsedAction } = parseActionFromText(fullText);
       const finalAction = parsedAction;
@@ -2041,7 +2126,7 @@ export default function App() {
         setLoading(false);
         mascotRequestInFlightRef.current = false;
         clearMascotActivityTimers();
-        setMascotActivityOverride('error');
+        requestMascotActivity('error', requestId, 'chat-request-error');
       }
       console.error('Chat error:', err);
       // อย่าทิ้งฟองแชทว่างค้างไว้ — บอกช่างตรงๆ ว่าส่งไม่สำเร็จ
@@ -2057,7 +2142,7 @@ export default function App() {
         showToast('ส่งข้อความไม่สำเร็จ ลองใหม่อีกครั้ง', 'error');
       }
     }
-  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, offlineStoreContext, showToast, mascotMode, openMascotBubble, mascotScreen, clearMascotActivityTimers]);
+  }, [input, selectedImage, selectedAudio, selectedVideo, preliminaryEstimate, isOnline, messages, partsCost, laborFee, ttsEnabled, aiConfig, speakText, activeJob, customers, inventoryItems, pendingItems, appointmentCtx, offlineStoreContext, showToast, mascotMode, openMascotBubble, mascotScreen, clearMascotActivityTimers, requestMascotActivity]);
 
   const handleQuickAsk = useCallback((promptText: string) => {
     openMascot();
@@ -2206,7 +2291,7 @@ export default function App() {
       onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
       onOpenHistory={() => {
         setHistoryFilterCustomer(null);
-        setIsHistoryOpen(true);
+        openHistoryModal();
       }}
             onOpenInvoice={() => {
               openInvoiceFromActiveJob();
@@ -2274,7 +2359,7 @@ export default function App() {
             onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
             onOpenHistory={() => {
               setHistoryFilterCustomer(null);
-              setIsHistoryOpen(true);
+              openHistoryModal();
             }}
             activeCase={activeCase}
             activeJob={activeJob}
@@ -2312,6 +2397,7 @@ export default function App() {
         onSaveAIConfig={(cfg) => setAiConfig(cfg)}
       />
 
+      {hasOpenedHistoryModal && (
       <CustomerRepairHistoryModal
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
@@ -2372,6 +2458,7 @@ export default function App() {
         }}
         initialFilter={historyFilterCustomer}
       />
+      )}
 
       <CustomerDatabase
         isOpen={isCustomerDatabaseOpen}
@@ -2408,7 +2495,7 @@ export default function App() {
         onSelectCustomerForHistory={(c) => {
           setHistoryFilterCustomer(c.name || c.licensePlate);
           setIsCustomerDatabaseOpen(false);
-          setIsHistoryOpen(true);
+          openHistoryModal();
         }}
       />
 
@@ -2457,7 +2544,7 @@ export default function App() {
         onDeductInventoryStock={handleDeductInventoryStock}
         onOpenRepairHistory={(filterText) => {
           setHistoryFilterCustomer(filterText || null);
-          setIsHistoryOpen(true);
+          openHistoryModal();
         }}
       />
 
@@ -2547,16 +2634,16 @@ export default function App() {
         }}
         onSendVideoToChat={(prompt, video) => {
           openMascot();
-          handleSendMessage(prompt, null, null, video);
+          handleSendMessage(prompt, null, video);
         }}
       />
 
       <EngineSoundAnalyzerModal
         isOpen={isSoundAnalyzerOpen}
         onClose={() => setIsSoundAnalyzerOpen(false)}
-        onSendToChat={(prompt, audioBase64) => {
+        onSendToChat={(prompt) => {
           openMascot();
-          handleSendMessage(prompt, null, audioBase64);
+          handleSendMessage(prompt);
         }}
       />
 
@@ -2572,6 +2659,13 @@ export default function App() {
       <PartsVisualLibrary
         isOpen={isPartsLibraryOpen}
         onClose={() => setIsPartsLibraryOpen(false)}
+        onSyncSymptomToCustomerHistory={handleSyncSymptomToCustomerHistory}
+        onDeleteSymptomFromCustomerHistory={handleRemoveSymptomFromCustomerHistory}
+        onOpenCustomerHistory={(customerFilter) => {
+          setHistoryFilterCustomer(customerFilter?.trim() || null);
+          setIsPartsLibraryOpen(false);
+          openHistoryModal();
+        }}
         onSelectPartForInvoice={(partName, price) => {
           setEditingInvoice(null);
           setSelectedInvoicePart({ name: partName, price, type: 'part' });
@@ -2683,15 +2777,14 @@ export default function App() {
       <MascotOverlay
         state={mascotOverlayState}
         activity={mascotActivity}
+        runtimeSnapshot={mascotRuntimeSnapshot}
         characterSrc={mascotCharacterSrc}
-        characterVariant={mascotCharacterVariant}
-        companionSrc={mascotCompanionSrc}
-        companionVariant={mascotUsesDuo ? mascotCompanionVariant : undefined}
+        poses={RCMB_MASCOT_POSES}
         name="RCMB"
         focusTitle={mascotScreen.title}
         message={mascotBubbleMessage}
         accent={mascotAccent}
-        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false ? 'ยังไม่ได้ตรวจภาพ/เสียงที่แนบมา' : mascotUsesDuo ? 'AI สำรองกำลังช่วยตอบ' : undefined}
+        accentLabel={chatFailed ? 'ส่งข้อความไม่สำเร็จ' : !isOnline ? 'ออฟไลน์ — ตอบจากความรู้ในเครื่อง' : mascotShowsReply && lastAssistantMsg?.mediaAnalyzed === false ? 'Local-0.1 ยังไม่ได้ตรวจภาพ/เฟรมวิดีโอ' : mascotUsesFallback ? 'ตอบจาก Local-0.1 (ระบบสำรองในเครื่อง)' : undefined}
         sourceNotice={mascotSourceNotice}
         isBusy={loading || (mascotShowsReply && !!lastAssistantMsg && lastAssistantMsg.content === '')}
         isSpeaking={aiSpeaking}
@@ -2700,47 +2793,22 @@ export default function App() {
         onPickSuggestion={(text) => { if (!loading) handleSendMessage(text); }}
         onRefreshSuggestions={() => { setAiSuggestions(null); setSuggestionSeed((n) => n + 1); }}
         onOpenPageMenu={() => {
-          const modalRoots = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0')).filter((root) => {
-            const rect = root.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
+          const pageRoot = findMascotPageRoot(document);
+          const controls = getVisibleMascotPageControls(pageRoot, document);
+          const openedOnScreenId = mascotScreenId;
+          const menuActions = createMascotPageMenuActions(pageRoot, {
+            doc: document,
+            isContextCurrent: () => mascotScreenIdRef.current === openedOnScreenId,
+            onActionRun: () => setMascotPageMenuActions([]),
           });
-          const pageRoot = modalRoots[modalRoots.length - 1] || document.body;
-          const controlSelector = 'button, a[href], [role="button"], [role="tab"]';
-          const blockedAction = /ลบ|ยกเลิกบิล|บันทึก|ส่งข้อมูล|ยืนยัน|ชำระ|ปิดงาน|ออกจากระบบ|รีเซ็ต|คืนค่า|นำเข้า|ส่งออก|แฟลช|เขียนทับ|อนุมัติ|เพิ่ม|สร้าง|แก้ไข|ส่ง|ปรับใช้|delete|remove|cancel(?:\s+invoice)?|save|submit|confirm|payment|checkout|log\s*out|logout|reset|restore|import|export|flash|write|overwrite|approve|authorize|refund|void|create|update|edit|apply|send|publish|post|upload/i;
-          const controls = Array.from(pageRoot.querySelectorAll<HTMLElement>(controlSelector))
-            .filter((control) => {
-              const rect = control.getBoundingClientRect();
-              return rect.width > 0 && rect.height > 0 && control.getAttribute('aria-hidden') !== 'true'
-                && !control.closest('.mascot-root')
-                && !control.matches(':disabled') && control.getAttribute('aria-disabled') !== 'true';
-            });
-          const menuActions = controls.map((control, index) => {
-            const label = (control.getAttribute('aria-label') || control.getAttribute('title')
-              || control.innerText?.replace(/\s+/g, ' ').trim() || '').slice(0, 72);
-            if (!label || blockedAction.test(label)) return null;
-            const kind = control.matches('a[href]') ? 'เปิดลิงก์' : control.getAttribute('role') === 'tab' ? 'เปลี่ยนแท็บ' : 'เปิดฟังก์ชัน';
-            return {
-              id: `page-action-${index}-${label}`,
-              label,
-              kind,
-              onRun: () => {
-                if (!control.isConnected || control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true') return;
-                const rect = control.getBoundingClientRect();
-                if (rect.width <= 0 || rect.height <= 0) return;
-                control.click();
-                setMascotPageMenuActions([]);
-              },
-            };
-          }).filter((item): item is NonNullable<typeof item> => !!item).slice(0, 8);
           setMascotPageMenuActions(menuActions);
-          const focused = document.activeElement instanceof HTMLElement
-            ? document.activeElement.closest<HTMLElement>(controlSelector)
+          const focusedControl = document.activeElement instanceof HTMLElement
+            ? document.activeElement.closest<HTMLElement>(MASCOT_PAGE_CONTROL_SELECTOR)
             : null;
-          const focusedLabel = focused
-            ? focused.getAttribute('aria-label') || focused.getAttribute('title') || focused.innerText?.replace(/\s+/g, ' ').trim() || ''
-            : '';
+          const focused = focusedControl && controls.includes(focusedControl) ? focusedControl : null;
+          const focusedLabel = focused ? getMascotPageControlLabel(focused) : '';
           const uniqueControls = controls.map((control) => {
-            const label = control.getAttribute('aria-label') || control.getAttribute('title') || control.innerText?.replace(/\s+/g, ' ').trim() || '';
+            const label = getMascotPageControlLabel(control);
             return label ? `- [พร้อมใช้] ${control.matches('a[href]') ? 'ลิงก์' : 'ปุ่ม'}: ${label.slice(0, 90)}` : '';
           }).filter(Boolean).slice(0, 45);
           handleSendMessage([
@@ -2786,6 +2854,11 @@ export default function App() {
       />
 
       {/* แชทเต็ม — เปิดจากกล่องข้อความ / เมนูล่าง / Ctrl+K */}
+      <Suspense fallback={mascotMode === 'closed' ? null : (
+        <div role="status" className="fixed inset-0 z-[90] flex items-center justify-center bg-[#0e1119] text-sm text-slate-400">
+          กำลังโหลดหน้าต่างแชท…
+        </div>
+      )}>
       <MascotChatPanel
         mode={mascotMode}
         onModeChange={setMascotMode}
@@ -2801,7 +2874,7 @@ export default function App() {
           clearMascotActivityTimers();
           mascotRequestIdRef.current += 1;
           mascotRequestInFlightRef.current = false;
-          setMascotActivityOverride(null);
+          resetMascotRuntime('new-chat');
           speechService.stopSpeaking();
           setMessages([]);
           setAiSuggestions(null);
@@ -2812,6 +2885,7 @@ export default function App() {
         }}
         busy={loading}
         activity={mascotActivity}
+        activityLabel={mascotActivityLabel}
         topSlot={
           (activeJob.partsUsed?.length || 0) + (activeJob.laborItems?.length || 0) > 0 ? (
             <JobPartsTracker
@@ -2880,7 +2954,7 @@ export default function App() {
                 onOpenCustomers={() => setIsCustomerDatabaseOpen(true)}
                 onOpenHistory={() => {
                   setHistoryFilterCustomer(null);
-                  setIsHistoryOpen(true);
+                  openHistoryModal();
                 }}
                 onUpdateJobStatus={(status) => {
                   setActiveJob(prev => ({ ...prev, status }));
@@ -2934,6 +3008,7 @@ export default function App() {
           />
         }
       />
+      </Suspense>
     </GarageLayout>
   );
 }

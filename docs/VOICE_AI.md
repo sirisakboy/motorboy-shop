@@ -1,55 +1,34 @@
-# สายเสียงของร้าน (STT / TTS / ทางด่วนคำสั่ง) — สถาปัตยกรรม + ลิมิต Cloudflare
+# เสียงใน MotorBoy: transcription, TTS และคำสั่งเร็ว
 
-> มติลูกพี่ 2026-11-30 (รอบมือเปื้อน): *"อัปเกรดฟีเจอร์ที่ใช้เสียงและการตอบกลับด้วยเสียง … ตรวจเรื่องลิมิตของ
-> cloudflare ด้วยนะ คิดสมมุติก่อนลองทำจริงก็ได้ ว่าจะเป็นไปได้จริงไหมค่อยเริ่ม … เพราะใช้แบบผ่านโมเดล AI 100%
-> บางทีมันจะดีเลย์และเพิ่มการใช้โทเค่นมากขึ้น"*
-> เอกสารนี้คือคำตอบของ "คิดก่อนทำ" + สัญญาที่เทสต์ `test:cf` หมวด 35 ล็อกไว้
+เอกสารนี้แยกความสามารถที่มีจริงตาม runtime ออกจากสิ่งที่ต้องพึ่งอุปกรณ์หรือบริการ.
 
-## 1) หลักคิด: อะไรฟรีในเครื่องให้ทำในเครื่องก่อน
+## Whisper speech-to-text (Notebook/Android)
 
-| งาน | ชั้นที่ 1 (ฟรี/ในเครื่อง) | ชั้นที่ 2 | ชั้นที่ 3 | ล้มทุกชั้น |
-| --- | --- | --- | --- | --- |
-| **ฟังคำสั่ง/คำถามบน Android (STT)** | MediaRecorder เก็บประโยคสั้น + ตรวจจับช่วงเงียบ | **Workers AI `whisper-large-v3-turbo` แบบ cloud-only** | — | แจ้งตรง ๆ เมื่ออินเทอร์เน็ตหรือ Cloudflare AI ไม่พร้อม; ไม่พึ่ง Google Play services/Google app/Google on-device speech |
-| **ฟังคำสั่งบนเบราว์เซอร์อื่น** | Web Speech API (`SpeechRecognition`) ถ้ามี | — | — | บอกตรง ๆ ว่าไมค์/เบราว์เซอร์ไม่รองรับ |
-| **ถอดเสียงคลิปโน้ต (STT ช้า)** | — | Gemini transcribe (ถ้ามีคีย์) | Workers AI `whisper-large-v3-turbo` (ไม่ต้องมีคีย์ กิน Neurons ฟรี) | 502 + รายชื่อชั้นที่ลอง (`tried`) |
-| **พูดตอบ (TTS)** | `speechSynthesis` ของเครื่อง + เลือกเสียงไทยด้วยคะแนน + หั่นท่อนภาษาไทย | — | — | ป้ายเตือน "เครื่องนี้ไม่มีเสียงไทย" (ไม่แอบให้เสียงอังกฤษอ่านไทย) |
-| **คำสั่งในระบบ** | **ทางด่วน `matchVoiceCommand`** — เปิดคลัง/บิล/สแกน/ผัง/ปฏิทิน/สมุด/โทร/สำรอง · ทวนซ้ำ · วางสาย → ทำทันที **0 โทเค่น** | ไม่ตรงคำสั่งค่อยเข้าแคสเคด AI | — | — |
+- Notebook อัดคลิปด้วย `MediaRecorder`; Android live speech input ใช้ `MediaRecorder` แบ่งประโยคสั้น. ทั้งคู่ส่ง `audioBase64` และ `mimeType` ไป `/api/voice-note/transcribe`.
+- Cloudflare Pages route ใช้ Workers AI Whisper (`WHISPER_MODEL`) สำหรับถอดคำพูดเท่านั้น; ไม่รับ provider override และไม่เรียก provider ภายนอก. Workers AI ไม่อยู่ใน chat/vision cascade.
+- Workers AI binding ต้องมีใน runtime; สถานะ `/api/voice-note/status` บอกเพียงว่ามี binding หรือไม่ ไม่ใช่ผลทดสอบโมเดล. การทำงานจริงยืนยันเมื่อได้ HTTP success และ transcript.
+- ขนาดเสียงดิบสูงสุด 300,000 ไบต์. เกินเพดานได้ 413; ไม่มี binding ได้ 503; โมเดลล้มเหลว/ไม่พบคำพูดแสดงข้อความผิดพลาดและทางเลือกพิมพ์.
+- Express ไม่มี Cloudflare binding และไม่มี offline STT จึงไม่ถอดเสียง; ให้พิมพ์แทน.
+- ไม่มี provider key ใน Settings, request headers หรือ environment examples. Migration ลบ preference/credential ที่เก็บโดย app รุ่นก่อน.
 
-สมองกลางอยู่ที่ `src/lib/voiceEngine.ts` (pure ล้วน → เทสต์ออฟไลน์ได้) — เลือกเสียงไทย, หั่นท่อนอ่าน,
-ไวยากรณ์คำสั่ง, เพดาน whisper ทั้งหมดยืมจากไฟล์นี้ที่เดียว
+## การอัดและ microphone
 
-## 2) การใช้ไมโครโฟนแบบไม่ซ้อน
+Notebook ใช้ MediaRecorder และหยุด/ปล่อย media stream ก่อนส่งคลิป; Android live speech ใช้ MediaRecorder + VAD แบ่งประโยคและส่งแต่ละคลิปผ่าน Whisper route ขณะ session ไมค์ยังเปิดอยู่ แล้วปล่อย stream เมื่อหยุด/จบ session. Android ไม่ใช้ native SpeechRecognizer. ถ้า permission หรือ recorder ใช้ไม่ได้ ให้ผู้ใช้พิมพ์ข้อความแทน.
 
-- Speech capture และ audio `getUserMedia` ใช้ page-level lease เดียวกัน: ระหว่าง prompt หรือกำลังฟัง/อัดอยู่จะไม่เปิด API ไมค์ตัวที่สอง และปล่อย lease เมื่อ recognition จบหรือ MediaStream ถูกหยุด
-- Android ใช้ `MediaRecorder` + VAD (หยุดคลิปหลังเงียบ 750 ms, เพดาน 7 วินาทีต่อคลิป) แล้วส่ง `provider: workers-ai` ไป Whisper โดยตรง — ไม่เรียก Android `SpeechRecognizer` หรือ Google cloud/on-device speech
-- ปล่อยปุ่มกดค้างของ Walkie-Talkie/โหมดมือเลอะจะสั่งหยุดแบบ flush, รอ transcript คลิปสุดท้าย แล้วค่อยส่งแชท; การยกเลิก gesture ใช้ abort และทิ้งคลิป
-- สมุดโน้ตใช้ `MediaRecorder` อย่างเดียวระหว่างอัด; หยุดและปล่อย stream ก่อนส่ง blob ไปถอดด้วย Gemini/Workers AI Whisper. Android 8.1 ใช้ `FileReader` แทน `Blob.arrayBuffer()` ที่ WebView รุ่นเก่าอาจไม่มี
-- ถ้าถอดเสียงทุกชั้นไม่สำเร็จ ให้ลองใหม่หรือพิมพ์โน้ตเอง; ไม่เริ่ม SpeechRecognition อัตโนมัติหลังอัด เพราะการเริ่มไมค์รอบสองอาจถูกปฏิเสธจาก browser/WebView และทำให้ผู้ใช้สับสน
-- กล้องที่ขอ `{ audio: false }` ไม่จองไมค์; Android `RECORD_AUDIO` ยังเป็น runtime permission เดียวที่ขอเมื่อ feature ไมค์เริ่มใช้งาน
+## TTS และ voice commands
 
-## 3) ลิมิตของ Cloudflare ที่เกี่ยว (ตรวจแล้ว + ออกแบบรอบ)
+- อ่านคำตอบด้วย browser `speechSynthesis`; เสียงภาษาไทยขึ้นกับเสียงที่ติดตั้ง/เปิดใช้ใน browser/Android.
+- `voiceEngine.matchVoiceCommand` ตรวจคำสั่งสั้นที่รองรับก่อนส่งข้อความให้แชท. คำถามทั่วไปไม่ควรถูกทำเป็น action โดยอัตโนมัติ.
+- Hands-free recognition บน Android ใช้ Whisper transcription route แยกจาก chat; browser/PWA ใช้ speech API ที่อุปกรณ์รองรับ.
+- เสียงเครื่องยนต์เก็บไว้เล่นฟังในเครื่อง; chat ไม่รับหรือวิเคราะห์ audio waveform และ Whisper รับคำพูดเท่านั้น ไม่วิเคราะห์เสียงเครื่องยนต์. ให้ช่างพิมพ์คำบรรยายอาการ.
 
-| ลิมิต | ค่า (แผนฟรี) | ผลต่อการออกแบบสายเสียง |
-| --- | --- | --- |
-| Pages Functions requests | 100,000 คำขอ/วัน | Endpoint เสียงนับรวม — จำกัด 60 ครั้ง/10 นาที/ไอพีเพื่อรองรับประโยคสั้นในสายเสียง และ**แคชผลถอดเสียง 10 นาที**ต่อลายเซ็นเสียง (คลิปซ้ำไม่ยิงโมเดลใหม่) |
-| Workers AI | โควต้า **Neurons/วัน** ของแผนฟรี | whisper ใช้ชั้นนี้ — แคช + rate limit เดิมคุมการเผา · เลือกตระกูล `turbo` (ถูกกว่า large-v3 เต็ม) · ไม่มีคีย์ Gemini ก็ทำงานได้ |
-| Workers CPU time | **10 ms/คำขอ** (แผนฟรี) | ตัวถอด JSON เสียงเป็นอาเรย์ตัวเลขกิน CPU ใน isolate → **เพดานเสียงดิบเข้า whisper = 300,000 ไบต์** (`WHISPER_MAX_RAW_BYTES`) เกินนี้ข้ามชั้น whisper แบบบอกเหตุผล · ลองอินพุตแบบ base64 string ก่อน (เบาต่อ isolate) แล้วค่อย bytes array |
-| ขนาดคำขอ | เพดานเดิมของสายถอดเสียง ~15MB (`TRANSCRIBE_MAX_RAW_BYTES`) | เกิน = 413 พร้อมข้อความไทยชวนอัดสั้นลง (ปัดขึ้นเสมอ กันตกช่องว่างตรงเพดาน) |
-| D1 / bandwidth | ไม่เกี่ยวตรง ๆ กับสายเสียง | ผลถอดเสียงไม่ลง D1 (ความเป็นส่วนตัว: เสียง/ข้อความเสียงไม่ค้างคลาวด์) |
+## ตรวจสอบ
 
-> สิ่งที่ต้องดูจากรอบ deploy จริง (แซนด์บ็อกซ์ยิงออกเน็ตไม่ได้): รูปแบบอินพุตที่ whisper ของ Workers AI รับ
-> (โค้ดลอง base64 ก่อน แล้วล้มลุกไป bytes array) และปริมาณ Neurons ที่ใช้ต่อคลิป — ถ้าสูงเกินคาดให้ลดเพดาน
-> `WHISPER_MAX_RAW_BYTES` ลงหรือบังคับ opus 16kHz ฝั่งclient
-
-## 4) ประหยัดอะไรได้จริง (เทียบ "ผ่านโมเดลแชท 100%" แบบเดิม)
-
-- คำสั่งระบบ (~60% ของประโยคโหมดมือเลอะหน้างาน): ทางด่วน = **0 โทเค่น + ตอบทันทีในเครื่อง** (เดิม 1 รอบ AI ≈ หลายวินาที + โทเค่นทั้งขาไป/กลับ)
-- ถอดเสียงไม่มีคีย์ Gemini: เดิม **ตายคา 502** → ตอนนี้ whisper รับต่อ (ฟรี) และแคช 10 นาที
-- TTS: หั่นท่อนภาษาไทยจริง (ไม่ตัดกลางจำนวนเงิน) + เลือกเสียงไทยด้วยคะแนน → ฟังรู้เรื่องขึ้นในรอบเดียว ไม่ต้องให้ช่างกดซ้ำ
-- ทุกชั้นล้ม = บอกครบว่าลองอะไรไปบ้าง (`tried` + `lastError`) ตามกติกา "ห้ามพังเงียบ" ของร้าน
-
-## 5) ตรวจเองได้ที่ไหน
-
-- `npm run cf:ai:check` → บรรทัด `🎙️ สายเสียง: …` (อ่านจาก `/api/health` ตอนรันจริง)
-- `npm run test:cf` หมวด 35 → สัญญาทั้งหมดข้างบน (26 ข้อ)
-- หน้าจอ: โหมดมือเลอะ/หน้าจอโทร มีป้ายเตือนเมื่อเครื่องไม่มีเสียงไทย และพูดตอบกลับว่า "ได้ยินคำไหน" ทุกครั้งที่ใช้ทางด่วน
+```bash
+npm run test:voice-safety
+npm run test:speech-start-race
+npm run test:cloud-speech
+npm run test:cf
+npm run test:express
+npm run cf:ai:check
+```

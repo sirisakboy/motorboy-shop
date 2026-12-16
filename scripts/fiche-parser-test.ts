@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { attr, decodeEntities, elementsByClass, firstBoldText, firstImgSrc } from '../functions/_fiche.ts';
+import { attr, decodeEntities, elementById, elementsByClass, firstBoldText, firstImgSrc } from '../functions/_fiche.ts';
 
 // Attribute names must match exactly, not as a suffix of data-* attributes.
 assert.equal(attr('<img data-src="/wrong.png" src="/diagram.png">', 'src'), '/diagram.png');
@@ -30,6 +30,12 @@ assert.equal(pages.length, 1);
 assert.equal(attr(pages[0].open, 'data-picpageno'), '12');
 assert.equal(firstBoldText(pages[0].inner), 'Engine');
 assert.equal(firstImgSrc(pages[0].inner), '/thumb.png');
+
+// Class and ID matching use exact attributes, never data-class/data-id lookalikes.
+assert.equal(elementsByClass('<div data-class="partpic">x</div>', 'partpic').length, 0);
+assert.equal(elementsByClass('<div class="partpic-extra">x</div>', 'partpic').length, 0);
+assert.equal(elementById('<div data-id="partImage"></div><img id="partImage" src="data:image/png;base64,AA">', 'partImage'), '<img id="partImage" src="data:image/png;base64,AA">');
+assert.equal(elementById('<div data-id="partImage"></div>', 'partImage'), '');
 
 // Explicit tag filtering remains supported for existing callers.
 assert.equal(elementsByClass(html, 'partpic', 'div').length, 0);

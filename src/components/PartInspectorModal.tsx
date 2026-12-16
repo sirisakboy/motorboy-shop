@@ -38,7 +38,7 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
     const checkVisionAvailability = async () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (!cancelled) {
-          setVisionWarning('ขณะนี้เครื่องออฟไลน์ — AI Vision วิเคราะห์รูปภาพและวิดีโออัตโนมัติไม่ได้ชั่วคราว');
+          setVisionWarning('ขณะนี้เครื่องออฟไลน์ — Gemini Vision ใช้ไม่ได้; Local-0.1 จะบอกตรง ๆ ว่ายังวิเคราะห์รูป/วิดีโอไม่ได้');
         }
         return;
       }
@@ -49,20 +49,16 @@ export const PartInspectorModal: React.FC<PartInspectorModalProps> = ({
         const data = await res.json();
         if (cancelled) return;
 
-        if (data?.ai?.geminiAuthBlocked || !data?.ai?.geminiKeyConfigured) {
-          setVisionWarning(
-            'ระบบ Gemini Vision ไม่พร้อมใช้งานในขณะนี้ (ยังไม่ได้ตั้งค่าคีย์หรือติดจำกัดสิทธิ์) — แนะนำส่งข้อความอธิบายอาการแทน'
-          );
-        } else if (data?.freeTierOptimization?.geminiRateCooldownActive) {
-          setVisionWarning(
-            'โควต้า Gemini Vision เต็มชั่วคราว — รอสักครู่หรือส่งข้อความอธิบายอาการแทน'
-          );
-        } else {
+        if (data?.ai?.geminiReady === true) {
           setVisionWarning(null);
+        } else if (String(data?.runtime || '').includes('express')) {
+          setVisionWarning('เซิร์ฟเวอร์ Express ยังไม่ได้ตั้ง GEMINI_API_KEY — Local-0.1 จะไม่วิเคราะห์ภาพ/วิดีโอและจะแจ้งข้อจำกัดตรง ๆ');
+        } else {
+          setVisionWarning('Gemini Vision ยังไม่พร้อม (server key ไม่พบ) — ภาพ/วิดีโอจะไม่ถูกวิเคราะห์; Local-0.1 จะแจ้งข้อจำกัดตรง ๆ');
         }
       } catch {
         if (!cancelled) {
-          setVisionWarning('ไม่สามารถตรวจสอบสถานะเซิร์ฟเวอร์ AI Vision ได้ — หากส่งภาพไม่ผ่าน แนะนำพิมพ์อธิบายอาการแทน');
+          setVisionWarning('ตรวจสถานะ Gemini ไม่ได้ — หากส่งภาพไม่ผ่าน ระบบจะบอกตรง ๆ ว่ายังวิเคราะห์สื่อไม่ได้');
         }
       }
     };

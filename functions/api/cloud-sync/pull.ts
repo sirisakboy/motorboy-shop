@@ -1,6 +1,11 @@
 // GET /api/cloud-sync/pull — ดึงข้อมูลกลางและคลังอะไหล่จาก D1 (ต้องยืนยัน PIN เจ้าของร้าน)
 import { authorizeShopInventoryPin, json, clientIp, rateLimit, safeParse, type Handler } from '../../_shared';
 import { normalizeCloudInventoryItem, normalizeInventoryTombstone } from '../../../src/lib/inventorySync';
+import {
+  fieldSymptomSyncRecords,
+  normalizeFieldSymptomSyncRecords,
+  toCloudFieldSymptomRecord,
+} from '../../../src/services/fieldSymptomService';
 
 export const onRequestGet: Handler = async ({ request, env }) => {
   if (!(await rateLimit(env, `syncpull:${clientIp(request)}`, 120, 60_000))) {
@@ -29,7 +34,12 @@ export const onRequestGet: Handler = async ({ request, env }) => {
   const casesRows = await env.DB.prepare(
     'SELECT payload FROM symptom_cases ORDER BY updated_at DESC LIMIT 300'
   ).all();
-  const symptomCases = (casesRows?.results || []).map((r: any) => safeParse(r.payload, null)).filter(Boolean);
+  const rawSymptomCases = (casesRows?.results || [])
+    .map((row: any) => safeParse(row.payload, null))
+    .filter(Boolean);
+  const symptomCases = fieldSymptomSyncRecords(
+    normalizeFieldSymptomSyncRecords(rawSymptomCases)
+  ).map(toCloudFieldSymptomRecord);
   const inventoryRows = await env.DB.prepare(
     'SELECT id, payload, updated_at, is_deleted FROM cloud_inventory_items ORDER BY updated_at DESC'
   ).all();

@@ -105,7 +105,7 @@
 |---|---|---|
 | `INTERNET` | โหลดเว็บร้าน + เรียก AI ทุกชั้น + ซิงค์ข้อมูล | สิทธิ์ปกติ ไม่มีกล่องถาม |
 | `ACCESS_NETWORK_STATE` | ป้าย Online/Offline · คิวซิงค์ออฟไลน์ | สิทธิ์ปกติ ไม่มีกล่องถาม |
-| `RECORD_AUDIO` | สั่งงานด้วยเสียง · คุยเสียงกับน้องบอย · โน้ตเสียง · วิเคราะห์เสียงเครื่อง | ขอเฉพาะตอนเริ่มฟัง/อัดเสียง |
+| `RECORD_AUDIO` | สั่งงานด้วยเสียง · คุยเสียงกับน้องบอย · โน้ตเสียง · บันทึก/ฟังเสียงเครื่อง (ไม่วิเคราะห์ไฟล์) | ขอเฉพาะตอนเริ่มฟัง/อัดเสียง |
 | `CAMERA` | กล้องสด · ถ่ายรูป/วิดีโอเพื่อวินิจฉัย | ขอเฉพาะเมื่อเริ่มกล้อง/แตะตัวเลือกถ่าย |
 | `WRITE_EXTERNAL_STORAGE` (≤ Android 9) | บันทึกไฟล์ลง Downloads บนเครื่องเก่า | ขอเฉพาะตอนกดบันทึก (Android 10+ ใช้ MediaStore) |
 | `VIBRATE` | สั่นยืนยันจังหวะกด ยืนยัน/ยกเลิก | สิทธิ์ปกติ ไม่มีกล่องถาม |
@@ -201,7 +201,7 @@ The sandbox still has no JDK/Gradle, so compilation was not performed locally; t
 
 | # | งาน | หมายเหตุ |
 |---|---|---|
-| 1 | **ตั้ง secrets ตอนท้ายสุดของงานพัฒนา** (มติเดิม) | `BIGGO_CLIENT_ID`, `BIGGO_CLIENT_SECRET` → `npm run cf:secret:biggo` (หรือ `npx wrangler pages secret put … --project-name motorboy-shop` — โปรเจกต์นี้เป็น Pages จึงต้องมีคำว่า `pages`) และ `GEMINI_API_KEY` → `npm run cf:secret:gemini` · ตั้งเสร็จต้อง deploy ใหม่หนึ่งรอบ · ในรีโปมีแค่**ชื่อตัวแปรและค่าว่าง** ตามมติ · แอปพูดตรง ๆ ว่า "ยังไม่ได้ตั้งค่า" แทนการเดาราคา |
+| 1 | **ตั้ง secrets ตอนท้ายสุดของงานพัฒนา** (มติเดิม) | `BIGGO_CLIENT_ID`, `BIGGO_CLIENT_SECRET` → `npm run cf:secret:biggo` (หรือ `npx wrangler pages secret put … --project-name motorboy-shop` — โปรเจกต์นี้เป็น Pages จึงต้องมีคำว่า `pages`) · ตั้งเสร็จต้อง deploy ใหม่หนึ่งรอบ · ค่าจริงไม่อยู่ใน repo · แอปพูดตรง ๆ ว่า "ยังไม่ได้ตั้งค่า" แทนการเดาราคา |
 | 2 | Cloudflare Pages: เลิก Git integration ที่ชนกับ pipeline ของเรา | เป็นสาเหตุที่ PR #26 ค้าง (ต้องกด Disconnect ในแดชบอร์ด — ทำจากในโค้ดไม่ได้) |
 | 3 | ถ้าจะแจก APK นอกร้าน/ขึ้น store | ต้องเปลี่ยนจาก debug keystore เป็น release keystore ของร้านเอง + เปิด `isMinifyEnabled` |
 | 4 | ทดสอบบนมือถือจริง | เช็กลิสต์อยู่ท้าย `docs/ANDROID_SHELL.md` (จอ 360dp) — รอบนี้เพิ่มข้อที่ต้องลอง: กด back ค้างแล้วเมนู shell ขึ้น, ลิงก์ BigGo เปิดเบราว์เซอร์จริง, สั่นตอนกดยืนยัน/ยกเลิก |
@@ -218,7 +218,6 @@ The sandbox still has no JDK/Gradle, so compilation was not performed locally; t
 | `npm run test:bill` | ✅ 205 passed |
 | `npm run test:cal` | ✅ 91 passed |
 | `npm run test:ev` | ✅ 197 passed |
-| `npm run test:key` | ✅ 194 passed |
 | `npm run test:biggo` (ตรวจซ้ำหลังแก้เช็ก CI ในชุดนี้) | ✅ 67 passed |
 | **รวม** | **1,295 รายการ · 0 ล้มเหลว** |
 | `npm run build` | ✅ 6.79 วิ · `dist` 5.9 MB |
@@ -240,7 +239,7 @@ The sandbox still has no JDK/Gradle, so compilation was not performed locally; t
 3. ✅ `npm run android:check`, `npm run lint`, `npm run test:cf` และ `npm run test:ux` ผ่าน
 4. ✅ GitHub Actions คอมไพล์ Android รุ่น 7 และสร้าง APK artifact สำหรับ merge candidate `2cb8429` แล้ว (run 48156235907)
 5. ⏳ ทดสอบบนมือถือจริงหลังติดตั้ง APK: สิทธิ์ Chrome site + Android app/Privacy toggle, โหมดมือเลอะ และสายเสียงตามเช็กลิสต์ท้าย `docs/ANDROID_SHELL.md`
-6. ⏳ งานเดิมที่ไม่เกี่ยวกับสิทธิ์: คิวเลย์เอาต์ผังอะไหล่จอ 360dp และตั้ง secrets (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET` + `GEMINI_API_KEY`) เมื่อพร้อม deploy
+6. ⏳ งานเดิมที่ไม่เกี่ยวกับสิทธิ์: คิวเลย์เอาต์ผังอะไหล่จอ 360dp และตั้ง BigGo secrets (`BIGGO_CLIENT_ID`/`BIGGO_CLIENT_SECRET`) เมื่อพร้อม deploy
 
 ---
 
@@ -260,7 +259,7 @@ The sandbox still has no JDK/Gradle, so compilation was not performed locally; t
 
 | ที่ | แก้เป็น |
 |---|---|
-| `scripts/cf-secret.mjs` | เพิ่มโฟลว์ `biggo` — ตั้งทั้ง `BIGGO_CLIENT_ID` และ `BIGGO_CLIENT_SECRET` ในรอบเดียว ถามแบบซ่อนตัวอักษร (หรืออ่านจาก env) ตรวจว่าไม่ใช่ค่าว่าง/ตัวตัวอย่าง `<client_id>`/คีย์ผิดเจ้า (Gemini, OpenAI, Anthropic, GitHub, Slack)/URL/อีเมล เตือนเมื่อกดสองค่าซ้ำช่องกัน แล้วส่งเข้า wrangler ทาง stdin (ไม่โผล่ใน `ps`/shell history) รองรับ `--dry-run` |
+| `scripts/cf-secret.mjs` | เพิ่มโฟลว์ `biggo` — ตั้งทั้ง `BIGGO_CLIENT_ID` และ `BIGGO_CLIENT_SECRET` ในรอบเดียว ถามแบบซ่อนตัวอักษร (หรืออ่านจาก env) ตรวจว่าไม่ใช่ค่าว่าง/ตัวตัวอย่าง `<client_id>`/prefix ที่รู้จักของบริการอื่น (OpenAI, Anthropic, GitHub, Slack)/URL/อีเมล เตือนเมื่อกดสองค่าซ้ำช่องกัน แล้วส่งเข้า wrangler ทาง stdin (ไม่โผล่ใน `ps`/shell history) รองรับ `--dry-run` |
 | `package.json` | เพิ่ม `npm run cf:secret:biggo` |
 | `docs/DEPLOY_CLOUDFLARE.md`, `.env.example`, `functions/_shared.ts`, `docs/REPORT_ANDROID_FONTS.md` | แก้ทุกจุดเป็น `wrangler pages secret put` และยกตัวอย่างคำสั่งที่ผิดไว้ด้วยว่าอาการเป็นยังไง |
 | `functions/api/parts/biggo/search.ts` | ข้อความที่ผู้ใช้เห็นตอนยังไม่ตั้งใบรับรอง เปลี่ยนจากคำสั่งผิดเป็น `npm run cf:secret:biggo` + คำสั่ง Pages ที่ถูก + เตือนว่าต้อง deploy ใหม่หนึ่งรอบ |
@@ -340,7 +339,12 @@ npm run cf:biggo:check  # ตรวจใบรับรอง BigGo กับ p
 
 ---
 
-## 10. บันทึกเพิ่ม: หน้า Bindings ในแดชบอร์ดกดไม่ได้ → เจอบั๊กเงียบที่ฝังมาตลอด (Workers AI ชั้น 2 ตาย)
+## 10. บันทึกย้อนหลัง: หน้า Bindings ในแดชบอร์ดกดไม่ได้ → เจอบั๊กเงียบที่ฝังมาตลอด (Workers AI binding ไม่พร้อม)
+
+> **ส่วน AI ในรายงานนี้เป็น snapshot ของ architecture รุ่นก่อน ไม่ใช่เส้นทางปัจจุบัน**
+> ข้อความเรื่อง public-provider chat cascade และชั้น 2/3/4 ด้านล่างเป็นประวัติ ณ ตอนตรวจเท่านั้น
+> ปัจจุบัน Cloudflare/Express chat และ vision ใช้ Gemini เมื่อมี `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์ แล้ว fallback เป็น Local-0.1; Workers AI ใช้เฉพาะ Whisper speech-to-text route บน Cloudflare (Notebook และ Android live input), ไม่ใช้กับ chat/vision; Express ให้พิมพ์แทน; public-provider probes เป็น diagnostics-only
+> ดูรายละเอียดปัจจุบันที่ [AI_DEPARTMENTS.md](AI_DEPARTMENTS.md), [VOICE_AI.md](VOICE_AI.md) และ [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)
 
 ### 10.1 เจ้าของร้านรายงานว่าอะไร
 
@@ -363,7 +367,7 @@ Bindings for this project are being managed through wrangler.toml.
 | `functions/_shared.ts` (ก่อนแก้) | คอมเมนต์ข้าง `Env.AI` เขียนว่า *"Workers AI binding — Cloudflare Pages ผูกให้อัตโนมัติ"* → **ไม่จริง** Pages ไม่ผูก AI ให้อัตโนมัติ ต้องประกาศเอง |
 | `functions/api/chat.ts` L532/L547 | ชั้น 2 ของแคสเคด (`workersAi()` / `workersAiVision()`) ถูก gate ด้วย `if (env.AI)` → `env.AI` เป็น `undefined` ⇒ **ชั้นนี้ไม่เคยถูกรันบน production เลย** |
 | `functions/api/health.ts` | `workersAiReady: Boolean(env.AI)` ⇒ เป็น `false` มาตลอด (เอกสารเราเคยเขียนว่า "บน Cloudflare จริงจะเป็น true เสมอ" → ผิด) |
-| ผลต่อร้าน | ทุกคำถามที่ไม่มีคีย์ Gemini ตกไปชั้น 3 (Pollinations/DuckDuckGo — ฟรีแต่คุณภาพน้อยกว่า และมักโดนบล็อก) แล้วจบที่ชั้น 4 (Local-0.1 ภาษาอีสาน) ทั้งที่ชั้น 2 ฟรีเหมือนกันและดีกว่า |
+| ผลต่อร้าน | ทุกคำถามที่ไม่เคยผ่านชั้นออนไลน์หลักตกไปชั้น 3 (Pollinations/DuckDuckGo — ฟรีแต่คุณภาพน้อยกว่า และมักโดนบล็อก) แล้วจบที่ชั้น 4 (Local-0.1 ภาษาอีสาน) ทั้งที่ชั้น 2 ฟรีเหมือนกันและดีกว่า |
 
 **สรุปเป็นประโยคเดียว:** เอกสารและ UI เราโฆษณาว่าแคสเคดมี 4 ชั้น แต่บน production จริงมีแค่ 3 ชั้น — ชั้นที่ 2 ตายเงียบ ๆ
 เพราะ binding ไม่เคยถูกประกาศ และไม่มีด่านไหนตรวจเรื่องนี้เลย (เทสต์ในเครื่อง mock `env.AI` เองจึงผ่านตลอด)
@@ -375,7 +379,7 @@ Bindings for this project are being managed through wrangler.toml.
 | ประกาศ binding ให้มีจริง | `wrangler.toml` += `[ai]` / `binding = "AI"` (พร้อมคอมเมนต์อธิบายว่าแดชบอร์ดล็อกไว้ ต้อง deploy ใหม่ และวิธีตรวจ) | โค้ด `env.AI` จะได้ binding จริง → ชั้น 2 + สาย vision ทำงาน |
 | แก้คอมเมนต์ที่โกหก | `functions/_shared.ts` — `Env.AI` ไม่อ้างว่า Pages ผูกให้อัตโนมัติแล้ว ชี้ไปที่ `[ai]` ใน `wrangler.toml` + `/api/health` → `workersAiReady` | คนอ่านโค้ดจะไม่เข้าใจผิดซ้ำ |
 | ด่านก่อน deploy | `scripts/check-cf-deploy.mjs` — สแกนไฟล์ใน `functions/` ทั้งหมด (`listFunctionFiles()`) ถ้าพบการใช้ `env.AI` แต่ `wrangler.toml` ไม่มี `[ai]` + `binding = "AI"` ⇒ **error หยุด deploy** พร้อมพิมพ์ 2 บรรทัดที่ต้องเติม / ถ้ามีครบ ⇒ `✅ binding Workers AI (AI) ประกาศไว้ใน wrangler.toml` | ป้องกันบั๊กชนิด "โค้ดเรียก binding ที่ไม่มี" ไม่ให้ขึ้น production อีก (รวมทั้งร้านที่ fork ไปใช้) |
-| เครื่องตรวจของจริง | `scripts/live-ai-check.mjs` → **`npm run cf:ai:check`** | ถาม `/api/health` + `/api/public-ai/status` ของ production (หรือ `--url http://localhost:3000`) แล้วแปลเป็นภาษาไทย: Workers AI พร้อมไหม · คีย์ Gemini มาจากเครื่อง/เซิร์ฟเวอร์/ไม่มี · ชั้นไหน ready · Local-0.1 อยู่ไหม + วิธีแก้รายข้อ · exit 0/1 |
+| เครื่องตรวจของจริง | `scripts/live-ai-check.mjs` → **`npm run cf:ai:check`** | อ่าน `/api/health` + `/api/public-ai/status` ของ production (หรือ `--url http://localhost:3000`) แล้วแปลเป็นภาษาไทย: Workers AI/binding ของ transcription พร้อมไหม · แชทใช้ tier ไหน · Local-0.1 อยู่ไหม + วิธีแก้รายข้อ · exit 0/1 |
 | เทสต์ล็อกไว้ | `scripts/cf-functions-test.ts` หมวด 30 (11 ข้อ) → รวม **459** | ล็อกว่า `[ai] binding = "AI"` ต้องอยู่ใน `wrangler.toml`, ด่าน `env.AI`↔binding ทำงาน, `_shared.ts` ห้ามอ้าง auto-bind อีก, และ `cf:ai:check` แยก 3 กรณีถูก (พร้อม / ไม่พร้อมบน production / Express ในเครื่องไม่ใช่ความผิดพลาด) |
 | เอกสาร | `docs/DEPLOY_CLOUDFLARE.md` — ขั้นที่ 8 ใหม่ + แถวตารางปัญหา 3 แถว + แก้คำอ้างผิดใน 5.2 · `docs/AI_CASCADE_V2.md` · `README.md` | เลิกสัญญาเรื่อง "ชั้นฟรีที่ไม่เคยมีอยู่" และบอกวิธีตรวจด้วยคำสั่งเดียว |
 
@@ -401,14 +405,15 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady    # �
 
 ---
 
-## 11. บันทึกเพิ่ม: แยก AI เป็น "แผนก" ตามที่เจ้าของร้านสั่ง (งานไหนให้ตัวที่เก่งจริงทำ)
+## 11. บันทึกย้อนหลัง: แยก AI เป็น "แผนก" ตามที่เจ้าของร้านสั่ง
 
-คำสั่งของเจ้าของร้านรอบนี้: *"แยกให้ AI ทำงานทุกตัวเลย แบบฟีเจอร์ที่เหมาะสม เหมือนแผนก — แผนกนี้ Gemini
-แผนกนี้ offline และอื่น ๆ เราจะได้ใช้งานแอปเราได้อย่างมีประสิทธิภาพเต็มที่แบบเฉพาะทาง"*
+> ตาราง/ลำดับ providers ในบันทึกนี้สะท้อนสถานะตอนเขียน ไม่ใช่ runtime ปัจจุบัน; chat allowlist ปัจจุบันอยู่ใน [AI_DEPARTMENTS.md](AI_DEPARTMENTS.md)
+
+เป้าหมายที่บันทึกไว้ในรอบนั้น: *"แยกงาน AI ตามฟีเจอร์ที่เหมาะสมเป็นแผนก เพื่อให้แอปทำงานได้อย่างมีประสิทธิภาพและเฉพาะทาง"*
 
 ### 11.1 ปัญหาของสายเดียว (ก่อนแก้)
 
-ทุกคำถามวิ่ง `Gemini → Workers AI → แชทสาธารณะ → Local-0.1` เหมือนกันหมด ผลจริงที่เจอ:
+ทุกคำถามวิ่งผ่าน cascade ออนไลน์ชุดเดียวแล้วค่อย fallback ไป Local-0.1 เหมือนกันหมด ผลจริงที่เจอ:
 งานเงิน/ประเมินราคาตกไปถึงแชทสาธารณะที่**เดาตัวเลขเก่งและไม่รู้ราคาร้าน** · งาน EV ตกไปถึงโมเดลที่**ปนสเปคเครื่องยนต์น้ำมัน** ·
 งานรูปตกไปถึงชั้นที่**อ่านรูปไม่ได้** · คำถามคิวงาน/สต็อกซึ่ง**คำตอบอยู่ในเครื่อง**ถูกส่งขึ้นคลาวด์ให้เดา + เผาโควต้าฟรี 1,500 ครั้ง/วัน
 
@@ -424,14 +429,14 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady    # �
 · ขั้นถามเครื่องจะยอมรับคำตอบเฉพาะตอนที่**อิงของจริง** (`grounded`: คิวงานในเครื่อง / ราคาจากบิลจริง / คู่มือ EV /
 นาฬิกาเครื่อง / สถานะซิงค์-สต็อก) ถ้าเป็นแค่คำแนะนำทั่วไปจะ**ยกให้คลาวด์ตอบต่อ** ไม่ดันทุรังตอบมั่ว
 
-### 11.3 หลักฐานจากการรันจริง (Express ในเครื่อง ไม่มีคีย์ Gemini ไม่มีเน็ตออก)
+### 11.3 หลักฐานจากการรันจริง (Express ในเครื่อง ใช้ Local-0.1 และปิด outbound network)
 
 | คำถาม | แผนก | grounded/topic | ผล |
 |---|---|---|---|
 | "มื้อนี้มีกี่คิว" (คิวจริง 4 คิว) | 🏪 เรื่องร้าน | ✅ `appointments` | ตอบจากเครื่องทันที **"ไม่เรียก AI คลาวด์แม้ครั้งเดียว"** (นับ call แล้ว = 0) |
 | "ไฟติดแต่บิดไม่ไป ซ่อมราคาเท่าไหร่" | 💰 ประเมินราคา | ✅ `bill-price` | ได้ช่วงราคาจากบิลจริง (150 บาท) + เตือนต้องถอดดูหน้างาน |
 | "จักรยานไฟฟ้าชาร์จไม่เข้า" | ⚡ รถไฟฟ้า | ✅ `ev` | ได้คู่มือ EV จริง (ลำดับวินิจฉัย 6 ขั้น + ค่ามาตรฐาน + ความปลอดภัย) |
-| "ออกบิลให้ลูกค้า Wave110i" (ต้นทุน 250/ค่าแรง 150) | 🧾 บัญชี | ❌ `none` | บอกตรง ๆ ว่าคลังออฟไลน์ไม่มีคำตอบแม่น + ชี้ทางใส่คีย์ (บน production มี Workers AI รองรับ) |
+| "ออกบิลให้ลูกค้า Wave110i" (ต้นทุน 250/ค่าแรง 150) | 🧾 บัญชี | ❌ `none` | บอกตรง ๆ ว่าคลังออฟไลน์ไม่มีคำตอบแม่น; บน production มี Workers AI รองรับเมื่อ binding พร้อม |
 | "โซ่ตึงเท่าไหร่ถึงจะพอดี" | 💬 ช่างคุย | ❌ `hint` | ไม่ถูกจับผิดเป็นงานราคา → ยังได้ชั้นฟรีครบเหมือนเดิม |
 
 ### 11.4 สิ่งที่ลูกพี่เห็นในแอป
@@ -445,8 +450,8 @@ curl -s https://motorboy-shop.pages.dev/api/health | grep workersAiReady    # �
 
 ตารางแผนกบน **production** ยังไม่ได้ตรวจจากเว็บจริง (แซนด์บ็อกซ์ยิงเน็ตออกไม่ได้) — ตรวจด้วย
 `npm run cf:ai:check` หลัง deploy (จะโชว์ตารางแผนกที่สร้างจากความสามารถจริง + ฟ้องถ้าแชทสาธารณะโผล่ในแผนกที่ต้องห้าม) ·
-คุณภาพ JSON action block ของ Workers AI กับงานเงินยังไม่วัด (ตอนนี้ให้ทำเฉพาะตอนไม่มีคีย์ Gemini และช่างต้องกดยืนยันทุก action
-— ถ้าเจอเพี้ยนบ่อย ให้ถอด `workers-ai` ออกจากแผนกบัญชีใน `aiDepartments.ts` บรรทัดเดียว)
+คุณภาพ JSON action block ของ Workers AI กับงานเงินยังไม่วัด; action ที่เสนอทุกอันต้องให้ช่างตรวจและยืนยันก่อนเสมอ
+— หากรูปแบบไม่เหมาะ ให้ถอด `workers-ai` ออกจากแผนกบัญชีใน `aiDepartments.ts` บรรทัดเดียว)
 
 **ผลตรวจรอบนั้น:** lint (`tsc --noEmit`) สะอาด · เทสต์ 9 ชุด 1,436 รายการ ผ่านหมด 0 ล้มเหลว
 (cf 469 · bill 205 · key 194 · ev 197 · ux 98 · cal 91 · biggo 79 · express 22 · dept 81) ·

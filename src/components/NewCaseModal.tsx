@@ -12,7 +12,7 @@ import {
   ChevronLeft
 } from 'lucide-react';
 import { Customer, ActiveJob, PendingSyncItem } from '../types';
-import { aiService } from '../services/aiService';
+import { loadAIService } from '../services/aiServiceLoader';
 import { getJobPrecautions, getSuggestedTools } from '../services/toolSuggestionEngine';
 import { EV_QUICK_SYMPTOMS, isEvBikeQuery } from '../data/evBikeDatabase';
 
@@ -85,18 +85,31 @@ export const NewCaseModal: React.FC<NewCaseModalProps> = ({
   const [loadingInsights, setLoadingInsights] = useState(false);
 
   useEffect(() => {
+    let active = true;
     if (selectedCustomerId) {
       const history = repairHistory.filter(i => i.customerName === customerName);
       if (history.length > 0) {
         setLoadingInsights(true);
-        aiService.getRepairInsights(history).then(res => {
-          setInsights(res);
-          setLoadingInsights(false);
-        });
+        void loadAIService()
+          .then((aiService) => aiService.getRepairInsights(history))
+          .then((res) => {
+            if (active) setInsights(res);
+          })
+          .catch(() => {
+            if (active) setInsights(null);
+          })
+          .finally(() => {
+            if (active) setLoadingInsights(false);
+          });
+      } else {
+        setInsights(null);
+        setLoadingInsights(false);
       }
     } else {
       setInsights(null);
+      setLoadingInsights(false);
     }
+    return () => { active = false; };
   }, [selectedCustomerId, customerName, repairHistory]);
 
   const [phone, setPhone] = useState('');

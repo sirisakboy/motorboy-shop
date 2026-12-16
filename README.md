@@ -3,7 +3,7 @@
 ผู้ช่วย AI เฉพาะทางสำหรับช่างซ่อมรถจักรยานยนต์ **และจักรยานไฟฟ้า (E-Bike) รุ่นทั่วไป 350W** วิเคราะห์อาการเสีย ถอดรหัสไฟเครื่องยนต์กระพริบ PGM-FI / Y-MJET, สเปกแรงขันน็อต (Torque), ระยะตั้งวาล์ว, ค่ามาตรฐานระบบไฟ 48V ของรถไฟฟ้า, ฐานข้อมูลลูกค้า, ระบบคลังอะไหล่ และระบบออกบิล/ใบเสร็จ
 
 ## Features
-- **RCMB AI ผู้ช่วยช่าง (เลือกชั้นตามชนิดงาน)**: ใช้ Gemini, Workers AI, แหล่งสำรอง และ Local-0.1 ตาม capability/availability ของแต่ละงาน; ช่วยวิเคราะห์และแนะนำขั้นตอนซ่อม
+- **RCMB AI ผู้ช่วยช่าง**: แชทและวิเคราะห์ภาพใช้ Google Gemini เมื่อมี `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์ แล้ว fallback เป็น Local-0.1 ทั้งบน Cloudflare และ Express. ไม่รับหรือเก็บ Gemini key ใน browser/localStorage. Workers AI ใช้เฉพาะ Whisper speech-to-text route แยก (Notebook และ Android live speech input) บน Cloudflare; เมื่อไม่มี binding/ถอดเสียงไม่สำเร็จให้พิมพ์แทน
 - **สเปก & ถอดรหัส FI โค้ด**: ค้นหารหัสไฟเครื่องยนต์กระพริบ, ตารางแรงขันน็อต (Torque Spec), ระยะตั้งวาล์ว และการอ่านสภาพสีหัวเทียน
 - **คู่มือช่าง (Knowledge Base)**: ขั้นตอนการวิเคราะห์ระบบไฟชาร์จ, แก้ปัญหารถสายพาน CVT ออกตัวสั่น, การวัดแรงดันปั๊มติ๊ก, และระบบหม้อน้ำ Overheat
 - **ฐานข้อมูลลูกค้า & ประวัติซ่อม**: จัดการรายชื่อลูกค้า ทะเบียนรถ และบันทึกประวัติการซ่อมพร้อมรายการอะไหล่และค่าแรง (Local Room Database)
@@ -12,7 +12,7 @@
     การ์ดในหน้าคลังโชว์ภาพพร้อมปุ่ม **ดูภาพ** (ขยายเต็มจอ ปิดได้ 3 ทาง) และ **เพิ่มภาพ** สำหรับรายการที่ยังไม่มี
     ภาพเก็บในเครื่องร้านเท่านั้น (ไม่เข้า snapshot/ไม่ขึ้นคลาวด์) และเกินงบพื้นที่เมื่อไหร่จะเตือนตรง ๆ ไม่บันทึกพลาดเงียบ ๆ
 - **ออกบิล / ใบเสร็จด่วน (Quick Invoice)**: คำนวณค่าอะไหล่และค่าแรง สรุปยอดรวมสุทธิ พร้อมฟังก์ชันคัดลอกและแชร์บิล
-- **เครื่องมือวิเคราะห์เสริม**: ฟังก์ชันจำลองการวิเคราะห์เสียงเครื่องยนต์ (Audio Sound Analyzer) และสแกนสภาพอะไหล่ (Part Visual Inspector)
+- **เครื่องมือสื่อช่าง**: บันทึก/เล่นเสียงเครื่องยนต์ในเครื่องแล้วให้ช่างพิมพ์คำบรรยาย (แชทไม่วิเคราะห์ไฟล์เสียง); Part Visual Inspector ใช้ Gemini Vision ผ่าน server-side chat route เมื่อมี key และ Local-0.1 จะแจ้งตรง ๆ หากไม่ได้วิเคราะห์ภาพ
 - **ตัวเลือกอะไหล่ในแชท (BigGo)**: 1 รายการอะไหล่ = ไม่เกิน 4 ร้าน/ตัวเลือก พร้อมรูปจริง เปิดทีละรายการ กดเลือกแล้วเข้าบิลทันที — ดู **[docs/PARTS_PICKER_FICHE.md](docs/PARTS_PICKER_FICHE.md)**
 - **ผังอะไหล่แท้ OEM (suparat.net)**: รุ่นรถ → รุ่นย่อย/ปี → หน้าผัง → เปิดผัง 1 หน้า (ภาพ + พิกัดจิ้มเลือกเบอร์) → ค้นราคาแท้
   ถ้าต้นทางพัง แอปและ `npm run cf:fiche:check` จะบอกตรง ๆ ว่าพังขั้นไหน เพราะอะไร และต้องแก้อะไร (ไม่พังเงียบอีกต่อไป)
@@ -42,63 +42,56 @@ npm run dev          # Express + เว็บ ที่ http://localhost:3000 (P
 npm run lint         # ตรวจ type ทั้ง src/, server.ts และ functions/
 npm run test:bill    # ชุดทดสอบตรรกะบิล/ค่าแรง (ต้องผ่านครบ)
 npm run test:inventory # เทสต์ merge สต็อกข้ามอุปกรณ์และ tombstones
-npm run test:cf        # เทสต์ Cloudflare Functions ออฟไลน์ 663 ข้อ ณ audit 2026-11-12 (สาย AI + PIN/D1 sync + ด่าน deploy + Android + เสียง + คลังความรู้)
-npm run test:dept    # เทสต์ "แผนก AI ของร้าน" ออฟไลน์ 88 ข้อ ณ audit 2026-11-12 (งานไหนให้ AI ตัวไหนตอบ)
-npm run cf:ai:check  # ตรวจสาย AI + สายเสียงบน production จริง (Workers AI binding / คีย์ Gemini / ชั้นถอดเสียงที่พร้อม / TTS) — ไทยล้วน
+npm run test:cf        # เทสต์ Cloudflare Functions ออฟไลน์ (สาย AI + PIN/D1 sync + ด่าน deploy + Android + เสียง + คลังความรู้)
+npm run test:dept    # เทสต์แผนกและ routing ตาม capability จริง (Gemini server key → Local-0.1; Whisper แยกจาก chat)
+npm run cf:ai:check  # อ่านสถานะ chat/Whisper binding จาก health endpoints (ไม่ทดสอบโมเดลจริง)
 npm run cf:fiche:check  # ตรวจ "ผังอะไหล่แท้ OEM" ทั้งสายกับเซิร์ฟเวอร์จริง (พังขั้นไหน เพราะอะไร แก้ยังไง)
 npm run android:check   # ด่าน shell Android แบบไม่ต้องมี JDK (จับบั๊กที่เคยทำ CI บิลด์ APK พังทั้งรอบ)
 npm run test:cal     # เทสต์ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน)
 npm run test:ev      # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า 350W (กันตอบสเปกเครื่องยนต์ใส่รถ EV)
-npm run test:key     # เทสต์คีย์ AI ที่ช่างใส่เองในเมนูตั้งค่า (คีย์ไม่รั่วเข้า log/response/URL/cloud-sync)
+npm run test:ai-config # ตรวจ migration ของค่า config เดิมและ Settings ที่ไม่มีช่อง credential
 npm run test:biggo   # เทสต์สาย BigGo Open API 133 ข้อ (ค้นด้วยรูป · โทเคน · แคช · secret ไม่หลุด · ตัวเลือกอะไหล่ทีละรายการในแชท)
 npm run test:ux      # เทสต์ต้นแบบ UI/UX มือถือ (ปุ่มอนุมัติกินช่องคำถามด่วน · ปุ่มใหญ่พอสำหรับมือเปียก)
 npm run build        # ได้ dist/ สำหรับ deploy
 ```
 
-## Deploy ขึ้น Cloudflare (แผนฟรี · แอปไม่มีบัญชีผู้ใช้)
+## Deploy ขึ้น Cloudflare (โครงสร้างพื้นฐานเริ่มใช้ฟรี · แอปไม่มีบัญชีผู้ใช้)
 
-เว็บ + API + ฐานข้อมูลคลาวด์ + AI รันบนแผนฟรีของ Cloudflare ได้ทั้งหมด:
-**Pages** (เว็บ) + **Pages Functions** (API `/api/*` เส้นทางเดิม ไม่ต้องแก้โค้ดฝั่งหน้าเว็บ) + **D1** (ฐานข้อมูลซิงค์ของร้าน)
-+ **Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ (Pollinations/DuckDuckGo) → สำรองในเครื่อง** (สาย AI 4 ชั้น ร้านไม่ตายแม้ AI ล่ม)
+เว็บ + API + ฐานข้อมูลซิงค์ใช้ Cloudflare **Pages**, **Pages Functions** และ **D1**. Chat/vision เรียก Google Gemini ด้วย server-side API key แยกต่างหาก ซึ่งอาจมีโควต้า/ค่าใช้จ่ายตามบัญชี Google; Local-0.1 fallback ทำงานในเครื่องโดยไม่ใช้ key. Whisper speech-to-text สำหรับ Notebook และ Android live speech input ใช้ Workers AI binding แยกตาม runtime/โควต้า Cloudflare.
 
 ### แผนก AI — งานไหนให้ตัวที่เก่งจริงทำ
 
-ระบบอ่านคำถามก่อนแล้วส่งเข้า **แผนก** (7 แผนก) ไม่ใช่ทุกคำถามวิ่งสายเดียวกัน:
+แชทหลักมี allowlist ตายตัว: **Gemini (ใช้ `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์) → Local-0.1** บน Cloudflare Pages และ Express. แผนกที่กำหนดไว้จะถามข้อมูลจริงในเครื่องก่อนเมื่อ grounding ได้; ไม่รับ provider/model override หรือ API credential จาก client. `/api/public-ai/status` เป็น diagnostics-only และไม่สร้างคำตอบ
 
-| แผนก | งาน | ใครตอบ |
+| แผนก | งาน | เส้นทางแชท (ทั้ง Cloudflare และ Express) |
 |---|---|---|
-| 🧾 บัญชี | ออกบิล/ปิดงาน/ตัดสต็อก | Gemini → ราคาจากบิลจริงในเครื่อง → Workers AI · **ไม่ใช้แชทสาธารณะเด็ดขาด** (เดาตัวเลข) |
-| 💰 ประเมินราคา | "ซ่อมประมาณเท่าไหร่" | Gemini → ช่วงราคาจากบิลจริงของร้าน → Workers AI · **ไม่ใช้แชทสาธารณะ** |
-| ⚡ รถไฟฟ้า | EV/จักรยานไฟฟ้า 350W | Gemini → Workers AI (prompt มีกฎ EV เข้มงวด) → คู่มือ EV ในเครื่อง · **ไม่ใช้แชทสาธารณะ** (ปนสเปคเครื่องยนต์) |
-| 📷 ตาช่าง | ถ่ายรูปอะไหล่/เฟรมคลิป | Gemini vision → Workers AI vision → Local-0.1 (บอกตรง ๆ ว่ามองรูปไม่เห็น) |
-| 🎙️ หูช่าง | ถอดเสียงโน๊ต | Gemini (ตัวเดียวที่ถอดเสียงได้จริง) → ไมค์เบราว์เซอร์รับช่วง |
-| 🏪 เรื่องร้าน | คิวงาน/สต็อก/ซิงค์/วันเวลา | **ตอบจากเครื่องก่อน** (เร็ว เป็นส่วนตัว ไม่เผาโควต้า) → Gemini → Workers AI |
-| 💬 ช่างคุย | อาการเสีย/ศัพท์ช่าง/ทั่วไป | แคสเคด v2 ครบ 4 ชั้นเหมือนเดิม |
+| 🧾 บัญชี | ออกบิล/ปิดงาน/ตัดสต็อก | ถามข้อมูลจริงในเครื่องก่อนเมื่อ grounding ได้ → Gemini เมื่อมี server key → Local-0.1 |
+| 💰 ประเมินราคา | "ซ่อมประมาณเท่าไหร่" | ราคาจากข้อมูลจริงในเครื่องก่อนเมื่อ grounding ได้ → Gemini เมื่อมี server key → Local-0.1 |
+| ⚡ รถไฟฟ้า | EV/จักรยานไฟฟ้า 350W | Gemini เมื่อมี server key → Local-0.1 พร้อมคู่มือและกฎความปลอดภัย EV ในเครื่อง |
+| 📷 ตาช่าง | ถ่ายรูปอะไหล่/เฟรมคลิป | Gemini Vision เมื่อมี server key; หากใช้ไม่ได้ Local-0.1 จะบอกตรง ๆ ว่ายังวิเคราะห์สื่อไม่ได้ |
+| 🎙️ หูช่าง | ถอดเสียง Notebook และ Android live speech input | **route แยก**: Workers AI Whisper บน Cloudflare; Express/เมื่อไม่พร้อมให้พิมพ์แทน |
+| 🏪 เรื่องร้าน | คิวงาน/สต็อก/ซิงค์/วันเวลา | ตอบจากข้อมูลจริงในเครื่องก่อนเมื่อ grounding ได้ → Gemini เมื่อมี server key → Local-0.1 |
+| 💬 ช่างคุย | อาการเสีย/ศัพท์ช่าง/ทั่วไป | Gemini เมื่อมี server key → Local-0.1 |
 
-ใต้ฟองแชททุกคำตอบมีชิปบอกว่า **แผนกไหนตอบ** · การ์ด "แผนก AI ของร้าน" อยู่ในแอปที่ **ตั้งค่า → เชื่อมต่อ AI**
-· ตารางและเหตุผลฉบับเต็ม: [docs/AI_DEPARTMENTS.md](docs/AI_DEPARTMENTS.md) · ล็อกด้วย `npm run test:dept` (88 ข้อ ณ audit 2026-11-12)
+ใต้ฟองแชทมีชิปบอกว่า **แผนกไหนตอบ** · ดูตารางและเหตุผลฉบับเต็มที่ [docs/AI_DEPARTMENTS.md](docs/AI_DEPARTMENTS.md)
 
-### แคสเคด AI v2 — ไม่มีวันเงียบ
+### Chat cascade — ไม่มีวันเงียบ
 
-คีย์ Gemini พัง/โควต้าหมด/เน็ตหลุด = ตัดไปชั้นถัดไปตามเพดานเวลา (Gemini → Workers AI → AI สาธารณะ)
-และจบที่ **น้องบอยออฟไลน์ Local-0.1 ภาษาอีสาน** ที่ตอบได้เสมอจากคลังความรู้ในเครื่อง (แนวราคาจากบิลจริงร้าน + คู่มือ EV + คิวงานจริง)
-ทั้งสายมี**งบเวลารวม 40 วินาที** — เกินนั้น Local-0.1 ตอบทันที ร้านไม่ต้องรอนานเป็นนาที
-ทุกคำตอบมี `meta` บอกว่ามาจากชั้นไหน **เหมือนกันทั้ง 3 รันไทม์** (Cloudflare Functions / Express / ในเบราว์เซอร์ตอนไม่มีเน็ต)
-· รายละเอียด: [docs/AI_CASCADE_V2.md](docs/AI_CASCADE_V2.md) · ผลตรวจระบบเชิงลึก: [docs/AI_SYSTEM_REVIEW.md](docs/AI_SYSTEM_REVIEW.md)
-และป้ายมาสคอตในแชทจะ**สลับท่าอัตโนมัติ**ตามชั้นที่ตอบ (wink=Gemini ตัวท็อป · ลุยงาน=Workers AI · หาว=AI สาธารณะ · เขิน=Local-0.1 ออฟไลน์ · งอน=ออฟไลน์แต่มองรูปไม่ได้) พร้อมดาวบอกชั้นที่ดีที่สุด
+Cloudflare และ Express ใช้ Gemini เมื่อ `GEMINI_API_KEY` ตั้งไว้ฝั่งเซิร์ฟเวอร์ แล้ว fallback เป็น **น้องบอยออฟไลน์ Local-0.1 ภาษาอีสาน** เมื่อไม่มี key, Gemini ล้มเหลว หรือเกินงบเวลา. Browser ไม่ส่ง key และ client เลือก provider/model ไม่ได้. Workers AI ไม่อยู่ใน chat/vision cascade; ใช้เฉพาะ Whisper speech-to-text route แยกที่ Notebook และ Android live speech input เรียกใช้
+ทุกคำตอบมี `meta` ระบุผู้ตอบจริง และคำตอบ Local-0.1 จะแจ้งเมื่อสื่อที่แนบยังไม่ได้วิเคราะห์. ดู readiness ด้วย `npm run cf:ai:check` และ regression tests ด้วย `npm run test:cf`, `npm run test:dept`, `npm run test:express`, `npm run test:gemini-api`
 
-### ใส่คีย์ AI ในแอปได้เลย (ไม่ต้องแตะคอมมานด์ไลน์)
+### Whisper speech-to-text และการตั้งค่า AI
 
-เปิดแอป → **ตั้งค่า → เชื่อมต่อ AI → Gemini → แก้ไข** → วางคีย์ (ขึ้นต้น `AIza` รวม 39 ตัว) → **ทดสอบคีย์นี้** → **บันทึกและใช้งาน**
-คีย์จะถูกเก็บไว้ใน **`localStorage` ของเครื่องนั้น** (ไม่ขึ้นคลาวด์ ไม่เข้า git) และแนบไปกับคำถามผ่านหัวขอ `x-gemini-key`
-ระบบใช้**คีย์ในเครื่องก่อน** แล้วค่อยใช้คีย์ของเซิร์ฟเวอร์ (`npm run cf:secret:gemini`) — ไม่มีทั้งคู่ก็ยังตอบได้ด้วย Workers AI + โหมดสำรองภาษาไทย
+ไม่มีช่องใส่ API key ในแอป. สำหรับ Express ในเครื่องให้ตั้ง `GEMINI_API_KEY` ใน environment/`.env` (ห้ามใช้ `VITE_` prefix); สำหรับ Cloudflare ตั้ง secret ด้วย `npm run cf:secret:gemini` หรือ GitHub Actions secret. `/api/health` และ `npm run cf:ai:check` รายงานแค่การมี key ไม่ได้ยืนยันว่า key/โควต้าเรียก API ได้. ห้ามเก็บหรือส่ง Gemini key จาก browser/localStorage.
 
-> **Workers AI ต้องประกาศ binding เองใน `wrangler.toml`** (`[ai]` + `binding = "AI"`) — Cloudflare Pages **ไม่ผูกให้อัตโนมัติ**
-> และหน้า Bindings ในแดชบอร์ดจะกดไม่ได้เพราะขึ้น *"Bindings for this project are being managed through wrangler.toml."*
-> ตรวจว่ามีผลจริงบน production ด้วยคำสั่งเดียว: `npm run cf:ai:check` (แปล `/api/health` เป็นภาษาไทย · ดู `workersAiReady`)
+Notebook และ Android live speech input ส่งคลิปไป Whisper speech-to-text route บน Cloudflare; Express ไม่มี service นี้. `[ai] binding = "AI"` ใน `wrangler.toml` ใช้กับ Whisper transcription เท่านั้น ไม่เกี่ยวกับแชท/vision. Binding status ไม่รับประกันว่าโมเดลจะตอบสำเร็จ; คลิปเกิน 300,000 ไบต์, ไม่มี binding หรือถอดไม่ได้จะแจ้งข้อผิดพลาดและให้พิมพ์แทนได้.
 
-> คีย์ในเบราว์เซอร์เครื่องนั้น ใครที่เปิดเครื่องดูเป็นก็เห็นได้ — เหมาะกับเครื่องร้านที่ดูแลเอง ถ้าใช้ร่วมกันหลายคนให้ตั้งคีย์ฝั่งเซิร์ฟเวอร์แทน
-> รายละเอียด + ตารางแก้ปัญหา: [docs/DEPLOY_CLOUDFLARE.md ขั้นที่ 6](docs/DEPLOY_CLOUDFLARE.md)
+การตั้งค่า AI รุ่นก่อนที่มี credential/model preference จะถูกล้างโดย migration เมื่อเปิดแอป. ตรวจ routing/config ด้วย `npm run test:ai-config`, `npm run test:gemini-api`, `npm run test:cf`, `npm run test:express` และอ่าน runtime status ด้วย `npm run cf:ai:check`.
+
+> **Workers AI binding ประกาศใน `wrangler.toml` (`[ai]` + `binding = "AI"`) สำหรับ Whisper speech-to-text (Notebook/Android) เท่านั้น** — Cloudflare Pages ไม่ผูกให้อัตโนมัติ และหน้า Bindings ในแดชบอร์ดอาจถูกจัดการผ่านไฟล์นี้
+> ตรวจ Gemini server-key readiness กับ Whisper binding แยกกันด้วย `npm run cf:ai:check`; การไม่มี Workers AI ไม่มีผลต่อ chat cascade
+
+> รายละเอียด deployment และข้อจำกัดเสียง: [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md) · [docs/VOICE_AI.md](docs/VOICE_AI.md)
 
 ```bash
 npx wrangler login
@@ -108,12 +101,9 @@ npm run build
 # npm run cf:d1:save -- <database_id>   # เซฟลง .cf.local.json ประจำเครื่อง (ชนะค่าใน wrangler.toml)
 npm run cf:db:migrate:remote
 npm run cf:deploy                      # ตรวจความพร้อม + สร้าง Pages project ให้เอง + retry เมื่อเจอ error 8000007
-npm run cf:secret:gemini               # ถ้าจะให้ทุกเครื่องในร้านใช้คีย์เดียวกัน (ถามแบบซ่อน + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง)
-                                       # หรือข้ามบรรทัดนี้แล้วไปใส่คีย์ในแอปแทน: ตั้งค่า > เชื่อมต่อ AI (คีย์อยู่ในเครื่องนั้น)
-npm run cf:deploy                      # อีกรอบเพื่อให้คีย์มีผล
 ```
 
-ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รัน release tests 12 ชุด รวมคลังซิงค์ → build → deploy):
+ครั้งถัดไปเหลือคำสั่งเดียว (pull ปลอดภัย → รัน release tests → build → deploy):
 
 ```bash
 npm run cf:release
@@ -172,7 +162,7 @@ Web CI เป็น manual-only; หากต้องการตรวจใ�
   **ยืนยัน / ยกเลิก** ขึ้นมาให้กดก่อนเสมอ — ปุ่มจริงจะ**กินช่องคำถามด่วนเท่าจำนวนปุ่มที่มีตอนนั้น** (งานทั่วไป 2 ปุ่ม ·
   งานออกบิล/ปิดงาน 3 ปุ่ม) คำถามด่วนที่เหลือคงไว้เหมือนเดิม และ**พอกดแล้วแถวคืนสถานะเป็นคำถามด่วนชุดเดิม** ·
   ปุ่มสูง ≥48px เว้นระยะชัด มีไอคอน+ข้อความกำกับ ไม่พึ่งสีเดียว — ออกแบบสำหรับ**มือเปียก/เลอะน้ำมันหน้างาน**
-  ตรรกะอยู่ที่ `src/lib/approvalQuickRow.ts` ล็อกด้วย `npm run test:ux` (237 ข้อ ณ audit 2026-11-12 — รวมกติกาฟอนต์ไทย แผงเคส และกติกาหนึ่งการกระทำ=ปุ่มเดียวต่อจอ) · ดูแนวทางเต็มใน `docs/MOBILE_UX_GUIDELINE.md`
+  ตรรกะอยู่ที่ `src/lib/approvalQuickRow.ts` ล็อกด้วย `npm run test:ux` (252 ข้อ ณ audit 2026-11-12 — รวมกติกาฟอนต์ไทย แผงเคส และกติกาหนึ่งการกระทำ=ปุ่มเดียวต่อจอ) · ดูแนวทางเต็มใน `docs/MOBILE_UX_GUIDELINE.md`
 - **ป้าย "เคสที่กำลังตรวจเช็ค" = แผงควบคุมเคส (ไม่ใช่ป้ายโชว์สถานะเฉย ๆ)**: เห็นอยู่ทุกจอด้านบนสุด —
   ปุ่มเปิดเคส**ปุ่มเดียวต่อสถานะ** (ไม่มีเคส = ปุ่มประเชิญเปิดเคส · มีเคส = **เปิดเคส · เลือกรุ่นรถ**) ·
   ปุ่มเปิดบิล**ปุ่มเดียว** = แถบสรุปงานจริง "อะไหล่ N · ค่าแรง M · รวม ฿X · ดูบิล ›" (บิลว่างก็ยังโชว์ ชวนเพิ่มรายการ) ·

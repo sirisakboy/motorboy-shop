@@ -9,6 +9,7 @@ import {
   type AdapterSyncResult,
   type AdapterDescriptor,
 } from './memoryAdapters';
+import { redactFieldSymptomPersonalData } from './fieldSymptomService';
 
 export type MemoryCategory =
   | 'shop_rule'
@@ -50,93 +51,113 @@ export interface AIMemoryItem {
   syncedToGoogleDrive: boolean;
 }
 
+const FIELD_MANUAL_TITLE_PREFIX = '📸 คู่มือปฏิบัติจริง:';
+
+/** Defense-in-depth for legacy field-manual memories before local storage or any adapter sync. */
+export function sanitizeFieldManualAIMemory(memory: AIMemoryItem): AIMemoryItem {
+  const legacy = memory as AIMemoryItem & { phone?: string; licensePlate?: string; imageDataUrl?: string };
+  const isFieldManual = memory.isFieldManual === true
+    || (memory.category === 'learned_solution' && typeof memory.title === 'string' && memory.title.startsWith(FIELD_MANUAL_TITLE_PREFIX));
+  if (!isFieldManual) return memory;
+
+  const identity = {
+    customerName: memory.customerName,
+    phone: legacy.phone,
+    licensePlate: legacy.licensePlate,
+  };
+  const redact = (value?: string) => {
+    if (typeof value !== 'string') return value;
+    return redactFieldSymptomPersonalData(value, identity)
+      .replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi, '[ภาพถูกตัดออก]');
+  };
+  const redactList = (values?: string[]) => values?.map((value) => redact(value) || '').filter(Boolean);
+  const {
+    customerName: _customerName,
+    phone: _phone,
+    licensePlate: _licensePlate,
+    imageUrl: _imageUrl,
+    imageDataUrl: _imageDataUrl,
+    ...technicalMemory
+  } = legacy;
+
+  return {
+    ...technicalMemory,
+    title: redact(memory.title) || '',
+    content: redact(memory.content) || '',
+    bikeModel: redact(memory.bikeModel),
+    partNo: redact(memory.partNo),
+    realCause: redact(memory.realCause),
+    tags: redactList(memory.tags),
+    styleSignature: redact(memory.styleSignature),
+    triggerKeywords: redactList(memory.triggerKeywords),
+    isFieldManual: true,
+  };
+}
+
 const STORAGE_KEY = MEMORY_LOCAL_STORAGE_KEY;
 const GOOGLE_DRIVE_OWNER_ACCOUNT = 'sirisakkhacha@gmail.com';
 
-const INITIAL_MEMORIES: AIMemoryItem[] = [
+type LegacyMemorySample = Pick<AIMemoryItem, 'id' | 'category' | 'title' | 'content' | 'source'> &
+  Partial<Pick<AIMemoryItem, 'bikeModel' | 'customerName' | 'tags' | 'styleSignature'>>;
+
+// The old app seeded these fabricated shop/customer memories into real user storage.
+// Remove only untouched copies: if a shop edited any identifying field, preserve it for review.
+const LEGACY_MEMORY_SAMPLE_FIELDS = [
+  'id', 'category', 'title', 'content', 'source', 'bikeModel', 'customerName',
+  'partNo', 'realCause', 'imageUrl', 'isFieldManual', 'tags', 'styleSignature', 'triggerKeywords',
+] as const;
+const LEGACY_MEMORY_SAMPLES: LegacyMemorySample[] = [
   {
-    id: 'mem-1',
-    category: 'shop_rule',
-    title: 'นโยบายน้ำมันเครื่องร้านบอย อะไหล่ยนต์',
+    id: 'mem-1', category: 'shop_rule', title: 'นโยบายน้ำมันเครื่องร้านบอย อะไหล่ยนต์',
     content: 'น้ำมันเครื่อง 4 จังหวะของร้าน แนะนำเกรด 10W-30 หรือ 10W-40 กึ่งสังเคราะห์/สังเคราะห์แท้ บริการเปลี่ยนถ่ายฟรีค่าแรงเมื่อซื้อน้ำมันที่ร้าน',
-    tags: ['น้ำมันเครื่อง', '4T', 'ฟรีค่าแรง'],
-    source: 'owner_taught',
-    createdAt: new Date(Date.now() - 86400000 * 10).toISOString(),
-    confidence: 1.0,
-    syncedToGoogleDrive: false,
+    tags: ['น้ำมันเครื่อง', '4T', 'ฟรีค่าแรง'], source: 'owner_taught',
   },
   {
-    id: 'mem-style-1',
-    category: 'repair_style',
-    title: 'สไตล์การซ่อมและให้คำแนะนำประจำร้านบอย',
+    id: 'mem-style-1', category: 'repair_style', title: 'สไตล์การซ่อมและให้คำแนะนำประจำร้านบอย',
     content: 'เน้นซ่อมให้จบจริง ไม่ยัดเยียดเปลี่ยนมั่ว: แจ้งจุดเสียจริงหน้างานให้ลูกค้าเห็นก่อนเสนอเปลี่ยน ใช้ของแท้ศูนย์หรือเทียบเกรดคุณภาพ ประกอบน็อตสำคัญตามค่าแรงขันปอนด์ และแจ้งช่วงราคาเบื้องต้นอย่างโปร่งใสเสมอ',
     tags: ['สไตล์ร้านบอย', 'งานคุณภาพ', 'โปร่งใส'],
-    styleSignature: 'แก้จบตรงจุด • อะไหล่แท้/เทียบคุณภาพ • แจ้งหน้างานก่อนเปลี่ยน',
-    source: 'owner_taught',
-    createdAt: new Date(Date.now() - 86400000 * 9).toISOString(),
-    confidence: 1.0,
-    syncedToGoogleDrive: false,
+    styleSignature: 'แก้จบตรงจุด • อะไหล่แท้/เทียบคุณภาพ • แจ้งหน้างานก่อนเปลี่ยน', source: 'owner_taught',
   },
   {
-    id: 'mem-2',
-    category: 'learned_solution',
-    title: 'Wave 110i สตาร์ทติดยากตอนเช้า เบาดับ',
+    id: 'mem-2', category: 'learned_solution', title: 'Wave 110i สตาร์ทติดยากตอนเช้า เบาดับ',
     content: 'Wave 110i (ปี 2012-2019) อาการสตาร์ทติดยากตอนเช้า เบาดับ ให้ตรวจเช็ควาล์วยันเป็นอันดับแรก ตั้งระยะวาล์วไอดี 0.10mm และไอเสีย 0.10mm อาการจะหายขาด',
-    bikeModel: 'Honda Wave 110i',
-    tags: ['Wave 110i', 'วาล์วยัน', 'เบาดับ'],
-    source: 'repair_case',
-    createdAt: new Date(Date.now() - 86400000 * 7).toISOString(),
-    confidence: 0.98,
-    syncedToGoogleDrive: false,
+    bikeModel: 'Honda Wave 110i', tags: ['Wave 110i', 'วาล์วยัน', 'เบาดับ'], source: 'repair_case',
   },
   {
-    id: 'mem-3',
-    category: 'part_pricing',
-    title: 'อัตราค่าแรงช่างกลางประจำร้าน',
+    id: 'mem-3', category: 'part_pricing', title: 'อัตราค่าแรงช่างกลางประจำร้าน',
     content: 'เปลี่ยนชุดโซ่สเตอร์ Wave/Dream คิด 30 บาท, รถออโตเมติกเปลี่ยนสายพาน+เม็ดชาม คิด 120 บาท, ล้างลิ้นเร่งรีเซ็ตกล่อง ECU คิด 150 บาท',
-    tags: ['ค่าแรง', 'โซ่สเตอร์', 'สายพาน', 'ลิ้นเร่ง'],
-    source: 'owner_taught',
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-    confidence: 1.0,
-    syncedToGoogleDrive: false,
+    tags: ['ค่าแรง', 'โซ่สเตอร์', 'สายพาน', 'ลิ้นเร่ง'], source: 'owner_taught',
   },
   {
-    id: 'mem-4',
-    category: 'customer_bike',
-    title: 'สเปกรถคุณสมเกียรติ (Wave 125i ปลาวาฬ)',
+    id: 'mem-4', category: 'customer_bike', title: 'สเปกรถคุณสมเกียรติ (Wave 125i ปลาวาฬ)',
     content: 'คุณสมเกียรติ Wave 125i สีขาว เครื่องโมดิฟายลูกสูบ 53mm แคมแต่ง ห้ามใช้น้ำมันเครื่องเกรดแร่ ให้ใช้สังเคราะห์แท้ 10W-40 เท่านั้น',
-    bikeModel: 'Honda Wave 125i ปลาวาฬ',
-    customerName: 'คุณสมเกียรติ',
-    tags: ['Wave 125i', 'สังเคราะห์แท้'],
-    source: 'owner_taught',
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    confidence: 0.95,
-    syncedToGoogleDrive: false,
+    bikeModel: 'Honda Wave 125i ปลาวาฬ', customerName: 'คุณสมเกียรติ',
+    tags: ['Wave 125i', 'สังเคราะห์แท้'], source: 'owner_taught',
   },
   {
-    id: 'mem-5',
-    category: 'technician_tip',
-    title: 'ข้อควรระวังชามหน้า PCX 160 / Click 160',
+    id: 'mem-5', category: 'technician_tip', title: 'ข้อควรระวังชามหน้า PCX 160 / Click 160',
     content: 'น็อตยึดชามหน้าเบอร์ 22 ขันปอนด์ 108 N·m ให้หยอดน้ำยากันคลายสีน้ำเงิน (Medium Strength) เสมอ ห้ามยิงบล็อกลมเกินรอบ',
-    bikeModel: 'Honda PCX 160',
-    tags: ['PCX 160', 'Click 160', 'ชามหน้า', '108Nm'],
-    source: 'repair_case',
-    createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-    confidence: 0.99,
-    syncedToGoogleDrive: false,
+    bikeModel: 'Honda PCX 160', tags: ['PCX 160', 'Click 160', 'ชามหน้า', '108Nm'], source: 'repair_case',
   },
   {
-    id: 'mem-6',
-    category: 'shop_rule',
-    title: 'เงื่อนไขลูกค้านำอะไหล่มาเอง',
+    id: 'mem-6', category: 'shop_rule', title: 'เงื่อนไขลูกค้านำอะไหล่มาเอง',
     content: 'หากลูกค้านำอะไหล่มาเอง งานยางและงานโซ่สเตอร์คิดค่าแรง 60 บาท (สูตรค่าแรงร้านคูณ 2 รวมค่าเครื่องมือสึกหรอแล้ว) งานอื่นคิดค่าแรงเพิ่ม 20% จากราคาปกติ และแจ้งลูกค้าว่าร้านไม่รับประกันตัวอะไหล่ รับประกันเฉพาะงานติดตั้ง',
-    tags: ['อะไหล่มาเอง', 'ค่าแรงคูณ2', 'ประกันงาน'],
-    source: 'owner_taught',
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-    confidence: 1.0,
-    syncedToGoogleDrive: false,
+    tags: ['อะไหล่มาเอง', 'ค่าแรงคูณ2', 'ประกันงาน'], source: 'owner_taught',
   },
 ];
+
+export function isLegacyAIMemorySample(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  const expected = LEGACY_MEMORY_SAMPLES.find((sample) => sample.id === record.id);
+  if (!expected) return false;
+  return LEGACY_MEMORY_SAMPLE_FIELDS.every((key) => JSON.stringify(record[key]) === JSON.stringify((expected as Record<string, unknown>)[key]));
+}
+
+export function removeLegacyAIMemorySamples<T>(values: T[]): { values: T[]; removed: number } {
+  const cleaned = values.filter((value) => !isLegacyAIMemorySample(value));
+  return { values: cleaned, removed: values.length - cleaned.length };
+}
 
 const KNOWN_BIKE_REGEX = /\b(wave\s*110i?|wave\s*125i?|click\s*125i?|click\s*160|pcx\s*150|pcx\s*160|adv\s*160|lead\s*125|giorno|scoopy\s*i?|dream|super\s*cub|fino|mio|aerox|nmax|xmax|grand\s*filano|fazzio|finn|msx|cbr|r15|mt15|exciter)\b/i;
 
@@ -168,7 +189,7 @@ function extractAutoTags(text: string, extra: Array<string | undefined> = []): s
 
 type Listener = (memories: AIMemoryItem[]) => void;
 
-class AIMemoryService {
+export class AIMemoryService {
   private memories: AIMemoryItem[] = [];
   private listeners: Set<Listener> = new Set();
   private lastSyncedAt: string | null = null;
@@ -191,27 +212,35 @@ class AIMemoryService {
   private loadFromStorage() {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          this.memories = parsed;
-          // Ensure core repair_style baseline exists if upgrading from older storage
-          if (!this.memories.some((m) => m.id === 'mem-style-1')) {
-            const styleSeed = INITIAL_MEMORIES.find((m) => m.id === 'mem-style-1');
-            if (styleSeed) this.memories.splice(1, 0, styleSeed);
-          }
-          localDexieMemoryAdapter.pushBundle(this.buildBundle()).catch(() => {});
-          return;
-        }
+      if (!stored) {
+        // No localStorage copy is not permission to overwrite a possible IndexedDB-only backup.
+        this.memories = [];
+        return;
       }
-      this.memories = [...INITIAL_MEMORIES];
-      this.saveToStorage();
+      const parsed: unknown = JSON.parse(stored);
+      const prior = Array.isArray(parsed) ? parsed : [];
+      const withoutLegacySamples = removeLegacyAIMemorySamples(prior);
+      this.memories = withoutLegacySamples.values
+        .filter((memory) => memory && typeof memory === 'object')
+        .map((memory) => sanitizeFieldManualAIMemory(memory as AIMemoryItem));
+
+      // Empty storage stays empty: never invent customer, repair, pricing, or shop-policy records.
+      const sanitizedStored = JSON.stringify(this.memories);
+      if (withoutLegacySamples.removed > 0 || sanitizedStored !== stored) {
+        localStorage.setItem(STORAGE_KEY, sanitizedStored);
+      }
+      // Mirror existing localStorage records; if migration removed the last fake sample, this clears its IndexedDB mirror too.
+      if (prior.length > 0 || withoutLegacySamples.removed > 0) {
+        localDexieMemoryAdapter.pushBundle(this.buildBundle()).catch(() => {});
+      }
     } catch {
-      this.memories = [...INITIAL_MEMORIES];
+      // Blocked/corrupt storage must not make the app invent or display sample memories.
+      this.memories = [];
     }
   }
 
   private saveToStorage() {
+    this.memories = this.memories.map(sanitizeFieldManualAIMemory);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.memories));
     } catch (e) {
@@ -237,7 +266,7 @@ class AIMemoryService {
   }
 
   public getMemories(): AIMemoryItem[] {
-    return [...this.memories];
+    return this.memories.map(sanitizeFieldManualAIMemory);
   }
 
   public getLastSyncedAt(): string | null {
@@ -288,7 +317,7 @@ class AIMemoryService {
       ? data.tags.slice(0, 6)
       : extractAutoTags(`${data.title} ${data.content}`, [data.bikeModel, data.partNo]);
 
-    const newItem: AIMemoryItem = {
+    const newItem = sanitizeFieldManualAIMemory({
       id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       category: normalizeCategory(data.category),
       title: data.title.trim(),
@@ -307,7 +336,7 @@ class AIMemoryService {
       createdAt: new Date().toISOString(),
       confidence: 1.0,
       syncedToGoogleDrive: false,
-    };
+    });
 
     this.memories.unshift(newItem);
     this.saveToStorage();
@@ -399,13 +428,13 @@ class AIMemoryService {
   public updateMemory(id: string, updates: Partial<AIMemoryItem>): boolean {
     const idx = this.memories.findIndex((m) => m.id === id);
     if (idx !== -1) {
-      this.memories[idx] = {
+      this.memories[idx] = sanitizeFieldManualAIMemory({
         ...this.memories[idx],
         ...updates,
         category: updates.category ? normalizeCategory(updates.category) : this.memories[idx].category,
         updatedAt: new Date().toISOString(),
         syncedToGoogleDrive: false,
-      };
+      });
       this.saveToStorage();
       this.scheduleBackgroundMemorySync();
       return true;
@@ -423,23 +452,26 @@ class AIMemoryService {
       exportedAt: new Date().toISOString(),
       totalMemories: this.memories.length,
       categoryCounts: this.getCategoryCounts(),
-      memories: this.memories.map((m) => ({
-        id: m.id,
-        category: m.category,
-        title: m.title,
-        content: m.content,
-        bikeModel: m.bikeModel,
-        customerName: m.customerName,
-        partNo: m.partNo,
-        realCause: m.realCause,
-        tags: m.tags,
-        styleSignature: m.styleSignature,
-        source: m.source,
-        createdAt: m.createdAt,
-        updatedAt: m.updatedAt,
-        usageCount: m.usageCount,
-        syncedToGoogleDrive: m.syncedToGoogleDrive,
-      })),
+      memories: this.memories.map((memory) => {
+        const m = sanitizeFieldManualAIMemory(memory);
+        return {
+          id: m.id,
+          category: m.category,
+          title: m.title,
+          content: m.content,
+          bikeModel: m.bikeModel,
+          ...(m.isFieldManual ? {} : { customerName: m.customerName }),
+          partNo: m.partNo,
+          realCause: m.realCause,
+          tags: m.tags,
+          styleSignature: m.styleSignature,
+          source: m.source,
+          createdAt: m.createdAt,
+          updatedAt: m.updatedAt,
+          usageCount: m.usageCount,
+          syncedToGoogleDrive: m.syncedToGoogleDrive,
+        };
+      }),
     };
   }
 
@@ -541,7 +573,7 @@ class AIMemoryService {
 
   /**
    * AI Memory Mapping Engine:
-   * 1) อ่านแท็ก <!--LEARN_MEMORY:...--> ที่ Gemini จัดหมวดหมู่มาให้ (รองรับทั้ง object และ array)
+   * 1) อ่านแท็ก <!--LEARN_MEMORY:...--> ที่ AI สร้างจากบทสนทนา (รองรับทั้ง object และ array)
    * 2) Fallback Heuristic Mapper เมื่อผู้ใช้สอนตรงๆ ในแชท (เช่น "จำไว้ว่า", "สไตล์ร้านเรา", "แก้จบแล้ว")
    */
   public detectAndLearnFromChat(

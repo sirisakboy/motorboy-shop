@@ -1,6 +1,4 @@
-import type { CapacitorConfig } from '@capacitor/cli';
-
-const config: CapacitorConfig = {
+const config = {
   // Unique package ID: installable beside the existing WebView-shell APK.
   appId: 'com.motorboy.rcmb.shine',
   appName: 'MotorBoy Shine',

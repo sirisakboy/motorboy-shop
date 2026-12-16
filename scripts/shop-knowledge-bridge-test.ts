@@ -70,8 +70,22 @@ assert.equal(biggoService.cleanPartSearchQuery('ยางนอก IRC 2.25-17 W
 assert.equal(biggoService.cleanPartSearchQuery('ยางนอก bicycle 26'), 'ยางนอกจักรยาน bicycle tire 26', 'bicycle context should disambiguate a generic outer-tire alias');
 assert.equal(biggoService.cleanPartSearchQuery('ยางนอก e-bike 20x4'), 'ยางนอกจักรยานไฟฟ้า e-bike tire 20x4', 'e-bike context should disambiguate a generic outer-tire alias');
 assert.equal(partMarketSearchQueries('electric bike tire 26 inch')[0], 'ยางนอกจักรยานไฟฟ้า e-bike tire 26 inch', 'English electric-bike context should not resolve to a bicycle tire');
+assert.equal(partMarketSearchQueries('electric bicycle inner tube 26 inch')[0], 'ยางในจักรยานไฟฟ้า e-bike inner tube 26 inch', 'electric-bicycle context must beat the bicycle inner-tube alias');
+assert.equal(partMarketSearchQueries('electric bike tube 26 inch')[0], 'ยางในจักรยานไฟฟ้า e-bike inner tube 26 inch', 'a contextual English tube query should map to an e-bike inner tube');
+assert.equal(partMarketSearchQueries('bike tube 26 inch')[0], 'ยางในจักรยาน bicycle inner tube 26 inch', 'bike tube should map to a bicycle inner tube rather than the broad tire synonym');
+assert.equal(partMarketSearchQueries('motorbike tube 17 inch')[0], 'ยางในมอเตอร์ไซค์ motorcycle inner tube 17 inch', 'motorbike tube should map to a motorcycle inner tube');
+assert.equal(partMarketSearchQueries('electric bike tire lever')[0], 'ที่งัดยาง tire lever จักรยานไฟฟ้า e-bike', 'a specific e-bike tire-lever query must not be treated as an outer tire');
+assert.equal(partMarketSearchQueries('bicycle tire lever')[0], 'ที่งัดยาง tire lever จักรยาน', 'a specific bicycle tire-lever query must not be treated as an outer tire');
+assert.equal(partMarketSearchQueries('tire 10 inch motorcycle')[0], 'ยางนอกมอเตอร์ไซค์ motorcycle tire 10 inch', 'vehicle context after the part name should disambiguate tire searches');
+assert.equal(partMarketSearchQueries('motorbike tire 90/90-17')[0], 'ยางนอกมอเตอร์ไซค์ motorcycle tire 90/90-17', 'motorcycle tire sizing with a slash must be preserved');
+assert.deepEqual(partMarketSearchQueries('electric bike tire and tube 26 inch'), [
+  'ยางนอกจักรยานไฟฟ้า e-bike tire 26 inch',
+  'ยางในจักรยานไฟฟ้า e-bike inner tube 26 inch',
+], 'a query requesting both tire and tube should produce separate contextual candidates');
 assert.deepEqual(partMarketSearchQueries('tire 26 inch'), ['tire 26 inch'], 'an unqualified English tire query must remain unambiguous');
 assert.deepEqual(partMarketSearchQueries('tube 26 inch'), ['tube 26 inch'], 'an unqualified English tube query must not inherit tire synonyms');
+assert.deepEqual(partMarketSearchQueries('inner tube 26 inch'), ['inner tube 26 inch'], 'an unqualified inner-tube query must remain unambiguous');
+assert.deepEqual(partMarketSearchQueries('ช่วยค้นหา tire 90/90-17'), ['tire 90/90-17'], 'clean unqualified tire queries without destroying slash-separated sizing');
 assert.equal(biggoService.cleanPartSearchQuery('ยางนอก'), 'ยางนอก', 'an unqualified tire query must not expand into the ambiguous phrase tire/tube');
 assert.equal(biggoService.cleanPartSearchQuery('ด้ายเบรกหน้า/หลัก (เส้น)'), 'สายเบรกมอเตอร์ไซค์ brake cable หน้า หลัง', 'the noisy front/rear brake-cable seed should normalize to both sides');
 assert.equal(biggoService.cleanPartSearchQuery('ฟิล์มกระจกมอเตอร์ไซค์ (ข้าง)'), 'ฟิล์มกันฝ้ากันน้ำติดกระจกมองข้างมอเตอร์ไซค์ motorcycle anti-fog mirror film ต่อข้าง', 'mirror-film terms must not be mislabeled as motorcycle electrical parts');

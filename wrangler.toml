@@ -13,14 +13,13 @@
 #       ประจำเครื่องและชนะค่าในไฟล์นี้ → ไม่ต้องแก้ wrangler.toml จึงไม่ชนตอน git pull)
 #   3) npm run cf:db:migrate:remote
 #   4) npm run cf:project:create            → สร้าง Pages project ก่อน (ไม่งั้นขั้น 5/6 จะบอกว่า project ไม่มีอยู่)
-#   5) npm run cf:secret:gemini             (ถามคีย์แบบซ่อน + ล้าง escape + ตรวจว่าเป็นคีย์ Gemini จริง)
-#   6) npm run cf:deploy                    (สร้าง Pages project ให้เองถ้ายังไม่มี + retry เมื่อเจอ
+#   5) npm run cf:deploy                    (สร้าง Pages project ให้เองถ้ายังไม่มี + retry เมื่อเจอ
 #                                            "Project not found [code: 8000007]" = ฝั่ง Cloudflare ยัง sync ไม่เสร็จ)
 #
 # ครั้งถัดไป: npm run cf:release  (pull ปลอดภัย → รันเทสต์ 4 ชุด → build → deploy คำสั่งเดียวจบ)
 
 name = "motorboy-shop"
-compatibility_date = "2026-11-27"
+compatibility_date = "2026-11-12"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 
@@ -43,7 +42,7 @@ pages_build_output_dir = "dist"
 binding = "DB"
 database_name = "motorboy-db"
 # database_id "ไม่ใช่ความลับ" — เป็นแค่หมายเลขฐานข้อมูล จะเข้าถึงได้ต้องผ่านการล็อกอินบัญชี Cloudflare
-# (ของที่ห้ามหลุดคือ GEMINI_API_KEY ซึ่งตั้งผ่าน npm run cf:secret:gemini ไม่เคยอยู่ในไฟล์นี้)
+# Secrets สำหรับบริการเสริมตั้งผ่าน Cloudflare Pages secret; ห้ามใส่ค่าลับในไฟล์นี้
 # ต้อง commit ค่าจริงไว้ เพราะ Cloudflare Pages แบบ Git integration build จากไฟล์นี้บนเครื่องของมัน
 # ค้าง placeholder ไว้ = build ฝั่งคลาวด์พังทันที (เคยเจอจริง: check "Cloudflare Pages" ขึ้น failure)
 # ร้านอื่นที่ fork ไปใช้: npm run cf:d1:save -- <id ของตัวเอง> → ค่าใน .cf.local.json จะชนะบรรทัดข้างล่าง
@@ -62,24 +61,13 @@ binding = "AI"
 
 [env.preview.vars]
 APP_NAME = "MotorBoy - บอย อะไหล่ยนต์ PRO"
-GEMINI_MODEL = "gemini-2.5-flash"
-GEMINI_TRANSCRIBE_MODEL = "gemini-2.5-flash"
 
-# ---- Workers AI (AI สำรองชั้นที่ 2 ของแคสเคด: Gemini → Workers AI → ชุดสำรองไม่ใช้คีย์ → Local-0.1) ----
-# สำคัญมาก: Cloudflare Pages **ไม่ได้ผูก binding นี้ให้อัตโนมัติ** (โค้ดใน functions/ เช็ก `env.AI`
-# จึงเป็น undefined มาตลอด → แคสเคดข้ามชั้น 2 ไปชั้น 3 เสมอ ทั้งที่เอกสารบอกว่ามีชั้นนี้)
-# และในแดชบอร์ดจะเพิ่มเองไม่ได้ เพราะขึ้นข้อความ:
-#   "Bindings for this project are being managed through wrangler.toml."
-# → ทางเดียวคือประกาศในไฟล์นี้ แล้ว deploy ใหม่หนึ่งรอบ (npm run cf:deploy หรือ npm run cf:release)
-# ตรวจหลัง deploy: curl https://motorboy-shop.pages.dev/api/health → ต้องได้ "workersAiReady": true
-#                   (หรือสั่ง npm run cf:ai:check ให้แปลผลเป็นภาษาไทยให้)
-# โควต้า: Workers AI บนแผนฟรีคิดเป็น Neurons รายวัน — ไม่มีคีย์ ไม่มีบัตร ก็ใช้ได้
+# ---- Workers AI: Whisper speech-to-text only (Notebook + Android input; separate from chat/vision) ----
+# Cloudflare Pages does not add this binding automatically; declare it here so `env.AI` is available.
+# In the dashboard bindings are managed through wrangler.toml, so redeploy after changing this binding.
+# Check `/api/health` → `voiceTranscription.workersAiReady`; chat uses GEMINI_API_KEY instead.
 [ai]
 binding = "AI"
 
 [vars]
 APP_NAME = "MotorBoy - บอย อะไหล่ยนต์ PRO"
-GEMINI_MODEL = "gemini-2.5-flash"
-GEMINI_TRANSCRIBE_MODEL = "gemini-2.5-flash"
-# หมายเหตุ: GEMINI_API_KEY ห้ามใส่ในไฟล์นี้ (จะ commit ขึ้น repo)
-# ให้ตั้งผ่าน: npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop

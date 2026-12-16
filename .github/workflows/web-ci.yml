@@ -40,18 +40,19 @@ jobs:
       - run: npm run test:pricing
       # Internal pricing APIs: bearer auth fail-closed, draft-only writes, validation and audit batching.
       - run: npm run test:pricing-api
-      # เทสต์เชิงพฤติกรรมสาย AI ฝั่ง Express: ยิง HTTP จริงเข้า app จริง (Gemini จำลองในเครื่องผ่าน GEMINI_BASE_URL)
-      # ตรวจว่าทุกชั้นส่ง meta บอกที่มา / สตรีมขาดกลางทางไม่ทำให้คำตอบซ้ำ / provider ที่ร้านเลือกถูกเคารพ
-      # (เดิมฝั่งนี้ถูกตรวจด้วย src.includes(...) ล้วนๆ จึงจับบั๊กเชิงพฤติกรรมไม่ได้ — ดู docs/AI_SYSTEM_REVIEW.md §5)
+      # Express runtime is tested through HTTP; it has local chat only and no transcription service.
       - run: npm run test:express
       # เทสต์ปฏิทินนัดหมายงานซ่อม (คิวงานในเครื่องร้าน): เวลาไทย, เส้นทางสำรอง localStorage, กฎ pending_confirmation ของ AI
       - run: npm run test:cal
       # เทสต์งานรถไฟฟ้า/จักรยานไฟฟ้า (E-Bike 350W): จับประเภทรถ, บิล/ค่าแรง/เครื่องมือ EV,
       # และล็อกกัน "ตอบผิดโลก" — ห้ามสเปกวาล์ว/หัวเทียนหลุดเข้าไปในเคสรถไฟฟ้า
       - run: npm run test:ev
-      # เทสต์คีย์ AI ที่ช่างใส่เองในเมนูตั้งค่า (เก็บในเครื่องร้าน): ลำดับคีย์ เครื่อง->เซิร์ฟเวอร์,
-      # คีย์ต้องไม่รั่วเข้า log/response/cloud-sync และกฎรูปแบบคีย์ต้องตรงกันทั้ง 3 ที่
-      - run: npm run test:key
+      # Verify old browser AI settings are migrated away and the active route stays fixed.
+      - run: npm run test:ai-config
+      - run: npm run test:ai-persona
+      - run: npm run test:gemini-api
+      - run: npm run test:real-data
+      - run: npm run test:field-symptom
       # เทสต์สาย BigGo Open API (ใบรับรองทางการของร้าน): โทเคน client_credentials, ค้นด้วยรูป v4,
       # แคช 10 นาที, กฎห้ามการ์ดไร้รูป/ราคา 0, secret ห้ามหลุด, เลเยอร์โมดัลทับมาสคอต,
       # CI บิลด์ APK เปิดอัตโนมัติเฉพาะ commit ที่แตะโค้ด Android (paths filter) และห้ามมีเวิร์กโฟลว์ Android ซ้ำซ้อน

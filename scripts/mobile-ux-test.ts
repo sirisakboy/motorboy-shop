@@ -171,9 +171,10 @@ const Q3 = ['เช็คสต็อกโซ่', 'ออกบิลลูก
     && speech.indexOf('this.isStartPending = true;') < speech.indexOf('this.stopSpeaking();'));
   const androidShim = fs.readFileSync('src/lib/androidShell.ts', 'utf8');
   const cloudSpeech = fs.readFileSync('src/services/cloudSpeechRecognition.ts', 'utf8');
-  check('VOICE9 Android live speech ใช้ MediaRecorder + Cloudflare Whisper ไม่เรียก native SpeechRecognizer/Google app',
+  check('VOICE9 Android live speech ใช้ MediaRecorder + shared Whisper speech-to-text route โดยไม่ส่ง provider override หรือเรียก native SpeechRecognizer',
     androidShim.includes('w.SpeechRecognition = CloudSpeechRecognition')
-    && cloudSpeech.includes("transcribeVoiceNote(blob, mimeType, 'workers-ai')")
+    && cloudSpeech.includes('transcribeVoiceNote(blob, mimeType)')
+    && !/transcribeVoiceNote\(blob, mimeType,\s*['"]/.test(cloudSpeech)
     && !androidShim.includes('s.startSpeech('));
   check('VOICE10 ปล่อยกด PTT แล้ว flush คลิปสุดท้ายรอผลถอดเสียงแทน abort ทิ้ง',
     fs.readFileSync('src/components/HandsFreeDashboardModal.tsx', 'utf8').includes("stopListening('hands-free', { flush: true })")
@@ -357,11 +358,12 @@ check('K8 กล่องข้อความ: ปุ่มกดแล้ว�
 check('K9 แชทเต็ม: ตอนรออนุมัติ คำถามด่วนที่เหลือก็ขยายเป็น ≥44px ด้วย (แถวเดียวกันต้องกดง่ายเท่ากัน)', panel.includes("min-h-[44px] py-2"));
 check('K10 กลุ่มปุ่มมี role=group + ป้ายบอกหน้าที่ (ผู้ช่วยอ่านจอรู้ว่าเป็นชุดอนุมัติ)', bubble.includes('role="group"') && bubble.includes('ยืนยันหรือยกเลิกการดำเนินการที่ AI เสนอ'));
 const oemUi = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
+const mascotPageMenuUi = fs.readFileSync('src/components/mascot/mascot.pageMenu.ts', 'utf8');
 check('K11 OEM tablet/mobile: คำอธิบายและป้ายรองซ่อนจนกว่าพื้นที่ header จะพอ', oemUi.includes('hidden md:block text-xs text-slate-400') && oemUi.includes('hidden md:flex items-center gap-2'));
 check('K12 OEM มือถือ: Push/Pull และบันทึกภาพย้ายเข้าแผงเครื่องมือพับเก็บ', oemUi.includes('showMobileTools &&') && oemUi.includes('id="oem-mobile-tools"') && oemUi.includes('setShowMobileTools((value) => !value)'));
 check('K13 OEM มือถือ: แถบแท็บไม่ wrap และเลื่อนแนวนอนได้', oemUi.includes('flex-nowrap overflow-x-auto') && oemUi.includes('aria-pressed={tab ==='));
 check('K14 RCMB: มีปุ่มเมนูหน้านี้แยกจากปุ่มถามปกติ และส่งบริบทหน้าที่กำลังโฟกัส', types.includes('onOpenPageMenu?: () => void;') && bubble.includes('เมนูหน้านี้') && app.includes('onOpenPageMenu={() =>') && app.includes('หน้าปัจจุบัน: ${mascotScreen.title}'));
-check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่องกรอกที่มองเห็นจริง ณ เวลากด', app.includes('querySelectorAll<HTMLElement>(controlSelector)') && app.includes('getBoundingClientRect()') && app.includes('focusedLabel') && app.includes('uniqueControls.join') && app.includes('ห้ามเดาฟังก์ชันที่ไม่มีในรายการ'));
+check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่องกรอกที่มองเห็นจริง ณ เวลากด', mascotPageMenuUi.includes('getBoundingClientRect()') && mascotPageMenuUi.includes('getComputedStyle') && app.includes('focusedLabel') && app.includes('uniqueControls.join') && app.includes('ห้ามเดาฟังก์ชันที่ไม่มีในรายการ'));
 
 // =====================================================================
 // F. ขอบเขตที่ห้ามแตะ (ตามคำสั่งลูกพี่)
@@ -369,7 +371,7 @@ check('K15 RCMB: เมนูอ่านเฉพาะปุ่ม/ช่อ�
 const overlay = fs.readFileSync('src/components/mascot/MascotOverlay.tsx', 'utf8');
 const mascotActivity = fs.readFileSync('src/components/mascot/mascot.activity.ts', 'utf8');
 check('L1 มาสคอต: ยังส่ง props เดิมเข้ากล่องข้อความครบ (เพิ่มเฉพาะ approval)', overlay.includes('<MascotBubble\n            {...bubble}') || overlay.includes('{...bubble}'));
-check('L2 มาสคอต: activity map เลือกท่า think/alert ผ่าน presentation แยกจากเลเยอร์ภาพ', overlay.includes('activityPresentation.pose') && mascotActivity.includes("working: { label: 'กำลังประมวลผล', pose: 'think'") && mascotActivity.includes("error: { label: 'เกิดข้อผิดพลาด', pose: 'alert'"));
+check('L2 มาสคอต: runtime activity map ใช้ท่า RCMB working/error ที่ตรงกับสถานะ', overlay.includes('activityPresentation.pose') && mascotActivity.includes("working: { label: 'กำลังประมวลผล', pose: 'working'") && mascotActivity.includes("error: { label: 'เกิดข้อผิดพลาด', pose: 'error'"));
 const card = fs.readFileSync('src/components/chat/GarageActionCard.tsx', 'utf8');
 check('L3 การ์ดอนุมัติในแชทเดิมยังอยู่ (ปุ่มแถวคำถามด่วนคือทางลัดเพิ่ม ไม่ใช่ของแทน)', card.includes("onConfirm?.(action)") && card.includes("onCancel?.(action.id)"));
 check('L4 การ์ดเดิมกับแถวใหม่ใช้กฎปุ่มบิลชุดเดียวกัน (3 ปุ่มเมื่อออกบิล/ปิดงาน)', card.includes("const isInvoiceAction = type === 'create_invoice';") && card.includes("const isCompletedJob = type === 'update_job_status'"));
@@ -1379,6 +1381,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
 {
   const inventorySource = fs.readFileSync('src/components/InventoryTrackerModal.tsx', 'utf8');
   const appSource = fs.readFileSync('src/App.tsx', 'utf8');
+  const pageMenuSource = fs.readFileSync('src/components/mascot/mascot.pageMenu.ts', 'utf8');
   const mascotBubble = fs.readFileSync('src/components/mascot/MascotBubble.tsx', 'utf8');
   const mascotTypes = fs.readFileSync('src/components/mascot/mascot.types.ts', 'utf8');
   const inventoryHtml = renderToStaticMarkup(
@@ -1418,8 +1421,8 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Y4 RCMB page menu: มีปุ่มเมนูหน้านี้ อ่าน control ที่มองเห็นจริง และจับ Focus ปัจจุบัน',
     mascotBubble.includes('onOpenPageMenu') && mascotBubble.includes('เมนูหน้านี้')
     && appSource.includes('document.activeElement')
-    && appSource.includes('querySelectorAll<HTMLElement>(controlSelector)'));
-  const blockedActionLine = appSource.split('\n').find((line) => line.includes('const blockedAction =')) ?? '';
+    && pageMenuSource.includes('querySelectorAll<HTMLElement>(MASCOT_PAGE_CONTROL_SELECTOR)'));
+  const blockedActionLine = pageMenuSource.split('\n').find((line) => line.includes('MASCOT_BLOCKED_PAGE_ACTION =')) ?? '';
   const blockedActionStart = blockedActionLine.indexOf('= /') + 3;
   const blockedActionEnd = blockedActionLine.lastIndexOf('/i;');
   const blockedActionSource = blockedActionStart >= 3 && blockedActionEnd > blockedActionStart
@@ -1436,17 +1439,15 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && blockedActionPattern.test('Apply changes')
     && blockedActionPattern.test('เพิ่มสินค้า')
     && !blockedActionPattern.test('Open inventory'));
-  check('Y5 RCMB shortcuts: แสดงปุ่มคีย์ลัดที่กดได้จริง ตรวจ element ก่อน click และกรองคำสั่งเสี่ยง',
+  check('Y5 RCMB shortcuts: แสดงปุ่มคีย์ลัดแบบแตะง่าย และเชื่อมกับตัวจัดการ action ที่ค้น control ปัจจุบันก่อนกด',
     mascotBubble.includes('pageMenuActions.map') && mascotBubble.includes('action.onRun')
     && mascotBubble.includes('min-h-12 min-w-0')
     && mascotTypes.includes('pageMenuActions?: Array')
-    && appSource.includes('blockedAction.test(label)')
-    && appSource.includes('delete|remove|cancel')
-    && appSource.includes('payment|checkout|log')
-    && appSource.includes('control.isConnected')
-    && appSource.includes("!control.closest('.mascot-root')")
-    && appSource.includes('control.click()')
-    && appSource.includes('setMascotPageMenuActions([])'));
+    && appSource.includes('createMascotPageMenuActions')
+    && pageMenuSource.includes('findMascotPageRoot(doc)')
+    && pageMenuSource.includes('target.click()')
+    && pageMenuSource.includes("!control.closest('.mascot-root')")
+    && pageMenuSource.includes('onActionRun?.()'));
 }
 
 
@@ -1457,7 +1458,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   const menuLabels = [
     'สรุปงานร้าน', 'คลังอะไหล่', 'สร้างบิล & ประเมินราคา', 'ฐานข้อมูลลูกค้า',
     'ประวัติงานซ่อมบันทึก', 'ตารางเช็คระยะบำรุงรักษา', 'ปฏิทินนัดหมายงานซ่อม',
-    'สแกน ECU ด้วย OBD-II', 'ระยะวาล์ว', 'วงจรสีสายไฟ', 'วิเคราะห์เสียงเครื่อง', 'ตรวจสอบสภาพอะไหล่',
+    'สแกน ECU ด้วย OBD-II', 'ระยะวาล์ว', 'วงจรสีสายไฟ', 'บันทึก/ฟังเสียงเครื่อง', 'ตรวจสอบสภาพอะไหล่',
     'ผังอะไหล่แท้', 'คู่มือซ่อมจักรยานไฟฟ้า', 'บำรุงเครื่องมือ',
     'โทรคุยกับน้อง Racing MotorBoy', 'โหมดมือเลอะ (Hands-Free)', 'สำรองข้อมูลร้าน',
   ];

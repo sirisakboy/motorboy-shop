@@ -201,18 +201,21 @@ export const decodeEntities = decodeHtmlEntities;
 
 /** ดึงช่วง HTML ของ element ตาม class แล้วคืนรายการแท็กเปิด + เนื้อใน (best effort สำหรับ div/li ที่ไม่ซ้อนกันลึก) */
 export function elementsByClass(html: string, className: string, tag = '*'): Array<{ open: string; inner: string }> {
-  const out: Array<{ open: string; inner: string }> = [];
+  const matches: Array<{ open: string; index: number }> = [];
   // Match any element by default, mirroring Cheerio's $(".class") selector.
   const tagPattern = tag === '*' ? '[a-z][\\w:-]*' : tag;
-  const re = new RegExp("<" + tagPattern + "\\b[^>]*class\\s*=\\s*[\"\\x27][^\"\\x27]*\\b" + className + "\\b[^\"\\x27]*[\"\\x27][^>]*>", "gi");
+  const re = new RegExp("<(" + tagPattern + ")\\b[^>]*>", "gi");
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
-    const open = m[0];
-    const rest = html.slice(m.index + open.length, m.index + open.length + 3000);
-    const stop = rest.search(new RegExp("<" + tagPattern + "\\b[^>]*class\\s*=\\s*[\"\\x27][^\"\\x27]*\\b" + className + "\\b", "i"));
-    out.push({ open, inner: stop > 0 ? rest.slice(0, stop) : rest });
+    const classTokens = attr(m[0], 'class').split(/\s+/).filter(Boolean);
+    if (classTokens.includes(className)) matches.push({ open: m[0], index: m.index });
   }
-  return out;
+  return matches.map((match, index) => {
+    const start = match.index + match.open.length;
+    const limit = Math.min(html.length, start + 3000);
+    const nextMatch = matches[index + 1]?.index ?? limit;
+    return { open: match.open, inner: html.slice(start, Math.min(limit, nextMatch)) };
+  });
 }
 
 /** ดึงข้อความใน <b>...</b> ตัวแรก */
@@ -229,7 +232,10 @@ export function firstImgSrc(inner: string): string {
 
 /** ดึง id ของ element (#partImage ฯลฯ) */
 export function elementById(html: string, id: string): string {
-  const re = new RegExp(`<[^>]*\\bid\\s*=\\s*["']?${id}["']?[^>]*>`, 'i');
-  const m = html.match(re);
-  return m ? m[0] : '';
+  const re = /<[a-z][\w:-]*\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(html))) {
+    if (attr(match[0], 'id') === id) return match[0];
+  }
+  return '';
 }

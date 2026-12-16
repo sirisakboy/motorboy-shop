@@ -72,7 +72,7 @@ export const MASCOT_CAPABILITIES: Record<MascotScreenId, MascotCapability[]> = {
   ],
   valve: [capability('valve-reference', 'ค้นหาสเปกระยะวาล์ว', 'ดูระยะไอดี ไอเสีย และข้อมูลตั้งวาล์ว')],
   wiring: [capability('wiring-reference', 'ค้นหาวงจรไฟ', 'ดูสีสายไฟและแนวทางตรวจวงจร')],
-  sound: [capability('sound-analysis', 'วิเคราะห์เสียงเครื่อง', 'ส่งเสียงให้ AI ช่วยแยกอาการ', 'งานหลัก', 'write')],
+  sound: [capability('sound-analysis', 'บันทึกเสียงเครื่อง', 'บันทึกไว้ฟังเอง แล้วเลือกอาการตัวอย่างหรือพิมพ์คำบรรยายให้แชทช่วยแนะนำ (ระบบไม่วิเคราะห์ไฟล์เสียง)', 'งานหลัก', 'write')],
   inspector: [capability('part-inspection', 'ตรวจสภาพอะไหล่จากภาพ', 'ส่งภาพชิ้นส่วนเพื่อช่วยประเมินสภาพ', 'งานหลัก', 'write')],
   maintenance: [capability('maintenance-reference', 'ดูตารางเช็กระยะ', 'ค้นหารายการบำรุงรักษาตามระยะ')],
   tool_maintenance: [capability('tool-care', 'ดูแลเครื่องมือช่าง', 'ตรวจแนวทางดูแลและบำรุงเครื่องมือ')],

@@ -1,6 +1,6 @@
 /**
- * MotorBoy Pro - Client Media Extractor (Image, Audio, Video Key-Frames)
- * เตรียมไฟล์ภาพ เสียง และวิดีโอ (ดึงเฟรมสำคัญ + แปลงฐาน 64) ให้ AI วิเคราะห์อาการและประเมินราคาได้แม่นยำ
+ * MotorBoy Pro - Client Media Extractor (Image, local audio playback, Video Key-Frames)
+ * เตรียมไฟล์ภาพ/เฟรมวิดีโอสำหรับ Gemini Vision เมื่อ server key พร้อม; ไฟล์เสียงอ่านไว้ฟังบนอุปกรณ์เท่านั้นและไม่ส่งให้ chat วิเคราะห์
  */
 
 export interface ExtractedVideoResult {
@@ -8,7 +8,6 @@ export interface ExtractedVideoResult {
   durationSec: number;
   frames: string[];
   thumbnail: string;
-  inlineClip?: string;
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {
@@ -57,7 +56,7 @@ export async function compressImageFile(file: File, maxDim = 1280, quality = 0.8
 }
 
 /**
- * อ่านไฟล์เสียง (รองรับ mp3, wav, webm, m4a, ogg) จำกัดขนาดไม่เกิน 10MB เพื่อส่งวิเคราะห์เสียงเครื่อง/อาการ
+ * อ่านไฟล์เสียงในเครื่อง (รองรับ mp3, wav, webm, m4a, ogg) จำกัดไม่เกิน 10MB เพื่อเล่น/ดูตัวอย่างในเครื่อง; chat route ไม่วิเคราะห์ไฟล์เสียงเครื่องยนต์
  */
 export async function prepareAudioFile(file: File): Promise<{ dataUrl: string; fileName: string; sizeMb: number }> {
   const sizeMb = +(file.size / (1024 * 1024)).toFixed(2);
@@ -69,8 +68,8 @@ export async function prepareAudioFile(file: File): Promise<{ dataUrl: string; f
 }
 
 /**
- * ดึงเฟรมสำคัญจากวิดีโอ (4 เฟรมตลอดช่วงคลิป) เพื่อส่งให้ AI วิเคราะห์ภาพเคลื่อนไหว
- * และแนบไฟล์วิดีโอจริงเพิ่มถ้าขนาด <= 6MB เพื่อให้วิเคราะห์ได้ทั้งภาพและเสียงในคลิปเดียว
+ * ดึงเฟรมสำคัญจากวิดีโอ (4 เฟรมตลอดช่วงคลิป) — chat ส่งเฉพาะภาพเฟรมให้ Gemini Vision ฝั่ง server เมื่อมี key
+ * Local-0.1 fallback อาจไม่เห็นภาพ; ไม่ส่งไฟล์วิดีโอต้นฉบับหรือเสียงในคลิปให้ chat
  */
 export async function extractVideoKeyFrames(
   file: File,
@@ -134,21 +133,11 @@ export async function extractVideoKeyFrames(
       frames.push(canvas.toDataURL('image/jpeg', 0.8));
     }
 
-    let inlineClip: string | undefined;
-    if (file.size <= 6 * 1024 * 1024) {
-      try {
-        inlineClip = await readFileAsDataUrl(file);
-      } catch {
-        inlineClip = undefined;
-      }
-    }
-
     return {
       fileName: file.name,
       durationSec: Math.round(duration),
       frames,
       thumbnail: frames[0] || '',
-      inlineClip,
     };
   } finally {
     URL.revokeObjectURL(objectUrl);

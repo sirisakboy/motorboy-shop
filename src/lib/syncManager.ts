@@ -9,6 +9,14 @@
  */
 
 import { apiUrl } from './apiUrl';
+import {
+  fieldSymptomSyncRecords,
+  normalizeFieldSymptomSyncRecords,
+  preferFieldSymptomIncoming,
+  retainLocalSymptomIdentity,
+  toCloudFieldSymptomRecord,
+} from '../services/fieldSymptomService';
+import type { FieldSymptomSyncRecord } from '../services/fieldSymptomService';
 import { INVENTORY_SALES_HISTORY_MAX_DAYS, inventoryInvoiceTimestamp } from '../services/inventoryPlanning';
 import { PendingSyncItem } from '../types/job';
 import {
@@ -319,13 +327,16 @@ export class SyncManager {
    * Queue item for offline synchronization into Dexie / Local Storage
    */
   public async queueOfflineItem(
-    item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'> & { id?: string }
+    item: Omit<PendingSyncItem, 'id' | 'createdAt' | 'status'> & {
+      id?: string;
+      status?: PendingSyncItem['status'];
+    }
   ): Promise<PendingSyncItem> {
     const newItem: PendingSyncItem = {
       id: item.id || `pending_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       createdAt: new Date().toISOString(),
-      status: 'sync_pending',
       ...item,
+      status: item.source === 'visual-library' ? 'local_only' : (item.status || 'sync_pending'),
     };
 
     try {
@@ -418,6 +429,8 @@ export class SyncManager {
     const errors: string[] = [];
 
     for (const item of pendingItems) {
+      // Defense-in-depth: legacy visual-library rows may still say sync_pending after an upgrade.
+      if (item.status === 'local_only' || item.source === 'visual-library') continue;
       if (item.status !== 'sync_pending') continue;
 
       if (!remotePushHandler) {
@@ -662,7 +675,7 @@ export class SyncManager {
         dexieInvCount = await dexieDb.inventory.count();
         dexieRepairCount = await dexieDb.repairs.count();
         if (dexieDb.symptomLogs) {
-          dexieSymptomCount = await dexieDb.symptomLogs.count();
+          dexieSymptomCount = (await dexieDb.symptomLogs.toArray()).filter((record) => !record.deletedAt).length;
         }
         if (dexieDb.syncSnapshots) dexieSnapshotCount = await dexieDb.syncSnapshots.count();
         if (dexieDb.syncConflicts) dexieConflictCount = await dexieDb.syncConflicts.count();
@@ -806,19 +819,31 @@ export class SyncManager {
     };
   }
 
-  /**
-   * บันทึกอาการซ่อมด้วยภาพถ่ายลงฐานข้อมูลออฟไลน์ (IndexedDB / Dexie)
-   */
-  public async saveSymptomPhotoOffline(record: OfflineSymptomPhotoRecord): Promise<void> {
+  /** Read active symptom records and sync tombstones from the local IndexedDB store. */
+  public async loadSymptomPhotosOffline(): Promise<OfflineSymptomPhotoRecord[]> {
     try {
-      if (dexieDb) {
-        if (!dexieDb.isOpen()) await dexieDb.open();
-        if (dexieDb.symptomLogs) {
-          await dexieDb.symptomLogs.put(record);
-        }
-      }
+      if (!dexieDb?.symptomLogs) return [];
+      if (!dexieDb.isOpen()) await dexieDb.open();
+      return await dexieDb.symptomLogs.toArray();
+    } catch (err) {
+      console.warn('Dexie symptomLogs read warning:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Persist a symptom record or deletion tombstone to IndexedDB. Returns false when the table is
+   * unavailable so the caller can rely on its verified LocalStorage fallback instead.
+   */
+  public async saveSymptomPhotoOffline(record: OfflineSymptomPhotoRecord): Promise<boolean> {
+    try {
+      if (!dexieDb?.symptomLogs) return false;
+      if (!dexieDb.isOpen()) await dexieDb.open();
+      await dexieDb.symptomLogs.put(record);
+      return true;
     } catch (err) {
       console.warn('Dexie symptomLogs save warning:', err);
+      return false;
     }
   }
 
@@ -1141,7 +1166,7 @@ export class SyncManager {
           archivedHistory = await dexieDb.archivedJobs.toArray();
         }
         if (dbSymptomCases.length === 0 && dexieDb.symptomLogs) {
-          dbSymptomCases = await dexieDb.symptomLogs.toArray();
+          dbSymptomCases = (await dexieDb.symptomLogs.toArray()).filter((record) => !record.deletedAt);
         }
       }
     } catch (err) {
@@ -1449,9 +1474,13 @@ export class SyncManager {
   }): Promise<{ pushed: boolean; pushedAt: string; skippedNoChange: boolean; revision: number }> {
     const now = new Date().toISOString();
     const centralKnowledge = payload.centralKnowledge || loadLocalCentralKnowledge();
+    // Old browser builds may still hand us DEFAULT_FIELD_CASES. Canonicalize at the network boundary
+    // so no caller can upload an unedited starter sample; its baseline timestamp becomes a tombstone.
+    const symptomCases = fieldSymptomSyncRecords(normalizeFieldSymptomSyncRecords(payload.symptomCases || []))
+      .map(toCloudFieldSymptomRecord);
     const currentHash = computeSyncHash({
       partEdits: payload.partEdits || {},
-      symptomCases: payload.symptomCases || [],
+      symptomCases,
       bikeModels: payload.bikeModels || [],
       centralCount: centralKnowledge.length,
     });
@@ -1481,7 +1510,7 @@ export class SyncManager {
           syncHash: currentHash,
           updatedAt: now,
           partEdits: payload.partEdits || {},
-          symptomCases: payload.symptomCases || [],
+          symptomCases,
           bikeModels: payload.bikeModels || [],
           centralKnowledge,
         }),
@@ -1526,9 +1555,13 @@ export class SyncManager {
     pulledAt: string;
   }> {
     const now = new Date().toISOString();
+    const normalizedCurrentCases = fieldSymptomSyncRecords(
+      normalizeFieldSymptomSyncRecords(currentState.symptomCases)
+    ) as unknown as TCase[];
+    const stateWithCanonicalCases = { ...currentState, symptomCases: normalizedCurrentCases };
     const nowMs = Date.now();
     if (!currentState.force && nowMs - this.lastAutoPullAt < this.AUTO_PULL_COOLDOWN_MS) {
-      return { hasChanges: false, ...currentState, pulledAt: now };
+      return { hasChanges: false, ...stateWithCanonicalCases, pulledAt: now };
     }
     try {
       const lastPullRev = Number(localStorage.getItem('motorboy:last_pull_revision') || '0');
@@ -1539,7 +1572,7 @@ export class SyncManager {
         : '/api/cloud-sync/pull';
       const res = await fetch(apiUrl(query), { headers: this.shopInventoryPinHeaders(), cache: 'no-store' });
       if (!res.ok) {
-        return { hasChanges: false, ...currentState, pulledAt: now };
+        return { hasChanges: false, ...stateWithCanonicalCases, pulledAt: now };
       }
       this.lastAutoPullAt = nowMs;
       const remote = await res.json();
@@ -1547,7 +1580,7 @@ export class SyncManager {
         localStorage.setItem('motorboy:last_pull_revision', String(remote.revision));
       }
       if (remote?.unchanged) {
-        return { hasChanges: false, ...currentState, pulledAt: now };
+        return { hasChanges: false, ...stateWithCanonicalCases, pulledAt: now };
       }
       let hasChanges = false;
       const pendingConflicts: Array<Omit<SyncConflictRecord, 'id'>> = [];
@@ -1587,40 +1620,48 @@ export class SyncManager {
         }
       }
 
-      // 2. Merge symptomCases by id + updatedAt + strategy
+      // 2. Merge symptom cases deterministically by updatedAt; deletions win timestamp ties.
+      // This also migrates any exact legacy starter case into a tombstone before it reaches UI/storage.
+      const canonicalRemoteCases = Array.isArray(remote.symptomCases)
+        ? fieldSymptomSyncRecords(normalizeFieldSymptomSyncRecords(remote.symptomCases))
+            .map(toCloudFieldSymptomRecord) as unknown as TCase[]
+        : [];
       const caseMap = new Map<string, TCase>();
-      for (const localCase of currentState.symptomCases) {
-        caseMap.set(localCase.id, localCase);
-      }
-      if (Array.isArray(remote.symptomCases)) {
-        for (const remoteCase of remote.symptomCases as TCase[]) {
-          if (!remoteCase || !remoteCase.id) continue;
-          const localCase = caseMap.get(remoteCase.id);
-          if (!localCase) {
-            caseMap.set(remoteCase.id, remoteCase);
-            hasChanges = true;
-          } else if (computeSyncHash(remoteCase) !== computeSyncHash(localCase)) {
-            const result = this.resolveConflict(
-              { id: localCase.id, data: localCase, updatedAt: localCase.updatedAt || 0 },
-              { id: remoteCase.id, data: remoteCase, updatedAt: remoteCase.updatedAt || 0 },
-              strategy
-            );
-            if (result.hasConflict) {
-              caseMap.set(remoteCase.id, result.resolvedData);
-              if (result.winner !== 'local') hasChanges = true;
-              pendingConflicts.push({
-                entityType: 'symptomCases',
-                recordId: remoteCase.id,
-                recordLabel: (remoteCase as any).symptomTitle || (localCase as any).symptomTitle || remoteCase.id,
-                winner: result.winner,
-                strategy,
-                localUpdatedAt: localCase.updatedAt,
-                remoteUpdatedAt: remoteCase.updatedAt,
-                resolvedAt: now,
-              });
-            }
-          }
+      for (const localCase of normalizedCurrentCases) caseMap.set(localCase.id, localCase);
+      for (const remoteCase of canonicalRemoteCases) {
+        if (!remoteCase || !remoteCase.id) continue;
+        const localCase = caseMap.get(remoteCase.id);
+        if (!localCase) {
+          caseMap.set(remoteCase.id, remoteCase);
+          hasChanges = true;
+          continue;
         }
+        if (computeSyncHash(remoteCase) === computeSyncHash(localCase)) continue;
+
+        const incomingWins = preferFieldSymptomIncoming(
+          localCase as unknown as FieldSymptomSyncRecord,
+          remoteCase as unknown as FieldSymptomSyncRecord,
+        );
+        if (incomingWins) {
+          caseMap.set(
+            remoteCase.id,
+            retainLocalSymptomIdentity(
+              localCase as unknown as FieldSymptomSyncRecord,
+              remoteCase as unknown as FieldSymptomSyncRecord,
+            ) as unknown as TCase,
+          );
+          hasChanges = true;
+        }
+        pendingConflicts.push({
+          entityType: 'symptomCases',
+          recordId: remoteCase.id,
+          recordLabel: (remoteCase as any).symptomTitle || (localCase as any).symptomTitle || remoteCase.id,
+          winner: incomingWins ? 'remote' : 'local',
+          strategy: 'LAST_WRITE_WINS_WITH_DELETE_TIEBREAK',
+          localUpdatedAt: localCase.updatedAt,
+          remoteUpdatedAt: remoteCase.updatedAt,
+          resolvedAt: now,
+        });
       }
       const mergedCases = Array.from(caseMap.values()).sort((a, b) =>
         String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
@@ -1691,7 +1732,7 @@ export class SyncManager {
         pulledAt: now,
       };
     } catch {
-      return { hasChanges: false, ...currentState, pulledAt: now };
+      return { hasChanges: false, ...stateWithCanonicalCases, pulledAt: now };
     }
   }
 }

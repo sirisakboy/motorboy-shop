@@ -1,4 +1,3 @@
-import { apiUrl } from '../lib/apiUrl';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, Activity, Mic, Square, Play, Pause, Sparkles, Send, Volume2, AlertCircle, AlertTriangle, RefreshCw, Upload } from 'lucide-react';
 import { prepareAudioFile } from '../lib/mediaExtractor';
@@ -7,7 +6,7 @@ import { requestDeviceStream, stopDeviceStream } from '../lib/devicePermissions'
 interface EngineSoundAnalyzerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSendToChat: (prompt: string, audioBase64?: string | null) => void;
+  onSendToChat: (prompt: string) => void;
 }
 
 export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> = ({
@@ -18,11 +17,10 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [audioBase64, setAudioBase64] = useState<string | null>(null);
   const [audioFileName, setAudioFileName] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
-  const [audioAiWarning, setAudioAiWarning] = useState<string | null>(null);
+  const audioAiWarning = 'ข้อจำกัดปัจจุบัน: แชทไม่ได้รับหรือวิเคราะห์ไฟล์เสียงเครื่องยนต์; ใช้คลิปไว้ฟังเอง แล้วเลือกอาการตัวอย่างหรือพิมพ์คำบรรยายแทน (Whisper speech-to-text ใช้ถอดคำพูด ไม่วิเคราะห์เสียงเครื่องยนต์)';
   const [bikeModelNote, setBikeModelNote] = useState('');
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -52,7 +50,6 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
         URL.revokeObjectURL(audioUrl);
         setAudioUrl(null);
       }
-      setAudioBase64(null);
       setAudioFileName(null);
       setIsPlaying(false);
       setMicError(null);
@@ -60,47 +57,6 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       return;
     }
 
-    let cancelled = false;
-    const checkAudioAiAvailability = async () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        if (!cancelled) {
-          setAudioAiWarning(
-            'ออฟไลน์: ส่งเสียงให้ AI ไม่ได้ชั่วคราว; เลือกอาการตัวอย่างด้านล่างได้'
-          );
-        }
-        return;
-      }
-
-      try {
-        const res = await fetch(apiUrl('/api/health'));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (cancelled) return;
-
-        if (data?.ai?.geminiAuthBlocked || !data?.ai?.geminiKeyConfigured) {
-          setAudioAiWarning(
-            'AI วิเคราะห์เสียงยังไม่พร้อม — เลือกอาการตัวอย่างด้านล่างแทนได้'
-          );
-        } else if (data?.freeTierOptimization?.geminiRateCooldownActive) {
-          setAudioAiWarning(
-            'โควตาวิเคราะห์เสียงเต็มชั่วคราว — ลองอีกครั้งภายหลังหรือเลือกอาการตัวอย่างแทน'
-          );
-        } else {
-          setAudioAiWarning(null);
-        }
-      } catch {
-        if (!cancelled) {
-          setAudioAiWarning(
-            'ตรวจสถานะ AI ไม่ได้ — หากส่งเสียงไม่ผ่าน ให้เลือกอาการตัวอย่างแทน'
-          );
-        }
-      }
-    };
-
-    checkAudioAiAvailability();
-    return () => {
-      cancelled = true;
-    };
   }, [isOpen, stopRecording, audioUrl]);
 
   if (!isOpen) return null;
@@ -113,7 +69,6 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       URL.revokeObjectURL(audioUrl);
       setAudioUrl(null);
     }
-    setAudioBase64(null);
     setAudioFileName(null);
     audioChunksRef.current = [];
     let recordingStream: MediaStream | null = null;
@@ -147,14 +102,6 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
         const url = URL.createObjectURL(blob);
         setAudioUrl(url);
 
-        // Convert blob to base64 Data URL for Gemini Multimodal API
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          if (typeof reader.result === 'string') {
-            setAudioBase64(reader.result);
-          }
-        };
-        reader.readAsDataURL(blob);
       };
 
       recorder.start(250);
@@ -195,7 +142,6 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
       const prepared = await prepareAudioFile(file);
       const previewUrl = URL.createObjectURL(file);
       setAudioUrl(previewUrl);
-      setAudioBase64(prepared.dataUrl);
       setAudioFileName(`${prepared.fileName} (${prepared.sizeMb} MB)`);
     } catch (err: any) {
       setMicError(err?.message || 'ไม่สามารถอ่านไฟล์เสียงได้');
@@ -215,18 +161,13 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
   };
 
   const handleSendRecordedAudio = () => {
-    if (!audioBase64) return;
+    if (!audioUrl) return;
     const modelContext = bikeModelNote.trim() ? ` (รุ่นรถ: ${bikeModelNote.trim()})` : '';
     const sourceLabel = audioFileName ? `ไฟล์เสียง "${audioFileName}"` : 'คลิปเสียงที่อัดสด';
-    const prompt = `ช่วยวิเคราะห์เสียงผิดปกติของเครื่องยนต์จาก${sourceLabel}ที่แนบมานี้อย่างละเอียด${modelContext}:
-1) ลักษณะเสียง: ความถี่ จังหวะเสียง และจุดกำเนิดเสียงที่เป็นไปได้มากที่สุด (ฝาสูบ/วาล์ว, โซ่ราวลิ้น, แคร้งสายพาน CVT, หรือท่อนล่างก้านสูบ)
-2) สาเหตุหลักตามหลักการทำงานจริงของเครื่องยนต์
-3) ความเสี่ยงหากยังฝืนขับขี่ต่อไป (ระดับความอันตราย)
-4) ลำดับขั้นตอนการรื้อตรวจเช็ค 1-2-3 และเครื่องมือจำเป็น
-5) รายการอะไหล่ที่ต้องเตรียม สเปกค่ามาตรฐาน และประเมินราคาค่าอะไหล่ + ค่าแรงเบื้องต้นเป็นช่วง (฿ต่ำสุด–฿สูงสุด) พร้อมหมายเหตุ "เป็นการประเมินเบื้องต้น ต้องตรวจเช็คหน้างานจริงก่อนตกลงราคา"
-6) กรุณาแนบกล่อง action \`\`\`garage_action (เช่น open_tool: 'valve_specs' หรือ 'parts_diagram' หรือ create_invoice) ให้ช่างกดยืนยันต่อได้ทันทีครับ`;
+    const prompt = `ช่างบันทึก${sourceLabel}${modelContext}ไว้ฟังเอง แต่ระบบไม่ได้แนบหรือวิเคราะห์ไฟล์เสียงนี้ในแชท\nอย่าอ้างว่าได้ยินเสียงแล้วหรือเดาจุดเสียจากไฟล์ที่ไม่ได้รับ กรุณาบอกช่างให้พิมพ์คำบรรยายเสียง (เช่น แต๊ก/หอน/เคาะ, เกิดตอนเดินเบาหรือเร่ง, มาจากตำแหน่งใด) แล้วจึงแนะนำขั้นตอนตรวจที่ปลอดภัยและระบุจุดที่ต้องวัด/ถอดเช็คก่อนสรุป\nWhisper speech-to-text ใช้ถอดคำพูดเท่านั้น ไม่วิเคราะห์เสียงเครื่องยนต์`;
 
-    onSendToChat(prompt, audioBase64);
+    // Keep the recording local; the chat receives the written symptom description only.
+    onSendToChat(prompt);
     onClose();
   };
 
@@ -234,32 +175,32 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
     {
       title: 'เสียงดังแต๊กๆๆ บริเวณฝาสูบ/วาล์ว',
       desc: 'ดังถี่ตามรอบเครื่องยนต์ เร่งเครื่องแล้วดังขึ้นชัดเจน',
-      prompt: 'ตรวจวิเคราะห์เสียงผิดปกติ: "เครื่องยนต์มีเสียงดังแต๊กๆๆ บริเวณฝาสูบตามรอบคันเร่ง"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) แยกระหว่างระยะห่างวาล์วห่าง/ยัน vs โซ่ราวลิ้นหย่อน/ตัวดันโซ่เสีย\n2) วิธีตรวจเช็คกระเดื่องวาล์วและแคมชาร์ฟอย่างละเอียด\n3) ลำดับการรื้อ สเปกฟิลเลอร์เกจมาตรฐาน และประเมินราคาค่าอะไหล่ + ค่าแรงเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องตรวจเช็คหน้างานจริงก่อนตกลงราคา)\n4) กรุณาแนบ action card ```garage_action (open_tool: "valve_specs" หรือ create_invoice) เพื่อให้ช่างกดยืนยันต่อได้ทันทีครับ',
+      prompt: 'จากคำบรรยายเสียงที่ช่างเลือก (เป็นข้อความ ไม่ได้แนบไฟล์เสียง): "เครื่องยนต์มีเสียงดังแต๊กๆๆ บริเวณฝาสูบตามรอบคันเร่ง"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) แยกระหว่างระยะห่างวาล์วห่าง/ยัน vs โซ่ราวลิ้นหย่อน/ตัวดันโซ่เสีย\n2) วิธีตรวจเช็คกระเดื่องวาล์วและแคมชาร์ฟอย่างละเอียด\n3) ลำดับการรื้อ สเปกฟิลเลอร์เกจมาตรฐาน และประเมินราคาค่าอะไหล่ + ค่าแรงเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องตรวจเช็คหน้างานจริงก่อนตกลงราคา)\n4) กรุณาแนบ action card ```garage_action (open_tool: "valve_specs" หรือ create_invoice) เพื่อให้ช่างกดยืนยันต่อได้ทันทีครับ',
     },
     {
       title: 'เสียงหอน/ดังวิ้งๆ บริเวณแคร้งสายพาน CVT',
       desc: 'ดังตอนออกตัวหรือตอนผ่อนคันเร่ง มีอาการสั่นร่วมด้วย',
-      prompt: 'ตรวจวิเคราะห์เสียงผิดปกติ: "ชุดส่งกำลังสายพาน CVT มีเสียงหอน วิ้งๆ และสั่นกระตุกช่วงออกตัว"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) สาเหตุจากลูกปืนชามคลัตช์หลัง, ผ้าคลัตช์/กระโหลกไหม้ หรือสายพานสึกหรอ\n2) วิธีเช็คร่องชามหน้า น้ำหนักเม็ดตุ้มถ่วง และแรงขันน็อตชาม (N.m)\n3) รายการอะไหล่ที่ต้องเปลี่ยน พร้อมประเมินราคาค่าอะไหล่ + ค่าแรงเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องตรวจเช็คหน้างานจริง)\n4) แนบ action card ```garage_action (open_tool: "parts_diagram" หรือ create_job / create_invoice) ให้ด้วยครับ',
+      prompt: 'จากคำบรรยายเสียงที่ช่างเลือก (เป็นข้อความ ไม่ได้แนบไฟล์เสียง): "ชุดส่งกำลังสายพาน CVT มีเสียงหอน วิ้งๆ และสั่นกระตุกช่วงออกตัว"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) สาเหตุจากลูกปืนชามคลัตช์หลัง, ผ้าคลัตช์/กระโหลกไหม้ หรือสายพานสึกหรอ\n2) วิธีเช็คร่องชามหน้า น้ำหนักเม็ดตุ้มถ่วง และแรงขันน็อตชาม (N.m)\n3) รายการอะไหล่ที่ต้องเปลี่ยน พร้อมประเมินราคาค่าอะไหล่ + ค่าแรงเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องตรวจเช็คหน้างานจริง)\n4) แนบ action card ```garage_action (open_tool: "parts_diagram" หรือ create_job / create_invoice) ให้ด้วยครับ',
     },
     {
       title: 'เสียงดังปั๊กๆๆ/กุกๆ แน่นๆ ในห้องแคร้งล่าง',
       desc: 'เสียงเคาะหนักตอนเดินเบาหรือเร่งเครื่อง',
-      prompt: 'ตรวจวิเคราะห์เสียงผิดปกติ: "มีเสียงเคาะแน่นๆ ปั๊กๆ กุกๆ ในห้องแคร้งท่อนล่าง ทั้งตอนเดินเบาและเร่งเครื่อง"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) วิธีแยกระหว่างก้านสูบคลอน, ลูกปืนข้อเหวี่ยงแตก หรือสลักลูกสูบหลวม\n2) วิธีทดสอบเบื้องต้นโดยไม่ต้องผ่าเครื่อง\n3) รายการอะไหล่ชุดผ่าเครื่อง ปะเก็น/ซีล และช่วงราคาประเมินค่าซ่อมเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องเปิดดูหน้างานจริง)\n4) แนบ action card ```garage_action สำหรับ create_job หรือ create_invoice ให้ด้วยครับ',
+      prompt: 'จากคำบรรยายเสียงที่ช่างเลือก (เป็นข้อความ ไม่ได้แนบไฟล์เสียง): "มีเสียงเคาะแน่นๆ ปั๊กๆ กุกๆ ในห้องแคร้งท่อนล่าง ทั้งตอนเดินเบาและเร่งเครื่อง"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) วิธีแยกระหว่างก้านสูบคลอน, ลูกปืนข้อเหวี่ยงแตก หรือสลักลูกสูบหลวม\n2) วิธีทดสอบเบื้องต้นโดยไม่ต้องผ่าเครื่อง\n3) รายการอะไหล่ชุดผ่าเครื่อง ปะเก็น/ซีล และช่วงราคาประเมินค่าซ่อมเบื้องต้น (฿ต่ำสุด–฿สูงสุด พร้อมหมายเหตุต้องเปิดดูหน้างานจริง)\n4) แนบ action card ```garage_action สำหรับ create_job หรือ create_invoice ให้ด้วยครับ',
     },
     {
       title: 'เสียงดังฟี่ๆ/ลมรั่ว บริเวณคอท่อหรือท่อไอดี',
       desc: 'รอบเดินเบาวูบ มีเสียงลมดูดหรือไอเสียรั่ว สะดุดคันเร่ง',
-      prompt: 'ตรวจวิเคราะห์เสียงผิดปกติ: "มีเสียงลมรั่วฟี่ๆ บริเวณคอไอดี/เรือนลิ้นเร่ง หรือปะเก็นคอท่อไอเสีย รถมีอาการรอบวูบสะดุด"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) จุดรั่วทั่วไป (โอริงคอไอดี, ปะเก็นท่อ, ท่อยางแวคคั่ม/ถังดักไอ)\n2) วิธีตรวจหาจุดรั่วแบบง่ายและปลอดภัยหน้างาน\n3) วิธีเปลี่ยนปะเก็น/โอริง ล้างตั้งค่ารีเซ็ตเรือนลิ้นเร่ง และช่วงราคาประเมินเบื้องต้น (฿ต่ำสุด–฿สูงสุด ค่าอะไหล่+ค่าแรง)\n4) แนบ action card ```garage_action ให้ด้วยครับ',
+      prompt: 'จากคำบรรยายเสียงที่ช่างเลือก (เป็นข้อความ ไม่ได้แนบไฟล์เสียง): "มีเสียงลมรั่วฟี่ๆ บริเวณคอไอดี/เรือนลิ้นเร่ง หรือปะเก็นคอท่อไอเสีย รถมีอาการรอบวูบสะดุด"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) จุดรั่วทั่วไป (โอริงคอไอดี, ปะเก็นท่อ, ท่อยางแวคคั่ม/ถังดักไอ)\n2) วิธีตรวจหาจุดรั่วแบบง่ายและปลอดภัยหน้างาน\n3) วิธีเปลี่ยนปะเก็น/โอริง ล้างตั้งค่ารีเซ็ตเรือนลิ้นเร่ง และช่วงราคาประเมินเบื้องต้น (฿ต่ำสุด–฿สูงสุด ค่าอะไหล่+ค่าแรง)\n4) แนบ action card ```garage_action ให้ด้วยครับ',
     },
     {
       title: 'เสียงครืดๆ หอนตามความเร็วรถ บริเวณดุมล้อ/โซ่',
       desc: 'ดังต่อเนื่องเมื่อรถวิ่ง เร็วขึ้นยิ่งดังชัด',
-      prompt: 'ตรวจวิเคราะห์เสียงผิดปกติ: "มีเสียงดังครืดๆ หอนตามความเร็วรถ บริเวณล้อหลังหรือชุดขับเคลื่อนโซ่-สเตอร์"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) แยกแยะระหว่างลูกปืนล้อแตก, ยางดุมล้อหลวม, โซ่ตาย/สเตอร์แหลม หรือจานเบรกติด\n2) ขั้นตอนยกลอยตรวจเช็คความคล่องตัวและการแกว่งตัว\n3) เบอร์ลูกปืนล้อ สเปกแรงขันแกนล้อ และช่วงราคาประเมินเบื้องต้น (฿ต่ำสุด–฿สูงสุด ค่าอะไหล่+ค่าแรง)\n4) แนบ action card ```garage_action สำหรับ update_stock หรือ create_invoice ให้ด้วยครับ',
+      prompt: 'จากคำบรรยายเสียงที่ช่างเลือก (เป็นข้อความ ไม่ได้แนบไฟล์เสียง): "มีเสียงดังครืดๆ หอนตามความเร็วรถ บริเวณล้อหลังหรือชุดขับเคลื่อนโซ่-สเตอร์"\nช่วยวิเคราะห์อย่างเป็นระบบ:\n1) แยกแยะระหว่างลูกปืนล้อแตก, ยางดุมล้อหลวม, โซ่ตาย/สเตอร์แหลม หรือจานเบรกติด\n2) ขั้นตอนยกลอยตรวจเช็คความคล่องตัวและการแกว่งตัว\n3) เบอร์ลูกปืนล้อ สเปกแรงขันแกนล้อ และช่วงราคาประเมินเบื้องต้น (฿ต่ำสุด–฿สูงสุด ค่าอะไหล่+ค่าแรง)\n4) แนบ action card ```garage_action สำหรับ update_stock หรือ create_invoice ให้ด้วยครับ',
     },
   ];
 
   const handleSelectPreset = (prompt: string) => {
-    onSendToChat(prompt, null);
+    onSendToChat(prompt);
     onClose();
   };
 
@@ -273,7 +214,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
               <Activity className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-white">วิเคราะห์เสียงผิดปกติของเครื่องยนต์</h3>
+              <h3 className="font-bold text-base text-white">บันทึกเสียงเครื่องยนต์เพื่อฟังและบรรยายอาการ</h3>
             </div>
           </div>
           <button
@@ -341,8 +282,8 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
                   </div>
                   <div className="text-xs text-emerald-300 font-bold">
                     {audioFileName
-                      ? `พร้อมวิเคราะห์ไฟล์เสียง: ${audioFileName}`
-                      : `บันทึกเสียงเครื่องยนต์เรียบร้อย (${recordSeconds} วินาที)`}
+                      ? `พร้อมฟังไฟล์เสียง: ${audioFileName}`
+                      : `บันทึกเสียงไว้ฟังแล้ว (${recordSeconds} วินาที)`}
                   </div>
                   <audio
                     ref={audioPlayerRef}
@@ -401,7 +342,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
             />
 
             <div role="note" className="rounded-xl border-2 border-amber-500/50 bg-amber-950/40 p-3 text-sm text-amber-100 leading-relaxed text-left">
-              ⚠️ ผลวิเคราะห์และราคาเป็นเพียงแนวทาง — ตรวจชิ้นส่วนจริงก่อนสรุปงานหรือตกลงราคากับลูกค้า
+              ⚠️ AI ได้รับเฉพาะข้อความหรือคำบรรยายอาการ ไม่ได้รับไฟล์เสียง — ตรวจชิ้นส่วนจริงก่อนสรุปงานหรือตกลงราคากับลูกค้า
             </div>
 
             {/* Action Buttons for Recorder + File Upload */}
@@ -414,13 +355,13 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
                   <Square className="w-4 h-4 fill-white" />
                   <span>หยุดบันทึกเสียง</span>
                 </button>
-              ) : audioBase64 ? (
+              ) : audioUrl ? (
                 <button
                   onClick={handleSendRecordedAudio}
                   className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-600/30 transition"
                 >
                   <Send className="w-4 h-4" />
-                  <span>ส่งเสียงให้ AI วินิจฉัยและประเมินราคาเบื้องต้น</span>
+                  <span>ส่งคำถามข้อความให้ AI (ไม่ได้แนบเสียง)</span>
                 </button>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -447,7 +388,7 @@ export const EngineSoundAnalyzerModal: React.FC<EngineSoundAnalyzerModalProps> =
           <div className="space-y-2 pt-1">
             <div className="text-sm font-bold text-slate-200 flex items-center justify-between px-1">
               <span>เลือกอาการที่ได้ยิน</span>
-              <span className="text-xs text-slate-400">แตะส่งให้ AI</span>
+              <span className="text-xs text-slate-400">ส่งเฉพาะข้อความ</span>
             </div>
 
             <div className="space-y-1.5">

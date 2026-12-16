@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle, Sparkles, Volume2 } from 'lucide-react';
 import { MascotBubble } from './MascotBubble';
-import { isMascotActivityPending, MASCOT_ACTIVITY_PRESENTATION } from './mascot.activity';
+import {
+  isMascotActivityPending,
+  MASCOT_ACTIVITY_PRESENTATION,
+  MASCOT_SUCCESS_HOLD_MS,
+  mascotStateForActivity,
+  mascotTransitionDuration,
+} from './mascot.activity';
+import { computeMascotBubbleLayout } from './mascot.layout';
+import { MASCOT_RUNTIME_DEFAULT_CONFIG } from './mascot.runtime';
 import type { MascotActivity, MascotOverlayProps, MascotPose } from './mascot.types';
 import { MASCOT_CHARACTER_ASPECT } from './mascot.character';
 import './mascot.css';
@@ -13,7 +21,6 @@ interface Pos {
 }
 
 const EDGE = 8;
-const GAP = 8;
 /** อยู่เหนือ OEM workspace (z-90); ซ่อนเมื่อมีโมดัลเต็มจอ เว้นแต่หน้าต่างจะอนุญาตให้ใช้มาสคอต */
 const Z = 95;
 /* ซ่อนมาสคอตเมื่อมีโมดัล/แผงเต็มจอ เพื่อไม่ให้บังฟอร์มและปุ่มท้ายหน้าต่าง
@@ -57,6 +64,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     poses,
     pose: poseOverride,
     activity: activityOverride,
+    runtimeSnapshot,
     hasUnread,
     onToggleBubble,
     onMinimize,
@@ -70,8 +78,10 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const [pos, setPos] = useState<Pos>(() => loadPos(storageKey, window.innerWidth));
   const [dragging, setDragging] = useState(false);
-  const [ratio, setRatio] = useState(0.392);
+  // RCMB's 12 canonical assets are square 1024×1024 canvases; image load confirms the ratio.
+  const [ratio, setRatio] = useState(1);
   const [focusPill, setFocusPill] = useState<string | null>(null);
+  const [successComplete, setSuccessComplete] = useState(false);
   const dragRef = useRef<{ sx: number; sy: number; right: number; bottom: number; moved: boolean } | null>(null);
 
   // มีมาสคอตได้ตัวเดียวบนจอ
@@ -82,6 +92,14 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
       liveInstances -= 1;
     };
   }, []);
+
+  useEffect(() => {
+    setSuccessComplete(false);
+    // The live P3 runtime owns once-hold timing; retain this fallback for the standalone DEV demo.
+    if (runtimeSnapshot?.state || activityOverride !== 'success') return;
+    const timer = window.setTimeout(() => setSuccessComplete(true), MASCOT_SUCCESS_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [activityOverride, runtimeSnapshot?.state]);
 
   useEffect(() => {
     const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
@@ -191,39 +209,25 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   // ---------- ตำแหน่งตัวละคร + กล่องข้อความ ----------
   const charLeft = vp.w - p.right - charW;
   const charTop = vp.h - p.bottom - charH;
-  const bubbleW = Math.min(sm ? 300 : 264, vp.w - 24);
-  const fitsLeft = charLeft >= bubbleW + GAP + EDGE;
-  const fitsRight = vp.w - (charLeft + charW) >= bubbleW + GAP + EDGE;
-  const placement: 'left' | 'right' | 'above' | 'below' = fitsLeft
-    ? 'left'
-    : fitsRight
-    ? 'right'
-    : charTop >= vp.h - (charTop + charH)
-    ? 'above'
-    : 'below';
-  const alignTop = p.bottom + charH / 2 > vp.h / 2;
-
-  let bubbleStyle: React.CSSProperties = {};
-  let bubbleMaxH = vp.h - 2 * EDGE;
-  if (placement === 'left' || placement === 'right') {
-    const x = placement === 'left' ? charLeft - GAP - bubbleW : charLeft + charW + GAP;
-    if (alignTop) {
-      bubbleStyle = { left: x, top: Math.max(EDGE, charTop) };
-      bubbleMaxH = vp.h - Math.max(EDGE, charTop) - EDGE;
-    } else {
-      bubbleStyle = { left: x, bottom: safeBottom(p.bottom) };
-      bubbleMaxH = vp.h - p.bottom - EDGE;
-    }
-  } else {
-    const x = Math.min(Math.max(charLeft + charW / 2 - bubbleW / 2, 12), vp.w - bubbleW - 12);
-    if (placement === 'above') {
-      bubbleStyle = { left: x, bottom: safeBottom(p.bottom + charH + GAP) };
-      bubbleMaxH = charTop - GAP - EDGE;
-    } else {
-      bubbleStyle = { left: x, top: charTop + charH + GAP };
-      bubbleMaxH = vp.h - (charTop + charH + GAP) - EDGE;
-    }
-  }
+  const bubbleLayout = computeMascotBubbleLayout({
+    viewportWidth: vp.w,
+    viewportHeight: vp.h,
+    charLeft,
+    charTop,
+    charWidth: charW,
+    charHeight: charH,
+    right: p.right,
+    bottom: p.bottom,
+  });
+  const bubbleW = bubbleLayout.width;
+  const placement = bubbleLayout.placement;
+  const alignTop = bubbleLayout.alignTop;
+  const bubbleStyle: React.CSSProperties = {
+    left: bubbleLayout.left,
+    ...(bubbleLayout.top !== undefined ? { top: bubbleLayout.top } : {}),
+    ...(bubbleLayout.bottom !== undefined ? { bottom: safeBottom(bubbleLayout.bottom) } : {}),
+  };
+  const bubbleMaxH = bubbleLayout.maxHeight;
 
   // ---------- ลากย้าย ----------
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -287,8 +291,20 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     : hasUnread
     ? 'happy'
     : 'idle';
-  const activity = activityOverride ?? inferredActivity;
-  const activityPresentation = MASCOT_ACTIVITY_PRESENTATION[activity];
+  const activity = activityOverride === 'success' && successComplete && !runtimeSnapshot?.state
+    ? 'idle'
+    : activityOverride ?? inferredActivity;
+  const runtimeConfig = runtimeSnapshot?.config ?? MASCOT_RUNTIME_DEFAULT_CONFIG;
+  const runtimeSpeed = runtimeSnapshot?.speed ?? runtimeConfig.global.speed;
+  const runtimeState = mascotStateForActivity(activity);
+  const stateConfig = runtimeConfig.states[runtimeState];
+  const activityPresentation = {
+    ...MASCOT_ACTIVITY_PRESENTATION[activity],
+    label: stateConfig.labelTH || MASCOT_ACTIVITY_PRESENTATION[activity].label,
+  };
+  const stateTint = runtimeSnapshot?.state === runtimeState ? runtimeSnapshot.tint ?? stateConfig.tint : stateConfig.tint;
+  const rootStateStyle = stateTint ? ({ '--m-state-accent': stateTint } as React.CSSProperties) : undefined;
+  const poseTransitionMs = mascotTransitionDuration(activity, runtimeConfig, runtimeSpeed);
   const showActivityProgress = isBusy || isMascotActivityPending(activity);
   const stateLabel = isSpeaking ? 'กำลังพูด' : activityPresentation.label;
 
@@ -316,7 +332,9 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
     isPrimary: boolean,
   ) => {
     const imageLayers = isPrimary && activePose !== null
-      ? poseEntries.map(([key, poseSrc]) => ({ key, src: poseSrc, pose: key as MascotPose }))
+      ? poseEntries
+          .filter(([key]) => runtimeConfig.global.preloadAll || key === activePose)
+          .map(([key, poseSrc]) => ({ key, src: poseSrc, pose: key as MascotPose }))
       : [{ key: 'base', src, pose: undefined as MascotPose | undefined }];
 
     return (
@@ -334,7 +352,14 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
             draggable={false}
             data-pose={layer.pose}
             className={`mascot-figure__image ${layer.pose ? 'mascot-pose' : ''}`}
-            style={{ opacity: layer.pose && layer.pose !== activePose ? 0 : 1 }}
+            style={{
+              opacity: layer.pose && layer.pose !== activePose ? 0 : 1,
+              transitionDuration: `${Math.round(
+                (layer.pose === activePose
+                  ? (runtimeConfig.states[layer.pose ?? runtimeState]?.enterMs ?? runtimeConfig.global.enterMs)
+                  : (runtimeConfig.states[layer.pose ?? runtimeState]?.exitMs ?? runtimeConfig.global.exitMs)) / runtimeSpeed,
+              )}ms`,
+            }}
             onLoad={(e) => {
               const image = e.currentTarget;
               if (isPrimary && !variant && image.naturalHeight > 0 && (!layer.pose || layer.pose === activePose)) {
@@ -361,17 +386,18 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
   const pillOnLeft = charLeft + charW / 2 > vp.w / 2;
 
   return (
-    <div className="mascot-root" data-accent={accent} data-activity={activity}>
+    <div className="mascot-root" data-accent={accent} data-activity={activity} data-state={runtimeState} style={rootStateStyle}>
       {state === 'talking' && (
         <div className="fixed pointer-events-none" style={{ zIndex: Z, width: bubbleW, ...bubbleStyle }}>
           <MascotBubble
             {...bubble}
             activity={activity}
+            activityLabel={activityPresentation.label}
             onMinimize={onMinimize}
             onHide={onHide}
             side={placement === 'right' ? 'right' : 'left'}
             tail={placement === 'above' || placement === 'below' ? 'none' : alignTop ? 'top' : 'bottom'}
-            maxHeight={Math.max(180, bubbleMaxH)}
+            maxHeight={bubbleMaxH}
           />
         </div>
       )}
@@ -417,11 +443,15 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
           title="กดเพื่อคุย • ลากเพื่อย้าย"
           data-dragging={dragging}
           data-activity={activity}
+          data-state={runtimeState}
+          data-pose={pose}
+          data-animation={stateConfig.animation}
+          data-transition-ms={poseTransitionMs}
           data-motion={activityPresentation.motion}
           data-character-variant={characterVariant}
           data-has-companion={companionSrc ? 'true' : 'false'}
           className={`mascot-character pointer-events-auto relative block bg-transparent ${companionSrc ? 'mascot-character--duo' : ''} ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-          style={{ height: charH, width: charW }}
+          style={{ height: charH, width: charW, '--m-state-duration': `${poseTransitionMs}ms` } as React.CSSProperties}
         >
           {companionSrc ? (
             <span className="mascot-duo-art" aria-hidden="true">
@@ -438,7 +468,7 @@ export const MascotOverlay: React.FC<MascotOverlayProps> = (props) => {
           {dot && (
             <span
               aria-hidden
-              className={`absolute bottom-0 right-0 w-4 h-4 grid place-items-center rounded-full text-[9px] font-bold leading-none text-[#17130a] bg-[var(--m-accent)] ring-2 ring-[#0f1117] ${
+              className={`absolute bottom-0 right-0 w-4 h-4 grid place-items-center rounded-full text-[9px] font-bold leading-none text-[#17130a] bg-[var(--m-state-accent)] ring-2 ring-[#0f1117] ${
                 accent === 'critical' ? 'mascot-alert-beacon' : ''
               }`}
             >

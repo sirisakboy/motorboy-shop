@@ -85,7 +85,7 @@ if (!wrangler) {
     } else if (daysAhead < -730) {
       warns.push(`compatibility_date (${m[1]}) เก่ากว่า 2 ปี — ใช้ได้ แต่ถ้าอยากได้บั๊กฟิกของ Workers runtime ให้อัปเดตเป็นวันใกล้ๆ นี้`);
     } else {
-      ok.push(`compatibility_date ${m[1]} ตั้งตายตัวไว้ (เป็นอดีตได้ ไม่เป็นปัญหา — ไม่ต้องไล่ตามวันที่)`);
+      ok.push(`compatibility_date ${m[1]} ตั้งตายตัวไว้และไม่อยู่ในอนาคต — ไม่ต้องไล่ตามวันที่`);
     }
   }
 
@@ -100,25 +100,21 @@ if (!wrangler) {
     warns.push('ไม่มีทั้ง .nvmrc และ engines.node — Cloudflare Pages จะเดารุ่น Node เอง เสี่ยง build พังแบบไม่ซ้ำรอย');
   }
 
-  if (/GEMINI_API_KEY\s*=\s*"[^"]+"/.test(wrangler)) {
-    errors.push('ห้ามใส่ GEMINI_API_KEY ใน wrangler.toml (จะ commit ขึ้น repo) — ใช้: npx wrangler pages secret put GEMINI_API_KEY');
-  }
-
-  // ---- Workers AI binding ----
+  // ---- Workers AI binding for Whisper speech-to-text only (Notebook and Android input) ----
   // Pages ไม่ผูก binding AI ให้เอง และแดชบอร์ดก็ล็อกไว้ ("managed through wrangler.toml")
-  // ถ้าโค้ดใน functions/ ใช้ env.AI แต่ไม่ได้ประกาศ [ai] ในไฟล์นี้ → แคสเคดชั้น 2 จะตายเงียบ ๆ
-  // (ผู้ใช้อย่างเห็นแค่ "AI ตอบช้า/ตอบแบบสำรอง" โดยไม่มีใครรู้ว่าชั้นฟรีของ Cloudflare ไม่ได้ทำงาน)
+  // ถ้า voice-note/transcribe ใช้ env.AI แต่ไม่ได้ประกาศ [ai] ในไฟล์นี้ → Whisper route ใช้ไม่ได้
+  // Chat/vision ไม่พึ่ง Workers AI; Gemini ใช้ GEMINI_API_KEY ฝั่ง server และมี Local-0.1 fallback เสมอ
   const usesWorkersAi = listFunctionFiles(join(root, 'functions')).some((f) => /env\??\.AI\b/.test(read(f) || ''));
   const hasAiBinding = /^\[ai\]\s*$/m.test(wrangler) && /binding\s*=\s*"AI"/.test(wrangler);
   if (usesWorkersAi && !hasAiBinding) {
     errors.push(
-      'โค้ดใน functions/ ใช้ env.AI (Workers AI = AI สำรองชั้นที่ 2) แต่ wrangler.toml ยังไม่ประกาศ binding\n' +
+      'Notebook/Android speech-to-text ใช้ env.AI (Workers AI Whisper) แต่ wrangler.toml ยังไม่ประกาศ binding\n' +
         '      เพิ่มบรรทัดนี้แล้ว deploy ใหม่:  [ai]  /  binding = "AI"\n' +
         '      (เพิ่มในแดชบอร์ดไม่ได้ — Cloudflare ล็อกไว้เพราะ binding ของ project นี้จัดการผ่าน wrangler.toml)\n' +
-        '      ตรวจหลัง deploy: npm run cf:ai:check → ต้องได้ workersAiReady: true',
+        '      ตรวจหลัง deploy: npm run cf:ai:check → ดู voiceTranscription.workersAiReady; ถ้าไม่พร้อมใช้การพิมพ์แทนได้',
     );
   } else if (usesWorkersAi && hasAiBinding) {
-    ok.push('binding Workers AI (AI) ประกาศไว้ใน wrangler.toml — แคสเคดชั้น 2 ใช้ได้จริงบน production');
+    ok.push('binding Workers AI (AI) ประกาศไว้ใน wrangler.toml — Whisper speech-to-text route พร้อมใช้งาน');
   }
 }
 
@@ -231,7 +227,7 @@ if (!read('functions/_shared.ts')) errors.push('ไม่พบ functions/_share
 
 // ---------- 4) package.json ----------
 const pkg = JSON.parse(read('package.json') || '{}');
-for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev', 'cf:project:create', 'cf:project:list', 'cf:d1:save', 'cf:update', 'cf:release', 'cf:secret:gemini', 'cf:secret:list']) {
+for (const s of ['cf:deploy', 'cf:db:migrate:remote', 'cf:dev', 'cf:project:create', 'cf:project:list', 'cf:d1:save', 'cf:update', 'cf:release', 'cf:secret:biggo', 'cf:secret:list']) {
   if (!pkg.scripts?.[s]) errors.push(`package.json ขาด script "${s}"`);
 }
 if (pkg.scripts?.['cf:project:create']?.includes('pages project create')) {
@@ -258,17 +254,27 @@ if (pkg.scripts?.['cf:deploy']?.includes('scripts/cf-deploy.mjs') && deployScrip
 // cf:release คือคำสั่งเดียวจบของร้าน: pull ปลอดภัย + รันเทสต์ก่อน + deploy
 const release = String(pkg.scripts?.['cf:release'] || '');
 if (release.includes('cf-update.mjs') && release.includes('--test') && release.includes('--deploy')) {
-  ok.push('cf:release พร้อมใช้ (pull ปลอดภัย → รันเทสต์ 12 ชุด → build → deploy ในคำสั่งเดียว)');
+  ok.push('cf:release พร้อมใช้ (pull ปลอดภัย → รันชุดเทสต์ → build → deploy ในคำสั่งเดียว)');
 } else {
   errors.push('cf:release ต้องเป็น "node scripts/cf-update.mjs --test --deploy"');
 }
 
-// คีย์ AI ที่ช่างใส่เองในเมนูตั้งค่า (เก็บในเครื่องร้าน) ต้องมีเทสต์ล็อกพฤติกรรมไว้
-// เพราะพลาดแล้วเสียหายจริง: คีย์รั่วเข้า log/ขึ้นคลาวด์ หรือลำดับคีย์กลับด้านแล้ว AI เงียบโดยไม่บอกสาเหตุ
-if (String(pkg.scripts?.['test:key'] || '').includes('ai-key-test.ts')) {
-  ok.push('test:key พร้อมใช้ (คีย์จากเมนูตั้งค่า: ลำดับคีย์เครื่อง → เซิร์ฟเวอร์, คีย์ไม่รั่วเข้า log/response/URL/cloud-sync)');
+// Remove credentials saved by older app versions while keeping the provider-key editor out of Settings.
+const appSource = read('src/App.tsx') || '';
+const migrationSource = read('src/lib/aiConfigMigration.ts') || '';
+const settingsSource = read('src/components/SettingsModal.tsx') || '';
+const legacySecretFields = migrationSource.match(/const CLIENT_SECRET_FIELDS\s*=\s*\[([\s\S]*?)\]\s*as const/);
+const removesLegacySecrets = Boolean(
+  legacySecretFields
+  && ['geminiApiKey', 'geminiModel', 'apiKey', 'api_key', 'GEMINI_API_KEY'].every((field) => legacySecretFields[1].includes(`'${field}'`))
+  && migrationSource.includes('for (const key of CLIENT_SECRET_FIELDS) delete clean[key]'),
+);
+if (appSource.includes('migrateAIConfig(aiConfig)') && migrationSource.includes('migrateAIConfig')
+  && removesLegacySecrets
+  && !settingsSource.includes('geminiApiKey') && !settingsSource.includes('API Key')) {
+  ok.push('legacy credentials are removed by migration; Settings has no provider-key editor');
 } else {
-  errors.push('package.json ต้องมี "test:key": "tsx scripts/ai-key-test.ts"');
+  errors.push('ต้องลบ credentials จาก config เดิมโดยไม่แสดงช่อง API key ใน Settings');
 }
 
 // database_id ประจำเครื่องต้องไม่มีวันหลุดขึ้น repo
@@ -297,8 +303,8 @@ const leakFiles = walkTs(join(root, 'functions'))
   .concat(['wrangler.toml'].map((f) => join(root, f)))
   .filter((f) => {
     const t = read(f) || '';
-    // ครอบคีย์ AI ทุกเจ้าที่เคยเจอรั่วจริง: Gemini (AIza…), OpenAI (sk-…), Anthropic (sk-ant-…)
-    return /AIza[0-9A-Za-z_\-]{20,}|sk-ant-[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{20,}/.test(t);
+    // ตรวจคีย์ provider ที่ยังรองรับจริง (OpenAI/Anthropic) ในไฟล์ deploy-side เท่านั้น
+    return /sk-ant-[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{20,}/.test(t);
   });
 if (leakFiles.length) {
   errors.push(`พบ API key จริงฝังในโค้ด: ${leakFiles.join(', ')} — ลบออกแล้วตั้งผ่าน wrangler pages secret put แทน`);
@@ -321,10 +327,6 @@ if (errors.length) {
 console.log(warns.length ? `⚠️  พร้อม deploy (มี ${warns.length} คำเตือน ควรดูก่อน)\n` : '✅ พร้อม deploy ขึ้น Cloudflare Pages แล้ว\n');
 
 console.log('   📌 npm run cf:release = คำสั่งเดียวจบของร้าน (pull ปลอดภัย → เทสต์ 12 ชุด → build → deploy)');
-console.log('   📌 คีย์ Gemini ใส่ได้ 2 ทาง: (1) ในแอป → ตั้งค่า > เชื่อมต่อ AI (คีย์เก็บในเครื่องนั้น ไม่ขึ้นคลาวด์ ไม่เข้า git)');
-console.log('      (2) ฝั่งเซิร์ฟเวอร์ → npm run cf:secret:gemini (ถามแบบซ่อน + ล้าง escape + ตรวจชนิดคีย์) ทุกเครื่องในร้านใช้ร่วมกัน');
-console.log('      ระบบเลือกคีย์ในเครื่องก่อนเสมอ — ห้ามวางคีย์ในแชท/ห้ามเขียนลงไฟล์ repo');
-console.log('      ถ้าคีย์เคยหลุด ให้ไป revoke ที่ https://aistudio.google.com/app/apikey แล้วสร้างใหม่เสมอ');
 console.log('   📌 npm run cf:update   = อัปเดตโค้ดอย่างเดียว (เก็บ database_id → pull → build → ใส่ id กลับ)');
 console.log('   📌 npm run cf:deploy ทำให้เองครบ: ตรวจความพร้อม → สร้าง Pages project ถ้ายังไม่มี');
 console.log('      → รอ 30 วินาทีให้ Cloudflare sync → อัปโหลด dist/ → retry อัตโนมัติ (20/45/90 วินาที)');

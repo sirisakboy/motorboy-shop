@@ -7,7 +7,7 @@
  *   2) ตรวจโทเคนกับ api.cloudflare.com จริง: /user/tokens/verify + probe สิทธิ์ Pages และ D1
  *      (บอกตรงๆ ว่าขาดสกอปไหน พร้อมคำแปลไทยของสกอปที่ต้องติ๊กตอนสร้างโทเคน)
  *   3) เก็บเป็น GitHub Actions secret ผ่าน `gh secret set` ทาง stdin:
- *        CLOUDFLARE_API_TOKEN · CLOUDFLARE_ACCOUNT_ID · (GEMINI_API_KEY ถ้าใส่)
+ *        CLOUDFLARE_API_TOKEN · CLOUDFLARE_ACCOUNT_ID
  *   4) สรุปสิ่งที่ .github/workflows/deploy-pages.yml จะทำให้อัตโนมัติทุกครั้งที่ push เข้า main
  *
  * ธง: --dry-run (ตรวจโทเคนอย่างเดียว ไม่แตะ secret) · --yes (ไม่ถามยืนยัน) · --account <id>
@@ -16,9 +16,9 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
-import { classifyApiKey, normalizeSecretInput, maskSecret } from './cf-secret.mjs';
+import { normalizeSecretInput } from './cf-secret.mjs';
 
-export const SECRET_NAMES = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'GEMINI_API_KEY'];
+export const SECRET_NAMES = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'];
 export const DEFAULT_ACCOUNT_ID = '866cd87cf2afc77d8789e9be1f58030e';
 export const VERIFY_URL = 'https://api.cloudflare.com/client/v4/user/tokens/verify';
 export const WORKFLOW_FILE = '.github/workflows/deploy-pages.yml';
@@ -31,7 +31,7 @@ export function normalizeTokenInput(raw = '') {
 /** โทเคน Cloudflare API มักยาว 40 ตัวแบบ base64 — ตรวจหยาบๆ กันวางผิดช่อง */
 export function looksLikeCloudflareToken(raw = '') {
   const t = normalizeTokenInput(raw);
-  return /^[A-Za-z0-9_\-]{20,80}$/.test(t);
+  return /^[A-Za-z0-9_\-]{32,80}$/.test(t);
 }
 
 /** จำแนกความล้มเหลวตอนตรวจโทเคน/probe สิทธิ์ เป็นชนิด + คำแนะนำไทย */
@@ -195,26 +195,11 @@ async function main() {
     return;
   }
 
-  let geminiKey = '';
-  if (!assumeYes && process.stdin.isTTY) {
-    const want = normalizeTokenInput(await promptHidden('มีคีย์ Gemini ที่จะให้ Actions ตั้งเป็น Pages secret ไหม (ว่าง = ข้าม): '));
-    if (want) {
-      const verdict = classifyApiKey(want);
-      if (!verdict.ok) {
-        console.log(`   ⚠️  ค่าที่ใส่ไม่ใช่คีย์ Gemini ที่ใช้ได้ — ข้าม (${verdict.help})`);
-      } else {
-        geminiKey = want;
-        console.log(`   จะตั้ง GEMINI_API_KEY ให้ด้วย (${maskSecret(geminiKey)})`);
-      }
-    }
-  }
-
   console.log('');
   console.log('🔐 เก็บเป็น GitHub Actions secret (ทาง stdin ไม่เข้า argv/log)...');
   const toSet = [
     ['CLOUDFLARE_API_TOKEN', token],
     ['CLOUDFLARE_ACCOUNT_ID', accountId],
-    ...(geminiKey ? [['GEMINI_API_KEY', geminiKey]] : []),
   ];
   for (const [name, value] of toSet) {
     const ok = ghSecretSet(name, value);

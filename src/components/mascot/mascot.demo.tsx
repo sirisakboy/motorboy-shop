@@ -102,7 +102,7 @@ const MascotDemo: React.FC = () => {
       </div>
       <h2 className="font-kanit-display text-base mt-6">สถานะมาสคอต</h2>
       <p className="text-xs text-[#A7A4B8] mt-0.5 max-w-xl">
-        สถานะงานใช้ภาพท่า v1 ที่มีอยู่เป็น fallback และแสดงป้าย/แถบรอแบบเบา ๆ; ไม่มีเปอร์เซ็นต์ progress ปลอม และเคารพ prefers-reduced-motion
+        RCMB ใช้ภาพท่ามาตรฐาน 12 poses; Success ค้าง 2 วินาทีแล้วกลับ Idle, Alert/Error สลับภาพ 150 ms และเคารพ prefers-reduced-motion
       </p>
       <div className="mt-2 flex flex-wrap gap-2 max-w-xl" role="group" aria-label="เลือกสถานะมาสคอตสำหรับ preview">
         {(['auto', ...MASCOT_ACTIVITY_ORDER] as const).map((id) => {
@@ -123,9 +123,9 @@ const MascotDemo: React.FC = () => {
         })}
       </div>
       <h2 className="font-kanit-display text-base mt-6">ภาพท่า</h2>
-      <p className="text-xs text-[#A7A4B8] mt-0.5">เลือกภาพท่าหลักเพื่อทดสอบ fallback; auto จะใช้ pose ที่ map จาก activity</p>
+      <p className="text-xs text-[#A7A4B8] mt-0.5">เลือกภาพท่ามาตรฐาน 12 poses เพื่อทดสอบ; auto จะเลือก pose ตาม activity</p>
       <div className="mt-2 flex flex-wrap gap-2 max-w-xl">
-        {(['auto', 'idle', 'explain', 'think', 'alert', 'tired', 'happy'] as const).map((k) => (
+        {(['auto', 'idle', 'welcome', 'explain', 'think', 'working', 'scanning', 'connecting', 'waiting', 'success', 'alert', 'error', 'tired_happy'] as const).map((k) => (
           <button
             key={k}
             type="button"

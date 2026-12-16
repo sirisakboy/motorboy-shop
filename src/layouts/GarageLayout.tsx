@@ -286,7 +286,7 @@ export const GarageLayout: React.FC<GarageLayoutProps> = ({
               <NavItem onClick={() => { onOpenObdScanner?.(); onCloseSidebar(); }} icon={Bluetooth} label="สแกน ECU ด้วย OBD-II" />
               <NavItem onClick={() => { onOpenValveSpecs?.(); onCloseSidebar(); }} icon={Sliders} label="ระยะวาล์ว" />
               <NavItem onClick={() => { onOpenWiringDiagram?.(); onCloseSidebar(); }} icon={Zap} label="วงจรสีสายไฟ" />
-              <NavItem onClick={() => { onOpenSoundAnalyzer?.(); onCloseSidebar(); }} icon={Volume2} label="วิเคราะห์เสียงเครื่อง" />
+              <NavItem onClick={() => { onOpenSoundAnalyzer?.(); onCloseSidebar(); }} icon={Volume2} label="บันทึก/ฟังเสียงเครื่อง" />
               <NavItem onClick={() => { onOpenPartInspector?.(); onCloseSidebar(); }} icon={Camera} label="ตรวจสอบสภาพอะไหล่" />
               <NavItem onClick={() => { onOpenPartsLibrary?.(); onCloseSidebar(); }} icon={Layers} label="ผังอะไหล่แท้" />
               <NavItem onClick={() => { onOpenEvManual?.(); onCloseSidebar(); }} icon={BatteryCharging} label="คู่มือซ่อมจักรยานไฟฟ้า" />

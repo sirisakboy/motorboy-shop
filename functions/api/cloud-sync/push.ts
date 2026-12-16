@@ -2,6 +2,12 @@
 // Inventory rows are independently versioned; customer records and pending bills remain local-only.
 import { authorizeShopInventoryPin, json, readJson, clientIp, rateLimit, safeParse, type Handler } from '../../_shared';
 import {
+  fieldSymptomSyncRecords,
+  isFieldSymptomTombstone,
+  normalizeFieldSymptomSyncRecords,
+  toCloudFieldSymptomRecord,
+} from '../../../src/services/fieldSymptomService';
+import {
   MAX_CLOUD_INVENTORY_ITEMS,
   MAX_CLOUD_INVENTORY_TOMBSTONES,
   mergeCloudInventory,
@@ -93,17 +99,29 @@ export const onRequestPost: Handler = async ({ request, env }) => {
     }
   }
 
-  // 2) symptomCases — merge ราย id ในตาราง D1 (LWW) แล้วตัดเหลือ 300 เคสล่าสุด
-  if (Array.isArray(body.symptomCases) && body.symptomCases.length > 0) {
+  // 2) symptom library — strip customer identity; exact old starter samples become deletion tombstones.
+  if (Array.isArray(body.symptomCases)) {
+    const incomingCases = fieldSymptomSyncRecords(
+      normalizeFieldSymptomSyncRecords(body.symptomCases)
+    ).map(toCloudFieldSymptomRecord);
     const writes = [];
-    for (const incoming of body.symptomCases) {
+    for (const incoming of incomingCases) {
       const id = typeof incoming?.id === 'string' ? incoming.id.slice(0, 200) : '';
       if (!id) continue;
       const existing = await env.DB.prepare('SELECT payload, updated_at FROM symptom_cases WHERE id = ?').bind(id).first();
+      const existingPayload = safeParse(existing?.payload, {});
       const existingTime = existing?.updated_at ? Date.parse(existing.updated_at) || 0 : 0;
       const incomingTime = incoming?.updatedAt ? Date.parse(incoming.updatedAt) || Date.now() : Date.now();
-      if (existing && incomingTime < existingTime) continue;
-      const merged = { ...safeParse(existing?.payload, {}), ...incoming, updatedAt: incoming.updatedAt || now };
+      const incomingTombstone = isFieldSymptomTombstone(incoming) ? incoming : null;
+      const incomingDeleted = Boolean(incomingTombstone);
+      const existingDeleted = typeof (existingPayload as any)?.deletedAt === 'string';
+      if (existing && (
+        incomingTime < existingTime ||
+        (incomingTime === existingTime && (!incomingDeleted || existingDeleted))
+      )) continue;
+      const merged = incomingTombstone
+        ? { id: incomingTombstone.id, deletedAt: incomingTombstone.deletedAt, updatedAt: incomingTombstone.updatedAt || now }
+        : { ...existingPayload, ...incoming, updatedAt: incoming.updatedAt || now };
       const payloadStr = JSON.stringify(merged);
       // แถว D1 จำกัด ~2MB — เคสที่มีรูปใหญ่มากจะถูกข้าม (ฝั่ง client ย่อรูปอยู่แล้ว ส่วนใหญ่ไม่เกิน)
       if (payloadStr.length > 1_800_000) continue;

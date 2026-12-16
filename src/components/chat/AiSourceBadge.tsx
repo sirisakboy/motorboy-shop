@@ -5,17 +5,15 @@ import { AI_POSE_URLS } from '../../lib/aiPoseAssets';
 import './aiSourceBadge.css';
 
 /**
- * ป้าย "ใครกำลังตอบอยู่นะ" — มาสคอตสลับท่าอัตโนมัติตาม meta ของคำตอบ
- * เห็นท่าปุ๊บรวมรู้ทันทีว่า AI ชั้นไหนทำงานอยู่ และดาวบอกลำดับชั้น (★ เต็ม = ดีที่สุด)
+ * ป้าย "ใครกำลังตอบอยู่นะ" — มาสคอตสลับท่าตาม meta ของ chat (Gemini หรือ Local-0.1)
+ * Public AI endpoint probes are diagnostics only and never appear as chat providers.
  * ตอนยังไม่รู้ (กำลังสตรีม) จะแสดงวงแหวนสอบถาม + จุดวิ่ง แล้ว "pop" เป็นท่าจริงตอน meta มา
  */
 
 const POSE_IMG: Record<AiPoseKey, string> = AI_POSE_URLS;
 
 const POSE_ALT: Record<AiPoseKey, string> = {
-  gemini: 'มาสคอต wink ยกนิ้วโป้ง — Gemini สายหลัก',
-  workers: 'มาสคอตก้มหน้าลุยงานถือเครื่องมือ — Workers AI สำรอง 1',
-  public: 'มาสคอตหาว — AI สาธารณะสำรอง 2',
+  gemini: 'มาสคอตก้มหน้าลุยงานถือเครื่องมือ — Google Gemini',
   offline: 'มาสคอตกอดอกเขิน — Local-0.1 ออฟไลน์ภาษาอีสาน',
   'offline-media': 'มาสคอตงอนกอดอก — ออฟไลน์มองรูปที่แนบมาไม่ได้',
 };
@@ -72,7 +70,7 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
   }
 
   const persona = personaForMeta({ source, mediaAnalyzed });
-  const stars = '★'.repeat(persona.rank) + '☆'.repeat(4 - persona.rank);
+  const stars = '★'.repeat(persona.rank) + '☆'.repeat(2 - persona.rank);
 
   const badge = (
     <span className={`ai-src-badge tone-${persona.tone}`} title={notice || persona.note}>
@@ -82,7 +80,7 @@ export const AiSourceBadge: React.FC<AiSourceBadgeProps> = ({
       </span>
       <span className="ai-src-text">
         <span className="ai-src-name">{persona.label}</span>
-        <span className="ai-src-rank" aria-label={`ชั้นคุณภาพที่ ${persona.rank} จาก 4`}>
+        <span className="ai-src-rank" aria-label={`ชั้น chat ที่ ${persona.rank} จาก 2`}>
           {stars} · {persona.rankLabel}
         </span>
         {department ? (
