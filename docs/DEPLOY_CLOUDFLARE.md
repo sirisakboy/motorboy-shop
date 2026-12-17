@@ -14,8 +14,8 @@
 | เว็บ (React/Vite) | **Cloudflare Pages** | ไม่จำกัดแบนด์วิดท์, 500 ครั้ง deploy/เดือน | deploy ต่อเดือนหมด → รอเดือนหน้า (เว็บเดิมยังออนไลน์ปกติ) |
 | API (`/api/*`) | **Pages Functions** (Workers) | 100,000 คำขอ/วัน | เกิน → Functions ตอบ 503 จนถึงวันถัดไป **แต่เว็บยังเปิดได้** เพราะข้อมูลหลักอยู่ในเครื่องร้าน |
 | ฐานข้อมูลคลาวด์ | **D1** (SQLite) | อ่าน 5 ล้านแถว/วัน, เขียน 100,000 ครั้ง/วัน, เก็บ 5 GB | เกิน → คำขอซิงค์พลาดชั่วคราว ข้อมูลในเครื่องไม่หาย |
-| แชทออนไลน์ / vision | **Google Gemini** ผ่าน server-side `GEMINI_API_KEY` | ต้องตั้ง key เป็น server environment/Pages secret; readiness ไม่ยืนยัน key/โควต้า | key ไม่มี, request ล้มเหลว หรือหมดเวลา → Local-0.1 ในเครื่อง |
-| ↳ ตั้งค่า server key | Pages secret `GEMINI_API_KEY` (`npm run cf:secret:gemini`) หรือ GitHub Actions secret; Express ใช้ environment/`.env` | — | ห้ามใช้ `VITE_` prefix, เก็บใน browser/localStorage หรือส่งจาก client |
+| แชทออนไลน์ / vision | **Google Gemini** ผ่าน server-side `GEMINI_API_KEY` | ตั้ง Cloudflare Pages Production Secret; readiness ไม่ยืนยัน key/โควต้า | key ไม่มี, request ล้มเหลว หรือหมดเวลา → Local-0.1 ในเครื่อง |
+| ↳ ตั้งค่า server key | Cloudflare Pages Production Secret `GEMINI_API_KEY` (`npm run cf:secret:gemini` หรือ Dashboard); Express ใช้ environment/`.env` | — | GitHub deploy workflow ไม่อ่าน/คัดลอก key; ห้ามใช้ `VITE_` prefix, เก็บใน browser/localStorage หรือส่งจาก client |
 | AI สำรองของแชท | **Local-0.1** ในโค้ด | ไม่ใช้ key/ไม่พึ่งเน็ต | ตอบได้เสมอ; ระบุชัดเมื่อไม่ได้วิเคราะห์สื่อแนบ |
 | ↳ แยกจาก chat | Workers AI binding `[ai]` / `AI` ใน `wrangler.toml` ใช้เฉพาะ Whisper speech-to-text (Notebook และ Android live input) | — | ไม่มี binding/Whisper ใช้ไม่ได้ → พิมพ์แทน; ไม่มีผลต่อ chat/vision |
 | ผังอะไหล่แท้ | ยิงตรงไป suparat.net ผ่าน Functions | ไม่จำกัด (มีแคชใน isolate) | เว็บต้นทางล่ม → ตอบ 502 สุภาพ เครื่องมืออื่นยังใช้ได้ |
@@ -167,14 +167,14 @@ npm run cf:project:list        # เช็คว่าขึ้นรายก�
 
 Chat และ vision ใช้ Google Gemini เมื่อมี `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์ แล้ว fallback เป็น Local-0.1 เมื่อ key ไม่มีหรือ Gemini ใช้ไม่ได้. Key ไม่อยู่ใน browser/localStorage, request body หรือ Settings; ห้ามใช้ `VITE_` prefix.
 
-ตั้ง secret สำหรับ Cloudflare Pages ด้วยสคริปต์ที่รับค่าผ่าน stdin/TTY โดยไม่ใส่ค่าใน shell history/argv:
+ตั้ง secret โดยตรงใน Cloudflare Pages Production environment ผ่าน Dashboard (**Workers & Pages → motorboy-shop → Settings → Variables and Secrets**) หรือใช้สคริปต์ที่รับค่าผ่าน stdin/TTY โดยไม่ใส่ค่าใน shell history/argv:
 
 ```bash
 npm run cf:secret:gemini
 npm run cf:deploy   # deploy ใหม่หลังตั้ง/เปลี่ยน secret เพื่อให้ Functions ใช้ค่า
 ```
 
-หรือกำหนด GitHub Actions secret ชื่อ `GEMINI_API_KEY` พร้อม `CLOUDFLARE_API_TOKEN` ให้ workflow ตั้ง Pages secret ระหว่าง deploy. Express ในเครื่องอ่าน `GEMINI_API_KEY` จาก environment/`.env` (คัดจาก `.env.example`); ห้าม commit ค่าจริง. `npm run cf:ai:check` และ `/api/health` รายงานแค่ key presence ไม่ยืนยันว่า key/โควต้าเรียก Gemini ได้.
+Pages Functions อ่าน secret จาก runtime binding `env.GEMINI_API_KEY`. GitHub deploy workflow ใช้ Cloudflare API token สำหรับ deploy เท่านั้น — ไม่ต้องตั้ง `GEMINI_API_KEY` ใน GitHub Actions Secrets และ workflow ไม่ดึงหรือคัดลอกค่า Gemini key. Secret ที่ตั้งใน Cloudflare Pages จะคงเป็นตัวแปรฝั่ง runtime แยกจาก source/deploy. Express ในเครื่องอ่าน `GEMINI_API_KEY` จาก environment/`.env` (คัดจาก `.env.example`); ห้าม commit ค่าจริง. `npm run cf:ai:check` และ `/api/health` รายงานแค่ key presence ไม่ยืนยันว่า key/โควต้าเรียก Gemini ได้.
 
 Workers AI binding ใน `wrangler.toml` (`[ai]` และ `binding = "AI"`) ใช้เฉพาะ Whisper speech-to-text route (Notebook และ Android live speech input) — ไม่ใช่ chat/vision. `GET /api/health` และ `GET /api/voice-note/status` รายงาน readiness แยกกัน; ready หมายถึงมี key/binding เท่านั้น ไม่ได้ probe ว่า Gemini หรือ Whisper จะตอบสำเร็จทุกครั้ง.
 
@@ -388,7 +388,7 @@ npm run cf:fiche:check -- --q "ผ้าเบรก" --json           # เป�
 | บรรทัดที่ได้ | แปลว่า | ทำอะไรต่อ |
 |---|---|---|
 | `✅ Google Gemini ตั้งค่า server-side แล้ว` | `/api/health` พบ `GEMINI_API_KEY`; การตรวจนี้ไม่ทดสอบ validity/โควต้า/การตอบจริง | ไม่ต้องทำอะไรเพิ่มถ้า chat ทำงาน; หากเรียกไม่ผ่านให้ตรวจ key/การตอบจากคำขอจริง |
-| `ℹ️ Gemini server key ยังไม่พร้อม` | ไม่มี `GEMINI_API_KEY` ใน runtime นี้; chat/vision ยัง fallback เป็น Local-0.1 | ตั้ง Pages secret ด้วย `npm run cf:secret:gemini` หรือกำหนด environment สำหรับ Express แล้วตรวจใหม่ |
+| `ℹ️ Gemini server key ยังไม่พร้อม` | ไม่มี `GEMINI_API_KEY` ใน runtime นี้; chat/vision ยัง fallback เป็น Local-0.1 | ตั้ง Cloudflare Pages Production Secret ด้วย `npm run cf:secret:gemini` หรือ Dashboard; สำหรับ Express ให้กำหนด environment แล้วตรวจใหม่ |
 | `ℹ️ Whisper speech-to-text (Notebook/Android) ไม่พร้อม` | runtime นี้ไม่มี Workers AI Whisper binding; **ไม่มีผลต่อ chat/vision** | บน Pages ตรวจ `[ai] binding = "AI"` ใน `wrangler.toml` แล้ว deploy ใหม่; บน Express พิมพ์แทนได้ |
 | `✅ Chat fallback พร้อมเสมอ: offline-isan / Local-0.1` | แชทยังตอบจากคลังความรู้ในเครื่องเมื่อ Gemini ใช้ไม่ได้ (ระบุเมื่อสื่อแนบไม่ได้ถูกวิเคราะห์) | ไม่ต้องทำอะไร |
 | `Public AI endpoint probes (diagnostic only; not used by chat)` | ตรวจ reachability ของปลายทางสาธารณะเท่านั้น ไม่มีการสร้างคำตอบและไม่ใช่ชั้นแชท | ใช้ข้อมูลนี้เพื่อ diagnostics เท่านั้น |
@@ -620,7 +620,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 | `git pull` ค้าง: `Your local changes ... would be overwritten by merge: wrangler.toml` | พิมพ์ `database_id` ลง `wrangler.toml` ด้วยมือ (ไฟล์นี้ repo เป็นเจ้าของ) | รัน `npm run cf:update` — จะเซฟ id ลง `.cf.local.json` ก่อน แล้วคืนไฟล์ + pull + build + ใส่ id กลับให้ (หรือแก้เฉพาะหน้า: `git checkout -- wrangler.toml && git pull && npm run cf:d1:apply`) |
 | pull ผ่านแล้วแต่ `cf:deploy` ยังวิ่งแบบเก่า | ยังอยู่บน commit เก่า | `git log --oneline -1` เทียบกับ GitHub — ถ้าไม่ตรงให้รัน `npm run cf:update` ใหม่ |
 | เปิดเว็บแล้วขาว/เข้าหน้าลึกแล้ว 404 | `dist/_redirects` หาย | รัน `npm run build` ใหม่ (ไฟล์ต้นทางคือ `public/_redirects`) |
-| Chat ตอบจาก Local-0.1 แทน Gemini | ไม่มี `GEMINI_API_KEY` ใน runtime, Gemini ล้มเหลว/หมดเวลา หรือ server secret ยังไม่ถูก deploy | ตั้ง Cloudflare Pages secret ด้วย `npm run cf:secret:gemini` หรือเช็ก key ฝั่ง Express; deploy ใหม่แล้วตรวจ `geminiReady` ด้วย `npm run cf:ai:check` (readiness ไม่ validate key/โควต้า) |
+| Chat ตอบจาก Local-0.1 แทน Gemini | ไม่มี `GEMINI_API_KEY` ใน Cloudflare Pages runtime, Gemini ล้มเหลว/หมดเวลา หรือ secret ยังไม่ได้ตั้งใน Production environment | ตรวจ Cloudflare Pages Production Secret ใน Dashboard หรือรัน `npm run cf:secret:gemini`; deploy ใหม่แล้วตรวจ `geminiReady` ด้วย `npm run cf:ai:check` (readiness ไม่ validate key/โควต้า) |
 | หน้า Bindings ในแดชบอร์ดกดอะไรไม่ได้ ขึ้น *"Bindings for this project are being managed through wrangler.toml."* | โปรเจกต์นี้มี `wrangler.toml` → Cloudflare ให้ไฟล์ใน repo เป็นเจ้าของ binding (D1 `DB`, Workers AI `AI` สำหรับ Whisper speech-to-text) แดชบอร์ดจึงถูกล็อกไว้ | แก้ binding ใน `wrangler.toml` → `npm run cf:deploy` หนึ่งรอบ — **ไม่ใช่บั๊ก และอย่าลบ `wrangler.toml` เพื่อปลดล็อก** เพราะจะเสีย D1/Whisper binding ด้วย |
 | `/api/health` ตอบ `"workersAiReady":false` บน production | Workers AI binding สำหรับ Whisper speech-to-text (Notebook/Android) ไม่มี/ยังไม่ deploy → `env.AI` เป็น `undefined`; chat/vision ไม่เกี่ยวกับค่านี้ | หากต้องใช้ transcription ตรวจ `[ai]` + `binding = "AI"` ใน `wrangler.toml`, deploy แล้ว; หากต้องการ Gemini ตรวจ `geminiReady` แยกกัน |
 | สถานะ Whisper บอกว่า binding พร้อม แต่ถอดเสียงไม่สำเร็จ | status endpoint รายงานการมี Workers AI binding เท่านั้น ไม่ได้ probe โมเดล | ดู HTTP/error จาก `/api/voice-note/transcribe`; หาก Whisper ไม่ตอบให้ลองคลิปสั้น/ชัดขึ้นหรือพิมพ์แทน; แชทไม่เกี่ยวข้อง |

@@ -82,7 +82,7 @@ Cloudflare และ Express ใช้ Gemini เมื่อ `GEMINI_API_KEY` �
 
 ### Whisper speech-to-text และการตั้งค่า AI
 
-ไม่มีช่องใส่ API key ในแอป. สำหรับ Express ในเครื่องให้ตั้ง `GEMINI_API_KEY` ใน environment/`.env` (ห้ามใช้ `VITE_` prefix); สำหรับ Cloudflare ตั้ง secret ด้วย `npm run cf:secret:gemini` หรือ GitHub Actions secret. `/api/health` และ `npm run cf:ai:check` รายงานแค่การมี key ไม่ได้ยืนยันว่า key/โควต้าเรียก API ได้. ห้ามเก็บหรือส่ง Gemini key จาก browser/localStorage.
+ไม่มีช่องใส่ API key ในแอป. สำหรับ Express ในเครื่องให้ตั้ง `GEMINI_API_KEY` ใน environment/`.env` (ห้ามใช้ `VITE_` prefix); สำหรับ Cloudflare ให้ตั้ง Cloudflare Pages Production Secret ใน Dashboard หรือใช้ `npm run cf:secret:gemini`. GitHub deploy workflow ไม่อ่าน/คัดลอก Gemini key; Pages Functions อ่านจาก runtime binding `env.GEMINI_API_KEY`. `/api/health` และ `npm run cf:ai:check` รายงานแค่การมี key ไม่ได้ยืนยันว่า key/โควต้าเรียก API ได้. ห้ามเก็บหรือส่ง Gemini key จาก browser/localStorage.
 
 Notebook และ Android live speech input ส่งคลิปไป Whisper speech-to-text route บน Cloudflare; Express ไม่มี service นี้. `[ai] binding = "AI"` ใน `wrangler.toml` ใช้กับ Whisper transcription เท่านั้น ไม่เกี่ยวกับแชท/vision. Binding status ไม่รับประกันว่าโมเดลจะตอบสำเร็จ; คลิปเกิน 300,000 ไบต์, ไม่มี binding หรือถอดไม่ได้จะแจ้งข้อผิดพลาดและให้พิมพ์แทนได้.
 
