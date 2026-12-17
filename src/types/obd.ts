@@ -40,6 +40,8 @@ export interface ObdClearResult {
   attemptedAt: string;
   success: boolean;
   message: string;
+  /** Technician-entered repair work required before sending a clear command. Stored on this device only. */
+  reason?: string;
   /** Codes re-read after the clear attempt; permanent DTCs may remain by design. */
   after?: ObdDtcSnapshot;
 }
@@ -48,6 +50,10 @@ export interface ObdClearResult {
 export interface ObdScanRecord extends ObdVehicleIdentity {
   id: string;
   createdAt: string;
+  /** Local repair-order context for workshop traceability; not part of cloud sync unless explicitly attached. */
+  jobId?: string;
+  mileage?: string;
+  technicianName?: string;
   adapterName?: string;
   protocol?: string;
   snapshot: ObdDtcSnapshot;
