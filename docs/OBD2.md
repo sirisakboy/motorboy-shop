@@ -6,20 +6,22 @@ The scanner is an opt-in BLE ELM327-style tool for **generic OBD-II DTCs only**.
 
 BLE serial profiles currently recognized are Nordic UART (NUS), FFE0/FFE1, FFF0/FFF1/FFF2, plus a discovered UART service that exposes both write and notify/indicate characteristics. This is not Bluetooth Classic support and is not a claim that every BLE adapter, ELM clone, vehicle, or motorcycle ECU works. The adapter make/model and target vehicle have not yet been validated on hardware.
 
-## User flow
+## Workshop workflow
 
-1. Enter/check the customer, exact bike model, and preferably the license plate. The active repair job is prefilled when available.
-2. Tap **ค้นหา / เชื่อมต่อ**, select the BLE adapter, and wait for the ELM handshake.
-3. Tap **สแกน DTC**. A successful report is saved to this device's IndexedDB before it is shown as a completed report. An unsupported ECU response is an error, not “no codes.”
-4. Review each DTC's generic description and inspection suggestions. The estimate uses only the shop's engine/electrical inspection-labor catalog; parts and repair prices remain unknown until a technician inspects the vehicle.
-5. Repair-history lookup checks the current repair queue and locally archived repair notes/invoices. It uses an exact normalized license plate; without a plate it requires the exact customer name and bike model. Older DTCs are compared only against scans matched to that vehicle.
-6. **แนบเข้าประวัติซ่อม** is a separate manual action. It copies a text summary into the normal repair-history queue, which follows the shop's existing sync settings. The raw local OBD scan itself is not synced automatically.
+This screen is a **shop-floor tool for technicians**, not a customer self-service page. The workflow follows a repair order so the scan, repair note, and clear attempt can be traced to the right motorcycle and staff member.
+
+1. Start from the active repair order when available. Confirm the customer, exact motorcycle model, plate (or customer name), odometer, reported symptoms, and technician name. Walk-in jobs can be entered directly. A real scan is blocked until the model, a vehicle/order identifier, and the technician are recorded.
+2. Connect the BLE ELM327-style adapter, then scan **before repair**. A completed scan is saved to this device's IndexedDB with the order ID, vehicle, odometer, technician, adapter, and intake note. An unsupported ECU response is an error, not “no codes.”
+3. Review the stored, pending, and permanent DTC groups. Treat codes as inspection leads, not proof that a named part failed. The estimate uses only the shop's inspection-labor catalog; parts and repair prices remain unknown until a technician inspects the vehicle.
+4. Complete the repair, then enter the work performed in the clear-code confirmation. Mode 04 is available only for a saved report containing DTCs that matches the active order/vehicle, with a live adapter connection and a technician recorded. The technician must also type **ลบโค้ดแล้ว** and acknowledge the clear warning.
+5. After the clear attempt, the adapter re-reads DTCs where supported. The result is stored against the original pre-repair report. The screen reports ECU acknowledgement and the post-clear read separately; an acknowledgement alone does not certify that the repair is complete.
+6. **แนบผลสแกนเข้าประวัติซ่อม** is a deliberate action. It copies a shop summary—including order/vehicle details and recorded repair reason—to the normal repair-history queue, which follows the shop's existing sync settings. The raw OBD report remains local unless the technician attaches that summary.
 
 ## Clearing codes
 
-The UI does not expose Mode 04 until a saved report contains at least one DTC. Before sending Mode 04, it reloads that report from the local database and requires an explicit confirmation checkbox. A shared eligibility guard rejects reports with no DTCs or any saved clear-attempt result, including when an older report is opened after the modal is reopened. It saves a clear-attempt marker before sending, so the same report cannot trigger a second clear even if the app closes before the ECU response is stored; a fresh scan is required. The confirmation warns that clearing can erase freeze-frame/readiness information and does not repair the cause. ECU response and any available post-clear DTC read are stored with the pre-clear report when the final local write succeeds.
+The shared clear guard rejects reports with no DTCs, a prior clear attempt, a historical report, or a report that does not match the current work context. A clear-attempt marker is saved before sending Mode 04, so the same report cannot trigger a second clear if the app closes before the ECU response is stored; a fresh scan is required. The confirmation explains that clearing may erase freeze-frame/readiness information and does not repair the cause. ECU response and any available post-clear DTC read are saved locally when the final write succeeds.
 
-An ECU acknowledgement is not a repair verification. Permanent codes may remain, an adapter may time out, and the ECU/vehicle may reject standard Mode 04. Use the vehicle-specific service manual and safe workshop procedures.
+Permanent codes may remain, an adapter may time out, and the ECU/vehicle may reject standard Mode 04. Only trained shop staff should use the write action, after the recorded repair and with the motorcycle secured in the work bay.
 
 ## Platform permissions and data
 

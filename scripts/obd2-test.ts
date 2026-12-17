@@ -169,14 +169,23 @@ const fakeScanDatabase = {
   },
 };
 const olderScan: ObdScanRecord = {
-  id: 'obd-local-older', createdAt: '2026-01-01T00:00:00.000Z', snapshot: firstSnapshot,
+  id: 'obd-local-older',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  jobId: 'JOB-105',
+  mileage: '48210',
+  technicianName: 'ช่างบอย',
+  snapshot: firstSnapshot,
 };
 const newerScan: ObdScanRecord = {
   id: 'obd-local-newer', createdAt: '2026-02-01T00:00:00.000Z', snapshot: firstSnapshot,
 };
 await saveObdScan(olderScan, fakeScanDatabase);
 await saveObdScan(newerScan, fakeScanDatabase);
-assert.equal((await getObdScan(olderScan.id, fakeScanDatabase))?.id, olderScan.id);
+const loadedWorkshopScan = await getObdScan(olderScan.id, fakeScanDatabase);
+assert.equal(loadedWorkshopScan?.id, olderScan.id);
+assert.equal(loadedWorkshopScan?.jobId, 'JOB-105', 'repair-order context is retained in the local ECU report');
+assert.equal(loadedWorkshopScan?.mileage, '48210', 'odometer reading is retained in the local ECU report');
+assert.equal(loadedWorkshopScan?.technicianName, 'ช่างบอย', 'the assigned technician is retained in the local ECU report');
 assert.deepEqual((await listObdScans(fakeScanDatabase)).map((record) => record.id), [newerScan.id, olderScan.id]);
 assert.equal(await deleteObdScan(olderScan.id, fakeScanDatabase), true);
 assert.equal(await deleteObdScan(olderScan.id, fakeScanDatabase), false);
@@ -186,11 +195,13 @@ const attemptedScan: ObdScanRecord = {
     attemptedAt: '2026-02-01T00:05:00.000Z',
     success: false,
     message: 'ยังไม่มีผลยืนยัน; สแกนใหม่ก่อนส่งคำสั่งลบซ้ำ',
+    reason: 'ตรวจและซ่อมสายเซนเซอร์แล้ว',
   },
 };
 await saveObdScan(attemptedScan, fakeScanDatabase);
 const reloadedAfterClearAttempt = (await listObdScans(fakeScanDatabase)).find((record) => record.id === newerScan.id);
 assert.ok(reloadedAfterClearAttempt, 'the saved clear-attempt marker survives loading reports again');
+assert.equal(reloadedAfterClearAttempt.clearResult?.reason, 'ตรวจและซ่อมสายเซนเซอร์แล้ว', 'the technician repair reason is retained in the local clear log');
 assert.equal(isObdScanClearable(reloadedAfterClearAttempt), false, 'a reloaded report with a prior clear attempt cannot be cleared again');
 assert.match(getObdScanClearBlockReason(reloadedAfterClearAttempt) || '', /ประวัติการส่งคำสั่งลบ/);
 assert.equal(isObdScanClearable({ ...newerScan, snapshot: snapshot() }), false, 'a no-DTC report cannot authorize Mode 04');
