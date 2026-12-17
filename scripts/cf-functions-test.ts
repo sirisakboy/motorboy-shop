@@ -1394,7 +1394,7 @@ async function main() {
     }
   }
 
-  // ===== 20) Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions + cf:ci:setup) =====
+  // ===== 20) Deploy อัตโนมัติเมื่อ push เข้า main (GitHub Actions + Cloudflare-managed runtime secrets) =====
   {
     const wf = fs.readFileSync(new URL('../.github/workflows/deploy-pages.yml', import.meta.url), 'utf-8');
     check('เวิร์กโฟลว์ deploy ทำงานตอน push เข้า main เท่านั้น (ไม่ deploy จาก branch อื่น)', /on:\s*\n\s*push:\s*\n\s*branches: \[main\]/.test(wf));
@@ -1412,14 +1412,19 @@ async function main() {
     check('เวิร์กโฟลว์ไม่มี token แล้วต้อง "ข้ามอย่างสุภาพ" ไม่แดงมั่ว', wf.includes("if: env.CLOUDFLARE_API_TOKEN == ''") && wf.includes('npm run cf:ci:setup'));
     check('เวิร์กโฟลว์ส่งโทเคนให้ wrangler ทาง env ไม่ใช่ argv', wf.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}') && !wf.includes('--token'));
     const jobEnvSection = wf.slice(wf.indexOf('    env:'), wf.indexOf('    steps:'));
-    const geminiSecretStep = wf.slice(wf.indexOf('- name: ตั้ง Gemini server key'), wf.indexOf('# แนบ APK ตัวล่าสุด'));
-    check('workflow จำกัด Gemini secret เฉพาะ step ที่ตั้ง Pages secret; tests/build ไม่ได้รับค่า key',
-      !wf.split('\n').some((line) => line.trim().startsWith('if:') && line.includes('secrets.'))
+    const chatSource = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
+    check('Gemini key ใช้จาก Cloudflare Pages runtime binding เท่านั้น ไม่คัดลอกผ่าน GitHub Actions',
+      !wf.includes('secrets.GEMINI_API_KEY')
+        && !wf.includes('wrangler pages secret put GEMINI_API_KEY')
+        && wf.includes('Cloudflare Pages Production Secrets')
+        && chatSource.includes('env.GEMINI_API_KEY')
         && !jobEnvSection.includes('GEMINI_API_KEY')
-        && geminiSecretStep.includes('GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}')
-        && geminiSecretStep.includes('wrangler pages secret put GEMINI_API_KEY')
-        && geminiSecretStep.includes('chat จะ fallback เป็น Local-0.1')
         && !/TRANSCRIBE_MODEL/.test(wf));
+    check('post-deploy summary reports Cloudflare Gemini readiness only, never the key value',
+      wf.includes('health?.ai?.geminiReady === true')
+        && wf.includes('GITHUB_STEP_SUMMARY')
+        && wf.includes('the key value is never exposed')
+        && wf.includes('Local-0.1 fallback remains active'));
 
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
     check('package.json มีคำสั่งตั้งครั้งเดียวจบ cf:ci:setup', pkg.scripts['cf:ci:setup'] === 'node scripts/cf-ci-setup.mjs');

@@ -11,7 +11,8 @@
 #   3) มิกเรต D1 เฉพาะตารางที่ยังไม่ถูก_apply (idempotent — รันซ้ำปลอดภัย)
 #   4) แนบ APK ตัวล่าสุด (จากรอบบิลด์ Android) เข้า dist/ → โหลดตรงได้จากเว็บร้านโดยไม่ต้องล็อกอิน GitHub
 #   5) อัปโหลด dist/ ขึ้น Pages (production)
-#   6) ถ้ามี GitHub secret GEMINI_API_KEY ให้ตั้งเป็น Pages secret ฝั่ง server
+#   6) ใช้ GEMINI_API_KEY ที่ตั้งไว้ใน Cloudflare Pages Production Secrets (runtime binding: env.GEMINI_API_KEY)
+#      workflow นี้ไม่อ่านหรือคัดลอกค่า Gemini key ผ่าน GitHub Actions
 #   7) health check หลัง deploy (retry) แล้วสรุปผล
 #
 # อยาก redeploy ด้วยมือ (ไม่ต้องแก้โค้ด): แท็บ Actions → "Deploy to Cloudflare Pages (push เข้า main)"
@@ -59,7 +60,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: env.CLOUDFLARE_API_TOKEN != ''
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -112,17 +113,6 @@ jobs:
       - name: มิกเรต D1 (เฉพาะ migration ที่ยังไม่ถูก_apply — รันซ้ำปลอดภัย)
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npx wrangler d1 migrations apply motorboy-db --remote
-
-      - name: ตั้ง Gemini server key เป็น Pages secret (ถ้ามี)
-        if: env.CLOUDFLARE_API_TOKEN != ''
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          if [ -n "${GEMINI_API_KEY:-}" ]; then
-            printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name motorboy-shop
-          else
-            echo "::notice::GEMINI_API_KEY ยังไม่ได้ตั้งใน GitHub secrets — chat จะ fallback เป็น Local-0.1"
-          fi
 
       # แนบ APK ตัวล่าสุดไปกับเว็บ → เจ้าของร้านกดโหลดจากมือถือได้ลิงก์เดียว **ไม่ต้องล็อกอิน GitHub**
       # (repo นี้เป็น private: ทั้ง artifact และ Release ของ GitHub ต้องล็อกอินก่อนกดโหลดเสมอ — ไม่สะดวกตอนอยู่หน้างาน)
@@ -247,6 +237,22 @@ jobs:
             if [ "$code" = "200" ]; then
               echo "✅ /api/health ตอบ 200 (ลองครั้งที่ $i)"
               cat /tmp/health.json | head -c 400; echo
+              node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          const health = JSON.parse(readFileSync('/tmp/health.json', 'utf8'));
+          const configured = health?.ai?.geminiReady === true;
+          const status = configured
+            ? 'configured (presence only; the key value is never exposed)'
+            : 'not configured; Local-0.1 fallback remains active';
+          const summary = [
+            '',
+            '## Cloudflare Pages runtime secrets',
+            `- Gemini: ${status}`,
+            '',
+          ].join(String.fromCharCode(10));
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          console.log(`Gemini Cloudflare runtime secret: ${status}`);
+          NODE
               exit 0
             fi
             echo "รอ deploy พร้อม... (ครั้งที่ $i ได้ HTTP $code)"
