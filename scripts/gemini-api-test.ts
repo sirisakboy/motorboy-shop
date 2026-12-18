@@ -3,6 +3,7 @@ import {
   GEMINI_API_ROOT,
   generateGeminiContent,
 } from '../src/lib/geminiApi';
+import { diagnoseGeminiFailure } from '../src/lib/geminiDiagnostics';
 
 const apiKey = `AIza${'a'.repeat(35)}`;
 let capturedUrl = '';
@@ -81,4 +82,18 @@ await assert.rejects(
 );
 assert.equal(timeoutSignal?.aborted, true, 'timeout must abort the in-flight request');
 
-console.log('Gemini API client: server-only header key, text/vision payload, validation, bounded errors, and abort timeout passed.');
+const rejectedKey = diagnoseGeminiFailure(new Error('Gemini API 403: PRIVATE_PROVIDER_DETAIL'));
+assert.equal(rejectedKey.code, 'credentials_or_permissions');
+assert.match(rejectedKey.message, /HTTP 403/);
+assert.doesNotMatch(JSON.stringify(rejectedKey), /PRIVATE_PROVIDER_DETAIL|AIza/);
+const invalidGoogleKey = diagnoseGeminiFailure(new Error('Gemini API 400: API key not valid. Please pass a valid API key. PRIVATE_PROVIDER_DETAIL'));
+assert.equal(invalidGoogleKey.code, 'credentials_or_permissions', 'Google commonly reports an invalid key as HTTP 400');
+assert.match(invalidGoogleKey.nextStep || '', /ไม่ต้องส่ง key/);
+assert.doesNotMatch(JSON.stringify(invalidGoogleKey), /PRIVATE_PROVIDER_DETAIL|API key not valid|AIza/);
+assert.equal(diagnoseGeminiFailure(new Error('Gemini API 400: invalid JSON payload')).code, 'invalid_request');
+assert.equal(diagnoseGeminiFailure(new Error('Gemini API 429: quota')).code, 'quota_or_rate_limit');
+assert.equal(diagnoseGeminiFailure(new Error('Gemini request timed out after 12000ms')).code, 'timeout');
+assert.equal(diagnoseGeminiFailure(new Error('fetch failed: ENOTFOUND')).code, 'network_error');
+assert.equal(diagnoseGeminiFailure(new Error('GEMINI_API_KEY is not configured')).code, 'not_configured');
+
+console.log('Gemini API client: server-only header key, text/vision payload, validation, safe failure classification, and abort timeout passed.');

@@ -55,6 +55,7 @@ interface SettingsModalProps {
 
 type TabId = 'ai' | 'voice' | 'shop';
 type RuntimeStatus = 'unknown' | 'checking' | 'ready' | 'unavailable' | 'down';
+type GeminiProbeState = 'idle' | 'checking' | 'success' | 'failure';
 
 const DEFAULT_AI_CONFIG: AIConfig = { provider: 'gemini' };
 const TABS: Array<{ id: TabId; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
@@ -204,6 +205,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // ---- Runtime capability checks (chat and transcription are separate paths) ----
   const [geminiStatus, setGeminiStatus] = useState<RuntimeStatus>('unknown');
   const [geminiNote, setGeminiNote] = useState('');
+  const [geminiRuntime, setGeminiRuntime] = useState('');
+  const [geminiProbeState, setGeminiProbeState] = useState<GeminiProbeState>('idle');
+  const [geminiProbeMessage, setGeminiProbeMessage] = useState('');
+  const [geminiProbeNextStep, setGeminiProbeNextStep] = useState('');
   const [transcriptionStatus, setTranscriptionStatus] = useState<RuntimeStatus>('unknown');
   const [transcriptionNote, setTranscriptionNote] = useState('');
   const [transcriptionMaxBytes, setTranscriptionMaxBytes] = useState(300_000);
@@ -218,6 +223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ]);
       if (!healthResponse.ok || !voiceResponse.ok) throw new Error('status unavailable');
       const [health, voice] = await Promise.all([healthResponse.json(), voiceResponse.json()]);
+      setGeminiRuntime(String(health?.runtime || 'ไม่ทราบ'));
       const geminiReady = health?.ai?.geminiReady === true;
       setGeminiStatus(geminiReady ? 'ready' : 'unavailable');
       setGeminiNote(geminiReady
@@ -237,6 +243,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTranscriptionNote('ตรวจสถานะการถอดเสียงไม่ได้ — พิมพ์ข้อความแทนได้');
     }
   }, []);
+
+  const runGeminiProbe = useCallback(async () => {
+    setGeminiProbeState('checking');
+    setGeminiProbeMessage('กำลังส่งคำทดสอบสั้น ๆ จาก runtime นี้ไปยัง Gemini…');
+    setGeminiProbeNextStep('');
+    try {
+      const response = await fetch(apiUrl('/api/ai/check'), {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok && response.status === 404) {
+        setGeminiProbeState('failure');
+        setGeminiProbeMessage('runtime นี้ไม่มีเส้นทางทดสอบ Gemini — อาจกำลังใช้ deploy รุ่นเก่า');
+        setGeminiProbeNextStep('ตรวจ URL/runtime ที่เปิดและ deploy เวอร์ชันที่มี /api/ai/check');
+        return;
+      }
+      if (result?.ok === true) {
+        setGeminiProbeState('success');
+        setGeminiProbeMessage(String(result.message || 'Gemini ตอบคำทดสอบจาก runtime นี้ได้'));
+        setGeminiProbeNextStep(`runtime: ${String(result.runtime || geminiRuntime || 'ไม่ทราบ')} · model: ${String(result.model || 'ไม่ทราบ')}`);
+        return;
+      }
+      setGeminiProbeState('failure');
+      setGeminiProbeMessage(String(result?.message || `เส้นทางทดสอบตอบ HTTP ${response.status} โดยไม่มีรายละเอียด`));
+      setGeminiProbeNextStep(String(result?.nextStep || (response.status === 429
+        ? 'รอสักครู่แล้วทดสอบใหม่'
+        : 'ตรวจ runtime และ server/Function logs โดยไม่เปิดเผยค่า API key')));
+    } catch {
+      setGeminiProbeState('failure');
+      setGeminiProbeMessage('เรียกเส้นทางทดสอบ Gemini ไม่ถึง — ยังแยกไม่ได้ว่าเป็นปัญหาเซิร์ฟเวอร์หรือเครือข่าย');
+      setGeminiProbeNextStep('ตรวจว่าแอปชี้ไปยัง runtime ที่ถูกต้องและเปิดใช้งาน API ได้; ไม่ต้องส่ง API key มา');
+    }
+  }, [geminiRuntime]);
 
   useEffect(() => {
     if (isOpen) void refreshRuntimeStatus();
@@ -361,7 +401,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span aria-live="polite" className="text-sm font-bold text-[var(--color-text-primary)]">{activeAiRouteName}</span>
                   </div>
                   <p className="text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
-                    คีย์ GEMINI_API_KEY ตั้งบนเซิร์ฟเวอร์เท่านั้น ไม่เก็บในแอปหรือ localStorage; ถ้าไม่มีคีย์หรือ Gemini ใช้ไม่ได้ จะตอบจาก Local-0.1
+                    คีย์ GEMINI_API_KEY ตั้งบนเซิร์ฟเวอร์เท่านั้น ไม่เก็บในแอปหรือ localStorage; คำถามช่างทั่วไปใช้ Gemini ก่อนเมื่อพร้อม แต่คำถามที่ตอบได้จากข้อมูลร้านจริง เช่น คิว/สต็อก อาจตั้งใจให้ Local-0.1 ตอบก่อนเพื่อไม่ส่งข้อมูลขึ้นคลาวด์
                   </p>
                 </div>
 
@@ -374,12 +414,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div>
                         <div className="text-sm font-bold">Google Gemini</div>
                         <div className={`text-[11px] font-semibold ${geminiStatus === 'ready' ? 'text-emerald-300' : geminiStatus === 'checking' ? 'text-cyan-300' : 'text-amber-300'}`}>
-                          {geminiStatus === 'ready' ? 'ตั้ง server key แล้ว' : geminiStatus === 'checking' ? 'กำลังตรวจ…' : geminiStatus === 'down' ? 'ตรวจไม่ได้' : 'ยังไม่ตั้ง server key'}
+                          {geminiStatus === 'ready' ? 'พบ server key · ยังไม่ยืนยันการเรียก API' : geminiStatus === 'checking' ? 'กำลังตรวจ…' : geminiStatus === 'down' ? 'ตรวจไม่ได้' : 'ยังไม่พบ server key ใน runtime นี้'}
                         </div>
                       </div>
                     </div>
-                    <p role="status" className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">{geminiNote || 'ตรวจเฉพาะการตั้งค่า GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ ไม่ทดสอบการเรียก API จริง'}</p>
-                    <p className="text-[10px] text-[var(--color-text-secondary)]">คีย์ตั้งบนเซิร์ฟเวอร์เท่านั้น — ห้ามใส่ในแอปหรือ localStorage</p>
+                    <p role="status" className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">{geminiNote || 'สถานะนี้ตรวจเฉพาะว่าพบ GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์หรือไม่'}</p>
+                    <p className="text-[10px] text-[var(--color-text-secondary)]">runtime ที่แอปเรียกอยู่: <span className="font-mono">{geminiRuntime || 'กำลังตรวจ…'}</span></p>
+                    <button
+                      type="button"
+                      onClick={() => void runGeminiProbe()}
+                      disabled={geminiProbeState === 'checking'}
+                      data-testid="test-gemini-connection"
+                      className="h-9 px-3 rounded-lg border border-orange-400/40 bg-orange-500/10 text-[11px] font-semibold text-orange-100 inline-flex items-center gap-2 cursor-pointer hover:bg-orange-500/20 disabled:opacity-60 disabled:cursor-wait"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      {geminiProbeState === 'checking' ? 'กำลังทดสอบ Gemini…' : 'ทดสอบเรียก Gemini จริง'}
+                    </button>
+                    {geminiProbeState !== 'idle' && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        data-testid="gemini-connectivity-result"
+                        className={`rounded-lg border p-2 text-[11px] leading-relaxed ${geminiProbeState === 'success' ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100' : geminiProbeState === 'checking' ? 'border-cyan-400/30 bg-cyan-500/10 text-cyan-100' : 'border-amber-400/30 bg-amber-500/10 text-amber-100'}`}
+                      >
+                        <div>{geminiProbeMessage}</div>
+                        {geminiProbeNextStep && <div className="mt-1 opacity-90">{geminiProbeNextStep}</div>}
+                      </div>
+                    )}
+                    <p className="text-[10px] text-[var(--color-text-secondary)]">ทดสอบนี้ส่งเพียง prompt ทั่วไป ไม่มีข้อมูลลูกค้า/บิล/สต็อก; จำกัด 3 ครั้งต่อนาที · ห้ามใส่ key ในแอปหรือ localStorage</p>
                   </div>
 
                   <div className="rounded-xl border border-[var(--color-border)] p-3 bg-[var(--color-surface-2)] space-y-2">

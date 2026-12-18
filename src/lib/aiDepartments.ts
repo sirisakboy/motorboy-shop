@@ -183,7 +183,14 @@ const MONEY_NOUN = /(ราคา|เงิน|บาท|ค่าซ่อม|�
 /** งานรถไฟฟ้า/จักรยานไฟฟ้า (ตรงกับคลังความรู้ EV ในเครื่อง) */
 const EV_KEYS = [
   'รถไฟฟ้า', 'จักรยานไฟฟ้า', 'อีไบค์', 'มอเตอร์ไซค์ไฟฟ้า', 'ebike', 'e-bike', 'มอเตอร์ดุม', 'ฮับมอเตอร์', 'hub motor',
-  'คอนโทรลเลอร์', 'controller', 'bms', 'มือเร่ง', 'ฮอลล์', 'hall sensor', 'ชาร์จไม่เข้า', 'ชาร์จบ่เข้า', '350w', '48v', '36v',
+  'คอนโทรลเลอร์', 'controller', 'bms', 'มือเร่ง', 'ฮอลล์', 'hall sensor', 'แบตลิเธียม', 'แบตเตอรี่ลิเธียม',
+  'ชาร์จไม่เข้า', 'ชาร์จบ่เข้า', '350w', '48v', '36v', '60v', '72v',
+];
+const EV_EXPLICIT_KEYS = EV_KEYS.filter((key) => key !== 'ชาร์จไม่เข้า' && key !== 'ชาร์จบ่เข้า');
+const EV_AMBIGUOUS_SYMPTOM_KEYS = ['ชาร์จไม่เข้า', 'ชาร์จบ่เข้า'];
+const COMBUSTION_CONTEXT_KEYS = [
+  'มอเตอร์ไซค์', 'มอไซค์', 'รถน้ำมัน', 'เครื่องยนต์', 'ไดชาร์จ', 'สเตเตอร์', 'stator', 'เร็กกูเลเตอร์', 'regulator',
+  'หัวเทียน', 'คาร์บู', 'หัวฉีด', 'honda', 'wave', 'click', 'scoopy', 'pcx', 'lead', 'msx', 'yamaha', 'fino', 'mio', 'nmax', 'aerox', 'suzuki', 'smash', 'raider',
 ];
 /** งานรู้เรื่องร้าน: คำตอบอยู่ในเครื่องร้าน (คิวงาน/สต็อกคงเหลือ/ซิงค์/ตั้งค่า/นาฬิกา) */
 const SHOP_KEYS = [
@@ -301,9 +308,12 @@ export function routeDepartment(input: RouteInput = {}): RouteResult {
     return { department: departmentSpec('vision'), task: task === 'chat' ? 'vision' : task, signals };
   }
 
-  // 5) รถไฟฟ้า / EV
+  // 5) รถไฟฟ้า / EV — อาการ "ชาร์จไม่เข้า" อย่างเดียวกำกวม; ข้อมูลรุ่นรถน้ำมัน/ระบบชาร์จต้องไม่โดนส่งเข้าคู่มือ EV
   const evWords = hitKeys(text, EV_KEYS);
-  if (evWords.length > 0) {
+  const explicitEvContext = hitKeys(text, EV_EXPLICIT_KEYS).length > 0;
+  const combustionContext = hitKeys(text, COMBUSTION_CONTEXT_KEYS).length > 0;
+  const ambiguousEvSymptom = hitKeys(text, EV_AMBIGUOUS_SYMPTOM_KEYS).length > 0;
+  if (evWords.length > 0 && (explicitEvContext || (ambiguousEvSymptom && !combustionContext))) {
     signals.push(`เจอคำงานรถไฟฟ้า: ${evWords.slice(0, 4).map((w) => `"${w}"`).join(', ')}`);
     signals.push('คู่มือ EV จริง (ลำดับวินิจฉัย + ค่ามาตรฐาน 48V/350W) อยู่ในเครื่องร้าน จึงเป็นตัวสำรองที่แม่นกว่าโมเดลทั่วไป');
     return { department: departmentSpec('ev'), task, signals };

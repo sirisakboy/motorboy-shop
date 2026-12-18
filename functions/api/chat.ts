@@ -13,9 +13,11 @@ import {
   attemptBudget,
 } from '../../src/lib/aiModelCatalog';
 import { generateGeminiContent, type GeminiInlineData } from '../../src/lib/geminiApi';
+import { diagnoseGeminiFailure } from '../../src/lib/geminiDiagnostics';
 // ชั้นท้ายสุดของแคสเคด: AI ออฟไลน์ภาษาอีสานของร้าน — ตอบได้เสมอแม้เน็ตออก/AI ล่มทั้งกระดาน
 // (offlineIsanProbe = ลองถามเครื่องก่อนสำหรับแผนกรู้เรื่องร้าน พร้อมธงบอกว่าตอบจากข้อมูลจริงของร้านไหม)
-import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
+import { offlineIsanProbe, OFFLINE_AI_MODEL } from '../../src/lib/offlineIsanAi';
+import { answerOfflineGarage } from '../../src/lib/offlineGarageAi';
 // คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
 import { groundedPartsAnswer, partsFactsForPrompt } from '../../src/lib/partsKnowledge';
 import { ficheFactsForPrompt, groundedShopPartsAnswer, shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
@@ -370,6 +372,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
       };
       const startedAt = Date.now();
       let answered = false;
+      let geminiFailureReason = plan.skipped.find((skip) => skip.tier === 'gemini')?.reason || '';
       const sendLocalAnswer = (reason: string, probe?: ReturnType<typeof offlineIsanProbe>) => {
         send({ meta: {
           source: 'offline_isan',
@@ -383,7 +386,7 @@ export const onRequestPost: Handler = async ({ request, env }) => {
           reason,
           ...deptMeta,
         } });
-        send({ response: probe?.text || answerOfflineIsan(message, offlineCtx, partsKnowledgeText) });
+        send({ response: answerOfflineGarage(message, offlineCtx, partsKnowledgeText) });
         answered = true;
       };
 
@@ -425,26 +428,37 @@ export const onRequestPost: Handler = async ({ request, env }) => {
                 ...deptMeta,
               } });
               answered = true;
+            } else if (task === 'vision' && !mediaReady) {
+              geminiFailureReason = 'รูปหรือเฟรมที่แนบไม่ผ่านการตรวจรูปแบบ/ขนาด จึงไม่ได้ส่งให้ Gemini Vision';
             }
           } catch (err: any) {
             const detail = String(err?.message || err);
             const safeDetail = env.GEMINI_API_KEY ? detail.split(env.GEMINI_API_KEY).join('[redacted]') : detail;
-            console.log(`[chat] Gemini${task === 'vision' ? ' Vision' : ''} error:`, safeDetail.slice(0, 320));
+            const diagnostic = diagnoseGeminiFailure(err);
+            geminiFailureReason = `${diagnostic.message} — ${diagnostic.nextStep}`;
+            console.log(`[chat] Gemini${task === 'vision' ? ' Vision' : ''} error (${diagnostic.code}):`, safeDetail.slice(0, 320));
           }
           continue;
         }
 
         if (step.tier === 'offline-isan') {
           const reason = !geminiReady
-            ? 'ไม่ได้ตั้ง GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ — ตอบจาก Local-0.1 ในเครื่อง'
-            : 'Gemini ไม่พร้อมหรือตอบไม่ทัน — ตอบจาก Local-0.1 ในเครื่อง';
+            ? 'ไม่พบ GEMINI_API_KEY ใน runtime ฝั่งเซิร์ฟเวอร์นี้ — ตอบจาก Local-0.1 ในเครื่อง'
+            : geminiFailureReason
+              ? `${geminiFailureReason} — ตอบจาก Local-0.1 ในเครื่อง`
+              : 'Gemini ไม่ได้ให้คำตอบที่ใช้ได้ในเวลาที่กำหนด — ตอบจาก Local-0.1 ในเครื่อง';
           // The final local answer can still be grounded in shop data or the local EV/parts guides.
           sendLocalAnswer(reason, offlineIsanProbe(message, offlineCtx, partsKnowledgeText));
         }
       }
 
       if (!answered) {
-        sendLocalAnswer('ไม่มีคำตอบจาก Gemini — ตอบจาก Local-0.1 ในเครื่อง');
+        const reason = !geminiReady
+          ? 'ไม่พบ GEMINI_API_KEY ใน runtime ฝั่งเซิร์ฟเวอร์นี้ — ตอบจาก Local-0.1 ในเครื่อง'
+          : geminiFailureReason
+            ? `${geminiFailureReason} — ตอบจาก Local-0.1 ในเครื่อง`
+            : 'ไม่มีคำตอบจาก Gemini — ตอบจาก Local-0.1 ในเครื่อง';
+        sendLocalAnswer(reason, offlineIsanProbe(message, offlineCtx, partsKnowledgeText));
       }
       try {
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));

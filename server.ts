@@ -37,12 +37,15 @@ import {
 } from "./src/services/fieldSymptomService.ts";
 import { AI_TOTAL_BUDGET_MS, autoModelsSummary, attemptBudget, detectAiTask, GEMINI_MODELS } from "./src/lib/aiModelCatalog";
 import { generateGeminiContent, type GeminiInlineData } from "./src/lib/geminiApi.ts";
+import { diagnoseGeminiFailure } from "./src/lib/geminiDiagnostics.ts";
+import { testGeminiConnection } from "./src/lib/geminiProbe.ts";
 import { createAiTextRedactor } from "./src/lib/aiPrivacy.ts";
 import { buildSystemInstruction } from "./functions/api/chat.ts";
 import { parseDataUrl } from "./functions/_shared.ts";
 import { WHISPER_MAX_RAW_BYTES } from "./src/lib/voiceEngine.ts";
 // Chat fallback: Local-0.1 always remains available when the server-side Gemini key is absent or a request fails.
-import { answerOfflineIsan, offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
+import { offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/offlineIsanAi.ts";
+import { answerOfflineGarage } from "./src/lib/offlineGarageAi.ts";
 import { groundedPartsAnswer } from "./src/lib/partsKnowledge.ts";
 import { groundedShopPartsAnswer } from './src/lib/shopKnowledgeBridge.ts';
 // ตารางแบ่งแผนก AI — แหล่งเดียวกับ functions/api/chat.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
@@ -274,6 +277,31 @@ app.post("/api/parts/biggo/search", async (req, res) => {
     }
     res.status(503).json({ ok: false, reason: "upstream", message: `ค้น BigGo ไม่ได้: ${String(err)}` });
   }
+});
+
+// Explicit low-cost connection test. The fixed probe contains no customer, invoice, inventory, or chat data.
+app.post("/api/ai/check", (req, res, next) => {
+  const key = `gemini-check:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+  const now = Date.now();
+  const record = rateLimitStore.get(key);
+  if (!record || now > record.resetTime) {
+    rateLimitStore.set(key, { count: 1, resetTime: now + 60_000 });
+  } else if (record.count >= 3) {
+    res.status(429).json({
+      ok: false,
+      code: 'rate_limited',
+      message: 'ทดสอบ Gemini ถี่เกินไป กรุณารอสักครู่แล้วลองอีกครั้ง',
+      diagnosticOnly: true,
+      runtime: 'express',
+    });
+    return;
+  } else {
+    record.count += 1;
+  }
+  next();
+}, async (_req, res) => {
+  const result = await testGeminiConnection(process.env.GEMINI_API_KEY);
+  res.json({ ...result, runtime: 'express' });
 });
 
 // Configuration diagnostics only: do not probe a provider or send chat data from this endpoint.
@@ -654,6 +682,7 @@ app.post("/api/chat", async (req, res) => {
     : 'Gemini ไม่พร้อมหรือตอบไม่ทัน — ตอบจาก Local-0.1 ในเครื่อง';
   let mediaAnalyzed = hasMedia ? false : undefined;
   let answered = false;
+  let geminiFailureReason = plan.skipped.find((skip) => skip.tier === 'gemini')?.reason || '';
 
   for (const step of plan.steps) {
     if (answered) break;
@@ -679,7 +708,10 @@ app.post("/api/chat", async (req, res) => {
             })
           : [];
         const mediaReady = task === 'vision' && inlineData.length === images.length && inlineData.length > 0;
-        if ((task === 'vision' && !mediaReady) || (task === 'chat' && hasMedia)) continue;
+        if ((task === 'vision' && !mediaReady) || (task === 'chat' && hasMedia)) {
+          geminiFailureReason = 'รูปหรือเฟรมที่แนบไม่ผ่านการตรวจรูปแบบ/ขนาด จึงไม่ได้ส่งให้ Gemini Vision';
+          continue;
+        }
 
         const systemInstruction = await buildSystemInstruction(body, finalMessage);
         const result = await generateGeminiContent({
@@ -702,20 +734,26 @@ app.post("/api/chat", async (req, res) => {
         const safeMessage = process.env.GEMINI_API_KEY
           ? message.split(process.env.GEMINI_API_KEY).join('[redacted]')
           : message;
-        console.warn(`[Chat] Gemini request failed: ${safeMessage.slice(0, 180)}`);
+        const diagnostic = diagnoseGeminiFailure(error);
+        geminiFailureReason = `${diagnostic.message} — ${diagnostic.nextStep}`;
+        console.warn(`[Chat] Gemini request failed (${diagnostic.code}): ${safeMessage.slice(0, 180)}`);
       }
     }
 
     if (step.tier === 'offline-isan' && !step.probe) {
-      responseText = probe.grounded ? probe.text : answerOfflineIsan(message, offlineContext, partsKnowledge);
+      responseText = probe.grounded ? probe.text : answerOfflineGarage(message, offlineContext, partsKnowledge);
       if (probe.grounded) responseReason = 'ตอบจากข้อมูลจริงในเครื่องร้าน — ไม่ส่งข้อมูลร้านขึ้นคลาวด์';
+      else if (!geminiReady) responseReason = 'ไม่พบ GEMINI_API_KEY ใน runtime ฝั่งเซิร์ฟเวอร์นี้ — ตอบจาก Local-0.1 ในเครื่อง';
+      else if (geminiFailureReason) responseReason = `${geminiFailureReason} — ตอบจาก Local-0.1 ในเครื่อง`;
       answered = true;
     }
   }
 
   if (!answered) {
-    responseText = probe.grounded ? probe.text : answerOfflineIsan(message, offlineContext, partsKnowledge);
+    responseText = probe.grounded ? probe.text : answerOfflineGarage(message, offlineContext, partsKnowledge);
     if (probe.grounded) responseReason = 'ตอบจากข้อมูลจริงในเครื่องร้าน — ไม่ส่งข้อมูลร้านขึ้นคลาวด์';
+    else if (!geminiReady) responseReason = 'ไม่พบ GEMINI_API_KEY ใน runtime ฝั่งเซิร์ฟเวอร์นี้ — ตอบจาก Local-0.1 ในเครื่อง';
+    else if (geminiFailureReason) responseReason = `${geminiFailureReason} — ตอบจาก Local-0.1 ในเครื่อง`;
   }
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -725,7 +763,11 @@ app.post("/api/chat", async (req, res) => {
     source: responseSource,
     model: responseModel,
     ...(hasMedia ? { mediaAnalyzed } : {}),
-    ...(probe.grounded ? { realShopData: probe.realShopData, offlineTopic: probe.topic, grounded: true } : {}),
+    ...(responseSource === 'offline_isan' ? {
+      realShopData: probe.realShopData,
+      offlineTopic: probe.topic,
+      grounded: probe.grounded,
+    } : {}),
     ...(responseReason ? { reason: responseReason } : {}),
     ...deptMeta,
   } })}\n\n`);
