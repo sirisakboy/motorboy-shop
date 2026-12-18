@@ -69,6 +69,23 @@ async function main() {
   );
   assert.match(stockCommand.fullText, /กดยืนยันการ์ดนี้/);
 
+  const localDtcAnswer = await aiService.sendMessage({
+    message: 'P0130 ไฟเครื่องโชว์',
+    isOnline: false,
+    offlineContext,
+  });
+  assert.match(localDtcAnswer.fullText, /P0130/);
+  assert.match(localDtcAnswer.fullText, /วงจรเซนเซอร์ออกซิเจน/);
+  assert.match(localDtcAnswer.fullText, /ไม่ได้ยืนยันว่าชิ้นส่วนใดเสีย/);
+  assert.equal(fetchCalls, 0, 'forced-offline OBD-II lookup must remain fully local');
+
+  const localRepairGuide = await aiService.sendMessage({
+    message: 'ควันดำตอนเร่ง',
+    isOnline: false,
+  });
+  assert.match(localRepairGuide.fullText, /ควันไอเสียผิดปกติ/);
+  assert.match(localRepairGuide.fullText, /สีควันอย่างเดียวฟันธง/);
+
   const voiceStockCommand = await aiService.sendMessage({
     message: '[ช่างกำลังซ่อมหน้าร้าน: รถ Wave 110i อาการสตาร์ทยาก] เพิ่มสต็อก น้ำมันเครื่อง 4T 0.8L 2 ขวด',
     isOnline: false,

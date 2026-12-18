@@ -58,6 +58,15 @@ interface SseResult {
   metas: any[];
   done: boolean;
 }
+async function postGeminiCheck(body?: any): Promise<{ status: number; data: any }> {
+  const response = await realFetch(`${appBase}/api/ai/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: response.status, data: await response.json() as any };
+}
+
 async function postChat(body: any): Promise<SseResult> {
   const response = await realFetch(`${appBase}/api/chat`, {
     method: 'POST',
@@ -131,14 +140,29 @@ async function main() {
 
   // With no server Gemini key, Express uses Local-0.1 regardless of browser provider/key hints.
   {
+    const absentProbe = await postGeminiCheck({ message: 'PRIVATE_CUSTOMER_SENTINEL', apiKey: 'BROWSER_KEY_MUST_BE_IGNORED' });
+    check('Express Gemini probe: reports missing runtime key without making a provider call or echoing browser data',
+      absentProbe.status === 200 && absentProbe.data.ok === false && absentProbe.data.code === 'not_configured'
+        && absentProbe.data.runtime === 'express' && geminiCalls === 0
+        && !JSON.stringify(absentProbe.data).includes('PRIVATE_CUSTOMER_SENTINEL')
+        && !JSON.stringify(absentProbe.data).includes('BROWSER_KEY_MUST_BE_IGNORED'));
     externalCalls = [];
     geminiCalls = 0;
     const local = await postChat({ message: 'ตั้งวาล์ว Wave110i เท่าไหร่', provider: 'external', model: 'obsolete-model', apiKey: 'browser-secret-must-be-ignored' });
     const alternate = await postChat({ message: 'เบรกดังทำไงดี', provider: 'another-provider' });
+    const charging = await postChat({ message: 'Honda Wave 110i ชาร์จไม่เข้า' });
+    const dtc = await postChat({ message: 'P0130 ไฟเครื่องโชว์ ช่วยไล่ตรวจให้หน่อย' });
     check('Express without GEMINI_API_KEY returns Local-0.1 regardless of client provider/key hints',
       local.status === 200 && local.done && local.metas[0]?.source === 'offline_isan'
       && local.metas[0]?.model === 'Local-0.1' && alternate.status === 200
       && alternate.done && alternate.metas[0]?.source === 'offline_isan' && geminiCalls === 0);
+    check('Express Local-0.1 fallback connects multi-system repair guides and offline OBD-II lookup',
+      charging.status === 200 && charging.done && charging.metas[0]?.offlineTopic === 'repair-guide'
+        && charging.text.includes('ระบบไฟ/ชาร์จของมอเตอร์ไซค์') && !charging.text.includes('350W')
+        && dtc.status === 200 && dtc.done && dtc.text.includes('P0130')
+        && dtc.text.includes('วงจรเซนเซอร์ออกซิเจน') && dtc.text.includes('ไม่ได้ยืนยัน')
+        && dtc.text.includes('คู่มือซ่อมเฉพาะรุ่น') && geminiCalls === 0,
+      JSON.stringify({ charging: charging.metas[0], dtc: dtc.text }));
     check('Express chat reports the actual local source/department and makes no external request without a server key',
       local.metas.length === 1 && alternate.metas.length === 1
       && local.metas[0]?.department && alternate.metas[0]?.department
@@ -170,6 +194,15 @@ async function main() {
       && !JSON.stringify(online.metas).includes(TEST_GEMINI_KEY)
       && lastGeminiKey !== 'browser-key-must-not-be-used'
       && !JSON.stringify(lastGeminiBody).includes('browser-key-must-not-be-used'));
+
+    geminiCalls = 0;
+    const successfulProbe = await postGeminiCheck({ message: 'PRIVATE_CUSTOMER_SENTINEL 081-234-5678', apiKey: 'BROWSER_SECRET_MUST_BE_IGNORED' });
+    check('Express Gemini probe: ส่งคำ fixed ไป Gemini ได้และ key คงอยู่ฝั่งเซิร์ฟเวอร์',
+      successfulProbe.status === 200 && successfulProbe.data.ok === true && successfulProbe.data.code === 'connected'
+        && successfulProbe.data.runtime === 'express' && geminiCalls === 1 && lastGeminiKey === TEST_GEMINI_KEY
+        && !JSON.stringify(lastGeminiBody).includes('PRIVATE_CUSTOMER_SENTINEL')
+        && !JSON.stringify(lastGeminiBody).includes('BROWSER_SECRET_MUST_BE_IGNORED')
+        && !JSON.stringify(successfulProbe.data).includes(TEST_GEMINI_KEY));
     check('Express chat ignores request provider/key fields and makes no other outbound call', externalCalls.length === 0, JSON.stringify(externalCalls));
 
     const health = await (await realFetch(`${appBase}/api/health`)).json() as any;
@@ -178,6 +211,10 @@ async function main() {
       && !JSON.stringify(health).includes(TEST_GEMINI_KEY));
 
     geminiShouldFail = true;
+    const failedProbe = await postGeminiCheck();
+    check('Express Gemini probe: สาเหตุ provider 503 อ่านได้โดยไม่เผย raw error',
+      failedProbe.status === 200 && failedProbe.data.ok === false && failedProbe.data.code === 'provider_error'
+        && failedProbe.data.httpStatus === 503 && !JSON.stringify(failedProbe.data).includes('mock upstream unavailable'));
     const fallback = await postChat({ message: 'อธิบายความต่างระหว่างแรงกับกำลังแบบเข้าใจง่าย' });
     check('Gemini failure falls back to Local-0.1 with a truthful source/reason',
       fallback.status === 200 && fallback.done && fallback.metas[0]?.source === 'offline_isan'

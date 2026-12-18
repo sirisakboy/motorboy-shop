@@ -10,7 +10,8 @@ import { aiMemoryService, AIMemoryItem } from './aiMemoryService';
 import { AI_TOTAL_BUDGET_MS } from '../lib/aiModelCatalog';
 import { createAiTextRedactor, type AiTextRedactor } from '../lib/aiPrivacy';
 // ชั้นท้ายสุดของแคสเคด (Local-0.1) — zero-import จึงรันในเบราว์เซอร์ได้จริงตอนเครื่องไม่มีเน็ต
-import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
+import { OFFLINE_AI_MODEL } from '../lib/offlineIsanAi';
+import { answerOfflineGarage } from '../lib/offlineGarageAi';
 import type { OfflineCtx, OfflineInventoryItem } from '../lib/offlineIsanAi';
 import { groundedPartsAnswer, primarySearchTerm, rememberPartNames, defaultKnowledgeStore, vetOfferGroup, recordPartConflict, lookupPartTerm } from '../lib/partsKnowledge';
 import { detectOfflineActionCard } from './garageActionEngine';
@@ -435,6 +436,22 @@ function buildOfflineContext(
   };
 }
 
+function describeChatTransportFailure(error: unknown): string {
+  const err = error as { name?: string; message?: string } | null;
+  const message = String(err?.message || error || '');
+  if (err?.name === 'AbortError' || /timed?\s*out|aborted/i.test(message)) {
+    return 'คำขอไป /api/chat หมดเวลาก่อนเซิร์ฟเวอร์ตอบ';
+  }
+  const status = message.match(/\bHTTP\s+(\d{3})\b/i)?.[1];
+  if (status === '429') return 'เซิร์ฟเวอร์ /api/chat จำกัดความถี่คำขอ (HTTP 429)';
+  if (status && Number(status) >= 500) return `เซิร์ฟเวอร์ /api/chat ตอบผิดพลาด (HTTP ${status})`;
+  if (/failed to fetch|fetch failed|networkerror|network request failed|econn|enotfound|connection/i.test(message)) {
+    return 'เครื่องนี้ติดต่อ /api/chat runtime ไม่ได้ (เครือข่ายหรือ URL/runtime ไม่ตรง)';
+  }
+  if (status) return `เซิร์ฟเวอร์ /api/chat ปฏิเสธคำขอ (HTTP ${status})`;
+  return 'เซิร์ฟเวอร์ /api/chat ส่งคำตอบไม่สำเร็จ';
+}
+
 export const aiService = {
   /**
    * Send message to backend /api/chat with streaming response, Google Drive AI Memory, and Store Context
@@ -562,7 +579,8 @@ export const aiService = {
       });
 
       if (!res.ok) {
-        throw new Error(await res.text());
+        const detail = await res.text();
+        throw new Error(`HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
       }
 
       const reader = res.body?.getReader();
@@ -625,8 +643,9 @@ export const aiService = {
         throw new Error('Empty AI response');
       }
     } catch (err: any) {
+      const transportFailure = describeChatTransportFailure(err);
       if (canReachNetwork) {
-        console.warn('AI API stream error — ให้ Local-0.1 (AI ออฟไลน์ภาษาอีสานของร้าน) ตอบแทน:', err?.message || err);
+        console.warn('AI API stream error — ให้ Local-0.1 (AI ออฟไลน์ภาษาอีสานของร้าน) ตอบแทน:', transportFailure);
       }
 
       resolvedMeta = {
@@ -634,8 +653,8 @@ export const aiService = {
         model: OFFLINE_AI_MODEL,
         mediaAnalyzed: hasAttachedMedia ? false : undefined,
         reason: hasAttachedMedia
-          ? 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ จึงยังไม่ได้วิเคราะห์ภาพ/เฟรมวิดีโอที่แนบมา — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)'
-          : 'เครื่องนี้เชื่อมต่อเซิร์ฟเวอร์/AI ไม่ได้ — ตอบจากคลังความรู้ในเครื่องร้าน (ภาษาอีสาน)',
+          ? `${transportFailure} จึงยังไม่ได้วิเคราะห์รูป/เฟรมวิดีโอที่แนบมา — Local-0.1 ตอบจากคลังความรู้ในเครื่องร้าน`
+          : `${transportFailure} — Local-0.1 ตอบจากคลังความรู้ในเครื่องร้าน`,
       };
       onMeta?.(resolvedMeta);
 
@@ -647,7 +666,7 @@ export const aiService = {
         speechService.getSpeechRate(),
         isConciseVoice,
       );
-      fullText = answerOfflineIsan(
+      fullText = answerOfflineGarage(
         message,
         offlineCtx,
         groundedShopPartsAnswer(message, relevantFicheKnowledge(message)) ||

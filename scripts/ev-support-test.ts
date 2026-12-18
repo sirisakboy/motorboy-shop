@@ -339,7 +339,7 @@ const hasEvMarker = (text: string) => EV_MARKERS.filter((m) => text.toLowerCase(
   check('CF chat: มีตัวตรวจข้อความ EV', f.includes('function isEvText'));
   check('CF chat: มีกฎ EV ฉบับย่อใน prompt', f.includes('EV_PROMPT_RULES'));
   check('CF chat: whitelist สำรองมี ev_manual', f.includes("'ev_manual'"));
-  check('CF chat: โหมดสำรองออฟไลน์ตอบงาน EV ได้', f.includes('answerOfflineIsan(') && src('src/lib/offlineIsanAi.ts').includes('evIsan()'));
+  check('CF chat: โหมดสำรองออฟไลน์ตอบงาน EV ได้', f.includes('answerOfflineGarage(') && src('src/lib/offlineIsanAi.ts').includes('evIsan()'));
   check('CF chat: ไม่ import ก้อนข้อมูลใหญ่เข้า bundle Functions', !/from '\.\.\/\.\.\/src\/data\/evBikeDatabase'/.test(f));
   check('CF chat: กฎ EV ถูกแนบก่อนบล็อกบริบทหน้าจอ (รอดจากการตัด 9000 ตัวอักษร)', f.indexOf('s += EV_PROMPT_RULES') < f.indexOf('[บริบทหน้าจอปัจจุบัน]'));
   eq('open_tool: ev_manual อยู่ใน whitelist กลางของแอป', VALID_OPEN_TOOLS.has('ev_manual') && VALID_OPEN_TOOLS.has('ebike'), true);

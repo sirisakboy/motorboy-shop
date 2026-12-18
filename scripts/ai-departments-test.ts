@@ -18,6 +18,7 @@
 import * as fs from 'node:fs';
 import { onRequestPost as chat } from '../functions/api/chat';
 import { answerOfflineIsan, offlineIsanProbe, OFFLINE_GROUNDED_TOPICS } from '../src/lib/offlineIsanAi';
+import { answerOfflineGarage } from '../src/lib/offlineGarageAi';
 import { AI_TOTAL_BUDGET_MS, CASCADE_TIERS, GEMINI_MODELS } from '../src/lib/aiModelCatalog';
 import {
   AI_DEPARTMENTS,
@@ -164,7 +165,10 @@ async function main() {
   check('แนบรูป → แผนกตาช่าง', deptOf({ message: 'ดูให้หน่อย', hasImages: true }) === 'vision');
   check('แนบคลิป/เฟรมวิดีโอ → แผนกตาช่าง', deptOf({ message: 'รถสั่นดูจากคลิปให้หน่อย', hasVideos: true }) === 'vision');
   check('งานเงินชนะสื่อแนบ: "ถ่ายใบเสร็จแล้วออกบิล" → แผนกบัญชี (กฎห้ามเดาตัวเลขสำคัญกว่า)', deptOf({ message: 'ออกบิลตามในรูปให้หน่อย', hasImages: true }) === 'money');
-  check('งานรถไฟฟ้า → แผนก EV', deptOf({ message: 'จักรยานไฟฟ้าชาร์จไม่เข้า' }) === 'ev' && deptOf({ message: 'BMS ร้อนผิดปกติ' }) === 'ev');
+  check('งานรถไฟฟ้า → แผนก EV; อาการชาร์จอย่างเดียวแยกตามรุ่นรถ', deptOf({ message: 'จักรยานไฟฟ้าชาร์จไม่เข้า' }) === 'ev'
+    && deptOf({ message: 'BMS ร้อนผิดปกติ' }) === 'ev'
+    && deptOf({ message: 'ชาร์จไม่เข้า' }) === 'ev'
+    && deptOf({ message: 'Honda Wave 110i ชาร์จไม่เข้า' }) === 'general');
   check('คิวงาน/นัดหมาย → แผนกรู้เรื่องร้าน', deptOf({ message: 'มื้อนี้มีกี่คิว' }) === 'shop' && deptOf({ message: 'พรุ่งนี้มีนัดกี่ราย' }) === 'shop');
   check('ของใกล้หมด/สถานะซิงค์/ตั้งค่าแอป/วันเวลา → แผนกรู้เรื่องร้าน',
     deptOf({ message: 'ของอะไรใกล้หมดบ้าง' }) === 'shop' && deptOf({ message: 'สถานะซิงค์เป็นยังไง' }) === 'shop'
@@ -301,6 +305,45 @@ async function main() {
     const p = offlineIsanProbe('จักรยานไฟฟ้าชาร์จไม่เข้า');
     return p.grounded === true && p.topic === 'ev' && p.text.includes('ความปลอดภัย') && p.text.includes('54.6V');
   })());
+  check('คู่มืออาการไม่แย่งคำถามหาเบอร์อะไหล่จากคลังความรู้ร้าน', (() => {
+    const partLookup = offlineIsanProbe('เบรกดัง ใช้ผ้าเบรกเบอร์อะไร', undefined, 'ผ้าเบรกหน้ารุ่น Wave 110i — Part No. BP-110');
+    return partLookup.topic === 'parts-knowledge' && partLookup.text.includes('BP-110');
+  })());
+  check('Local-0.1 มีคู่มือคัดกรองงานมอเตอร์ไซค์หลายระบบ แต่ไม่อ้างว่าเป็นผลวัดจริง', (() => {
+    const samples = [
+      ['Wave 110i สตาร์ทไม่ติด', 'เครื่องสตาร์ทไม่ติด'],
+      ['ควันดำตอนเร่ง', 'ควันไอเสียผิดปกติ'],
+      ['เบรกดังและสั่น', 'เบรกมีเสียง/สั่น'],
+      ['โซ่หย่อนต้องเช็คอะไร', 'โซ่ขับ/สเตอร์'],
+      ['รถ AT ออกตัวสั่น', 'ระบบ CVT รถ AT'],
+      ['คลัตช์ลื่น', 'คลัตช์/เกียร์'],
+      ['เครื่องร้อนจัด', 'เครื่องร้อนผิดปกติ'],
+      ['รถส่ายล้อหน้า', 'ล้อ/ยาง/ช่วงล่าง'],
+    ] as const;
+    return samples.every(([query, expected]) => {
+      const result = offlineIsanProbe(query);
+      return result.topic === 'repair-guide' && result.grounded === false && result.text.includes(expected);
+    });
+  })());
+  check('อาการชาร์จไม่เข้าแยกรถน้ำมันออกจาก EV; รถน้ำมันไม่โดนราคา/คู่มือ EV ของ 350W', (() => {
+    const petrol = offlineIsanProbe('Honda Wave 110i ชาร์จไม่เข้า');
+    const electric = offlineIsanProbe('จักรยานไฟฟ้า ชาร์จไม่เข้า');
+    return petrol.topic === 'repair-guide' && petrol.text.includes('ระบบไฟ/ชาร์จของมอเตอร์ไซค์')
+      && !petrol.text.includes('ลำดับวินิจฉัยมาตรฐาน 350W') && !petrol.text.includes('4400')
+      && electric.topic === 'ev' && electric.text.includes('ลำดับวินิจฉัยมาตรฐาน 350W');
+  })());
+  check('Local-0.1 ตอบ DTC จากพจนานุกรม OBD-II ในเครื่องและไม่เดาอะไหล่', (() => {
+    const known = answerOfflineGarage('P0130 ไฟเครื่องโชว์');
+    const unknown = answerOfflineGarage('P1234');
+    const withImage = answerOfflineGarage('P0130', { mediaAttached: true });
+    const shopFirst = answerOfflineGarage('P0130 มื้อนี้มีกี่คิว', { appointments: { today: 2 } });
+    const evFirst = answerOfflineGarage('P0130 จักรยานไฟฟ้าชาร์จไม่เข้า');
+    return known.includes('P0130') && known.includes('ออกซิเจน') && known.includes('ไม่ได้ยืนยัน')
+      && unknown.includes('P1234') && unknown.includes('ยังไม่มีคำแปลเฉพาะรุ่น')
+      && withImage.includes('บ่ได้วิเคราะห์รูป/เฟรม') && shopFirst.includes('มื้อนี้ 2 คิว')
+      && !shopFirst.includes('แนวอ่านรหัส OBD-II') && evFirst.includes('ลำดับวินิจฉัยมาตรฐาน 350W')
+      && !evFirst.includes('แนวอ่านรหัส OBD-II');
+  })());
   check('ถามวันเวลา → grounded จากนาฬิกาเครื่อง (ไม่ต้องต่อเน็ต)', offlineIsanProbe('วันนี้วันอะไร').grounded === true);
   check('คำทักทาย/คำถามนอกคลัง → ไม่ grounded (ต้องยกให้ชั้นออนไลน์ตอบ ไม่ใช่ตอบมั่วแทน)', (() => {
     const a = offlineIsanProbe('สวัสดีครับ');
@@ -409,11 +452,11 @@ async function main() {
   check('Express: route รับ key จาก process.env เท่านั้นและมี Local-0.1 fallback',
     serverSrc.includes('apiKey: process.env.GEMINI_API_KEY ||')
       && serverSrc.includes('generateGeminiContent({')
-      && serverSrc.includes('answerOfflineIsan(message, offlineContext, partsKnowledge)'));
+      && serverSrc.includes('answerOfflineGarage(message, offlineContext, partsKnowledge)'));
   const expressChatSrc = serverSrc.slice(serverSrc.indexOf('app.post("/api/chat"'), serverSrc.indexOf('// --- ผังอะไหล่แท้ OEM'));
   check('Express: grounded probe/answer อยู่ใน Local-0.1 route และไม่เรียกเครือข่ายภายนอก',
     expressChatSrc.includes('const probe = offlineIsanProbe(message, offlineContext, partsKnowledge)')
-      && expressChatSrc.includes('probe.grounded ? probe.text : answerOfflineIsan(message, offlineContext, partsKnowledge)')
+      && expressChatSrc.includes('probe.grounded ? probe.text : answerOfflineGarage(message, offlineContext, partsKnowledge)')
       && !/fetch\s*\(/.test(expressChatSrc));
   check('Express: meta ของ Local-0.1 แนบแผนกให้ UI',
     serverSrc.includes('...deptMeta') && serverSrc.includes('department: route.department.id')

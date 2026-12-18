@@ -8,6 +8,7 @@
  * รัน: npm run test:cf
  */
 import { onRequestPost as chat } from '../functions/api/chat';
+import { onRequestPost as geminiCheck } from '../functions/api/ai/check';
 import { onRequestGet as health } from '../functions/api/health';
 import { onRequestPost as push } from '../functions/api/cloud-sync/push';
 import { onRequestGet as pull } from '../functions/api/cloud-sync/pull';
@@ -65,7 +66,8 @@ import {
   budgetLeft,
   hasBudget,
 } from '../src/lib/aiModelCatalog';
-import { answerOfflineIsan, OFFLINE_AI_MODEL } from '../src/lib/offlineIsanAi';
+import { answerOfflineIsan, OFFLINE_AI_MODEL, offlineIsanProbe } from '../src/lib/offlineIsanAi';
+import { answerOfflineGarage } from '../src/lib/offlineGarageAi';
 import { WHISPER_MODEL } from '../src/lib/voiceEngine';
 import { personaForMeta, AI_TIER_RANK_ORDER } from '../src/lib/aiTierPersona';
 import {
@@ -1658,6 +1660,10 @@ async function main() {
     check('Local-0.1 ตอบแนวราคาจากบิลจริงร้าน (150/4400/75)', answerOfflineIsan('ไฟติดแต่บิดไม่ไปเป็นหยัง').includes('150') && answerOfflineIsan('ชาร์จบ่เข้า').includes('4400') && answerOfflineIsan('เบรกไม่อยู่').includes('75'));
     check('Local-0.1 เล่าคิวงานจริงจากเครื่องร้าน (ไม่มโนคิว)', answerOfflineIsan('มื้อนี้มีกี่คิว', { appointments: { today: 2, overdue: 1, next7Days: 0, upcoming: ['สมชาย'] } }).includes('มื้อนี้ 2 คิว') && answerOfflineIsan('มีคิวไหม', { appointments: { today: 0, overdue: 0, next7Days: 0, upcoming: [] } }).includes('บ่มีคิว'));
     check('Local-0.1 งาน EV: แนบความปลอดภัย + ไม่ฟันธง', answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ความปลอดภัย:') && answerOfflineIsan('จักรยานไฟฟ้าชาร์จไม่เข้า').includes('ยังไม่ฟันธง'));
+    check('Local-0.1 DTC อ่านจาก dictionary ในเครื่อง ไม่ฟันธงอะไหล่', answerOfflineGarage('P0130 ไฟเครื่องโชว์').includes('P0130')
+      && answerOfflineGarage('P0130 ไฟเครื่องโชว์').includes('เซนเซอร์ออกซิเจน')
+      && answerOfflineGarage('P0130 ไฟเครื่องโชว์').includes('ไม่ได้ยืนยัน')
+      && answerOfflineGarage('P1234').includes('ยังไม่มีคำแปลเฉพาะรุ่น'));
     check('คำถามนอกคลัง → ยังได้คำตอบอีสานเสมอ + บอกตรงว่าออฟไลน์', (() => { const answer = answerOfflineIsan('ซอยด์เวอรัสคือหยัง'); return answer.length > 50 && answer.includes('ออฟไลน์') && answer.includes('เด้อ'); })());
     const chatTs = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
     check('CF chat ใช้ Gemini server key → Local-0.1 เท่านั้น และ metadata ระบุผู้ตอบจริง',
@@ -1675,7 +1681,7 @@ async function main() {
     check('Express chat ใช้ server-side Gemini key และ Local-0.1 fallback โดยไม่รับ browser key',
       expressChat.includes('generateGeminiContent') && expressChat.includes('process.env.GEMINI_API_KEY')
         && expressChat.includes("responseSource = 'gemini'") && expressChat.includes('source: responseSource')
-        && expressChat.includes('answerOfflineIsan(message') && !expressChat.includes('body.provider')
+        && expressChat.includes('answerOfflineGarage(message') && !expressChat.includes('body.provider')
         && !expressChat.includes('body.apiKey'));
     const health = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
     const statusTs = fs.readFileSync(new URL('../functions/api/public-ai/status.ts', import.meta.url), 'utf-8');
@@ -1885,13 +1891,34 @@ async function main() {
           && estimateMeta?.offlineTopic === 'bill-price' && estimateMeta?.grounded === true
           && /\d{2,}/.test(estimateSse.texts.join('')) && estimateSse.texts.join('').includes('หน้างาน'));
 
+      const chargingSse = await readSse(await chat(makeCtx(envNoAi, {
+        method: 'POST', url: 'https://x/api/chat',
+        body: { message: 'Honda Wave 110i ชาร์จไม่เข้า' },
+      })));
+      const chargingMeta = parseMeta(chargingSse.raw)[0];
+      const chargingText = chargingSse.texts.join('');
+      check('Local-0.1 fallback แยกระบบชาร์จ Wave ออกจาก EV และให้ตรวจตามรุ่นรถ',
+        chargingMeta?.department === 'general' && chargingMeta?.offlineTopic === 'repair-guide'
+          && chargingText.includes('ระบบไฟ/ชาร์จของมอเตอร์ไซค์')
+          && !chargingText.includes('350W') && !chargingText.includes('4400 บาท'));
+
+      const dtcSse = await readSse(await chat(makeCtx(envNoAi, {
+        method: 'POST', url: 'https://x/api/chat',
+        body: { message: 'P0130 ไฟเครื่องโชว์ ช่วยไล่ตรวจให้หน่อย' },
+      })));
+      const dtcMeta = parseMeta(dtcSse.raw)[0];
+      const dtcText = dtcSse.texts.join('');
+      check('CF chat Local-0.1 fallback ใช้ DTC dictionary ในเครื่องและไม่สั่งเปลี่ยนอะไหล่จากรหัสอย่างเดียว',
+        dtcMeta?.department === 'general' && dtcText.includes('P0130') && dtcText.includes('วงจรเซนเซอร์ออกซิเจน')
+          && dtcText.includes('ไม่ได้ยืนยัน') && dtcText.includes('คู่มือซ่อมเฉพาะรุ่น'));
+
       const expressSource = fs.readFileSync(new URL('../server.ts', import.meta.url), 'utf-8');
       const expressRoute = expressSource.slice(expressSource.indexOf('app.post("/api/chat"'), expressSource.indexOf('// --- ผังอะไหล่แท้ OEM'));
       const functionsSource = fs.readFileSync(new URL('../functions/api/chat.ts', import.meta.url), 'utf-8');
       check('ทั้ง Functions/Express ใช้ Gemini server key → Local-0.1; route ไม่รับ provider hint',
         functionsSource.includes("step.tier === 'gemini'") && functionsSource.includes('env.GEMINI_API_KEY')
           && expressRoute.includes('process.env.GEMINI_API_KEY') && expressRoute.includes('generateGeminiContent')
-          && expressRoute.includes('answerOfflineIsan(message')
+          && expressRoute.includes('answerOfflineGarage(message')
           && !expressRoute.includes('body.provider') && !expressRoute.includes('body.apiKey'));
       const healthSource = fs.readFileSync(new URL('../functions/api/health.ts', import.meta.url), 'utf-8');
       check('health รายงาน Gemini chat แยกจาก Whisper speech-to-text และ Local-0.1 fallback',
@@ -1900,6 +1927,51 @@ async function main() {
     } finally {
       globalThis.fetch = realFetch;
     }
+  }
+
+  // ===== 26b) ทดสอบ Gemini จริงได้จาก runtime โดยไม่แนบข้อมูลร้าน และรายงานสาเหตุอย่างปลอดภัย =====
+  {
+    const missing = await geminiCheck(makeCtx(envNoAi, {
+      method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.21' },
+    }));
+    const missingBody = await missing.json() as any;
+    check('Gemini probe: ไม่มี server key บอก not_configured และชี้ runtime',
+      missing.status === 200 && missingBody.ok === false && missingBody.code === 'not_configured'
+        && missingBody.runtime === 'cloudflare-pages-functions' && /runtime นี้ไม่พบ/.test(missingBody.message));
+
+    let probeUrl = '';
+    let probeBody: any = null;
+    let probeKey = '';
+    const success = await withGeminiMock('OK', () => geminiCheck(makeCtx({ ...envNoAi, GEMINI_API_KEY: TEST_GEMINI_KEY }, {
+      method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.22' },
+      body: { message: 'PRIVATE_CUSTOMER_SENTINEL 081-234-5678', apiKey: 'BROWSER_SECRET_MUST_BE_IGNORED' },
+    })), (url, body, init) => {
+      probeUrl = url;
+      probeBody = body;
+      probeKey = new Headers(init?.headers).get('x-goog-api-key') || '';
+    });
+    const successBody = await success.json() as any;
+    check('Gemini probe: เรียก Gemini จริงแล้วรายงาน connected',
+      success.status === 200 && successBody.ok === true && successBody.code === 'connected'
+        && successBody.runtime === 'cloudflare-pages-functions' && successBody.model === GEMINI_MODELS.chat[0]);
+    check('Gemini probe: ส่งเฉพาะ fixed prompt โดย server key อยู่ใน header ไม่ส่งข้อมูล/คีย์จาก browser',
+      probeUrl.startsWith('https://generativelanguage.googleapis.com/') && probeKey === TEST_GEMINI_KEY
+        && !JSON.stringify(probeBody).includes('PRIVATE_CUSTOMER_SENTINEL')
+        && !JSON.stringify(probeBody).includes('BROWSER_SECRET_MUST_BE_IGNORED')
+        && !JSON.stringify(successBody).includes(TEST_GEMINI_KEY));
+
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'private upstream detail' } }), { status: 403 })) as typeof fetch;
+    try {
+      const failed = await geminiCheck(makeCtx({ ...envNoAi, GEMINI_API_KEY: TEST_GEMINI_KEY }, {
+        method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.23' },
+      }));
+      const failedBody = await failed.json() as any;
+      check('Gemini probe: HTTP 403 แยกเป็น key/สิทธิ์และไม่ส่ง raw provider error/key กลับ client',
+        failed.status === 200 && failedBody.ok === false && failedBody.code === 'credentials_or_permissions'
+          && /HTTP 403/.test(failedBody.message) && !JSON.stringify(failedBody).includes('private upstream detail')
+          && !JSON.stringify(failedBody).includes(TEST_GEMINI_KEY));
+    } finally { globalThis.fetch = realFetch; }
   }
 
   // ===== 27) แอป Android (WebView shell) + การจัดเลย์เอาต์สำหรับจอแคบ 360dp =====
