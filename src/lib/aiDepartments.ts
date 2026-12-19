@@ -435,8 +435,8 @@ export function planForDepartment(
         return;
       }
       push(effectiveTask === 'vision'
-        ? 'Gemini Vision วิเคราะห์รูป/เฟรม; ถ้า key หรือคำขอไม่พร้อมจะตอบ Local-0.1 โดยบอกข้อจำกัด'
-        : 'ชั้นออนไลน์เดียวของ chat; ถ้า Gemini key หรือคำขอไม่พร้อมจะ fallback ไป Local-0.1');
+        ? `Gemini Vision ใช้ ${GEMINI_MODELS.vision[0]} เพียงรุ่นเดียว; หากใช้ไม่ได้จะ fallback เป็น Local-0.1 โดยบอกข้อจำกัดสื่อ`
+        : `Chat ใช้ ${GEMINI_MODELS.chat[0]} เพียงรุ่นเดียว; หากใช้ไม่ได้จะ fallback เป็น Local-0.1`);
       return;
     }
 

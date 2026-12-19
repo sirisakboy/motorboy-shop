@@ -53,7 +53,7 @@ export function diagnoseGeminiFailure(error: unknown): GeminiFailureDiagnostic {
     return {
       code: 'quota_or_rate_limit',
       message: 'Gemini จำกัดโควตาหรือความถี่การเรียก (HTTP 429)',
-      nextStep: 'ตรวจ quota/rate limit ของ project ใน Google AI Studio หรือรอให้หน้าต่างจำกัดคำขอรีเซ็ต',
+      nextStep: 'ตรวจ active RPM/TPM/RPD ของ project และโมเดลใน Google AI Studio; แอปใช้ Helium รุ่นเดียวและจะตอบต่อด้วย Local-0.1 โดยไม่ลอง Gemini รุ่นอื่น',
       httpStatus,
     };
   }
@@ -69,7 +69,7 @@ export function diagnoseGeminiFailure(error: unknown): GeminiFailureDiagnostic {
     return {
       code: 'model_unavailable',
       message: 'ไม่พบ Gemini model หรือ endpoint ที่เรียก (HTTP 404)',
-      nextStep: 'ตรวจชื่อโมเดลและสิทธิ์ใช้งานโมเดลของ project',
+      nextStep: 'ตรวจว่า runtime ใช้ catalog รุ่นล่าสุดและ project เข้าถึง Gemini Helium ที่รองรับ generateContent; แอปจะใช้ Local-0.1 แทนโดยไม่ลอง Gemini รุ่นอื่น',
       httpStatus,
     };
   }
@@ -108,7 +108,17 @@ export function diagnoseGeminiFailure(error: unknown): GeminiFailureDiagnostic {
 export interface GeminiProbeResult {
   ok: boolean;
   code: 'connected' | GeminiFailureCode;
+  /** Pinned model ID used for this probe, including when the request fails. */
   model: string;
+  /** Actual provider version when Gemini includes it in a successful response. */
+  modelVersion?: string;
+  /** Provider-reported token usage for the probe only; not a billing estimate or quota. */
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+    totalTokenCount?: number;
+  };
   message: string;
   nextStep?: string;
   httpStatus?: number;

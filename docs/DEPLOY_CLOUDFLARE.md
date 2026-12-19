@@ -14,13 +14,15 @@
 | เว็บ (React/Vite) | **Cloudflare Pages** | ไม่จำกัดแบนด์วิดท์, 500 ครั้ง deploy/เดือน | deploy ต่อเดือนหมด → รอเดือนหน้า (เว็บเดิมยังออนไลน์ปกติ) |
 | API (`/api/*`) | **Pages Functions** (Workers) | 100,000 คำขอ/วัน | เกิน → Functions ตอบ 503 จนถึงวันถัดไป **แต่เว็บยังเปิดได้** เพราะข้อมูลหลักอยู่ในเครื่องร้าน |
 | ฐานข้อมูลคลาวด์ | **D1** (SQLite) | อ่าน 5 ล้านแถว/วัน, เขียน 100,000 ครั้ง/วัน, เก็บ 5 GB | เกิน → คำขอซิงค์พลาดชั่วคราว ข้อมูลในเครื่องไม่หาย |
-| แชทออนไลน์ / vision | **Google Gemini** ผ่าน server-side `GEMINI_API_KEY` | ตั้ง Cloudflare Pages Production Secret; readiness ไม่ยืนยัน key/โควต้า | key ไม่มี, request ล้มเหลว หรือหมดเวลา → Local-0.1 ในเครื่อง |
+| แชทออนไลน์ / vision | **Gemini Helium (`gemini-helium`) เท่านั้น** ผ่าน server-side `GEMINI_API_KEY`; ไม่มี Gemini alternate | token pricing ฟรีใน Google AI Studio Free tier เมื่อ project เข้าเกณฑ์; active RPM/TPM/RPD เป็นราย project/model ไม่ใช่ค่าคงที่ | key ไม่มี, Helium ใช้ไม่ได้, request ล้มเหลว หรือหมดเวลา → Local-0.1 ในเครื่อง; billing-enabled project อาจคิดเงิน |
 | ↳ ตั้งค่า server key | Cloudflare Pages Production Secret `GEMINI_API_KEY` (`npm run cf:secret:gemini` หรือ Dashboard); Express ใช้ environment/`.env` | — | GitHub deploy workflow ไม่อ่าน/คัดลอก key; ห้ามใช้ `VITE_` prefix, เก็บใน browser/localStorage หรือส่งจาก client |
 | AI สำรองของแชท | **Local-0.1** ในโค้ด | ไม่ใช้ key/ไม่พึ่งเน็ต | ตอบได้เสมอ; ระบุชัดเมื่อไม่ได้วิเคราะห์สื่อแนบ |
 | ↳ แยกจาก chat | Workers AI binding `[ai]` / `AI` ใน `wrangler.toml` ใช้เฉพาะ Whisper speech-to-text (Notebook และ Android live input) | — | ไม่มี binding/Whisper ใช้ไม่ได้ → พิมพ์แทน; ไม่มีผลต่อ chat/vision |
 | ผังอะไหล่แท้ | ยิงตรงไป suparat.net ผ่าน Functions | ไม่จำกัด (มีแคชใน isolate) | เว็บต้นทางล่ม → ตอบ 502 สุภาพ เครื่องมืออื่นยังใช้ได้ |
-| Whisper speech-to-text (Notebook/Android) | **Workers AI Whisper** ผ่าน route แยกบน Cloudflare | นับใน `quota.voiceTranscriptions`; binding status ไม่รับประกันโมเดลตอบสำเร็จ | ไม่มี binding/โมเดลไม่ตอบ/ไฟล์เกิน 300,000 ไบต์ → แจ้งให้พิมพ์แทน |
+| Whisper speech-to-text (Notebook/Android) | **Workers AI Whisper** ผ่าน route แยกบน Cloudflare | Free allocation 10,000 Neurons/วัน shared รวม workloads ใน account; `quota.voiceTranscriptions` นับ request ในแอปเท่านั้น | ไม่มี binding/โมเดลไม่ตอบ/ไฟล์เกิน 300,000 ไบต์ → แจ้งให้พิมพ์แทน; Workers Paid อาจคิดค่า usage เหนือ allocation |
 | Public AI endpoint probes | Pollinations / DuckDuckGo ผ่าน `/api/public-ai/status` สำหรับ `cf:ai:check` เท่านั้น | ตรวจ reachability ไม่สร้างคำตอบ | ไม่อยู่ใน chat cascade และไม่มี UI provider selector |
+
+สำหรับรายละเอียดโมเดล/โควต้าและแหล่งทางการ ดู [docs/AI_MODEL_ALLOCATION.md](./AI_MODEL_ALLOCATION.md). Google วัด quota ตาม RPM/TPM/RPD ของ project/model และ app ไม่รู้ว่า project เปิด billing หรือมี token เหลือเท่าใด; `/api/health` เป็นตัวนับ request ของแอป ไม่ใช่ spend cap. Cloudflare 10,000 Neurons/วันเป็น allocation รวม account ไม่ได้สำรองให้ Whisper โดยเฉพาะ.
 
 **ของที่ไม่ต้องใช้เลย (จะได้ไม่เผลอไปเปิดบิล):** KV, R2, Queues, Hyperdrive, Images, Turnstile, Workers Paid
 
@@ -647,7 +649,7 @@ Cloudflare Dashboard → **Workers & Pages** → `motorboy-shop` → แท็�
 
 ## 10. อยู่ในระยะยาวให้ไม่ชนโควต้าฟรี
 
-- **ร้านเดียว เครื่อง 1–3 เครื่อง** → โควต้าฟรีเหลือเฟือ ไม่ต้องทำอะไรเลย
+- **ร้านเดียว เครื่อง 1–3 เครื่อง** → งานที่ตอบจากข้อมูลในเครื่องจะไม่เรียก Gemini; แชทที่ต้องใช้โมเดลเรียก Gemini Helium เท่านั้นและไม่เปลี่ยนรุ่นเมื่อเกิดปัญหา. โควต้า Gemini จริงขึ้นกับ project/model จึงให้ดู active limits ใน AI Studio ไม่ควรสรุปจากจำนวนอุปกรณ์อย่างเดียว
 - **หลายสาขา/หลายเครื่อง** → ลดจำนวนครั้งซิงค์อัตโนมัติในแอป (ตั้งค่า → ซิงค์) หรือขยับเป็น Workers Paid ($5/เดือน) เมื่อจำเป็น
 - **อยากดูจำนวนคำขอ Whisper speech-to-text** → เปิด `/api/health` ดู `quota.voiceTranscriptions` (เป็นตัวนับคำขอในแอป ไม่ใช่จำนวนการประมวลผล/โควต้านิวรอนของ Cloudflare)
 - **สำรองข้อมูล** → ตัวข้อมูลหลักอยู่ในเครื่องร้านอยู่แล้ว ให้กด "สร้างสแนปช็อต/สำรองข้อมูล" ในแอปเป็นประจำ

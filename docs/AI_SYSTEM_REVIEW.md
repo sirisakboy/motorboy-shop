@@ -1,15 +1,16 @@
 # ตรวจระบบ AI — ขอบเขตและผลตรวจปัจจุบัน
 
-อัปเดต 2026-11-12. เอกสารนี้บันทึกพฤติกรรมที่ source ปัจจุบันและ regression tests ยืนยันได้; ไม่ถือข้อความจากคำตอบ AI หรือ mock เป็นหลักฐานว่าระบบ production เรียก provider สำเร็จจริง.
+เอกสารนี้บันทึกพฤติกรรมที่ source ปัจจุบันและ regression tests ยืนยันได้; ไม่ถือข้อความจากคำตอบ AI หรือ mock เป็นหลักฐานว่าระบบ production เรียก provider สำเร็จจริง.
 
 ## Runtime routing
 
-- Cloudflare chat และ vision: แผนกใน `src/lib/aiDepartments.ts` ใช้ Google Gemini ผ่าน `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์เมื่อพร้อม → Local-0.1. แผนกข้อมูลร้านอาจหยุดที่ local probe เมื่อคำตอบ grounded กับข้อมูลจริง.
-- Express chat และ vision: ใช้เส้นทางเดียวกันผ่าน `process.env.GEMINI_API_KEY`; เมื่อไม่มี key, request ล้มเหลว หรือเกินเวลา จะตอบจาก Local-0.1.
+- Cloudflare/Express chat และ vision: ใช้ Gemini Helium (`gemini-helium`) เท่านั้น ผ่าน key ฝั่งเซิร์ฟเวอร์ → Local-0.1 เมื่อ Helium ล้มเหลว; ไม่มี Gemini 3.x alternate. ตั้ง `LOW` thinking ให้ chat และ `MEDIUM` ให้ vision; response/report อาจมี model version จริงจาก provider. ดู [การจัดสรรโมเดลและ Free tier](./AI_MODEL_ALLOCATION.md).
+- Model ID รุ่นเก่าเคยเกิด deprecation/route replacement; Helium ใช้ stable model ID. 404 ยังอาจเกิดจาก project access, endpoint หรือ deploy เก่า; key presence ไม่ใช่หลักฐานว่าเรียกได้.
 - Browser ไม่ส่งหรือเก็บ Gemini key; client เรียก fixed `/api/chat` และไม่สามารถ override provider/model. Settings แสดง readiness เท่านั้น ไม่เปิดช่อง credential.
-- Workers AI ไม่อยู่ใน chat/vision cascade. Notebook และ Android live speech-to-text ใช้ route แยก `POST /api/voice-note/transcribe` ผ่าน Workers AI Whisper บน Cloudflare; Express ส่ง 503. เมื่อไม่มี binding/โมเดลตอบไม่ได้หรือไฟล์เกิน 300,000 ไบต์ ให้พิมพ์แทน. Status endpoint รายงาน binding ไม่ใช่การทดสอบโมเดล.
+- Workers AI ไม่อยู่ใน chat/vision cascade. Notebook และ Android live speech-to-text ใช้ route แยก `POST /api/voice-note/transcribe` ผ่าน Workers AI Whisper บน Cloudflare; Express ส่ง 503. Free allocation 10,000 Neurons/วันเป็นก้อนรวมระดับ account และไม่ใช่ quota เฉพาะแอป; เมื่อไม่มี binding/โมเดลตอบไม่ได้หรือไฟล์เกิน 300,000 ไบต์ ให้พิมพ์แทน. Status endpoint รายงาน binding ไม่ใช่การทดสอบโมเดล.
 - TTS ใช้ browser speech synthesis ในอุปกรณ์. เสียงและภาษาที่มีให้จริงขึ้นกับ browser/ระบบปฏิบัติการ.
-- `/api/public-ai/status` มีไว้ตรวจ reachability เท่านั้น ไม่ได้สร้างคำตอบแชท.
+- `/api/ai/check` เป็น opt-in connectivity probe ที่ส่ง fixed prompt สั้นไป `generateContent` จริง จึงใช้ quota เล็กน้อย; ไม่ส่งข้อมูลลูกค้า/ร้าน. เรียก Helium เพียงครั้งเดียวและรายงาน model/version ที่ตอบหรือวินิจฉัย error อย่างปลอดภัย.
+- `/api/public-ai/status` มีไว้ตรวจ configuration/reachability เท่านั้น ไม่ได้สร้างคำตอบแชท. `quota.chat` และ `quota.voiceTranscriptions` เป็น app-side request counters ไม่ใช่ provider token/Neuron meter หรือ remaining quota.
 
 ## ข้อมูลและ action
 
@@ -22,7 +23,7 @@
 ## Regression coverage
 
 - `test:ai-config`: migration ลบ legacy credential/model preferences แบบไม่ mutate input และ Settings ไม่มีช่อง credential.
-- `test:gemini-api`: server REST client ใช้ key ใน header, ตรวจ payload text/vision, validation, timeout และ error redaction.
+- `test:gemini-api`: server REST client ใช้ key ใน header, ตรวจ payload text/vision/thinking, เรียก Helium ครั้งเดียวแม้ 404/429, provider usage metadata, validation และ error redaction.
 - `test:real-data`: ร้านใหม่ไม่มี memories ตัวอย่าง, cleanup เก็บ record ที่แก้แล้ว, mascot demo/wardrobe ถูกจำกัดใน development.
 - `test:field-symptom`: legacy sample fingerprint/tombstone, edit preservation, privacy และ sync behavior.
 - `test:cf`: Cloudflare handlers, mock Gemini, Whisper-only route/status, privacy, release/workflow and deploy assertions.

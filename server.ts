@@ -35,7 +35,7 @@ import {
   normalizeFieldSymptomSyncRecords,
   toCloudFieldSymptomRecord,
 } from "./src/services/fieldSymptomService.ts";
-import { AI_TOTAL_BUDGET_MS, autoModelsSummary, attemptBudget, detectAiTask, GEMINI_MODELS } from "./src/lib/aiModelCatalog";
+import { AI_TOTAL_BUDGET_MS, autoModelsSummary, attemptBudget, detectAiTask, GEMINI_MODELS, GEMINI_THINKING_LEVELS } from "./src/lib/aiModelCatalog";
 import { generateGeminiContent, type GeminiInlineData } from "./src/lib/geminiApi.ts";
 import { diagnoseGeminiFailure } from "./src/lib/geminiDiagnostics.ts";
 import { testGeminiConnection } from "./src/lib/geminiProbe.ts";
@@ -331,6 +331,7 @@ app.get("/api/public-ai/status", (_req, res) => {
         name: "Google Gemini",
         configured: geminiReady,
         model: GEMINI_MODELS.chat[0],
+        modelFallbacks: [],
         note: geminiReady
           ? "มี GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์; health check นี้ไม่ยืนยันว่า key/โควต้าเรียก API ได้"
           : "ยังไม่มี GEMINI_API_KEY — แชทจะ fallback เป็น Local-0.1",
@@ -688,6 +689,7 @@ app.post("/api/chat", async (req, res) => {
   let responseText = '';
   let responseSource: 'gemini' | 'offline_isan' = 'offline_isan';
   let responseModel = OFFLINE_AI_MODEL;
+  let geminiModelVersion: string | undefined;
   let responseReason = !geminiReady
     ? 'ไม่ได้ตั้ง GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ — ตอบจาก Local-0.1 ในเครื่อง'
     : 'Gemini ไม่พร้อมหรือตอบไม่ทัน — ตอบจาก Local-0.1 ในเครื่อง';
@@ -733,10 +735,12 @@ app.post("/api/chat", async (req, res) => {
           ...(mediaReady ? { inlineData } : {}),
           timeoutMs,
           maxOutputTokens: 700,
+          thinkingLevel: task === 'vision' ? GEMINI_THINKING_LEVELS.vision : GEMINI_THINKING_LEVELS.chat,
         });
         responseText = result.text;
         responseSource = 'gemini';
         responseModel = result.model;
+        geminiModelVersion = result.modelVersion;
         responseReason = '';
         mediaAnalyzed = hasMedia ? mediaReady : undefined;
         answered = true;
@@ -773,6 +777,7 @@ app.post("/api/chat", async (req, res) => {
   res.write(`data: ${JSON.stringify({ meta: {
     source: responseSource,
     model: responseModel,
+    ...(responseSource === 'gemini' && geminiModelVersion ? { modelVersion: geminiModelVersion } : {}),
     ...(hasMedia ? { mediaAnalyzed } : {}),
     ...(responseSource === 'offline_isan' ? {
       realShopData: probe.realShopData,

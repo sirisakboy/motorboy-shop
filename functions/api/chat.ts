@@ -3,13 +3,14 @@
 // Department metadata reports the actual responder and whether attached images reached Gemini.
 // รูปแบบตอบ SSE: data: {"response":"..."} และปิดท้ายด้วย data: [DONE].
 import {
-  json, readJson, clientIp, rateLimit, sanitizeInput, clip, parseDataUrl,
+  json, readJson, clientIp, rateLimit, sanitizeInput, clip, parseDataUrl, bumpQuota,
   type Handler, type Env,
 } from '../_shared';
-// แคตตาล็อกโมเดลฟรี "อัตโนมัติตามฟังก์ชัน" — ใช้ที่เดียวกับ server.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
+// แคตตาล็อกโมเดลที่เหมาะกับ Free tier แยกตามงาน — ใช้ที่เดียวกับ server.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
 import {
   detectAiTask,
   GEMINI_MODELS,
+  GEMINI_THINKING_LEVELS,
   attemptBudget,
 } from '../../src/lib/aiModelCatalog';
 import { generateGeminiContent, type GeminiInlineData } from '../../src/lib/geminiApi';
@@ -259,7 +260,7 @@ function emitInChunks(text: string, send: (obj: any) => void, size = 400): void 
 
 // ---------- handler หลัก ----------
 
-export const onRequestPost: Handler = async ({ request, env }) => {
+export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
   const body = await readJson(request);
   const audioPayload = body.audio || body.audioBase64 || (Array.isArray(body.audios) && body.audios.length > 0);
   const rawVideoPayload = body.video || body.videoClip || (Array.isArray(body.videos) && body.videos.length > 0);
@@ -419,11 +420,14 @@ export const onRequestPost: Handler = async ({ request, env }) => {
                 ...(mediaReady ? { inlineData } : {}),
                 timeoutMs: geminiBudget,
                 maxOutputTokens: 700,
+                thinkingLevel: task === 'vision' ? GEMINI_THINKING_LEVELS.vision : GEMINI_THINKING_LEVELS.chat,
               });
+              waitUntil(bumpQuota(env, 'chat'));
               emitInChunks(result.text, send);
               send({ meta: {
                 source: 'gemini',
                 model: result.model,
+                ...(result.modelVersion ? { modelVersion: result.modelVersion } : {}),
                 ...(hasMedia ? { mediaAnalyzed: mediaReady } : {}),
                 ...deptMeta,
               } });

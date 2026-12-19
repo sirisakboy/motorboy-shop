@@ -3,7 +3,7 @@
 ผู้ช่วย AI เฉพาะทางสำหรับช่างซ่อมรถจักรยานยนต์ **และจักรยานไฟฟ้า (E-Bike) รุ่นทั่วไป 350W** วิเคราะห์อาการเสีย ถอดรหัสไฟเครื่องยนต์กระพริบ PGM-FI / Y-MJET, สเปกแรงขันน็อต (Torque), ระยะตั้งวาล์ว, ค่ามาตรฐานระบบไฟ 48V ของรถไฟฟ้า, ฐานข้อมูลลูกค้า, ระบบคลังอะไหล่ และระบบออกบิล/ใบเสร็จ
 
 ## Features
-- **RCMB AI ผู้ช่วยช่าง**: แชทและวิเคราะห์ภาพใช้ Google Gemini เมื่อมี `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์ แล้ว fallback เป็น Local-0.1 ทั้งบน Cloudflare และ Express. ไม่รับหรือเก็บ Gemini key ใน browser/localStorage. Workers AI ใช้เฉพาะ Whisper speech-to-text route แยก (Notebook และ Android live speech input) บน Cloudflare; เมื่อไม่มี binding/ถอดเสียงไม่สำเร็จให้พิมพ์แทน
+- **RCMB AI ผู้ช่วยช่าง**: แชทและวิเคราะห์ภาพ pin ไปที่ Gemini Helium (`gemini-helium`) รุ่นเดียว; ไม่มี auto model selector หรือ Gemini 3.x alternate — เมื่อ Gemini ใช้ไม่ได้จะ fallback เป็น Local-0.1 ทั้ง Cloudflare/Express. ใช้ server-side key และตั้ง thinking level ตามงานโดยไม่ส่ง deprecated sampling parameters. ไม่รับหรือเก็บ Gemini key ใน browser/localStorage. Workers AI ใช้เฉพาะ Whisper speech-to-text route แยก (Notebook/Android) บน Cloudflare; เมื่อไม่มี binding/ถอดเสียงไม่สำเร็จให้พิมพ์แทน. โควต้า Free tier และข้อจำกัดราย project: [docs/AI_MODEL_ALLOCATION.md](docs/AI_MODEL_ALLOCATION.md)
 - **สเปก & ถอดรหัส FI โค้ด**: ค้นหารหัสไฟเครื่องยนต์กระพริบ, ตารางแรงขันน็อต (Torque Spec), ระยะตั้งวาล์ว และการอ่านสภาพสีหัวเทียน
 - **คู่มือช่าง (Knowledge Base)**: ขั้นตอนการวิเคราะห์ระบบไฟชาร์จ, แก้ปัญหารถสายพาน CVT ออกตัวสั่น, การวัดแรงดันปั๊มติ๊ก, และระบบหม้อน้ำ Overheat
 - **ฐานข้อมูลลูกค้า & ประวัติซ่อม**: จัดการรายชื่อลูกค้า ทะเบียนรถ และบันทึกประวัติการซ่อมพร้อมรายการอะไหล่และค่าแรง (Local Room Database)
@@ -57,11 +57,11 @@ npm run build        # ได้ dist/ สำหรับ deploy
 
 ## Deploy ขึ้น Cloudflare (โครงสร้างพื้นฐานเริ่มใช้ฟรี · แอปไม่มีบัญชีผู้ใช้)
 
-เว็บ + API + ฐานข้อมูลซิงค์ใช้ Cloudflare **Pages**, **Pages Functions** และ **D1**. Chat/vision เรียก Google Gemini ด้วย server-side API key แยกต่างหาก ซึ่งอาจมีโควต้า/ค่าใช้จ่ายตามบัญชี Google; Local-0.1 fallback ทำงานในเครื่องโดยไม่ใช้ key. Whisper speech-to-text สำหรับ Notebook และ Android live speech input ใช้ Workers AI binding แยกตาม runtime/โควต้า Cloudflare.
+เว็บ + API + ฐานข้อมูลซิงค์ใช้ Cloudflare **Pages**, **Pages Functions** และ **D1**. Chat/vision เรียก Google Gemini ด้วย server-side API key แยกต่างหาก; โมเดลที่เลือกมี token pricing ฟรีใน Google AI Studio Free tier แต่ rate limits เป็นราย project/model และ project ที่เปิด billing อาจมีค่าใช้จ่าย. Local-0.1 fallback ทำงานในเครื่องโดยไม่ใช้ key. Whisper speech-to-text สำหรับ Notebook และ Android live speech input ใช้ Workers AI binding แยก; Free allocation 10,000 Neurons/วันเป็นก้อนรวม Cloudflare Workers AI ใน account.
 
 ### แผนก AI — งานไหนให้ตัวที่เก่งจริงทำ
 
-แชทหลักมี allowlist ตายตัว: **Gemini (ใช้ `GEMINI_API_KEY` ฝั่งเซิร์ฟเวอร์) → Local-0.1** บน Cloudflare Pages และ Express. แผนกที่กำหนดไว้จะถามข้อมูลจริงในเครื่องก่อนเมื่อ grounding ได้; ไม่รับ provider/model override หรือ API credential จาก client. `/api/public-ai/status` เป็น diagnostics-only และไม่สร้างคำตอบ
+แชทหลักมี allowlist ตายตัว: **Gemini Helium (`gemini-helium`) → Local-0.1 เมื่อ Helium ใช้ไม่ได้** ทั้ง chat และ vision บน Cloudflare Pages และ Express — ไม่มีการ retry ไป Gemini รุ่นอื่น. แผนกที่กำหนดไว้จะถามข้อมูลจริงในเครื่องก่อนเมื่อ grounded ได้; ไม่รับ provider/model override หรือ API credential จาก client. `/api/public-ai/status` เป็น diagnostics-only; `/api/ai/check` เป็น opt-in probe ที่เรียก Gemini Helium จริงด้วย prompt สั้นและใช้โควต้าเล็กน้อย. รายละเอียด Free tier และข้อจำกัดที่ app วัดไม่ได้: [docs/AI_MODEL_ALLOCATION.md](docs/AI_MODEL_ALLOCATION.md)
 
 | แผนก | งาน | เส้นทางแชท (ทั้ง Cloudflare และ Express) |
 |---|---|---|
@@ -77,8 +77,8 @@ npm run build        # ได้ dist/ สำหรับ deploy
 
 ### Chat cascade — ไม่มีวันเงียบ
 
-Cloudflare และ Express ใช้ Gemini เมื่อ `GEMINI_API_KEY` ตั้งไว้ฝั่งเซิร์ฟเวอร์ แล้ว fallback เป็น **น้องบอยออฟไลน์ Local-0.1 ภาษาอีสาน** เมื่อไม่มี key, Gemini ล้มเหลว หรือเกินงบเวลา. Browser ไม่ส่ง key และ client เลือก provider/model ไม่ได้. Workers AI ไม่อยู่ใน chat/vision cascade; ใช้เฉพาะ Whisper speech-to-text route แยกที่ Notebook และ Android live speech input เรียกใช้
-ทุกคำตอบมี `meta` ระบุผู้ตอบจริง และคำตอบ Local-0.1 จะแจ้งเมื่อสื่อที่แนบยังไม่ได้วิเคราะห์. ดู readiness ด้วย `npm run cf:ai:check` และ regression tests ด้วย `npm run test:cf`, `npm run test:dept`, `npm run test:express`, `npm run test:gemini-api`
+Cloudflare และ Express ใช้ Gemini Helium (`gemini-helium`) สำหรับ chat/vision เมื่อ `GEMINI_API_KEY` ตั้งไว้ฝั่งเซิร์ฟเวอร์; เรียก Helium เพียงครั้งเดียวและไปที่ **น้องบอยออฟไลน์ Local-0.1** เมื่อไม่มี key, Helium ใช้ไม่ได้ หรือหมดเวลา. Browser ไม่ส่ง key และ client เลือก provider/model ไม่ได้. Workers AI ไม่อยู่ใน chat/vision cascade; ใช้เฉพาะ Whisper speech-to-text route แยกที่ Notebook และ Android live speech input เรียกใช้.
+ทุกคำตอบมี `meta` ระบุผู้ตอบจริงและ model ที่ตอบจริง; Local-0.1 จะแจ้งเมื่อสื่อที่แนบยังไม่ได้วิเคราะห์. ดู readiness ด้วย `npm run cf:ai:check` และ regression tests ด้วย `npm run test:cf`, `npm run test:dept`, `npm run test:express`, `npm run test:gemini-api`
 
 ### Whisper speech-to-text และการตั้งค่า AI
 

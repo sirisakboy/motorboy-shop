@@ -57,8 +57,11 @@ import {
 } from '../scripts/cf-ci-setup.mjs';
 import {
   GEMINI_MODELS,
+  GEMINI_THINKING_LEVELS,
   CHAT_CASCADE_TIER_IDS,
   autoModelsSummary,
+  GEMINI_FREE_TIER_NOTE,
+  WORKERS_AI_FREE_TIER_NOTE,
   detectAiTask,
   CASCADE_TIERS,
   AI_TOTAL_BUDGET_MS,
@@ -128,6 +131,18 @@ class FakeStatement {
   async run(): Promise<{ success: boolean; meta: any }> {
     this.db.executed.push(this.sql);
     this.db.executedValues.push(JSON.stringify(this.args));
+    if (this.table === 'quota_usage') {
+      const [day, chat, transcribe] = this.args;
+      const rows = this.db.tables.quota_usage;
+      const existing = rows.find((row) => row.day === day);
+      if (existing) {
+        existing.chat = Number(existing.chat || 0) + Number(chat || 0);
+        existing.transcribe = Number(existing.transcribe || 0) + Number(transcribe || 0);
+      } else {
+        rows.push({ day, chat: Number(chat || 0), transcribe: Number(transcribe || 0) });
+      }
+      return { success: true, meta: { changes: 1 } };
+    }
     if (this.table === 'rate_hits') {
       const rows = this.db.tables.rate_hits;
       const bucket = this.args[0];
@@ -1319,16 +1334,18 @@ async function main() {
       JSON.stringify(CHAT_CASCADE_TIER_IDS) === JSON.stringify(['gemini', 'offline-isan'])
       && JSON.stringify(CASCADE_TIERS.map((tier) => tier.id)) === JSON.stringify(['gemini', 'offline-isan'])
       && CASCADE_TIERS[0].timeoutMs > 0 && CASCADE_TIERS[1].timeoutMs === 0);
-    check('Gemini ใช้โมเดล chat/vision เดียวกัน ส่วน transcription อยู่นอก cascade',
-      GEMINI_MODELS.chat[0] === 'gemini-2.5-flash'
-      && GEMINI_MODELS.vision[0] === 'gemini-2.5-flash'
+    check('Gemini Helium รุ่นเดียวใช้ร่วม chat/vision และ Whisper แยก transcription',
+      GEMINI_MODELS.chat.length === 1 && GEMINI_MODELS.chat[0] === 'gemini-helium'
+      && GEMINI_MODELS.vision.length === 1 && GEMINI_MODELS.vision[0] === 'gemini-helium'
+      && GEMINI_THINKING_LEVELS.chat === 'LOW'
+      && GEMINI_THINKING_LEVELS.vision === 'MEDIUM'
       && GEMINI_MODELS.transcribe.length === 0
       && WHISPER_MODEL === '@cf/openai/whisper-large-v3-turbo');
-    check('โมเดลสรุปแยก provider chat/vision กับ Whisper และ manual-entry fallback',
+    check('โมเดลสรุประบุ Helium รุ่นเดียว, Local-0.1 fallback และข้อจำกัดโควต้าฟรี',
       JSON.stringify(autoModelsSummary()) === JSON.stringify([
-        { task: 'chat', label: 'แชท / วินิจฉัยอาการ / ประเมินราคา', provider: 'Google Gemini', model: GEMINI_MODELS.chat[0], fallback: 'Local-0.1' },
-        { task: 'vision', label: 'วิเคราะห์รูปและเฟรมวิดีโอ', provider: 'Google Gemini', model: GEMINI_MODELS.vision[0], fallback: 'Local-0.1' },
-        { task: 'transcribe', label: 'ถอดเสียงคำพูด (Notebook/Android)', provider: 'Cloudflare Workers AI Whisper', model: WHISPER_MODEL, fallback: 'พิมพ์ข้อความแทน' },
+        { task: 'chat', label: 'แชท / วินิจฉัยอาการ / ประเมินราคา', provider: 'Google Gemini', model: GEMINI_MODELS.chat[0], modelFallbacks: [], fallback: 'Local-0.1', quotaNote: GEMINI_FREE_TIER_NOTE },
+        { task: 'vision', label: 'วิเคราะห์รูปและเฟรมวิดีโอ', provider: 'Google Gemini', model: GEMINI_MODELS.vision[0], modelFallbacks: [], fallback: 'Local-0.1', quotaNote: GEMINI_FREE_TIER_NOTE },
+        { task: 'transcribe', label: 'ถอดเสียงคำพูด (Notebook/Android)', provider: 'Cloudflare Workers AI Whisper', model: WHISPER_MODEL, modelFallbacks: [], fallback: 'พิมพ์ข้อความแทน', quotaNote: WORKERS_AI_FREE_TIER_NOTE },
       ]));
     check('detectAiTask: รูป=vision / ล้วน=chat / งานถอดเสียงแยก',
       detectAiTask({ hasImages: true }) === 'vision' && detectAiTask({}) === 'chat'
@@ -1342,13 +1359,52 @@ async function main() {
       const envAi = { DB: new FakeD1(), GEMINI_API_KEY: TEST_GEMINI_KEY };
       let requestUrl = '';
       let requestKey = '';
+      let requestBody: any = null;
       const res: any = await withGeminiMock('คำตอบจาก Gemini', () => chat(makeCtx(envAi, {
         method: 'POST', url: 'https://x/api/chat', body: { message: 'อธิบายการทำงานของคลัตช์เปียกกับคลัตช์แห้งให้หน่อย' },
-      })), (url, _body, init) => { requestUrl = url; requestKey = new Headers(init?.headers).get('x-goog-api-key') || ''; });
+      })), (url, body, init) => {
+        requestUrl = url;
+        requestBody = body;
+        requestKey = new Headers(init?.headers).get('x-goog-api-key') || '';
+      });
       const sse = await readSse(res);
       check('chat: Gemini ตอบพร้อม metadata', sse.texts.join('').includes('คำตอบจาก Gemini') && sse.metas[0]?.source === 'gemini');
-      check('chat: ใช้ model/endpoint จาก catalog และ server key header เท่านั้น',
-        requestUrl.includes(`${GEMINI_MODELS.chat[0]}:generateContent`) && requestKey === TEST_GEMINI_KEY);
+      check('chat: ใช้ Helium/endpoint จาก catalog, thinking LOW และ server key header เท่านั้น',
+        requestUrl.includes(`${GEMINI_MODELS.chat[0]}:generateContent`)
+          && requestKey === TEST_GEMINI_KEY
+          && requestBody?.generationConfig?.thinkingConfig?.thinkingLevel === GEMINI_THINKING_LEVELS.chat
+          && !Object.prototype.hasOwnProperty.call(requestBody?.generationConfig || {}, 'temperature')
+          && !Object.prototype.hasOwnProperty.call(requestBody?.generationConfig || {}, 'topP')
+          && !Object.prototype.hasOwnProperty.call(requestBody?.generationConfig || {}, 'topK'));
+    }
+    {
+      for (const status of [404, 429]) {
+        const quotaDb = new FakeD1();
+        const quotaBefore = JSON.stringify(quotaDb.tables.quota_usage);
+        const envAi = { DB: quotaDb, GEMINI_API_KEY: TEST_GEMINI_KEY };
+        const realFetch = globalThis.fetch;
+        const attemptedModels: string[] = [];
+        globalThis.fetch = (async (input) => {
+          attemptedModels.push(String(input));
+          return new Response(JSON.stringify({ error: { message: `upstream ${status}` } }), { status });
+        }) as typeof fetch;
+        try {
+          const response = await chat(makeCtx(envAi, {
+            method: 'POST', url: 'https://x/api/chat', body: { message: 'เบรกดังทำไงดี' },
+          }));
+          const sse = await readSse(response);
+          check(`chat: HTTP ${status} ของ Helium ทำเพียงคำขอเดียวแล้วใช้ Local-0.1 โดยไม่ลอง Gemini รุ่นอื่น`,
+            attemptedModels.length === 1
+              && attemptedModels[0].includes(`${GEMINI_MODELS.chat[0]}:generateContent`)
+              && sse.metas[0]?.source === 'offline_isan'
+              && sse.metas[0]?.model === 'Local-0.1'
+              && String(sse.metas[0]?.reason).includes(`HTTP ${status}`));
+          check('chat: health counter ไม่เพิ่มเมื่อ Gemini ตอบล้มเหลว',
+            JSON.stringify(quotaDb.tables.quota_usage) === quotaBefore);
+        } finally {
+          globalThis.fetch = realFetch;
+        }
+      }
     }
     {
       const envAi = { DB: new FakeD1(), GEMINI_API_KEY: TEST_GEMINI_KEY };
@@ -1358,8 +1414,10 @@ async function main() {
         method: 'POST', url: 'https://x/api/chat', body: { message: 'ตรวจรูปนี้', images: [tinyPng] },
       })), (_url, body) => { requestBody = body; });
       const sse = await readSse(res);
-      check('chat: Gemini Vision ส่งภาพ inline และ mediaAnalyzed=true หลังตอบสำเร็จ',
-        sse.metas[0]?.source === 'gemini' && sse.metas[0]?.mediaAnalyzed === true
+      check('chat: Gemini Vision ส่งภาพให้ Helium ด้วย thinking MEDIUM และ mediaAnalyzed=true หลังตอบสำเร็จ',
+        sse.metas[0]?.source === 'gemini' && sse.metas[0]?.model === GEMINI_MODELS.vision[0]
+        && sse.metas[0]?.mediaAnalyzed === true
+        && requestBody?.generationConfig?.thinkingConfig?.thinkingLevel === GEMINI_THINKING_LEVELS.vision
         && requestBody?.contents?.[0]?.parts?.some((part: any) => part.inlineData?.mimeType === 'image/png'));
     }
     {
@@ -1961,6 +2019,24 @@ async function main() {
         && !JSON.stringify(successBody).includes(TEST_GEMINI_KEY));
 
     const realFetch = globalThis.fetch;
+    const failedProbeUrls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      failedProbeUrls.push(String(input));
+      return new Response(JSON.stringify({ error: { message: 'model not found' } }), { status: 404 });
+    }) as typeof fetch;
+    try {
+      const unavailableProbe = await geminiCheck(makeCtx({ ...envNoAi, GEMINI_API_KEY: TEST_GEMINI_KEY }, {
+        method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.27' },
+      }));
+      const unavailableBody = await unavailableProbe.json() as any;
+      check('Gemini probe: 404 ของ Helium รายงานรุ่นที่ pin และไม่ลอง Gemini รุ่นอื่น',
+        unavailableProbe.status === 200 && unavailableBody.ok === false
+          && unavailableBody.model === 'gemini-helium'
+          && unavailableBody.code === 'model_unavailable'
+          && failedProbeUrls.length === 1
+          && failedProbeUrls[0].includes('gemini-helium:generateContent'), JSON.stringify({ unavailableBody, failedProbeUrls }));
+    } finally { globalThis.fetch = realFetch; }
+
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: 'private upstream detail' } }), { status: 403 })) as typeof fetch;
     try {
       const failed = await geminiCheck(makeCtx({ ...envNoAi, GEMINI_API_KEY: TEST_GEMINI_KEY }, {
@@ -1971,6 +2047,24 @@ async function main() {
         failed.status === 200 && failedBody.ok === false && failedBody.code === 'credentials_or_permissions'
           && /HTTP 403/.test(failedBody.message) && !JSON.stringify(failedBody).includes('private upstream detail')
           && !JSON.stringify(failedBody).includes(TEST_GEMINI_KEY));
+    } finally { globalThis.fetch = realFetch; }
+
+    let quotaProbeAttempts = 0;
+    globalThis.fetch = (async () => {
+      quotaProbeAttempts++;
+      return new Response(JSON.stringify({ error: { message: 'private upstream quota detail' } }), { status: 429 });
+    }) as typeof fetch;
+    try {
+      const limitedByGoogle = await geminiCheck(makeCtx({ ...envNoAi, GEMINI_API_KEY: TEST_GEMINI_KEY }, {
+        method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.28' },
+      }));
+      const limitedBody = await limitedByGoogle.json() as any;
+      check('Gemini probe: HTTP 429 ไม่ retry รุ่นอื่นและไม่เผย raw provider error',
+        limitedByGoogle.status === 200 && limitedBody.ok === false
+          && limitedBody.model === 'gemini-helium'
+          && limitedBody.code === 'quota_or_rate_limit'
+          && quotaProbeAttempts === 1
+          && !JSON.stringify(limitedBody).includes('private upstream'));
     } finally { globalThis.fetch = realFetch; }
 
     const rateLimitIp = '198.51.100.24';

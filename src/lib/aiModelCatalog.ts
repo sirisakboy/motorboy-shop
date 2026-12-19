@@ -1,6 +1,7 @@
 /**
- * Chat/vision use Google Gemini with the server-side GEMINI_API_KEY only; Local-0.1 is the final chat fallback.
+ * Chat/vision use only Gemini Helium with the server-side GEMINI_API_KEY; any Gemini failure falls through to Local-0.1.
  * Whisper speech-to-text remains a separate Cloudflare Workers AI route for Notebook and Android speech input (or manual entry when unavailable).
+ * Model choices prioritize Free-tier eligibility and workload fit; providers still enforce project-specific limits.
  */
 
 export type AiTask = 'chat' | 'vision' | 'transcribe';
@@ -11,12 +12,27 @@ export const AI_TASK_LABELS: Record<AiTask, string> = {
   transcribe: 'ถอดเสียงคำพูด (Notebook/Android)',
 };
 
-/** Gemini model IDs; model variation never changes the provider or API key. */
+/**
+ * The stable Gemini Helium model is the only Gemini model used for chat and vision.
+ * Provider errors, including 404/429, fall through to Local-0.1 without retrying a different Gemini model.
+ * Speech-to-text is deliberately not sent to Gemini; it uses the separate Whisper route below.
+ */
 export const GEMINI_MODELS: Record<AiTask, string[]> = {
-  chat: ['gemini-2.5-flash'],
-  vision: ['gemini-2.5-flash'],
+  chat: ['gemini-helium'],
+  vision: ['gemini-helium'],
   transcribe: [],
 };
+
+export type GeminiThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH' | 'XHIGH';
+export type GeminiTask = Exclude<AiTask, 'transcribe'>;
+/** Use low thinking for short chat answers and medium for image reasoning; both models support these levels. */
+export const GEMINI_THINKING_LEVELS: Record<GeminiTask, GeminiThinkingLevel> = {
+  chat: 'LOW',
+  vision: 'MEDIUM',
+};
+
+export const GEMINI_FREE_TIER_NOTE = 'Gemini Helium token pricing is free when the Google AI Studio project is actually on Free tier; billing-enabled projects may incur charges. RPM/TPM/RPD are project/model-specific — check AI Studio. App-side limits are not a spend cap.';
+export const WORKERS_AI_FREE_TIER_NOTE = 'Cloudflare Workers AI includes 10,000 free Neurons/day shared across AI workloads; resets at 00:00 UTC. Workers Paid can charge above this allowance — check actual usage in the Cloudflare dashboard.';
 
 /** Chat route only; Whisper speech-to-text is a separate endpoint outside this Gemini cascade. */
 export const CHAT_CASCADE_TIER_IDS = ['gemini', 'offline-isan'] as const;
@@ -72,11 +88,17 @@ export interface AiModelSummaryRow {
   task: AiTask;
   label: string;
   provider: 'Google Gemini' | 'Cloudflare Workers AI Whisper';
+  /** Primary model selected for this task. */
   model: string;
+  /** Empty for Gemini because this application pins one model and falls back to Local-0.1. */
+  modelFallbacks: string[];
+  /** Final non-model fallback (Local-0.1 or manual text entry). */
   fallback: string;
+  /** Provider quota guidance; not a live remaining-quota reading. */
+  quotaNote: string;
 }
 
-/** Model/status summary for Settings and health endpoints; never includes a secret value. */
+/** Model/status summary for Settings and health endpoints; never includes a secret or a live quota claim. */
 export function autoModelsSummary(): AiModelSummaryRow[] {
   return (Object.keys(AI_TASK_LABELS) as AiTask[]).map((task) => task === 'transcribe'
     ? {
@@ -84,13 +106,17 @@ export function autoModelsSummary(): AiModelSummaryRow[] {
         label: AI_TASK_LABELS[task],
         provider: 'Cloudflare Workers AI Whisper',
         model: '@cf/openai/whisper-large-v3-turbo',
+        modelFallbacks: [],
         fallback: 'พิมพ์ข้อความแทน',
+        quotaNote: WORKERS_AI_FREE_TIER_NOTE,
       }
     : {
         task,
         label: AI_TASK_LABELS[task],
         provider: 'Google Gemini',
         model: GEMINI_MODELS[task][0] || '—',
+        modelFallbacks: [],
         fallback: 'Local-0.1',
+        quotaNote: GEMINI_FREE_TIER_NOTE,
       });
 }
