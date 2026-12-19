@@ -12,7 +12,7 @@ export async function testGeminiConnection(
   rawApiKey: string | undefined,
   fetcher?: typeof fetch,
 ): Promise<GeminiProbeResult> {
-  const model = GEMINI_MODELS.chat[0];
+  const model = GEMINI_MODELS.chat[0] || '—';
   const apiKey = String(rawApiKey || '').trim();
   if (!apiKey) {
     const diagnostic = diagnoseGeminiFailure(new Error('GEMINI_API_KEY is not configured'));
@@ -34,14 +34,16 @@ export async function testGeminiConnection(
       userText: 'Reply with exactly: OK',
       timeoutMs: PROBE_TIMEOUT_MS,
       maxOutputTokens: 8,
-      temperature: 0,
+      thinkingLevel: 'MINIMAL',
       ...(fetcher ? { fetcher } : {}),
     });
     return {
       ok: true,
       code: 'connected',
       model: result.model,
-      message: 'ทดสอบสำเร็จ — runtime นี้เรียก Gemini ได้แล้ว (ส่งเฉพาะคำทดสอบทั่วไป ไม่มีข้อมูลร้าน)',
+      ...(result.modelVersion ? { modelVersion: result.modelVersion } : {}),
+      ...(result.usageMetadata ? { usageMetadata: result.usageMetadata } : {}),
+      message: 'ทดสอบสำเร็จ — runtime นี้เรียก Gemini Helium ได้แล้ว (ส่งเฉพาะคำทดสอบทั่วไป ไม่มีข้อมูลร้าน)',
       diagnosticOnly: true,
     };
   } catch (error) {

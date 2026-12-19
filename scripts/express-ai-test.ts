@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { SHOP_INVENTORY_PIN_HEADER } from '../src/lib/shopInventoryPin.ts';
+import { GEMINI_MODELS, GEMINI_THINKING_LEVELS } from '../src/lib/aiModelCatalog.ts';
 import { legacyFieldSymptomSample } from './fixtures/legacy-field-symptom-samples.ts';
 
 let pass = 0;
@@ -41,7 +42,11 @@ function blockOutboundFetches() {
       lastGeminiBody = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
       return geminiShouldFail
         ? new Response(JSON.stringify({ error: { message: 'mock upstream unavailable' } }), { status: 503 })
-        : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Gemini test response' }] } }] }), {
+        : new Response(JSON.stringify({
+            modelVersion: 'gemini-helium-test-version',
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
+            candidates: [{ content: { parts: [{ text: 'Gemini test response' }] } }],
+          }), {
             status: 200,
             headers: { 'content-type': 'application/json' },
           });
@@ -187,9 +192,11 @@ async function main() {
       geminiApiKey: 'browser-key-must-not-be-used',
       apiKey: 'another-browser-key-must-not-be-used',
     });
-    check('Express with server GEMINI_API_KEY returns a Gemini SSE answer',
+    check('Express with server GEMINI_API_KEY returns a Gemini Helium SSE answer and model version',
       online.status === 200 && online.done && online.text.includes('Gemini test response')
-      && online.metas[0]?.source === 'gemini' && online.metas[0]?.model === 'gemini-2.5-flash');
+      && online.metas[0]?.source === 'gemini' && online.metas[0]?.model === 'gemini-helium'
+      && online.metas[0]?.model === GEMINI_MODELS.chat[0]
+      && online.metas[0]?.modelVersion === 'gemini-helium-test-version');
     check('Gemini secret is sent only in x-goog-api-key; never in URL, body, SSE, or metadata',
       geminiCalls === 1 && lastGeminiKey === TEST_GEMINI_KEY
       && !lastGeminiUrl.includes(TEST_GEMINI_KEY)
@@ -197,13 +204,25 @@ async function main() {
       && !online.text.includes(TEST_GEMINI_KEY)
       && !JSON.stringify(online.metas).includes(TEST_GEMINI_KEY)
       && lastGeminiKey !== 'browser-key-must-not-be-used'
-      && !JSON.stringify(lastGeminiBody).includes('browser-key-must-not-be-used'));
+      && !JSON.stringify(lastGeminiBody).includes('browser-key-must-not-be-used')
+      && lastGeminiBody?.generationConfig?.thinkingConfig?.thinkingLevel === GEMINI_THINKING_LEVELS.chat
+      && !Object.prototype.hasOwnProperty.call(lastGeminiBody?.generationConfig || {}, 'temperature')
+      && !Object.prototype.hasOwnProperty.call(lastGeminiBody?.generationConfig || {}, 'topP')
+      && !Object.prototype.hasOwnProperty.call(lastGeminiBody?.generationConfig || {}, 'topK'));
 
     geminiCalls = 0;
     const successfulProbe = await postGeminiCheck({ message: 'PRIVATE_CUSTOMER_SENTINEL 081-234-5678', apiKey: 'BROWSER_SECRET_MUST_BE_IGNORED' });
-    check('Express Gemini probe: ส่งคำ fixed ไป Gemini ได้และ key คงอยู่ฝั่งเซิร์ฟเวอร์',
+    check('Express Gemini probe: เรียก Helium ด้วย fixed prompt, thinking MINIMAL และรายงาน usage จาก provider',
       successfulProbe.status === 200 && successfulProbe.data.ok === true && successfulProbe.data.code === 'connected'
-        && successfulProbe.data.runtime === 'express' && geminiCalls === 1 && lastGeminiKey === TEST_GEMINI_KEY
+        && successfulProbe.data.runtime === 'express' && successfulProbe.data.model === 'gemini-helium'
+        && successfulProbe.data.modelVersion === 'gemini-helium-test-version'
+        && successfulProbe.data.usageMetadata?.totalTokenCount === 13
+        && geminiCalls === 1 && lastGeminiKey === TEST_GEMINI_KEY
+        && lastGeminiBody?.generationConfig?.maxOutputTokens === 8
+        && lastGeminiBody?.generationConfig?.thinkingConfig?.thinkingLevel === 'MINIMAL'
+        && !Object.prototype.hasOwnProperty.call(lastGeminiBody?.generationConfig || {}, 'temperature')
+        && !Object.prototype.hasOwnProperty.call(lastGeminiBody?.generationConfig || {}, 'topP')
+        && !Object.prototype.hasOwnProperty.call(lastGeminiBody?.generationConfig || {}, 'topK')
         && !JSON.stringify(lastGeminiBody).includes('PRIVATE_CUSTOMER_SENTINEL')
         && !JSON.stringify(lastGeminiBody).includes('BROWSER_SECRET_MUST_BE_IGNORED')
         && !JSON.stringify(successfulProbe.data).includes(TEST_GEMINI_KEY));
@@ -215,16 +234,19 @@ async function main() {
       && !JSON.stringify(health).includes(TEST_GEMINI_KEY));
 
     geminiShouldFail = true;
+    geminiCalls = 0;
     const failedProbe = await postGeminiCheck();
-    check('Express Gemini probe: สาเหตุ provider 503 อ่านได้โดยไม่เผย raw error',
+    check('Express Gemini probe: 503 แสดงสาเหตุโดยไม่เผย raw error และไม่ retry model',
       failedProbe.status === 200 && failedProbe.data.ok === false && failedProbe.data.code === 'provider_error'
-        && failedProbe.data.httpStatus === 503 && !JSON.stringify(failedProbe.data).includes('mock upstream unavailable'));
+        && failedProbe.data.httpStatus === 503 && geminiCalls === 1
+        && !JSON.stringify(failedProbe.data).includes('mock upstream unavailable'));
+    geminiCalls = 0;
     const fallback = await postChat({ message: 'อธิบายความต่างระหว่างแรงกับกำลังแบบเข้าใจง่าย' });
-    check('Gemini failure falls back to Local-0.1 with a truthful source/reason',
+    check('Gemini failure makes one Helium request then falls back to Local-0.1',
       fallback.status === 200 && fallback.done && fallback.metas[0]?.source === 'offline_isan'
       && fallback.metas[0]?.model === 'Local-0.1' && /Gemini/.test(String(fallback.metas[0]?.reason))
-      && fallback.text.length > 0,
-      JSON.stringify({ status: fallback.status, done: fallback.done, meta: fallback.metas[0], text: fallback.text }));
+      && fallback.text.length > 0 && geminiCalls === 1,
+      JSON.stringify({ calls: geminiCalls, status: fallback.status, done: fallback.done, meta: fallback.metas[0], text: fallback.text }));
     geminiShouldFail = false;
 
     geminiCalls = 0;
@@ -237,8 +259,10 @@ async function main() {
 
     const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const vision = await postChat({ message: 'ตรวจภาพที่แนบ', images: [tinyPng] });
-    check('Express with Gemini key sends image inline and confirms mediaAnalyzed only after success',
-      vision.metas[0]?.source === 'gemini' && vision.metas[0]?.mediaAnalyzed === true
+    check('Express sends image to Helium with vision thinking level and confirms mediaAnalyzed only after success',
+      vision.metas[0]?.source === 'gemini' && vision.metas[0]?.model === GEMINI_MODELS.vision[0]
+      && vision.metas[0]?.mediaAnalyzed === true
+      && lastGeminiBody?.generationConfig?.thinkingConfig?.thinkingLevel === GEMINI_THINKING_LEVELS.vision
       && lastGeminiBody?.contents?.[0]?.parts?.some((part: any) => part.inlineData?.mimeType === 'image/png'));
     process.env.GEMINI_API_KEY = '';
   }

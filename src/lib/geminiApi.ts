@@ -3,6 +3,8 @@
  * The API key is sent only in a request header and never belongs in browser/localStorage config.
  */
 
+import type { GeminiThinkingLevel } from './aiModelCatalog';
+
 export const GEMINI_API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 export const GEMINI_MAX_INLINE_BYTES = 18 * 1024 * 1024;
 
@@ -19,7 +21,8 @@ export interface GeminiGenerateOptions {
   inlineData?: GeminiInlineData[];
   timeoutMs: number;
   maxOutputTokens?: number;
-  temperature?: number;
+  /** Thinking control for Gemini Helium; deprecated sampling parameters are intentionally omitted. */
+  thinkingLevel?: GeminiThinkingLevel;
   /** Dependency injection for deterministic tests; production uses the runtime's fetch. */
   fetcher?: typeof fetch;
 }
@@ -51,8 +54,23 @@ function responseText(payload: any): string {
   return parts.map((part: any) => typeof part?.text === 'string' ? part.text : '').join('').trim();
 }
 
+export interface GeminiGenerateResult {
+  text: string;
+  /** Model identifier requested from the server-side catalog. */
+  model: string;
+  /** Actual provider version when Gemini includes it in the response. */
+  modelVersion?: string;
+  /** Usage figures are provider-reported; never inferred from character counts. */
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+    totalTokenCount?: number;
+  };
+}
+
 /** Generate one response from Gemini; failures are thrown so the caller can use its local fallback. */
-export async function generateGeminiContent(options: GeminiGenerateOptions): Promise<{ text: string; model: string }> {
+export async function generateGeminiContent(options: GeminiGenerateOptions): Promise<GeminiGenerateResult> {
   const apiKey = String(options.apiKey || '').trim();
   const model = String(options.model || '').trim();
   if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
@@ -71,7 +89,7 @@ export async function generateGeminiContent(options: GeminiGenerateOptions): Pro
     contents: [{ role: 'user', parts }],
     generationConfig: {
       maxOutputTokens: Math.max(1, Math.min(8192, Math.floor(options.maxOutputTokens || 700))),
-      temperature: Math.max(0, Math.min(2, Number.isFinite(options.temperature) ? Number(options.temperature) : 0.4)),
+      ...(options.thinkingLevel ? { thinkingConfig: { thinkingLevel: options.thinkingLevel } } : {}),
     },
   };
   if (options.systemInstruction?.trim()) {
@@ -106,7 +124,25 @@ export async function generateGeminiContent(options: GeminiGenerateOptions): Pro
       const reason = String(payload?.candidates?.[0]?.finishReason || payload?.promptFeedback?.blockReason || 'empty response');
       throw new Error(`Gemini returned no text (${reason.slice(0, 80)})`);
     }
-    return { text, model };
+    const modelVersion = typeof payload?.modelVersion === 'string'
+      ? payload.modelVersion.trim().slice(0, 120)
+      : '';
+    const rawUsage = payload?.usageMetadata;
+    const usageMetadata: GeminiGenerateResult['usageMetadata'] = rawUsage && typeof rawUsage === 'object'
+      ? Object.fromEntries(
+          ['promptTokenCount', 'candidatesTokenCount', 'thoughtsTokenCount', 'totalTokenCount']
+            .flatMap((key) => {
+              const value = rawUsage[key];
+              return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : [];
+            }),
+        ) as NonNullable<GeminiGenerateResult['usageMetadata']>
+      : undefined;
+    return {
+      text,
+      model,
+      ...(modelVersion ? { modelVersion } : {}),
+      ...(usageMetadata ? { usageMetadata } : {}),
+    };
   };
 
   let timer: ReturnType<typeof setTimeout> | undefined;

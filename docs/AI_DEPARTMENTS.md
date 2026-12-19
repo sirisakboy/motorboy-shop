@@ -1,6 +1,6 @@
 # แผนก AI ของร้าน — พฤติกรรมปัจจุบัน
 
-แหล่ง truth ของ routing คือ `src/lib/aiDepartments.ts` และ model catalog คือ `src/lib/aiModelCatalog.ts`. ตารางด้านล่างอธิบายสิ่งที่โค้ดทำ ไม่ใช่การรับประกันคุณภาพหรือความพร้อมของ runtime.
+แหล่ง truth ของ routing คือ `src/lib/aiDepartments.ts` และ model catalog คือ `src/lib/aiModelCatalog.ts`. Chat/vision pin ไปที่ Gemini Helium รุ่นเดียว; เมื่อ Helium ใช้ไม่ได้จะจบที่ Local-0.1 โดยไม่ retry Gemini รุ่นอื่น. ตารางด้านล่างอธิบายสิ่งที่โค้ดทำ ไม่ใช่การรับประกันคุณภาพหรือความพร้อมของ runtime. ดูเหตุผล Free tier ที่ [docs/AI_MODEL_ALLOCATION.md](./AI_MODEL_ALLOCATION.md).
 
 ## งานและ fallback
 

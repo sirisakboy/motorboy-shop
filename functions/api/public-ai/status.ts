@@ -20,6 +20,7 @@ export const onRequestGet: Handler = async ({ env }) => {
         name: 'Google Gemini',
         configured: geminiReady,
         model: GEMINI_MODELS.chat[0],
+        modelFallbacks: [],
         note: geminiReady
           ? 'มี GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์; health check นี้ไม่ยืนยันว่า key/โควต้าเรียก API ได้'
           : 'ยังไม่มี GEMINI_API_KEY — แชทจะ fallback เป็น Local-0.1',

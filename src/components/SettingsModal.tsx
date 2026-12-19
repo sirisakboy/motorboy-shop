@@ -300,7 +300,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (result?.ok === true) {
         setGeminiProbeState('success');
         setGeminiProbeMessage(String(result.message || 'Gemini ตอบคำทดสอบจาก runtime นี้ได้'));
-        setGeminiProbeNextStep(`runtime: ${String(result.runtime || geminiRuntime || 'ไม่ทราบ')} · model: ${String(result.model || 'ไม่ทราบ')}`);
+        const versionNote = result.modelVersion ? ` · version: ${String(result.modelVersion)}` : '';
+        const usage = result.usageMetadata as { totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number } | undefined;
+        const usageNote = usage && typeof usage.totalTokenCount === 'number'
+          ? ` · tokens: ${usage.totalTokenCount} (in ${usage.promptTokenCount || 0} / out ${usage.candidatesTokenCount || 0})`
+          : '';
+        setGeminiProbeNextStep(`runtime: ${String(result.runtime || geminiRuntime || 'ไม่ทราบ')} · model: ${String(result.model || 'ไม่ทราบ')}${versionNote}${usageNote}`);
         return;
       }
       setGeminiProbeState('failure');
@@ -480,7 +485,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {geminiProbeNextStep && <div className="mt-1 opacity-90">{geminiProbeNextStep}</div>}
                       </div>
                     )}
-                    <p className="text-[10px] text-[var(--color-text-secondary)]">ทดสอบนี้ส่งเพียง prompt ทั่วไป ไม่มีข้อมูลลูกค้า/บิล/สต็อก; จำกัด 3 ครั้งต่อนาทีต่อ IP (VPN/เครือข่ายแชร์อาจใช้โควตาร่วมกัน) · ห้ามใส่ key ในแอปหรือ localStorage</p>
+                    <p className="text-[10px] text-[var(--color-text-secondary)]">ทดสอบนี้เรียก generateContent ของ chat model จริงด้วย prompt สั้น ไม่มีข้อมูลร้าน และใช้โควต้า provider เล็กน้อย; ไม่ได้ส่งภาพเพื่อทดสอบ vision. จำกัด 3 ครั้งต่อนาทีต่อ IP (VPN/เครือข่ายแชร์อาจใช้โควตาร่วมกัน) · ห้ามใส่ key ในแอปหรือ localStorage</p>
                   </div>
 
                   <div className="rounded-xl border border-[var(--color-border)] p-3 bg-[var(--color-surface-2)] space-y-2">
@@ -517,12 +522,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
                   <div className="text-sm font-bold">โมเดลที่ตั้งไว้ตามงาน</div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-[var(--color-text-secondary)]">Chat และ vision pin ไปที่ Gemini Helium รุ่นเดียว; หากตอบผิดพลาดรวมถึง 404/429 จะใช้ Local-0.1 โดยไม่ retry Gemini รุ่นอื่น. ข้อความโควต้าเป็นคำแนะนำ ไม่ใช่ตัวเลขคงเหลือหรือ spend cap.</p>
                   <div className="mt-2 space-y-1">
                     {autoModelsSummary().map((row) => (
                       <div key={row.task} className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
                         <span className="font-semibold text-[var(--color-text-primary)]/90">{row.label}:</span>{' '}
-                        <span className="font-mono">{row.provider} · {row.model}</span>
+                        <span className="font-mono">{row.provider} · {row.model}{row.modelFallbacks.length ? ` → ${row.modelFallbacks.join(' → ')}` : ''}</span>
                         <span> · fallback: {row.fallback}</span>
+                        <div className="text-[10px] text-[var(--color-text-secondary)]/80">{row.quotaNote}</div>
                       </div>
                     ))}
                   </div>

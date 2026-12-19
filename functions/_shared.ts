@@ -216,7 +216,7 @@ export async function authorizeShopInventoryPin(env: Env, request: Request): Pro
   return json({ ok: false, error: 'PIN เจ้าของร้านไม่ถูกต้องหรือไม่ได้ระบุ' }, 401);
 }
 
-/** Best-effort daily usage counter for chat and the shared Whisper speech-transcription route. */
+/** Best-effort app-side daily count for successful chat and non-cached Whisper responses; not provider tokens or remaining quota. */
 export async function bumpQuota(env: Env, kind: 'chat' | 'transcribe'): Promise<void> {
   try {
     const day = bangkokDay();
