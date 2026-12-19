@@ -670,16 +670,20 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     modalHtml.includes('ของสิ้นเปลือง') && modalHtml.includes('อะไหล่สึกหรอ')
     && modalHtml.includes('ถึงจุดสั่งซื้อ') && modalHtml.includes('สินค้าหมด')
     && modalHtml.includes('กรองประเภทอะไหล่'));
-  check('Q10f Inventory bot: ตั้งค่ารอบทำงาน, เปิดเผยสูตรแบบพับได้ และยืนยันว่าไม่แก้สต็อก/สั่งซื้อเอง',
-    modalHtml.includes('บอทวิเคราะห์สต็อก') && modalHtml.includes('วิเคราะห์ตอนนี้')
+  check('Q10f Inventory bot: advanced controls are tucked away, status is clear, and recommendations are concise',
+    modalHtml.includes('วิเคราะห์สต็อก') && modalHtml.includes('วิเคราะห์ตอนนี้')
     && modalHtml.includes('ยอดย้อนหลัง') && modalHtml.includes('เป้าสต็อก')
-    && inventorySource.includes('ตรวจตามรอบเฉพาะขณะเปิดแอป')
-    && modalHtml.includes('บอทปิดอยู่ · เปิดเพื่อเริ่มตรวจตามรอบ')
-    && modalHtml.includes('ดูสูตรคำนวณและข้อจำกัด')
+    && inventorySource.includes('ตรวจตามรอบเมื่อเปิดแอป')
+    && modalHtml.includes('การตรวจตามรอบปิดอยู่ · กดเพื่อวิเคราะห์ได้ทันที')
+    && modalHtml.includes('ปรับเงื่อนไข')
+    && modalHtml.includes('วิธีคำนวณและข้อจำกัด')
+    && inventorySource.includes('slice(0, 3).map(renderDemandRecommendation)')
+    && inventorySource.includes('slice(3).map(renderDemandRecommendation)')
+    && !/<details[^>]*open/.test(modalHtml)
     && modalHtml.includes('ใช้สูตรคำนวณที่ตรวจสอบได้ ไม่ใช้ AI สร้างคำตอบ')
-    && modalHtml.includes('ไม่สร้างใบสั่งซื้อหรือปรับสต็อกอัตโนมัติ')
-    && modalHtml.includes('aria-label="ตรวจยอดตัดจริงจากบิลในเครื่อง"')
-    && modalHtml.includes('ตรวจยอดตัดจริง'));
+    && modalHtml.includes('ไม่ปรับสต็อกหรือสร้างใบสั่งซื้ออัตโนมัติ')
+    && modalHtml.includes('aria-label="วิเคราะห์สต็อกจากยอดตัดจริงตอนนี้"')
+    && !modalHtml.includes('ตรวจยอดตัดจริง'));
   const partsLibrarySource = fs.readFileSync('src/components/PartsVisualLibrary.tsx', 'utf8');
   check('Q10c OEM library: RCMB mascot appears in the contextual header and both AI response panels',
     partsLibrarySource.includes('ถาม RCMB') &&
@@ -688,9 +692,10 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
   check('Q10d OEM library: mobile dialog uses the full dynamic viewport without outer padding',
     partsLibrarySource.includes('p-0 sm:p-4') &&
     partsLibrarySource.includes('h-[100dvh] max-h-[100dvh] sm:h-auto'));
-  check('Q10e Inventory: AI stock-planning action uses the RCMB mascot and stock controls have 44px targets',
-    inventorySource.includes('RCMB_MASCOT_AVATAR') &&
-    (inventorySource.match(/min-h-11 min-w-11/g) || []).length >= 2);
+  check('Q10e Inventory: stock actions have clear labels and advanced controls use 44px touch targets',
+    modalHtml.includes('aria-label="วิเคราะห์สต็อกจากยอดตัดจริงตอนนี้"') &&
+    inventorySource.includes('min-h-11') &&
+    (inventorySource.match(/min-h-11/g) || []).length >= 4);
 
   check('Q10 การ์ดอะไหล่: ชิ้นที่มีภาพโชว์ภาพ+ปุ่ม "ดูภาพ" · ชิ้นที่ไม่มีภาพมีปุ่ม "เพิ่มภาพ" ในการ์ดเลย',
     modalHtml.includes('<img') && modalHtml.includes('ดูภาพ') && modalHtml.includes('เพิ่มภาพ')
@@ -1410,7 +1415,7 @@ check('N4 แอป Android ประกาศสิทธิ์ VIBRATE ไว�
     && !inventorySource.includes('ควบคุมสต็อก จุดสั่งซื้อขั้นต่ำ และคำนวณกำไร')
     && inventoryHtml.includes('คลังอะไหล่และสต็อกสินค้า'));
   check('Y2 Inventory mobile: แสดงสถานะคลาวด์แบบบรรทัดเดียว และพับเครื่องมือเชื่อมต่อไว้จนกว่าจะเรียก',
-    inventoryHtml.includes('จัดการคลาวด์')
+    inventoryHtml.includes('ตั้งค่าซิงก์') && inventoryHtml.includes('ยังไม่ซิงก์')
     && inventoryHtml.includes('aria-controls="inventory-cloud-tools"')
     && inventorySource.includes("showCloudTools ? 'flex' : 'hidden sm:flex'")
     && inventorySource.includes('id="inventory-cloud-tools"'));
