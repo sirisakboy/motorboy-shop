@@ -314,6 +314,28 @@ export const AIChatAnalyzer: React.FC<AIChatAnalyzerProps> = ({
             </div>
           )}
 
+          {msg.role === 'assistant' && msg.motozmoReferences?.length ? (
+            <aside className="mb-3 rounded-lg border border-sky-500/30 bg-sky-950/20 px-3 py-2 text-[11px] leading-snug" aria-label="แหล่งอ้างอิงเสริมจาก Motozmo">
+              <div className="font-bold text-sky-200">แหล่งเสริมจาก Motozmo · บทความภายนอก</div>
+              <div className="mt-0.5 text-slate-400">ไม่ใช่ข้อมูลร้านหรือคู่มือ OEM ที่ยืนยันสเปก</div>
+              <ul className="mt-1.5 space-y-1">
+                {msg.motozmoReferences.slice(0, 3).map((reference, referenceIndex) => (
+                  <li key={`${reference.url}-${referenceIndex}`}>
+                    <a
+                      href={reference.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[28px] items-center gap-1 text-sky-300 underline decoration-sky-500/40 underline-offset-2 hover:text-sky-100"
+                    >
+                      <span>{reference.title}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          ) : null}
+
           {msg.role === 'assistant' && msg.mediaAnalyzed === false && (
             <div className="mb-3 px-2.5 py-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-snug">
               ⚠️ Local-0.1 ยังไม่ได้วิเคราะห์รูปภาพ/เฟรมวิดีโอที่แนบมา

@@ -1,5 +1,5 @@
 import { apiUrl } from '../lib/apiUrl';
-import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType } from '../types';
+import { AIConfig, ChatMessage, BigGoPart, DialectMode, AISourceType, MotozmoExternalReference } from '../types';
 import { stripHiddenTags } from './aiText';
 export { stripHiddenTags } from './aiText';
 import { biggoService } from './biggoService';
@@ -37,8 +37,37 @@ export interface AIResponseMeta {
   grounded?: boolean;
   /** ข้อมูลจริงของร้าน (คิวงาน/สต็อก/นาฬิกา) ถูกใช้ตอบ — ไม่ต้องขึ้นคลาวด์ ไม่เผาโควต้า */
   realShopData?: boolean;
+  /** Public third-party Motozmo links actually retrieved for this Gemini response (never shop/OEM records). */
+  motozmoReferences?: MotozmoExternalReference[];
   /** หมายเหตุจากแผนก เช่น เหตุผลที่ข้ามแชทสาธารณะทั้งที่ร้านเลือกสายไม่ใช้คีย์ */
   departmentNote?: string;
+}
+
+function safeMotozmoReferences(value: unknown): MotozmoExternalReference[] {
+  if (!Array.isArray(value)) return [];
+  const references: MotozmoExternalReference[] = [];
+  const seen = new Set<string>();
+  for (const item of value.slice(0, 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const title = typeof record.title === 'string'
+      ? record.title.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+      : '';
+    if (!title || typeof record.url !== 'string') continue;
+    try {
+      const url = new URL(record.url);
+      if (url.protocol !== 'https:' || !['www.motozmo.com', 'motozmo.com'].includes(url.hostname.toLowerCase())
+        || url.port || url.username || url.password) continue;
+      url.hash = '';
+      const safeUrl = url.toString();
+      if (safeUrl.length > 500 || seen.has(safeUrl)) continue;
+      seen.add(safeUrl);
+      references.push({ title, url: safeUrl });
+    } catch {
+      // Ignore untrusted or malformed metadata URLs.
+    }
+  }
+  return references;
 }
 
 export interface SendMessageOptions {
@@ -616,6 +645,9 @@ export const aiService = {
               ...(typeof incoming.offlineTopic === 'string' ? { offlineTopic: incoming.offlineTopic } : {}),
               ...(typeof incoming.grounded === 'boolean' ? { grounded: incoming.grounded } : {}),
               ...(typeof incoming.realShopData === 'boolean' ? { realShopData: incoming.realShopData } : {}),
+              ...(Array.isArray(incoming.motozmoReferences)
+                ? { motozmoReferences: safeMotozmoReferences(incoming.motozmoReferences) }
+                : {}),
             };
             onMeta?.(resolvedMeta);
           } else if (typeof parsed.response === 'string' && parsed.response.length > 0) {

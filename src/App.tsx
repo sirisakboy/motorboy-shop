@@ -2012,6 +2012,7 @@ export default function App() {
                     aiNotice: meta.reason || meta.departmentNote,
                     aiDepartment: meta.department,
                     aiDepartmentName: meta.departmentName,
+                    motozmoReferences: meta.motozmoReferences,
                   }
                 : msg
             )

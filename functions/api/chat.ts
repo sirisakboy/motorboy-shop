@@ -22,6 +22,12 @@ import { answerOfflineGarage } from '../../src/lib/offlineGarageAi';
 // คลังความรู้ชิ้นส่วน: คำปากตลาด → ชิ้นไหน/หน้าที่/คำค้นที่ใช่ (มติลูกพี่: อย่าแก้พรอมต์ ให้เพิ่มคลังความรู้)
 import { groundedPartsAnswer, partsFactsForPrompt } from '../../src/lib/partsKnowledge';
 import { ficheFactsForPrompt, groundedShopPartsAnswer, shopDictionaryFactsForPrompt } from '../../src/lib/shopKnowledgeBridge';
+import {
+  appendMotozmoGuideContext,
+  formatMotozmoGuideContext,
+  getMotozmoGuidesForMessage,
+  MOTOZMO_REFERENCE_POLICY,
+} from '../../src/lib/motozmoKnowledge';
 // ตารางแบ่งแผนก AI — แยกงานให้ตัวที่เก่งจริงทำ (pure module ใช้ร่วมกับ server.ts และหน้าตั้งค่า)
 import {
   routeDepartment, planForDepartment, routeLogLine, DEPARTMENT_SHORT_NAME,
@@ -374,6 +380,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
       const startedAt = Date.now();
       let answered = false;
       let geminiFailureReason = plan.skipped.find((skip) => skip.tier === 'gemini')?.reason || '';
+      let motozmoReferences: Array<{ title: string; url: string }> = [];
       const sendLocalAnswer = (reason: string, probe?: ReturnType<typeof offlineIsanProbe>) => {
         send({ meta: {
           source: 'offline_isan',
@@ -412,13 +419,27 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
             const inlineData = task === 'vision' ? geminiImageParts(images) : [];
             const mediaReady = task === 'vision' && inlineData.length === images.length && inlineData.length > 0;
             if ((task === 'vision' && mediaReady) || (task === 'chat' && !hasMedia)) {
+              const motozmoEligible = route.department.id === 'general'
+                || route.department.id === 'vision'
+                || route.department.id === 'estimate';
+              const motozmoGuides = motozmoEligible ? await getMotozmoGuidesForMessage(message) : [];
+              const motozmoContext = formatMotozmoGuideContext(motozmoGuides);
+              motozmoReferences = motozmoContext ? motozmoGuides.map(({ title, url }) => ({ title, url })) : [];
+              const systemPromptForGemini = motozmoContext
+                ? `${MOTOZMO_REFERENCE_POLICY}\n\n${safeSystemInstruction}`
+                : safeSystemInstruction;
+              const userTextForGemini = motozmoContext
+                ? redactGeminiText(appendMotozmoGuideContext(finalMessage, motozmoContext, 7_500)).slice(0, 7_500)
+                : safeUserMessage.slice(0, 6_000);
+              const remainingGeminiBudget = attemptBudget(startedAt, step.timeoutMs);
+              if (remainingGeminiBudget <= 0) continue;
               const result = await generateGeminiContent({
                 apiKey: env.GEMINI_API_KEY || '',
                 model: GEMINI_MODELS[task][0],
-                systemInstruction: safeSystemInstruction.slice(0, 9_000),
-                userText: safeUserMessage.slice(0, 6_000),
+                systemInstruction: systemPromptForGemini.slice(0, 9_000 + (motozmoContext ? MOTOZMO_REFERENCE_POLICY.length + 2 : 0)),
+                userText: userTextForGemini,
                 ...(mediaReady ? { inlineData } : {}),
-                timeoutMs: geminiBudget,
+                timeoutMs: remainingGeminiBudget,
                 maxOutputTokens: 700,
                 thinkingLevel: task === 'vision' ? GEMINI_THINKING_LEVELS.vision : GEMINI_THINKING_LEVELS.chat,
               });
@@ -429,6 +450,7 @@ export const onRequestPost: Handler = async ({ request, env, waitUntil }) => {
                 model: result.model,
                 ...(result.modelVersion ? { modelVersion: result.modelVersion } : {}),
                 ...(hasMedia ? { mediaAnalyzed: mediaReady } : {}),
+                ...(motozmoReferences.length ? { motozmoReferences } : {}),
                 ...deptMeta,
               } });
               answered = true;

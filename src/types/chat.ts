@@ -121,6 +121,12 @@ export interface AIConfig {
   dialect?: DialectMode;
 }
 
+/** A retrieved Motozmo article citation; kept distinct from shop inventory and OEM fiche data. */
+export interface MotozmoExternalReference {
+  title: string;
+  url: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -150,6 +156,8 @@ export interface ChatMessage {
   /** แผนก AI ที่รับงานนี้ (id + ชื่อไทยสั้น) — ใช้ขึ้นป้ายให้ช่างรู้ว่าใครตอบ */
   aiDepartment?: string;
   aiDepartmentName?: string;
+  /** Retrieved third-party article links, explicitly not shop or OEM-verified facts. */
+  motozmoReferences?: MotozmoExternalReference[];
   action?: GarageAction;
   learnedMemory?: {
     id: string;

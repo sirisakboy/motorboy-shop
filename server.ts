@@ -48,6 +48,12 @@ import { offlineIsanProbe, OFFLINE_AI_ID, OFFLINE_AI_MODEL } from "./src/lib/off
 import { answerOfflineGarage } from "./src/lib/offlineGarageAi.ts";
 import { groundedPartsAnswer } from "./src/lib/partsKnowledge.ts";
 import { groundedShopPartsAnswer } from './src/lib/shopKnowledgeBridge.ts';
+import {
+  appendMotozmoGuideContext,
+  formatMotozmoGuideContext,
+  getMotozmoGuidesForMessage,
+  MOTOZMO_REFERENCE_POLICY,
+} from './src/lib/motozmoKnowledge.ts';
 // ตารางแบ่งแผนก AI — แหล่งเดียวกับ functions/api/chat.ts และหน้าตั้งค่า (ห้ามแก้ข้างเดียว)
 import { routeDepartment, planForDepartment, routeLogLine, departmentSummary, DEPARTMENT_SHORT_NAME } from "./src/lib/aiDepartments.ts";
 import {
@@ -694,6 +700,7 @@ app.post("/api/chat", async (req, res) => {
     ? 'ไม่ได้ตั้ง GEMINI_API_KEY ฝั่งเซิร์ฟเวอร์ — ตอบจาก Local-0.1 ในเครื่อง'
     : 'Gemini ไม่พร้อมหรือตอบไม่ทัน — ตอบจาก Local-0.1 ในเครื่อง';
   let mediaAnalyzed = hasMedia ? false : undefined;
+  let motozmoReferences: Array<{ title: string; url: string }> = [];
   let answered = false;
   let geminiFailureReason = plan.skipped.find((skip) => skip.tier === 'gemini')?.reason || '';
 
@@ -727,13 +734,27 @@ app.post("/api/chat", async (req, res) => {
         }
 
         const systemInstruction = await buildSystemInstruction(body, finalMessage);
+        const motozmoEligible = route.department.id === 'general'
+          || route.department.id === 'vision'
+          || route.department.id === 'estimate';
+        const motozmoGuides = motozmoEligible ? await getMotozmoGuidesForMessage(message) : [];
+        const motozmoContext = formatMotozmoGuideContext(motozmoGuides);
+        motozmoReferences = motozmoContext ? motozmoGuides.map(({ title, url }) => ({ title, url })) : [];
+        const systemPromptForGemini = motozmoContext
+          ? `${MOTOZMO_REFERENCE_POLICY}\n\n${systemInstruction}`
+          : systemInstruction;
+        const userTextForGemini = motozmoContext
+          ? appendMotozmoGuideContext(finalMessage, motozmoContext, 7_500)
+          : finalMessage;
+        const remainingTimeoutMs = attemptBudget(startedAt, step.timeoutMs);
+        if (remainingTimeoutMs <= 0) continue;
         const result = await generateGeminiContent({
           apiKey: process.env.GEMINI_API_KEY || '',
           model: GEMINI_MODELS[task][0],
-          systemInstruction: privateText(systemInstruction).slice(0, 9_000),
-          userText: privateText(finalMessage).slice(0, 6_000),
+          systemInstruction: privateText(systemPromptForGemini).slice(0, 9_000 + (motozmoContext ? MOTOZMO_REFERENCE_POLICY.length + 2 : 0)),
+          userText: privateText(userTextForGemini).slice(0, motozmoContext ? 7_500 : 6_000),
           ...(mediaReady ? { inlineData } : {}),
-          timeoutMs,
+          timeoutMs: remainingTimeoutMs,
           maxOutputTokens: 700,
           thinkingLevel: task === 'vision' ? GEMINI_THINKING_LEVELS.vision : GEMINI_THINKING_LEVELS.chat,
         });
@@ -779,6 +800,7 @@ app.post("/api/chat", async (req, res) => {
     model: responseModel,
     ...(responseSource === 'gemini' && geminiModelVersion ? { modelVersion: geminiModelVersion } : {}),
     ...(hasMedia ? { mediaAnalyzed } : {}),
+    ...(responseSource === 'gemini' && motozmoReferences.length ? { motozmoReferences } : {}),
     ...(responseSource === 'offline_isan' ? {
       realShopData: probe.realShopData,
       offlineTopic: probe.topic,
