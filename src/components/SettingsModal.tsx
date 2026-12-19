@@ -209,9 +209,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [geminiProbeState, setGeminiProbeState] = useState<GeminiProbeState>('idle');
   const [geminiProbeMessage, setGeminiProbeMessage] = useState('');
   const [geminiProbeNextStep, setGeminiProbeNextStep] = useState('');
+  const [geminiProbeRetryUntil, setGeminiProbeRetryUntil] = useState(0);
+  const [geminiProbeRetrySeconds, setGeminiProbeRetrySeconds] = useState(0);
   const [transcriptionStatus, setTranscriptionStatus] = useState<RuntimeStatus>('unknown');
   const [transcriptionNote, setTranscriptionNote] = useState('');
   const [transcriptionMaxBytes, setTranscriptionMaxBytes] = useState(300_000);
+
+  useEffect(() => {
+    if (!geminiProbeRetryUntil) {
+      setGeminiProbeRetrySeconds(0);
+      return;
+    }
+    const updateCountdown = () => {
+      const remaining = Math.max(0, Math.ceil((geminiProbeRetryUntil - Date.now()) / 1000));
+      setGeminiProbeRetrySeconds(remaining);
+      if (remaining === 0) setGeminiProbeRetryUntil(0);
+    };
+    updateCountdown();
+    const timer = window.setInterval(updateCountdown, 250);
+    return () => window.clearInterval(timer);
+  }, [geminiProbeRetryUntil]);
 
   const refreshRuntimeStatus = useCallback(async () => {
     setGeminiStatus('checking');
@@ -245,6 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, []);
 
   const runGeminiProbe = useCallback(async () => {
+    if (geminiProbeState === 'checking' || geminiProbeRetryUntil > Date.now()) return;
     setGeminiProbeState('checking');
     setGeminiProbeMessage('กำลังส่งคำทดสอบสั้น ๆ จาก runtime นี้ไปยัง Gemini…');
     setGeminiProbeNextStep('');
@@ -254,6 +272,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         headers: { Accept: 'application/json' },
       });
       const result = await response.json().catch(() => null);
+      if (response.status === 429) {
+        const headerSeconds = Number(response.headers.get('Retry-After'));
+        const bodySeconds = Number(result?.retryAfterSeconds);
+        const retrySeconds = Math.min(60, Math.max(1, Math.ceil(
+          Number.isFinite(headerSeconds) && headerSeconds > 0
+            ? headerSeconds
+            : Number.isFinite(bodySeconds) && bodySeconds > 0 ? bodySeconds : 60,
+        )));
+        const probeLimited = result?.code === 'rate_limited';
+        setGeminiProbeState('failure');
+        setGeminiProbeMessage(probeLimited
+          ? 'ถึงขีดจำกัดการทดสอบของ runtime — คำขอนี้ยังไม่ได้เรียก Gemini'
+          : String(result?.message || result?.error || 'runtime จำกัดคำขอชั่วคราว — คำขอนี้ยังไม่ได้เรียก Gemini'));
+        setGeminiProbeNextStep(probeLimited
+          ? 'รอ countdown บนปุ่มก่อนลองใหม่; VPN/เครือข่ายที่แชร์ IP อาจใช้โควตาร่วมกัน'
+          : String(result?.nextStep || 'รอ countdown บนปุ่มก่อนลองใหม่'));
+        setGeminiProbeRetryUntil(Date.now() + retrySeconds * 1000);
+        return;
+      }
       if (!response.ok && response.status === 404) {
         setGeminiProbeState('failure');
         setGeminiProbeMessage('runtime นี้ไม่มีเส้นทางทดสอบ Gemini — อาจกำลังใช้ deploy รุ่นเก่า');
@@ -268,15 +305,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       setGeminiProbeState('failure');
       setGeminiProbeMessage(String(result?.message || `เส้นทางทดสอบตอบ HTTP ${response.status} โดยไม่มีรายละเอียด`));
-      setGeminiProbeNextStep(String(result?.nextStep || (response.status === 429
-        ? 'รอสักครู่แล้วทดสอบใหม่'
-        : 'ตรวจ runtime และ server/Function logs โดยไม่เปิดเผยค่า API key')));
+      setGeminiProbeNextStep(String(result?.nextStep || 'ตรวจ runtime และ server/Function logs โดยไม่เปิดเผยค่า API key'));
     } catch {
       setGeminiProbeState('failure');
       setGeminiProbeMessage('เรียกเส้นทางทดสอบ Gemini ไม่ถึง — ยังแยกไม่ได้ว่าเป็นปัญหาเซิร์ฟเวอร์หรือเครือข่าย');
       setGeminiProbeNextStep('ตรวจว่าแอปชี้ไปยัง runtime ที่ถูกต้องและเปิดใช้งาน API ได้; ไม่ต้องส่ง API key มา');
     }
-  }, [geminiRuntime]);
+  }, [geminiProbeRetryUntil, geminiProbeState, geminiRuntime]);
 
   useEffect(() => {
     if (isOpen) void refreshRuntimeStatus();
@@ -423,12 +458,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void runGeminiProbe()}
-                      disabled={geminiProbeState === 'checking'}
+                      disabled={geminiProbeState === 'checking' || geminiProbeRetrySeconds > 0}
                       data-testid="test-gemini-connection"
                       className="h-9 px-3 rounded-lg border border-orange-400/40 bg-orange-500/10 text-[11px] font-semibold text-orange-100 inline-flex items-center gap-2 cursor-pointer hover:bg-orange-500/20 disabled:opacity-60 disabled:cursor-wait"
                     >
                       <Zap className="w-3.5 h-3.5" />
-                      {geminiProbeState === 'checking' ? 'กำลังทดสอบ Gemini…' : 'ทดสอบเรียก Gemini จริง'}
+                      {geminiProbeState === 'checking'
+                        ? 'กำลังทดสอบ Gemini…'
+                        : geminiProbeRetrySeconds > 0
+                          ? `รอ ${geminiProbeRetrySeconds} วินาที`
+                          : 'ทดสอบเรียก Gemini จริง'}
                     </button>
                     {geminiProbeState !== 'idle' && (
                       <div
@@ -441,7 +480,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {geminiProbeNextStep && <div className="mt-1 opacity-90">{geminiProbeNextStep}</div>}
                       </div>
                     )}
-                    <p className="text-[10px] text-[var(--color-text-secondary)]">ทดสอบนี้ส่งเพียง prompt ทั่วไป ไม่มีข้อมูลลูกค้า/บิล/สต็อก; จำกัด 3 ครั้งต่อนาที · ห้ามใส่ key ในแอปหรือ localStorage</p>
+                    <p className="text-[10px] text-[var(--color-text-secondary)]">ทดสอบนี้ส่งเพียง prompt ทั่วไป ไม่มีข้อมูลลูกค้า/บิล/สต็อก; จำกัด 3 ครั้งต่อนาทีต่อ IP (VPN/เครือข่ายแชร์อาจใช้โควตาร่วมกัน) · ห้ามใส่ key ในแอปหรือ localStorage</p>
                   </div>
 
                   <div className="rounded-xl border border-[var(--color-border)] p-3 bg-[var(--color-surface-2)] space-y-2">

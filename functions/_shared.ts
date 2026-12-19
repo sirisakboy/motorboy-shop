@@ -117,13 +117,63 @@ export function bangkokDay(d = new Date()): string {
 /**
  * Rate limit ต่อ IP แบบนับหน้าต่างเวลาใน D1 — เขียน 1 ครั้ง/คำขอที่อนุญาต
  * แผนฟรี D1 เขียนได้ 100k ครั้ง/วัน ซึ่งเหลือเฟือสำหรับร้านเดียว
- * ปกติ D1 ล่มชั่วคราวจะยอมให้คำขอผ่านเพื่อไม่ขวางระบบ; auth ของ PIN ส่ง failClosed=true เพื่อปิดคำขอเมื่อเช็ก rate limit ไม่ได้
+ * ปกติ D1 ล่มชั่วคราวจะยอมให้คำขอผ่านเพื่อไม่ขวางระบบ; PIN และ Gemini probe ส่ง failClosed=true เพื่อไม่เปิดทางเมื่อเช็ก rate limit ไม่ได้
  */
-export async function rateLimit(env: Env, key: string, limit: number, windowMs: number, failClosed = false): Promise<boolean> {
+export type RateLimitResult =
+  | { allowed: true }
+  | { allowed: false; reason: 'rate_limited'; retryAfterSeconds: number }
+  | { allowed: false; reason: 'unavailable' };
+
+/** Rate limit check with a bounded cooldown for endpoints that need to explain HTTP 429s. */
+export async function rateLimitDetailed(
+  env: Env,
+  key: string,
+  limit: number,
+  windowMs: number,
+  failClosed = false,
+): Promise<RateLimitResult> {
   const now = Date.now();
   try {
     // One atomic upsert avoids concurrent requests all passing a stale SELECT count.
     // Clamp blocked buckets at `limit`, and reset the count/window together after expiry.
+    const row = await env.DB.prepare(
+      `INSERT INTO rate_hits (bucket, count, reset_at) VALUES (?, 1, ?)
+       ON CONFLICT(bucket) DO UPDATE SET
+         count = CASE
+           WHEN rate_hits.reset_at <= ? THEN 1
+           WHEN rate_hits.count < ? THEN rate_hits.count + 1
+           ELSE rate_hits.count
+         END,
+         reset_at = CASE
+           WHEN rate_hits.reset_at <= ? THEN excluded.reset_at
+           ELSE rate_hits.reset_at
+         END
+       WHERE rate_hits.reset_at <= ? OR rate_hits.count < ?
+       RETURNING count`
+    ).bind(key, now + windowMs, now, limit, now, now, limit).first();
+    if (Number(row?.count) > 0 && Number(row?.count) <= limit) return { allowed: true };
+
+    // The conditional upsert returns no row when the bucket is blocked. Read its fixed
+    // reset time so callers can send an accurate Retry-After without extending the window.
+    const bucket = await env.DB.prepare('SELECT reset_at FROM rate_hits WHERE bucket = ?').bind(key).first();
+    const resetAt = Number(bucket?.reset_at);
+    if (!Number.isFinite(resetAt)) {
+      return failClosed ? { allowed: false, reason: 'unavailable' } : { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: 'rate_limited',
+      retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+    };
+  } catch {
+    return failClosed ? { allowed: false, reason: 'unavailable' } : { allowed: true };
+  }
+}
+
+/** Lightweight boolean check for existing routes that do not need a cooldown value. */
+export async function rateLimit(env: Env, key: string, limit: number, windowMs: number, failClosed = false): Promise<boolean> {
+  const now = Date.now();
+  try {
     const row = await env.DB.prepare(
       `INSERT INTO rate_hits (bucket, count, reset_at) VALUES (?, 1, ?)
        ON CONFLICT(bucket) DO UPDATE SET
