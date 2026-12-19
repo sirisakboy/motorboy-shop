@@ -112,7 +112,14 @@ function rateLimiter(req: express.Request, res: express.Response, next: express.
 
   record.count++;
   if (record.count > RATE_LIMIT_MAX) {
-    res.status(429).json({ error: "คำขอมากเกินไป กรุณารอสักครู่ครับลูกพี่" });
+    const retryAfterSeconds = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+    res.status(429).json({
+      ok: false,
+      code: 'request_rate_limited',
+      message: 'คำขอ API ถี่เกินไป — กรุณารอสักครู่ก่อนลองใหม่',
+      retryAfterSeconds,
+    });
     return;
   }
   next();
@@ -287,10 +294,14 @@ app.post("/api/ai/check", (req, res, next) => {
   if (!record || now > record.resetTime) {
     rateLimitStore.set(key, { count: 1, resetTime: now + 60_000 });
   } else if (record.count >= 3) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSeconds));
     res.status(429).json({
       ok: false,
       code: 'rate_limited',
-      message: 'ทดสอบ Gemini ถี่เกินไป กรุณารอสักครู่แล้วลองอีกครั้ง',
+      message: 'ระบบจำกัดการทดสอบชั่วคราว — คำขอนี้ยังไม่ได้เรียก Gemini',
+      nextStep: `ลองทดสอบใหม่ได้ใน ${retryAfterSeconds} วินาที`,
+      retryAfterSeconds,
       diagnosticOnly: true,
       runtime: 'express',
     });

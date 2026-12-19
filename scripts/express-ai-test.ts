@@ -58,13 +58,17 @@ interface SseResult {
   metas: any[];
   done: boolean;
 }
-async function postGeminiCheck(body?: any): Promise<{ status: number; data: any }> {
+async function postGeminiCheck(body?: any): Promise<{ status: number; data: any; retryAfter: string | null }> {
   const response = await realFetch(`${appBase}/api/ai/check`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  return { status: response.status, data: await response.json() as any };
+  return {
+    status: response.status,
+    data: await response.json() as any,
+    retryAfter: response.headers.get('Retry-After'),
+  };
 }
 
 async function postChat(body: any): Promise<SseResult> {
@@ -222,6 +226,14 @@ async function main() {
       && fallback.text.length > 0,
       JSON.stringify({ status: fallback.status, done: fallback.done, meta: fallback.metas[0], text: fallback.text }));
     geminiShouldFail = false;
+
+    geminiCalls = 0;
+    const limitedProbe = await postGeminiCheck();
+    const retryAfter = Number(limitedProbe.retryAfter);
+    check('Express Gemini probe: 4th same-IP call returns a precise cooldown without contacting Google',
+      limitedProbe.status === 429 && limitedProbe.data.code === 'rate_limited'
+        && limitedProbe.data.retryAfterSeconds === retryAfter && retryAfter >= 1 && retryAfter <= 60
+        && /ยังไม่ได้เรียก Gemini/.test(limitedProbe.data.message) && geminiCalls === 0);
 
     const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const vision = await postChat({ message: 'ตรวจภาพที่แนบ', images: [tinyPng] });

@@ -1972,6 +1972,42 @@ async function main() {
           && /HTTP 403/.test(failedBody.message) && !JSON.stringify(failedBody).includes('private upstream detail')
           && !JSON.stringify(failedBody).includes(TEST_GEMINI_KEY));
     } finally { globalThis.fetch = realFetch; }
+
+    const rateLimitIp = '198.51.100.24';
+    const allowedProbes = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      allowedProbes.push(await geminiCheck(makeCtx(envNoAi, {
+        method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': rateLimitIp },
+      })));
+    }
+    const limitedProbe = await geminiCheck(makeCtx(envNoAi, {
+      method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': rateLimitIp },
+    }));
+    const limitedBody = await limitedProbe.json() as any;
+    const retryAfter = Number(limitedProbe.headers.get('Retry-After'));
+    check('Gemini probe: 4th call per IP is throttled before provider call and returns Retry-After',
+      allowedProbes.every((response) => response.status === 200)
+        && limitedProbe.status === 429 && limitedBody.code === 'rate_limited'
+        && limitedBody.retryAfterSeconds === retryAfter && retryAfter >= 1 && retryAfter <= 60
+        && /ยังไม่ได้เรียก Gemini/.test(limitedBody.message));
+
+    const otherIpProbe = await geminiCheck(makeCtx(envNoAi, {
+      method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.25' },
+    }));
+    check('Gemini probe: throttle bucket is isolated per client IP', otherIpProbe.status === 200);
+
+    db.failRateHits = true;
+    try {
+      const unavailableLimit = await geminiCheck(makeCtx(envNoAi, {
+        method: 'POST', url: 'https://x/api/ai/check', headers: { 'CF-Connecting-IP': '198.51.100.26' },
+      }));
+      const unavailableBody = await unavailableLimit.json() as any;
+      check('Gemini probe: fails closed when D1 cannot enforce the per-IP limit',
+        unavailableLimit.status === 503 && unavailableBody.code === 'rate_limit_unavailable'
+          && /ยังไม่ส่งคำขอไป Gemini/.test(unavailableBody.message));
+    } finally {
+      db.failRateHits = false;
+    }
   }
 
   // ===== 27) แอป Android (WebView shell) + การจัดเลย์เอาต์สำหรับจอแคบ 360dp =====
@@ -1996,6 +2032,12 @@ async function main() {
     const settings = fs.readFileSync(new URL('../src/components/SettingsModal.tsx', import.meta.url), 'utf-8');
     const syncModal = fs.readFileSync(new URL('../src/components/OfflineSyncModal.tsx', import.meta.url), 'utf-8');
     const inspector = fs.readFileSync(new URL('../src/components/PartInspectorModal.tsx', import.meta.url), 'utf-8');
+
+    check('Settings Gemini probe แสดง cooldown จาก Retry-After และกันกดซ้ำระหว่างรอ',
+      settings.includes("response.headers.get('Retry-After')")
+        && settings.includes('geminiProbeRetrySeconds > 0')
+        && settings.includes('รอ ${geminiProbeRetrySeconds} วินาที')
+        && settings.includes('คำขอนี้ยังไม่ได้เรียก Gemini'));
 
     // เช็กแบบ "ต้องไม่มี" ต้องอ่านเฉพาะโค้ดจริง — ไม่งั้นจะไปเจอคำที่เขียนอธิบายไว้ในคอมเมนต์
     // (เช่น คอมเมนต์อธิบายว่า "จงใจไม่ขอ READ_MEDIA_*" จะทำให้เทสต์คิดว่าขอสิทธิ์นั้นอยู่)
