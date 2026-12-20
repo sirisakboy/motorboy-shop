@@ -59,6 +59,11 @@ async function main() {
   check('uses the active vehicle model only to suppress combustion articles for an EV',
     motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'จักรยานไฟฟ้า 48V') === null
       && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'Electric scooter') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'electric bicycle') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'e scooter 36V') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'สกู๊ตเตอร์ไฟฟ้า 48V') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'สกูตเตอร์ไฟฟ้า 48V') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'จักรยานยนต์ไฟฟ้า') === null
       && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'มอเตอร์ดุม 36V') === null
       && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'Honda Wave 110i') === 'motorcycle brake');
   check('rejects oversized user input before selecting a fixed query', motozmoSearchQueryForMessage(`เบรก${'x'.repeat(2_001)}`) === null);

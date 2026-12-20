@@ -492,6 +492,18 @@ async function main() {
       !electricGeminiText.includes('Motozmo external article excerpts')
         && !electricSse.metas[0]?.motozmoReferences?.length);
 
+    let electricScreenGeminiText = '';
+    const electricScreenRes: any = await withGeminiMock('คำตอบเบรกของสกู๊ตเตอร์ไฟฟ้า', () => chat(makeCtx(envAi, {
+      method: 'POST',
+      body: { message: 'เบรกดังเวลาบีบ ขอแนวทางตรวจ', screenContext: { title: 'สกู๊ตเตอร์ไฟฟ้า 48V' } },
+    })), (_url, body) => {
+      electricScreenGeminiText = String(body?.contents?.[0]?.parts?.map((part: any) => part.text || '').join(' ') || '');
+    });
+    const electricScreenSse = await readSse(electricScreenRes);
+    check('Motozmo: Thai EV screen context blocks cached combustion article excerpts and citations',
+      !electricScreenGeminiText.includes('Motozmo external article excerpts')
+        && !electricScreenSse.metas[0]?.motozmoReferences?.length);
+
     let shopMotozmoCalls = 0;
     let shopGeminiText = '';
     const shopRes: any = await withGeminiMock('ตอบคำถามข้อมูลร้าน', () => chat(makeCtx(envAi, {

@@ -80,8 +80,10 @@ const TOPICS: MotozmoTopic[] = [
 ];
 
 const EV_CUES = [
-  'จักรยานไฟฟ้า', 'มอเตอร์ไซค์ไฟฟ้า', 'รถไฟฟ้า', 'อีไบค์', 'e-bike', 'ebike',
-  'electric bike', 'electric motorcycle', 'electric scooter', 'e-scooter',
+  'จักรยานไฟฟ้า', 'จักรยานยนต์ไฟฟ้า', 'มอเตอร์ไซค์ไฟฟ้า', 'รถไฟฟ้า',
+  'สกู๊ตเตอร์ไฟฟ้า', 'สกูตเตอร์ไฟฟ้า', 'อีไบค์', 'e-bike', 'ebike',
+  'electric bike', 'electric bicycle', 'electric motorcycle', 'electric scooter',
+  'e-scooter', 'escooter', 'electric moped', 'e-moped', 'emoped', 'ev bike', 'ev scooter',
   'มอเตอร์ฮับ', 'มอเตอร์ดุม', 'hub motor', 'แบตลิเธียม', 'แบตเตอรี่ลิเธียม',
   'controller', 'คอนโทรลเลอร์', 'bms', 'มือเร่ง', 'ฮอลล์เซนเซอร์', 'hall sensor',
   '36v', '48v', '60v', '72v', '350w', 'ไฟติดแต่ไม่วิ่ง', 'ชาร์จไม่เข้า', 'ชาร์จบ่เข้า',
