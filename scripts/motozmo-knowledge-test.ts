@@ -56,6 +56,11 @@ async function main() {
   check('maps chain symptom to a fixed drivetrain topic', motozmoSearchQueryForMessage('โซ่หย่อนเกินไป') === 'motorcycle chain sprocket');
   check('does not search for general/non-repair conversation', motozmoSearchQueryForMessage('สวัสดี วันนี้อากาศเป็นอย่างไร') === null);
   check('does not send EV cases to a combustion-bike reference source', motozmoSearchQueryForMessage('จักรยานไฟฟ้า 48V controller แบตเตอรี่ชาร์จไม่เข้า') === null);
+  check('uses the active vehicle model only to suppress combustion articles for an EV',
+    motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'จักรยานไฟฟ้า 48V') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'Electric scooter') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'มอเตอร์ดุม 36V') === null
+      && motozmoSearchQueryForMessage('เบรกดังตอนบีบ', 'Honda Wave 110i') === 'motorcycle brake');
   check('rejects oversized user input before selecting a fixed query', motozmoSearchQueryForMessage(`เบรก${'x'.repeat(2_001)}`) === null);
 
   let capturedUrl = '';
@@ -74,6 +79,12 @@ async function main() {
 
   const privateMessage = 'เบรกดัง — ชื่อลูกค้า สมชาย เบอร์ 0812345678 ทะเบียน 1กข 1234';
   const guides = await retriever.search(privateMessage);
+  let electricFetches = 0;
+  const electricRetriever = createMotozmoGuideRetriever({
+    fetcher: async () => { electricFetches++; return new Response(JSON.stringify(fixture), { status: 200 }); },
+  });
+  const electricGuides = await electricRetriever.search('เบรกดังตอนบีบ', 'Electric scooter 48V');
+  check('active EV context prevents even a cached/upstream Motozmo lookup', electricGuides.length === 0 && electricFetches === 0);
   const requestUrl = new URL(capturedUrl);
   check('request uses the Motozmo public WordPress posts endpoint', requestUrl.origin === 'https://www.motozmo.com' && requestUrl.pathname === '/wp-json/wp/v2/posts');
   check('request uses a fixed topic query instead of forwarding customer wording or identifiers',

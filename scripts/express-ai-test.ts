@@ -248,6 +248,16 @@ async function main() {
       online.metas[0]?.motozmoReferences?.[0]?.title === 'Motozmo brake inspection guide'
         && online.metas[0]?.motozmoReferences?.[0]?.url === 'https://www.motozmo.com/how-to-check-motorcycle-brakes/');
 
+    lastGeminiBody = null;
+    const electricQuestion = await postChat({
+      message: 'เบรกดังเวลาบีบ ขอแนวทางตรวจ',
+      storeContext: { activeJob: { bikeModel: 'Electric scooter 48V' } },
+    });
+    const electricGeminiText = String(lastGeminiBody?.contents?.[0]?.parts?.map((part: any) => part.text || '').join(' ') || '');
+    check('Express Motozmo: active electric-bike context blocks cached combustion excerpts and citations',
+      electricQuestion.status === 200 && !electricGeminiText.includes('Motozmo external article excerpts')
+        && !electricQuestion.metas[0]?.motozmoReferences?.length);
+
     const motozmoCountBeforeShopQuestion = motozmoCalls;
     const shopQuestion = await postChat({ message: 'ของอะไรใกล้หมดบ้าง ผ้าเบรก' });
     check('Express Motozmo: shop/inventory query is not mixed with article content',

@@ -480,6 +480,18 @@ async function main() {
       !motozmoInit?.body && !new Headers(motozmoInit?.headers).has('authorization')
         && !new Headers(motozmoInit?.headers).has('cookie') && !motozmoUrl.includes('สมชาย'));
 
+    let electricGeminiText = '';
+    const electricRes: any = await withGeminiMock('คำตอบเบรกของรถไฟฟ้า', () => chat(makeCtx(envAi, {
+      method: 'POST',
+      body: { message: 'เบรกดังเวลาบีบ ขอแนวทางตรวจ', storeContext: { activeJob: { bikeModel: 'Electric scooter 48V' } } },
+    })), (_url, body) => {
+      electricGeminiText = String(body?.contents?.[0]?.parts?.map((part: any) => part.text || '').join(' ') || '');
+    });
+    const electricSse = await readSse(electricRes);
+    check('Motozmo: active electric-bike context blocks cached combustion article excerpts and citations',
+      !electricGeminiText.includes('Motozmo external article excerpts')
+        && !electricSse.metas[0]?.motozmoReferences?.length);
+
     let shopMotozmoCalls = 0;
     let shopGeminiText = '';
     const shopRes: any = await withGeminiMock('ตอบคำถามข้อมูลร้าน', () => chat(makeCtx(envAi, {

@@ -737,7 +737,13 @@ app.post("/api/chat", async (req, res) => {
         const motozmoEligible = route.department.id === 'general'
           || route.department.id === 'vision'
           || route.department.id === 'estimate';
-        const motozmoGuides = motozmoEligible ? await getMotozmoGuidesForMessage(message) : [];
+        // Local-only EV guard: the retriever never forwards this model/screen context upstream.
+        const motozmoVehicleContext = [storeContext?.activeJob?.bikeModel, body?.screenContext?.title]
+          .filter((value): value is string => typeof value === 'string')
+          .join(' ');
+        const motozmoGuides = motozmoEligible
+          ? await getMotozmoGuidesForMessage(message, motozmoVehicleContext)
+          : [];
         const motozmoContext = formatMotozmoGuideContext(motozmoGuides);
         motozmoReferences = motozmoContext ? motozmoGuides.map(({ title, url }) => ({ title, url })) : [];
         const systemPromptForGemini = motozmoContext

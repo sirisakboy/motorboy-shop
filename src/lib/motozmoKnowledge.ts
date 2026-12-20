@@ -79,17 +79,24 @@ const TOPICS: MotozmoTopic[] = [
   },
 ];
 
-const EV_CUES = ['จักรยานไฟฟ้า', 'มอเตอร์ไซค์ไฟฟ้า', 'รถไฟฟ้า', 'อีไบค์', 'e-bike', 'ebike', 'controller', 'คอนโทรลเลอร์', 'bms', '48v', '350w'];
+const EV_CUES = [
+  'จักรยานไฟฟ้า', 'มอเตอร์ไซค์ไฟฟ้า', 'รถไฟฟ้า', 'อีไบค์', 'e-bike', 'ebike',
+  'electric bike', 'electric motorcycle', 'electric scooter', 'e-scooter',
+  'มอเตอร์ฮับ', 'มอเตอร์ดุม', 'hub motor', 'แบตลิเธียม', 'แบตเตอรี่ลิเธียม',
+  'controller', 'คอนโทรลเลอร์', 'bms', 'มือเร่ง', 'ฮอลล์เซนเซอร์', 'hall sensor',
+  '36v', '48v', '60v', '72v', '350w', 'ไฟติดแต่ไม่วิ่ง', 'ชาร์จไม่เข้า', 'ชาร์จบ่เข้า',
+];
 
 function normalize(value: string): string {
   return String(value || '').toLowerCase().replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, '').trim();
 }
 
-/** Return a curated English topic, never the raw user query. */
-export function motozmoSearchQueryForMessage(message: string): string | null {
+/** Return a curated English topic, never the raw user query; vehicleContext is local-only EV exclusion context. */
+export function motozmoSearchQueryForMessage(message: string, vehicleContext = ''): string | null {
   if (typeof message !== 'string' || !message.trim() || message.length > MAX_QUERY_CHARS) return null;
   const normalized = normalize(message);
-  if (!normalized || EV_CUES.some((cue) => normalized.includes(normalize(cue)))) return null;
+  const normalizedVehicleContext = normalize(typeof vehicleContext === 'string' ? vehicleContext.slice(0, 1_000) : '');
+  if (!normalized || EV_CUES.some((cue) => normalized.includes(normalize(cue)) || normalizedVehicleContext.includes(normalize(cue)))) return null;
 
   const matches = TOPICS.map((topic, index) => ({
     topic,
@@ -224,7 +231,7 @@ function cloneGuides(guides: MotozmoGuide[]): MotozmoGuide[] {
 
 /** Create an isolated retriever so its behavior can be tested without hitting the live site. */
 export function createMotozmoGuideRetriever(options: MotozmoFetchOptions = {}): {
-  search: (message: string) => Promise<MotozmoGuide[]>;
+  search: (message: string, vehicleContext?: string) => Promise<MotozmoGuide[]>;
   clearCache: () => void;
 } {
   const fetcher = options.fetcher || ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
@@ -273,8 +280,8 @@ export function createMotozmoGuideRetriever(options: MotozmoFetchOptions = {}): 
     }
   };
 
-  const search = async (message: string): Promise<MotozmoGuide[]> => {
-    const query = motozmoSearchQueryForMessage(message);
+  const search = async (message: string, vehicleContext = ''): Promise<MotozmoGuide[]> => {
+    const query = motozmoSearchQueryForMessage(message, vehicleContext);
     if (!query) return [];
     const topic = TOPICS.find((item) => item.query === query);
     if (!topic) return [];
